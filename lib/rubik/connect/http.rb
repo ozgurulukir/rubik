@@ -134,7 +134,12 @@ module Rubik
           http.read_timeout = timeout
           request = Net::HTTP::Get.new(uri)
           headers.each { |key, value| request[key] = value }
-          http.request(request) { |res| [bounded_response(res, max_body_bytes), nil] }
+          # Net::HTTP#request returns the response, NOT the block's value, so
+          # capture the bounded tuple explicitly instead of relying on the
+          # return value of the block.
+          bounded = nil
+          http.request(request) { |res| bounded = [bounded_response(res, max_body_bytes), nil] }
+          bounded || [nil, { ok: false, error: "empty HTTP response", status: nil, reason: :unreachable }]
         end
       rescue StandardError => e
         [nil, { ok: false, error: "#{e.class}: #{e.message}", status: nil, reason: :unreachable }]

@@ -57,6 +57,56 @@ class TestConnectHttpHardening < Minitest::Test
     Net::HTTP.stub(:new, ->(_host, _port) { fake }) { yield fake }
   end
 
+  # Real Net::HTTP yields the response but RETURNS it, not the block's value.
+  # The in-memory fake above returns the block value, so this pair exercises
+  # the real contract without opening a socket.
+  class BlockStyleResponse
+    attr_reader :code
+
+    def initialize(code, chunks, headers = {})
+      @code = code
+      @chunks = chunks
+      @headers = headers
+    end
+
+    def read_body(&)
+      @chunks.each(&)
+    end
+
+    def [](name)
+      @headers[name]
+    end
+
+    def to_hash
+      @headers.transform_values { |value| Array(value) }
+    end
+  end
+
+  class BlockStyleHttp
+    def initialize(responses)
+      @responses = responses
+    end
+
+    def use_ssl=(_value); end
+    def open_timeout=(_value); end
+    def read_timeout=(_value); end
+
+    def request(_req)
+      response = @responses.shift
+      yield response if block_given?
+      response
+    end
+  end
+
+  def test_get_json_reads_body_with_real_net_http_block_semantics
+    response = BlockStyleResponse.new("200", ['{"ok":true}'])
+    Net::HTTP.stub(:new, ->(_host, _port) { BlockStyleHttp.new([response]) }) do
+      result = Rubik::Connect::Http.get_json("https://gw.example.com/v1/models")
+      assert result[:ok]
+      assert_equal true, result[:json]["ok"]
+    end
+  end
+
   def test_get_json_follows_redirect_and_parses_final_body
     responses = [
       FakeResponse.new("301", "", { "location" => "https://gw.example.com/v1/models" }),
