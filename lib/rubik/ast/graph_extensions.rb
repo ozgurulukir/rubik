@@ -222,6 +222,7 @@ module Rubik
       # outside the lock and only merges the finished result through here.
       def _merge_extraction_result_unlocked(file_path, result)
         @extraction_status[file_path] = result.status
+        @extraction_source[file_path] = result.source
 
         # A failed extraction must not silently DELETE the file's previously
         # indexed symbols (issue #147): stale-but-known beats unknown, and

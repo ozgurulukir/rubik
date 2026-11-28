@@ -64,7 +64,7 @@ class TestASTIssue560 < Minitest::Test
     assert_includes names, "Outer#first"
     assert_includes names, "Outer#nested_one"
     assert_includes names, "Inner"
-    assert_includes names, "Inner#inner_method"
+    assert_includes names, "Outer::Inner#inner_method"
   end
 
   def test_prism_and_fallback_agree_on_nested_definitions

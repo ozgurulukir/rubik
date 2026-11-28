@@ -30,8 +30,11 @@ module Rubik
               walk_enum(child, symbols)
             when "class_declaration"
               walk_class(child, symbols)
+            when "class"
+              walk_class(child, symbols, "default")
+              walk_class(child, symbols)
             when "function_declaration"
-              walk_function(child, symbols)
+              walk_function(child, symbols, current_class, depth: depth + 1)
             when "lexical_declaration", "variable_declaration"
               walk_variable_declaration(child, symbols)
             when "import_statement"
@@ -49,7 +52,8 @@ module Rubik
             when "interface_declaration" then walk_interface(child, symbols)
             when "enum_declaration" then walk_enum(child, symbols)
             when "class_declaration" then walk_class(child, symbols)
-            when "function_declaration" then walk_function(child, symbols)
+            when "class" then walk_class(child, symbols, "default")
+            when "function_declaration" then walk_function(child, symbols, current_class, depth: depth + 1)
             when "lexical_declaration", "variable_declaration" then walk_variable_declaration(child, symbols)
             else walk_children(child, symbols, current_class, depth: depth + 1)
             end
@@ -84,11 +88,14 @@ module Rubik
           )
         end
 
-        def walk_class(node, symbols)
+        def walk_class(node, symbols, class_name_override = nil)
           name_node = node.child_by_field_name("name")
-          return unless name_node
+          # `export default class {…}` and class expressions have no name node;
+          # give them a stable synthetic name so their methods are still
+          # discoverable instead of silently dropping the whole subtree.
+          class_name = name_node ? text_for(name_node) : class_name_override
+          return if class_name.nil? || class_name.empty?
 
-          class_name = text_for(name_node)
           sig = clean_signature(node)
           symbols << build_symbol(
             name: class_name,
@@ -125,7 +132,9 @@ module Rubik
           end
         end
 
-        def walk_function(node, symbols)
+        def walk_function(node, symbols, current_class = nil, depth: 0)
+          return if depth > 50
+
           name_node = node.child_by_field_name("name")
           return unless name_node
 
@@ -141,6 +150,10 @@ module Rubik
             signature: sig.empty? ? "function #{fn_name}()" : sig,
             calls: calls
           )
+
+          # Nested function/class declarations live inside the body statement
+          # block; without this walk they never surface as symbols.
+          walk_children(body, symbols, current_class, depth: depth + 1) if body
         end
 
         def walk_variable_declaration(node, symbols)
@@ -149,10 +162,14 @@ module Rubik
             next unless decl.kind == "variable_declarator"
 
             val = decl.child_by_field_name("value")
-            next unless val && ["arrow_function", "function_expression"].include?(val.kind)
-
             name_node = decl.child_by_field_name("name")
-            next unless name_node
+            next unless val && name_node
+
+            if val.kind == "class"
+              walk_class(val, symbols, text_for(name_node))
+              next
+            end
+            next unless ["arrow_function", "function_expression"].include?(val.kind)
 
             fn_name = text_for(name_node)
             body = val.child_by_field_name("body")

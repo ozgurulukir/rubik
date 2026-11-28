@@ -89,7 +89,10 @@ module Rubik
             name: raw,
             kind: :import,
             node: node,
-            signature: raw
+            signature: raw,
+            # tree-sitter includes the trailing newline in preproc_include's
+            # range; without this the one-line directive reports L1-2.
+            end_line: line_start(node)
           )
         end
 

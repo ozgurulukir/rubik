@@ -33,6 +33,11 @@ module Rubik
         extractor = new(file_path, content)
         symbols = extractor.extract
         ExtractionResult.new(symbols: symbols, status: extractor.parse_status, source: :ruby, detail: extractor.parse_detail)
+      rescue SystemStackError => e
+        # Prism.parse recurses over deeply nested source; a stack overflow is
+        # a failed extraction, never a reason to abort the caller's indexer.
+        ExtractionResult.new(symbols: [], status: :failed, source: :ruby,
+                             detail: "SystemStackError: #{e.message}")
       end
 
       def initialize(file_path, content = nil, force_fallback: false)
@@ -66,6 +71,7 @@ module Rubik
         symbols = []
         return symbols if @content.empty?
 
+        @seen_symbols = Set.new
         if @use_prism
           extract_via_prism(symbols)
         else
@@ -84,7 +90,7 @@ module Rubik
         result = Prism.parse(source)
         return unless result.value
 
-        walk_node(result.value, nil, symbols)
+        walk_node(result.value, symbols)
         return if result.success?
 
         # Keep partial symbols as best-effort, but never report :ok: the
@@ -93,83 +99,102 @@ module Rubik
         @parse_detail = "Prism reported #{result.errors.length} parse error(s)"
       end
 
-      def walk_node(node, current_scope, symbols)
-        return unless node
+      # Iterative walk (issue #695): a recursive walk overflows the stack on
+      # deeply nested source. `scope` is a stack of frames — named class/module
+      # scopes plus unnamed `class << self` frames — so method names carry the
+      # full lexical path and singleton methods use `.` instead of `#`.
+      def walk_node(root, symbols)
+        stack = [[root, []]]
 
-        case node
-        when Prism::ClassNode
-          name = node.name.to_s
-          line_start = node.location.start_line
-          line_end = node.location.end_line
-          symbols << Symbol.new(
-            name: name,
-            kind: :class,
-            file: @file_path,
-            line_start: line_start,
-            line_end: line_end,
-            signature: "class #{name}"
-          )
-          node.compact_child_nodes.each { |child| walk_node(child, name, symbols) }
+        while (entry = stack.pop)
+          node, scope = entry
+          next unless node
 
-        when Prism::ModuleNode
-          name = node.name.to_s
-          line_start = node.location.start_line
-          line_end = node.location.end_line
-          symbols << Symbol.new(
-            name: name,
-            kind: :module,
-            file: @file_path,
-            line_start: line_start,
-            line_end: line_end,
-            signature: "module #{name}"
-          )
-          node.compact_child_nodes.each { |child| walk_node(child, name, symbols) }
+          case node
+          when Prism::ClassNode, Prism::ModuleNode
+            name = node.name.to_s
+            kind = node.is_a?(Prism::ClassNode) ? :class : :module
+            add_symbol(symbols, name: name, kind: kind, node: node,
+                                signature: "#{kind} #{name}")
+            push_children(stack, node, scope + [{ name: name, singleton: false }])
 
-        when Prism::DefNode
-          method_name = node.name.to_s
-          full_name = current_scope ? "#{current_scope}##{method_name}" : method_name
-          line_start = node.location.start_line
-          line_end = node.location.end_line
-          calls = extract_calls_from_node(node, method_name)
+          when Prism::SingletonClassNode
+            # `class << self` (and `class << obj`): methods defined here are
+            # singleton methods of the enclosing scope.
+            push_children(stack, node, scope + [{ name: nil, singleton: true }])
 
-          symbols << Symbol.new(
-            name: full_name,
-            kind: :function,
-            file: @file_path,
-            line_start: line_start,
-            line_end: line_end,
-            signature: "def #{method_name}",
-            calls: calls,
-            body_loader: body_loader_for(line_start, line_end)
-          )
+          when Prism::DefNode
+            method_name = node.name.to_s
+            add_symbol(symbols, name: method_name_for(node, scope), kind: :function, node: node,
+                                signature: "def #{method_name}",
+                                calls: extract_calls_from_node(node, method_name),
+                                body_loader: body_loader_for(node.location.start_line, node.location.end_line))
+            # Nested defs/classes live under the DefNode and keep the enclosing
+            # class scope, matching the fallback scanner.
+            push_children(stack, node, scope)
 
-          # Nested defs/classes live under the DefNode; without this walk the
-          # Prism path drops symbols the fallback scanner still finds.
-          node.compact_child_nodes.each { |child| walk_node(child, current_scope, symbols) }
+          when Prism::CallNode
+            name = node.name.to_s
+            # PERF: Fast Set lookup avoids Array allocation on every CallNode
+            if REQUIRE_CALLS.include?(name)
+              args_node = node.arguments&.arguments
+              arg = args_node&.first
+              arg = arg&.slice.to_s
+              add_symbol(symbols, name: "#{name} #{arg}", kind: :import, node: node,
+                                  signature: "#{name} #{arg}")
+            end
+            push_children(stack, node, scope)
 
-        when Prism::CallNode
-          name = node.name.to_s
-          # PERF: Fast Set lookup avoids Array allocation on every CallNode
-          if REQUIRE_CALLS.include?(name)
-            line_num = node.location.start_line
-            args_node = node.arguments&.arguments
-            arg = args_node&.first&.slice.to_s
-            symbols << Symbol.new(
-              name: "#{name} #{arg}",
-              kind: :import,
-              file: @file_path,
-              line_start: line_num,
-              line_end: line_num,
-              signature: "#{name} #{arg}"
-            )
+          else
+            push_children(stack, node, scope) if node.respond_to?(:compact_child_nodes)
           end
-          node.compact_child_nodes.each { |child| walk_node(child, current_scope, symbols) }
-
-        when Prism::ProgramNode, Prism::StatementsNode
-          node.compact_child_nodes.each { |child| walk_node(child, current_scope, symbols) }
-        else
-          node.compact_child_nodes.each { |child| walk_node(child, current_scope, symbols) } if node.respond_to?(:compact_child_nodes)
         end
+      end
+
+      # Push children in reverse so the LIFO stack visits them in source order.
+      def push_children(stack, node, scope)
+        node.compact_child_nodes.reverse_each { |child| stack << [child, scope] }
+      end
+
+      def qualified_scope(scope)
+        names = scope.reject { |frame| frame[:singleton] }.map { |frame| frame[:name] }
+        names.empty? ? nil : names.join("::")
+      end
+
+      def method_name_for(node, scope)
+        name = node.name.to_s
+        receiver = node.receiver
+        owner = qualified_scope(scope)
+        singleton = !receiver.nil? || scope.any? { |frame| frame[:singleton] }
+
+        # An explicit non-self receiver (`def Other.foo`) defines a method on
+        # that receiver, not on the lexical scope.
+        return "#{receiver.slice}.#{name}" if receiver && !receiver.is_a?(Prism::SelfNode)
+
+        return name unless owner
+
+        singleton ? "#{owner}.#{name}" : "#{owner}##{name}"
+      end
+
+      def add_symbol(symbols, name:, kind:, node:, signature:, calls: [], body_loader: nil)
+        line_start = node.location.start_line
+        # De-duplicate on the qualified name plus its start line: two AST
+        # nodes resolving to the same definition must not overwrite each other
+        # in the graph's plain symbol map.
+        key = [name, line_start]
+        return if @seen_symbols.include?(key)
+
+        @seen_symbols << key
+        symbols << Symbol.new(
+          name: name,
+          kind: kind,
+          file: @file_path,
+          line_start: line_start,
+          line_end: node.location.end_line,
+          signature: signature,
+          calls: calls,
+          body_loader: body_loader
+        )
       end
 
       def extract_calls_from_node(node, _self_name)

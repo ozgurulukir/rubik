@@ -37,6 +37,7 @@ module Rubik
         @qualified_symbols = {}
         @file_symbols = Hash.new { |h, k| h[k] = [] }
         @extraction_status = {}
+        @extraction_source = {}
         @mutex = Mutex.new
         @warmup_generation = 0
         @warmup_status = { state: :ready, indexed: 0, total: nil, generation: 0 }
@@ -63,21 +64,32 @@ module Rubik
         end
       end
 
+      # Cheap membership check for callers that only need to know whether a
+      # file is indexed; avoids building a full snapshot via #file_symbols.
+      def indexed?(file_path)
+        @mutex.synchronize do
+          @file_symbols.key?(file_path) || !_matching_key_for_path(@file_symbols, file_path).nil?
+        end
+      end
+
       def clear
         @mutex.synchronize do
           @symbols.clear
           @qualified_symbols.clear
           @file_symbols.clear
           @extraction_status.clear
+          @extraction_source.clear
           @warmup_generation += 1
           @warmup_status = { state: :ready, indexed: 0, total: nil, generation: @warmup_generation }
         end
       end
 
       def index_file(file_path, content = nil)
-        @mutex.synchronize do
-          _index_file_unlocked(file_path, content)
-        end
+        # Parsing is the slowest path through here (issue #696): do it before
+        # taking the lock so concurrent symbol lookups are not serialized
+        # behind a re-index, then merge the finished result atomically.
+        result = Extractor.extract_result(file_path, content)
+        @mutex.synchronize { _merge_extraction_result_unlocked(file_path, result) }
       end
 
       def remove_file(file_path)
@@ -89,8 +101,19 @@ module Rubik
       def load_from_cache(cache_store)
         return 0 unless cache_store
 
-        loaded_files, statuses = cache_store.load_with_statuses
+        loaded_files, statuses, sources = cache_store.load_with_statuses
         return 0 if loaded_files.nil? || loaded_files.empty?
+
+        # A degraded regex-fallback entry must be re-extracted: a language
+        # parser installed since the cache was written should get the chance
+        # to produce a better result for the unchanged file. Do this outside
+        # the lock (issue #696) — extraction reads source from disk.
+        refreshed = {}
+        loaded_files.each_key do |file_path|
+          next unless sources && sources[file_path] == :fallback
+
+          refreshed[file_path] = Extractor.extract_result(file_path, nil)
+        end
 
         @mutex.synchronize do
           total_symbols = 0
@@ -98,8 +121,16 @@ module Rubik
             ext = File.extname(file_path).downcase
             lang = CacheStore::LANGUAGE_MAP[ext] || "code"
 
+            result = refreshed[file_path]
+            if result
+              syms = result.symbols
+              statuses[file_path] = result.status
+              sources[file_path] = result.source
+            end
+
             @file_symbols[file_path] = syms.dup
             @extraction_status[file_path] = statuses[file_path] || :ok
+            @extraction_source[file_path] = sources ? sources[file_path] : :unknown
             syms.each do |sym|
               @symbols[sym.name] = sym
               q_key = "#{lang}:#{file_path}##{sym.name}"
@@ -116,6 +147,7 @@ module Rubik
 
         snapshot = nil
         statuses = nil
+        sources = nil
         skipped_failed = 0
         @mutex.synchronize do
           snapshot = @file_symbols.each_with_object({}) do |(file_path, symbols), copy|
@@ -133,14 +165,16 @@ module Rubik
             copy[file_path] = symbols.dup
           end
           statuses = {}
+          sources = {}
           snapshot.each_key do |file_path|
             statuses[file_path] = _get_extraction_status_unlocked(file_path) || :ok
+            sources[file_path] = @extraction_source[file_path] || :unknown
           end
         end
         skipped = "cache snapshot excluded #{skipped_failed} file(s) with failed extractions; they re-extract on next boot"
         Rubik::Log.warn(:ast, skipped) if skipped_failed.positive?
 
-        CacheStore.save_via(cache_store, snapshot, statuses)
+        CacheStore.save_via(cache_store, snapshot, statuses, sources)
       end
 
       def smart_context_for(symbol_name)
@@ -210,6 +244,7 @@ module Rubik
           @extraction_status.delete(file_path)
           status_key = _matching_key_for_path(@extraction_status, file_path)
           @extraction_status.delete(status_key) if status_key
+          @extraction_source.delete(file_path)
         end
 
         existing = @file_symbols.delete(file_path)

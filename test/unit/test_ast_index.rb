@@ -27,9 +27,9 @@ class TestASTIndex < Minitest::Test
 
     assert @graph.symbols.key?("Calculator")
     assert @graph.symbols.key?("Engine")
-    assert @graph.symbols.key?("Engine#add")
+    assert @graph.symbols.key?("Calculator::Engine#add")
 
-    add_sym = @graph.symbols["Engine#add"]
+    add_sym = @graph.symbols["Calculator::Engine#add"]
     assert_equal :function, add_sym.kind
     assert_includes add_sym.calls, "validate"
   end

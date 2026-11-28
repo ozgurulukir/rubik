@@ -128,7 +128,7 @@ module Rubik
 
       def outline_for(file_path)
         full_path = File.expand_path(file_path, @buffer_manager&.root_dir || Dir.pwd)
-        @ast_graph.index_file(full_path) if File.exist?(full_path) && !@ast_graph.file_symbols.key?(full_path)
+        @ast_graph.index_file(full_path) if File.exist?(full_path) && !@ast_graph.indexed?(full_path)
         @ast_graph.outline_for(file_path)
       end
 
