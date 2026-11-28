@@ -37,7 +37,10 @@ class TestAttributionAccuracy < Minitest::Test
     claimed = claimed.delete(",").to_i
     assert_operator claimed, :<=, on_disk,
                     "ATTRIBUTION.md suite-size claim exceeds reality (#{on_disk} test methods on disk)"
-    assert_operator on_disk - claimed, :<=, 100,
+    # 200 (was 100): independent fix branches each add regression tests, and
+    # the credited '+' figure is refreshed in one batch after they land. The
+    # window still catches gross rot (the old literal "1,690+" pin).
+    assert_operator on_disk - claimed, :<=, 200,
                     "ATTRIBUTION.md suite-size claim is stale (disk now has #{on_disk}); refresh the '+' figure"
   end
 
