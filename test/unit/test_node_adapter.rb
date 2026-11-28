@@ -5,6 +5,20 @@ require_relative "../test_helper"
 class TestNodeAdapter < Minitest::Test
   def setup
     @adapter = Rubik::Adapter::NodeAdapter.new
+    @root = Dir.mktmpdir("rubik_node_adapter")
+  end
+
+  def teardown
+    FileUtils.rm_rf(@root)
+  end
+
+  def install_local_binary(name)
+    dir = File.join(@root, "node_modules", ".bin")
+    FileUtils.mkdir_p(dir)
+    path = File.join(dir, name)
+    File.write(path, "#!/bin/sh\nexit 0\n")
+    File.chmod(0o755, path)
+    path
   end
 
   # =========================================================================
@@ -200,8 +214,9 @@ class TestNodeAdapter < Minitest::Test
   # 4. check_syntax Tests
   # =========================================================================
 
-  def test_check_syntax_typescript_with_tsc
-    file_path = "src/index.ts"
+  def test_check_syntax_typescript_with_local_tsc
+    tsc = install_local_binary("tsc")
+    file_path = File.join(@root, "src", "index.ts")
     executed_cmd = nil
 
     mock_run = lambda do |cmd|
@@ -211,19 +226,17 @@ class TestNodeAdapter < Minitest::Test
 
     @adapter.stub(:available?, true) do
       Rubik::Adapter::ProcessRunner.stub(:run, mock_run) do
-        Rubik::Runtime::Discovery.stub(:binary_available?, ->(b) { b == "tsc" }) do
-          res = @adapter.check_syntax(file_path)
-          assert res[:ok]
-          assert_equal "tsc --noEmit #{Shellwords.escape(file_path)}", executed_cmd
-        end
+        res = @adapter.check_syntax(file_path)
+        assert res[:ok]
+        assert_equal "#{Shellwords.escape(tsc)} --noEmit #{Shellwords.escape(file_path)}", executed_cmd
       end
     end
   end
 
-  def test_check_syntax_typescript_with_npx_fallback
-    file_path = "src/index.ts"
+  # `npx tsc` installs the unrelated npm package named "tsc" (issue #675).
+  def test_check_syntax_typescript_without_local_tsc_is_unavailable
+    file_path = File.join(@root, "src", "index.ts")
     executed_cmd = nil
-
     mock_run = lambda do |cmd|
       executed_cmd = cmd
       { ok: true, output: "", exit_code: 0 }
@@ -233,8 +246,9 @@ class TestNodeAdapter < Minitest::Test
       Rubik::Adapter::ProcessRunner.stub(:run, mock_run) do
         Rubik::Runtime::Discovery.stub(:binary_available?, ->(b) { b == "npx" }) do
           res = @adapter.check_syntax(file_path)
-          assert res[:ok]
-          assert_equal "npx tsc --noEmit #{Shellwords.escape(file_path)}", executed_cmd
+          refute res[:ok]
+          assert_nil executed_cmd
+          assert_includes res[:output], "local"
         end
       end
     end
@@ -248,7 +262,7 @@ class TestNodeAdapter < Minitest::Test
         res = @adapter.check_syntax(file_path)
         refute res[:ok]
         assert_equal 127, res[:exit_code]
-        assert_includes res[:output], "No syntax checker available for Vue files"
+        assert_includes res[:output], "No local project vue-tsc found"
       end
     end
   end

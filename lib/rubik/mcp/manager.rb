@@ -10,6 +10,7 @@ require_relative "proxy_tool"
 require_relative "errors"
 require_relative "../runtime/context"
 require_relative "../security/secret_store"
+require_relative "../security/redactor"
 
 module Rubik
   module MCP
@@ -18,6 +19,10 @@ module Rubik
 
       attr_reader :config, :root_dir, :servers, :clients, :tools, :guard
       attr_accessor :tools_registry, :runtime_manager, :context
+
+      CREDENTIAL_FLAGS = [
+        "token", "access-token", "access_token", "api-key", "api_key", "key", "secret", "password", "passwd", "auth", "authorization", "credential"
+      ].freeze
 
       # Frozen-by-copy snapshot of the boot states (Context#services
       # precedent); the guarded write path is transition_server!. The former
@@ -376,6 +381,39 @@ module Rubik
 
       private
 
+      # !mcp status is printed to the terminal and recorded in the transcript:
+      # a token passed as a server argument must never appear verbatim
+      # (issue #676).
+      def mask_command_display(parts)
+        masked = []
+        mask_next = false
+        parts.each do |part|
+          token = part.to_s
+          if mask_next
+            masked << Rubik::Security::Redactor::MASK_STRING
+            mask_next = false
+            next
+          end
+
+          flag, separator, = token.partition("=")
+          if credential_flag?(flag)
+            if separator.empty?
+              mask_next = true
+              masked << flag
+            else
+              masked << "#{flag}=#{Rubik::Security::Redactor::MASK_STRING}"
+            end
+          else
+            masked << Rubik::Security::Redactor.redact(token)
+          end
+        end
+        masked.join(" ")
+      end
+
+      def credential_flag?(flag)
+        CREDENTIAL_FLAGS.include?(flag.to_s.sub(/\A--?/, "").downcase)
+      end
+
       # Config boot, decomposed into a BootRun (boot_run.rb): the five named
       # boot phases moved verbatim onto a private run object that owns
       # entries / connected / outcomes / boot_epoch, replacing the former
@@ -452,7 +490,7 @@ module Rubik
         defn = @servers[name_str]
         return nil unless defn
 
-        cmd_display = ([defn["command"] || defn[:command]] + Array(defn["args"] || defn[:args])).compact.join(" ")
+        cmd_display = mask_command_display(([defn["command"] || defn[:command]] + Array(defn["args"] || defn[:args])).compact)
         {
           name: name_str,
           status: @statuses[name_str] || :disabled,

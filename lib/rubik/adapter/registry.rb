@@ -16,7 +16,10 @@ module Rubik
     class Registry
       def initialize
         @monitor = Monitor.new
-        node_adapter = NodeAdapter.new
+        # Each language key owns its adapter: a shared mutable instance let a
+        # custom test/format command set on "typescript" silently reconfigure
+        # "node" (issue #675). The name stays "node" so runner discovery and
+        # formatter lookup keep their established behavior.
         @adapters = {
           "ruby" => RubyAdapter.new,
           "python" => PythonAdapter.new,
@@ -25,10 +28,10 @@ module Rubik
           "c" => CAdapter.new,
           "zig" => ZigAdapter.new,
           "crystal" => CrystalAdapter.new,
-          "node" => node_adapter,
-          "javascript" => node_adapter,
-          "typescript" => node_adapter,
-          "vue" => node_adapter
+          "node" => NodeAdapter.new("node"),
+          "javascript" => NodeAdapter.new("node"),
+          "typescript" => NodeAdapter.new("node"),
+          "vue" => NodeAdapter.new("node")
         }
       end
 

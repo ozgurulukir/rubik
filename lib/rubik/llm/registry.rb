@@ -24,6 +24,14 @@ module Rubik
         "default" => 32_768
       }.freeze
 
+      # A type-less provider spec for a builtin name must not replace that
+      # builtin with a generic localhost:8000 OpenAI-compatible provider
+      # (issue #675). Only the names with a canonical endpoint are listed.
+      DEFAULT_ENDPOINT_BY_PROVIDER_NAME = {
+        "openai" => "https://api.openai.com/v1/chat/completions",
+        "ollama" => "http://localhost:11434"
+      }.freeze
+
       DEFAULT_MAX_OUTPUT_TOKENS = {
         "anthropic" => 16_384,
         "openai" => 16_384,
@@ -154,9 +162,15 @@ module Rubik
           return custom unless custom.instance_of?(OpenAICompatibleProvider)
 
           merged_headers = global_headers.merge(custom.headers || {})
+          registered_endpoint = custom.endpoint
+          registered_endpoint = nil if registered_endpoint.nil? || registered_endpoint.to_s.empty?
           return OpenAICompatibleProvider.new(
             name: custom.name,
-            endpoint: endpoint || custom.endpoint,
+            # The role spec's endpoint is often a stale copy of the provider's
+            # old base URL (the connect wizard writes it into models.<role>).
+            # Prefer the registered endpoint so the provider's key is never
+            # carried to a different host (issue #675).
+            endpoint: registered_endpoint || endpoint,
             api_key: custom.api_key,
             api_key_env: custom.api_key_env,
             headers: merged_headers,
@@ -309,6 +323,11 @@ module Rubik
             headers: headers
           )
         when "anthropic"
+          if endpoint && !endpoint.to_s.empty?
+            # AnthropicProvider has no configurable endpoint; do not echo the
+            # URL (it may carry userinfo) and do not silently drop the spec.
+            Rubik::Log.warn(:llm, "provider '#{p_name}' declares an endpoint but AnthropicProvider has no configurable endpoint; it is ignored")
+          end
           AnthropicProvider.new(
             name: p_name,
             model: default_model || "claude-sonnet-5-5",
@@ -320,10 +339,13 @@ module Rubik
             headers: headers
           )
         else
-          # Default fallback to openai_compatible
+          # Default fallback to openai_compatible. A type-less spec for a
+          # builtin name keeps that builtin's endpoint; unknown names keep the
+          # conventional local OpenAI-compatible default (issue #675).
+          fallback_endpoint = endpoint || DEFAULT_ENDPOINT_BY_PROVIDER_NAME[p_name] || "http://localhost:8000/v1/chat/completions"
           OpenAICompatibleProvider.new(
             name: p_name,
-            endpoint: endpoint || "http://localhost:8000/v1/chat/completions",
+            endpoint: fallback_endpoint,
             api_key: api_key,
             api_key_env: api_key_env,
             headers: headers,
