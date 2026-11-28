@@ -14,57 +14,22 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   lint:
-    runs-on: windows-latest
-    env:
-      # tree_sitter_language_pack publishes no Windows prebuilt (ruby platform
-      # only) so the gem compiles via rb-sys/cargo. RubyInstaller Ruby is a
-      # MinGW build: cargo must target the GNU ABI, not the runner's default
-      # MSVC — mirrors the local dev setup (RUST_TARGET + mingw gcc).
-      RUST_TARGET: x86_64-pc-windows-gnu
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # Rubocop is OS-independent. The Windows native-gem build (cargo/bindgen)
+    # is already exercised by the test matrix; lint does not need it.
     steps:
-      - uses: actions/checkout@v7
-      - name: Rust GNU toolchain (RubyInstaller ABI)
-        run: |
-          rustup toolchain install stable-gnu --profile minimal --no-self-update
-          rustup default stable-gnu
-      - uses: ruby/setup-ruby@v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1
         with:
           ruby-version: "4.0"
-          # bundler-cache is split out: BINDGEN_EXTRA_CLANG_ARGS must be
-          # derived from the installed Ruby BEFORE tree_sitter_language_pack
-          # compiles (see the export step).
-      - name: Export bindgen include paths (msys2/ucrt64 headers)
-        shell: bash
-        run: |
-          # rb-sys generates Ruby bindings via bindgen/libclang. The runner's
-          # libclang defaults to MSVC headers (no strings.h); point it at the
-          # Ruby devkit headers and the bundled msys2 ucrt64 headers instead.
-          args="$(ruby -e 'c = RbConfig::CONFIG
-            print "-target x86_64-pc-windows-gnu -I#{c["rubyarchhdrdir"]} -I#{c["rubyhdrdir"]} -I#{File.expand_path("msys64/ucrt64/include", c["prefix"])}"')"
-          echo "BINDGEN_EXTRA_CLANG_ARGS=$args" >> "$GITHUB_ENV"
-      - name: Cache gems (Windows)
-        uses: actions/cache@v6
-        with:
-          path: vendor/bundle
-          key: windows-gems-4.0-${{ hashFiles('Gemfile.lock') }}
-          restore-keys: |
-            windows-gems-4.0-
-      - name: Cache Cargo (Windows)
-        uses: actions/cache@v6
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-          key: windows-cargo-${{ hashFiles('Gemfile.lock') }}
-          restore-keys: |
-            windows-cargo-
-      - name: Bundle install
-        run: |
-          bundle config set --local path 'vendor/bundle'
-          bundle install --jobs 4
+          bundler-cache: true
       - name: Rubocop
         run: bundle exec rubocop
 
@@ -88,7 +53,7 @@ jobs:
     env:
       RUBIK_COVERAGE: ${{ (matrix.os == 'ubuntu-latest' && matrix.ruby == '4.0') && '1' || '0' }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Record environment
         run: |
           mkdir -p ci-results
@@ -100,7 +65,7 @@ jobs:
         run: |
           rustup toolchain install stable-gnu --profile minimal --no-self-update
           rustup default stable-gnu
-      - uses: ruby/setup-ruby@v1
+      - uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1
         with:
           ruby-version: ${{ matrix.ruby }}
           bundler-cache: ${{ runner.os != 'Windows' }}
@@ -114,7 +79,7 @@ jobs:
           echo "BINDGEN_EXTRA_CLANG_ARGS=$args" >> "$GITHUB_ENV"
       - name: Cache gems (Windows)
         if: runner.os == 'Windows'
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: vendor/bundle
           key: ${{ runner.os }}-gems-${{ matrix.ruby }}-${{ hashFiles('Gemfile.lock') }}
@@ -122,7 +87,7 @@ jobs:
             ${{ runner.os }}-gems-${{ matrix.ruby }}-
       - name: Cache Cargo (Windows)
         if: runner.os == 'Windows'
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             ~/.cargo/registry/index
@@ -186,14 +151,14 @@ jobs:
           done
       - name: Upload platform evidence
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: platform-${{ matrix.os }}-ruby-${{ matrix.ruby }}
           path: ci-results/
           if-no-files-found: error
       - name: Upload coverage report
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: coverage-${{ matrix.os }}-ruby-${{ matrix.ruby }}
           path: coverage/
@@ -203,9 +168,14 @@ jobs:
     name: Serial performance budgets (Ubuntu, Ruby 4.0)
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    # GitHub's bash shell is `bash --noprofile --norc -eo pipefail`, so the
+    # `tee` in the budget step cannot swallow a failing rake exit status.
+    defaults:
+      run:
+        shell: bash
     steps:
-      - uses: actions/checkout@v7
-      - uses: ruby/setup-ruby@v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1
         with:
           ruby-version: "4.0"
           bundler-cache: true
@@ -219,7 +189,7 @@ jobs:
           bundle exec rake test:unit_once 2>&1 | tee ci-results/perf.log
       - name: Upload performance evidence
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: serial-performance-ubuntu-ruby-4.0
           path: ci-results/perf.log
@@ -230,8 +200,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
-      - uses: ruby/setup-ruby@v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1
         with:
           ruby-version: "3.4"
           bundler-cache: true
@@ -239,7 +209,7 @@ jobs:
         run: bundle exec ruby dev/validate_runtime_capacity.rb
       - name: Upload validation report artifact
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: runtime-capacity-validation-report
           path: _report/

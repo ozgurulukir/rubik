@@ -84,7 +84,9 @@ workspace_trusted = options[:trust] ||
                       input: $stdin,
                       output: $stdout
                     )
-Kernel.exit(0) unless workspace_trusted
+# A declined trust prompt must be distinguishable from a completed run so a
+# wrapper scripting the CLI can act on it.
+Kernel.exit(1) unless workspace_trusted
 
 shell = Rubik::REPL::Shell.new
 

@@ -1,0 +1,63 @@
+# frozen_string_literal: true
+
+require_relative "../test_helper"
+require "open3"
+require "yaml"
+
+# CI configuration is executable infrastructure: the hard budget gate is only
+# real if a red suite propagates its exit status through `tee`.
+class TestCiWorkflow < Minitest::Test
+  ROOT = File.expand_path("../..", __dir__)
+  CI = File.join(ROOT, ".github/workflows/ci.yml")
+  RELEASE = File.join(ROOT, ".github/workflows/release.yml")
+
+  def test_performance_job_uses_pipefail_shell
+    shell = YAML.load_file(CI).dig("jobs", "performance", "defaults", "run", "shell")
+
+    assert_equal "bash", shell, "GitHub expands bash to `bash --noprofile --norc -eo pipefail`"
+  end
+
+  def test_budget_gate_fails_when_the_suite_is_red
+    skip "bash unavailable" unless system("bash", "-c", "true", out: File::NULL, err: File::NULL)
+
+    steps = YAML.load_file(CI).dig("jobs", "performance", "steps")
+    step = steps.find { |candidate| candidate["name"]&.include?("hard perf budgets") }
+    refute_nil step, "the hard-budget step must exist"
+    script = step.fetch("run").sub("bundle exec rake test:unit_once", "ruby -e 'exit 1'")
+    refute_equal step.fetch("run"), script, "the gate must still invoke the unit suite"
+
+    Dir.mktmpdir do |dir|
+      _out, err, status = Open3.capture3("bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script, chdir: dir)
+      refute status.success?, "a red suite must fail the gate despite `tee`: #{err}"
+    end
+  end
+
+  def test_workflow_actions_are_pinned_to_commit_shas
+    [CI, RELEASE].each do |path|
+      YAML.load_file(path).fetch("jobs").each_value do |job|
+        (job["steps"] || []).each do |step|
+          uses = step["uses"]
+          next unless uses
+
+          assert_match(%r{\A[\w.-]+/[\w.-]+@[0-9a-f]{40}(?: # \S+)?\z}, uses,
+                       "#{path}: #{uses} must be SHA-pinned")
+        end
+      end
+    end
+  end
+
+  def test_ci_cancels_superseded_runs_but_release_does_not
+    ci = YAML.load_file(CI).fetch("concurrency")
+    assert_equal true, ci["cancel-in-progress"]
+    assert_includes ci.fetch("group"), "github.ref"
+
+    release = YAML.load_file(RELEASE).fetch("concurrency")
+    assert_equal false, release["cancel-in-progress"]
+  end
+
+  def test_lint_job_has_a_bounded_timeout
+    lint = YAML.load_file(CI).dig("jobs", "lint")
+
+    assert lint["timeout-minutes"], "a hung rubocop build must not burn the 6-hour default"
+  end
+end

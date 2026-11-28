@@ -12,6 +12,12 @@ on:
   push:
     tags: ["v*"]
 
+# A tag is published once; a second push for the same tag queues rather than
+# cancelling a release already in flight.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -19,8 +25,8 @@ jobs:
       id-token: write # OIDC identity for rubygems.org
       contents: write # release-gem cuts the GitHub release for the tag
     steps:
-      - uses: actions/checkout@v7
-      - uses: ruby/setup-ruby@v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1
         with:
           ruby-version: "4.0"
           bundler-cache: true
@@ -35,4 +41,4 @@ jobs:
       # here means the Linux/4.0 surface is broken — fix before publishing.
       - name: Full suite
         run: bundle exec rake
-      - uses: rubygems/release-gem@v1
+      - uses: rubygems/release-gem@2654a0fe0dc39725c07fe84d7fe863a084f2424e # v1

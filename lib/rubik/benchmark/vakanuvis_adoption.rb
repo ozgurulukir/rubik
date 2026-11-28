@@ -315,6 +315,7 @@ module Rubik
       def run(drivers, io: $stdout)
         drivers.map do |driver|
           root = Dir.mktmpdir("rubik_vakanuvis_adoption")
+          harness = nil
           begin
             store = seed_store(root)
             harness = Rubik::Storage::Vakanuvis::Harness.new(store: store, config: QuietConfig.new, session_slug: "bench-#{driver.label}")
@@ -326,7 +327,6 @@ module Rubik
               raise BenchError, "#{driver.label}: #{tool_errors} tool error(s) — the bench toolbelt itself failed; " \
                                 "these numbers would read as model behavior. first: #{first_bad[2].to_s[0, 160]}"
             end
-            harness.shutdown
             metrics_for(driver.label, runs).tap { |m| io&.puts("  [vakanuvis-adoption] #{m.label}: #{m.summary}") }
           rescue Rubik::LLM::RateLimitError => e
             location = (e.backtrace || []).first
@@ -342,6 +342,13 @@ module Rubik
             io&.puts("  [vakanuvis-adoption] #{driver.label}: ERROR — #{e.class}: #{e.message} @ #{location}")
             ErrorRow.new(driver.label, e)
           ensure
+            # Shutdown is an effect inverse: it must run even when run_task
+            # raises, and a teardown failure must not mask the primary error.
+            begin
+              harness&.shutdown
+            rescue StandardError => e
+              Rubik::Log.warn(:benchmark, "  [vakanuvis-adoption] shutdown failed for #{driver.label}: #{e.class}: #{e.message}")
+            end
             begin
               FileUtils.remove_entry(root)
             rescue StandardError => e

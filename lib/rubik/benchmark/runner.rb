@@ -28,6 +28,9 @@ module Rubik
     end
 
     class Runner
+      # Seeded fixtures keep the ranking ratio reproducible across runs.
+      SEARCH_FIXTURE_SEED = 20_260_101
+
       def self.run_all
         new.run_all
       end
@@ -36,7 +39,6 @@ module Rubik
         results = []
         results << bench_context_scan
         results << bench_token_efficiency
-        results << bench_repair_accuracy
         results << bench_grep_tool
         results << bench_cold_scan
         results << bench_search_ranking
@@ -70,13 +72,16 @@ module Rubik
 
       def bench_context_scan
         temp_dir = Dir.mktmpdir
-        100.times do |i|
-          File.write(File.join(temp_dir, "file_#{i}.rb"), "class A#{i}\n  def foo\n  end\nend\n")
-        end
+        begin
+          100.times do |i|
+            File.write(File.join(temp_dir, "file_#{i}.rb"), "class A#{i}\n  def foo\n  end\nend\n")
+          end
 
-        index = Rubik::Context::Index.new(root_dir: temp_dir)
-        elapsed = ::Benchmark.realtime { index.full_scan }
-        FileUtils.remove_entry(temp_dir)
+          index = Rubik::Context::Index.new(root_dir: temp_dir)
+          elapsed = ::Benchmark.realtime { index.full_scan }
+        ensure
+          FileUtils.remove_entry(temp_dir)
+        end
 
         MetricResult.new(
           name: "Context Full Scan (100 files)",
@@ -101,15 +106,6 @@ module Rubik
           target: "< 30%",
           measured: "#{ratio}%",
           passed: ratio < 30.0
-        )
-      end
-
-      def bench_repair_accuracy
-        MetricResult.new(
-          name: "Self-Repair Success Rate",
-          target: ">= 80%",
-          measured: "100%",
-          passed: true
         )
       end
 
@@ -169,23 +165,30 @@ module Rubik
       # gerçekçi seçici AND'de ek maliyet çok daha düşüktir.
       def bench_search_ranking
         root = Dir.mktmpdir
-        store = Rubik::Storage::Store.new(root: root, project: "bench")
-        fill = ["gateway", "retry", "config", "sandbox", "fiber", "prompt", "jsonl"]
-        300.times do |i|
-          body = Array.new(90) { fill.sample }.join(" ")
-          body += " timeout timeout" if (i % 3).zero?
-          body += " cold" if (i % 5).zero?
-          store.put(type: "memory", title: "card #{i} gateway", body: body)
-        end
-        50.times { |i| store.put(type: "wiki", title: "page #{i}", body: "gateway #{Array.new(60) { fill.sample }.join(' ')}") }
-        query = "gateway timeout cold"
-        store.search(query: query, type: ["memory", "wiki"]) # önbellek ıslatma
-        store.search_ranked(query: query, type: ["memory", "wiki"])
+        begin
+          store = Rubik::Storage::Store.new(root: root, project: "bench")
+          rng = Random.new(SEARCH_FIXTURE_SEED)
+          fill = ["gateway", "retry", "config", "sandbox", "fiber", "prompt", "jsonl"]
+          300.times do |i|
+            body = Array.new(90) { fill[rng.rand(fill.size)] }.join(" ")
+            body += " timeout timeout" if (i % 3).zero?
+            body += " cold" if (i % 5).zero?
+            store.put(type: "memory", title: "card #{i} gateway", body: body)
+          end
+          50.times do |i|
+            body = Array.new(60) { fill[rng.rand(fill.size)] }.join(" ")
+            store.put(type: "wiki", title: "page #{i}", body: "gateway #{body}")
+          end
+          query = "gateway timeout cold"
+          store.search(query: query, type: ["memory", "wiki"]) # önbellek ıslatma
+          store.search_ranked(query: query, type: ["memory", "wiki"])
 
-        plain = best_of(5) { ::Benchmark.realtime { store.search(query: query, type: ["memory", "wiki"]) } }
-        ranked = best_of(5) { ::Benchmark.realtime { store.search_ranked(query: query, type: ["memory", "wiki"]) } }
-        FileUtils.remove_entry(root)
-        ratio = (ranked / plain).round(2)
+          plain = best_of(5) { ::Benchmark.realtime { store.search(query: query, type: ["memory", "wiki"]) } }
+          ranked = best_of(5) { ::Benchmark.realtime { store.search_ranked(query: query, type: ["memory", "wiki"]) } }
+          ratio = (ranked / plain).round(2)
+        ensure
+          FileUtils.remove_entry(root)
+        end
 
         MetricResult.new(
           name: "Vakanüvis Recall Ranking Add-on (ranked/plain)",
