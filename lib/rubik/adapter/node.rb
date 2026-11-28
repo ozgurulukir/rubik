@@ -77,29 +77,38 @@ module Rubik
 
         cmd = case ext
               when ".ts", ".tsx"
-                if Runtime::Discovery.binary_available?("tsc")
-                  "tsc --noEmit #{escaped}"
-                elsif Runtime::Discovery.binary_available?("npx")
-                  "npx tsc --noEmit #{escaped}"
-                else
-                  # `node --check` cannot parse TypeScript — falling back to
-                  # it reported a false syntax error for every TS file
-                  # (issue #588). Report unavailability like the .vue branch.
-                  return unavailable_result(reason: "No syntax checker available for TypeScript files. Install tsc or npx.")
-                end
+                tsc = local_project_binary("tsc", file_path)
+                return unavailable_result(reason: "No local project tsc found for TypeScript files. Install typescript in node_modules.") unless tsc
+
+                "#{Shellwords.escape(tsc)} --noEmit #{escaped}"
               when ".vue"
-                if Runtime::Discovery.binary_available?("vue-tsc")
-                  "vue-tsc --noEmit"
-                elsif Runtime::Discovery.binary_available?("npx")
-                  "npx vue-tsc --noEmit"
-                else
-                  return unavailable_result(reason: "No syntax checker available for Vue files. Install vue-tsc.")
-                end
+                vue_tsc = local_project_binary("vue-tsc", file_path)
+                return unavailable_result(reason: "No local project vue-tsc found for Vue files. Install vue-tsc in node_modules.") unless vue_tsc
+
+                "#{Shellwords.escape(vue_tsc)} --noEmit"
               else
                 "node --check #{escaped}"
               end
 
         ProcessRunner.run(cmd)
+      end
+
+      # Only a compiler installed in the project's own node_modules is safe to
+      # execute: `npx tsc` resolves to the unrelated npm package named "tsc"
+      # and would download/run it (issue #675). Walk up from the source file
+      # so nested packages still find their workspace's compiler.
+      def local_project_binary(name, file_path)
+        dir = File.expand_path(File.dirname(file_path.to_s))
+        loop do
+          candidate = File.join(dir, "node_modules", ".bin", name)
+          return candidate if Rubik::Platform.executable_file?(candidate)
+
+          parent = File.dirname(dir)
+          break if parent == dir
+
+          dir = parent
+        end
+        nil
       end
 
       def resolve_format_cmd(file_path)

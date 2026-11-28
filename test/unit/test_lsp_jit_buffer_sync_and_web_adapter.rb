@@ -28,6 +28,15 @@ class TestLspJitBufferSyncAndWebAdapter < Minitest::Test
     FileUtils.remove_entry(@temp_home) if File.directory?(@temp_home)
   end
 
+  def install_local_binary(name)
+    dir = File.join(@temp_dir, "node_modules", ".bin")
+    FileUtils.mkdir_p(dir)
+    path = File.join(dir, name)
+    File.write(path, "#!/bin/sh\nexit 0\n")
+    File.chmod(0o755, path)
+    path
+  end
+
   # =========================================================================
   # 1. Buffer::Manager#dirty?(path = nil)
   # =========================================================================
@@ -120,6 +129,7 @@ class TestLspJitBufferSyncAndWebAdapter < Minitest::Test
 
   def test_node_adapter_check_syntax_typescript_variants
     adapter = Rubik::Adapter::NodeAdapter.new
+    tsc = install_local_binary("tsc")
     ts_file = File.join(@temp_dir, "app with space.ts")
     escaped = Shellwords.escape(ts_file)
 
@@ -131,29 +141,29 @@ class TestLspJitBufferSyncAndWebAdapter < Minitest::Test
 
     Rubik::Adapter::ProcessRunner.stub(:run, process_stub) do
       adapter.stub(:available?, true) do
-        # 1. tsc directly available
-        Rubik::Runtime::Discovery.stub(:binary_available?, ->(bin) { bin == "tsc" }) do
-          res = adapter.check_syntax(ts_file)
-          assert res[:ok]
-          assert_equal "tsc --noEmit #{escaped}", commands_executed.last
-        end
+        # 1. Project-local tsc is the only compiler we execute.
+        res = adapter.check_syntax(ts_file)
+        assert res[:ok]
+        assert_equal "#{Shellwords.escape(tsc)} --noEmit #{escaped}", commands_executed.last
+        FileUtils.rm_f(tsc)
 
-        # 2. npx available (tsc not directly available)
+        # 2. npx alone must not download the unrelated "tsc" package.
+        ran_before = commands_executed.size
         Rubik::Runtime::Discovery.stub(:binary_available?, ->(bin) { bin == "npx" }) do
-          adapter.check_syntax(ts_file)
-          assert_equal "npx tsc --noEmit #{escaped}", commands_executed.last
+          res = adapter.check_syntax(ts_file)
+          refute res[:ok]
+          assert_equal ran_before, commands_executed.size
         end
 
-        # 3. Neither tsc nor npx available -> unavailable (issue #588):
-        # `node --check` cannot parse TypeScript, so running it would report
-        # a false syntax error for every TS file.
+        # 3. Without a local compiler, report unavailability rather than
+        # running `node --check` (issue #588).
         ran_before = commands_executed.size
         Rubik::Runtime::Discovery.stub(:binary_available?, false) do
           res = adapter.check_syntax(ts_file)
           refute res[:ok]
           assert_equal 127, res[:exit_code]
-          assert_includes res[:output], "No syntax checker available for TypeScript files"
-          assert_equal ran_before, commands_executed.size, "no command must run for TS without tsc/npx"
+          assert_includes res[:output], "local"
+          assert_equal ran_before, commands_executed.size
         end
       end
     end
@@ -161,6 +171,7 @@ class TestLspJitBufferSyncAndWebAdapter < Minitest::Test
 
   def test_node_adapter_check_syntax_vue_variants
     adapter = Rubik::Adapter::NodeAdapter.new
+    vue_tsc = install_local_binary("vue-tsc")
     vue_file = File.join(@temp_dir, "App.vue")
 
     commands_executed = []
@@ -171,25 +182,26 @@ class TestLspJitBufferSyncAndWebAdapter < Minitest::Test
 
     Rubik::Adapter::ProcessRunner.stub(:run, process_stub) do
       adapter.stub(:available?, true) do
-        # 1. vue-tsc directly available
-        Rubik::Runtime::Discovery.stub(:binary_available?, ->(bin) { bin == "vue-tsc" }) do
-          res = adapter.check_syntax(vue_file)
-          assert res[:ok]
-          assert_equal "vue-tsc --noEmit", commands_executed.last
-        end
+        # 1. Project-local vue-tsc is the only compiler we execute.
+        res = adapter.check_syntax(vue_file)
+        assert res[:ok]
+        assert_equal "#{Shellwords.escape(vue_tsc)} --noEmit", commands_executed.last
+        FileUtils.rm_f(vue_tsc)
 
-        # 2. npx available (vue-tsc not directly available)
+        # 2. npx alone must not download an unvetted package.
+        ran_before = commands_executed.size
         Rubik::Runtime::Discovery.stub(:binary_available?, ->(bin) { bin == "npx" }) do
-          adapter.check_syntax(vue_file)
-          assert_equal "npx vue-tsc --noEmit", commands_executed.last
+          res = adapter.check_syntax(vue_file)
+          refute res[:ok]
+          assert_equal ran_before, commands_executed.size
         end
 
-        # 3. Neither vue-tsc nor npx available -> returns unavailable result
+        # 3. No local compiler -> unavailable.
         Rubik::Runtime::Discovery.stub(:binary_available?, false) do
           res = adapter.check_syntax(vue_file)
           refute res[:ok]
           assert_equal 127, res[:exit_code]
-          assert_includes res[:output], "No syntax checker available for Vue files"
+          assert_includes res[:output], "local"
         end
       end
     end

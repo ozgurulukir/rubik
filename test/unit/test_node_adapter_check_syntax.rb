@@ -2,11 +2,31 @@
 
 require "minitest/autorun"
 require "shellwords"
+require "tmpdir"
+require "fileutils"
 require "rubik/adapter/node"
 
 class TestNodeAdapterCheckSyntax < Minitest::Test
   def setup
     @adapter = Rubik::Adapter::NodeAdapter.new
+    @root = Dir.mktmpdir("rubik_node_syntax")
+    @bin_dir = File.join(@root, "node_modules", ".bin")
+    FileUtils.mkdir_p(@bin_dir)
+  end
+
+  def teardown
+    FileUtils.rm_rf(@root)
+  end
+
+  def install_local_binary(name)
+    path = File.join(@bin_dir, name)
+    File.write(path, "#!/bin/sh\nexit 0\n")
+    File.chmod(0o755, path)
+    path
+  end
+
+  def source_path(name)
+    File.join(@root, "src", name)
   end
 
   def test_check_syntax_when_unavailable
@@ -62,51 +82,100 @@ class TestNodeAdapterCheckSyntax < Minitest::Test
     end
   end
 
-  def test_check_syntax_typescript_tsc_available
+  def test_check_syntax_typescript_uses_local_project_tsc
+    tsc = install_local_binary("tsc")
     captured_cmd = nil
     mock_run = lambda do |cmd|
       captured_cmd = cmd
       { ok: true, output: "", exit_code: 0, duration: 0.01 }
     end
 
-    file_path = "src/app.ts"
-    escaped = Shellwords.escape(file_path)
-
     Rubik::Adapter::ProcessRunner.stub(:run, mock_run) do
       @adapter.stub(:available?, true) do
-        Rubik::Runtime::Discovery.stub(:binary_available?, ->(bin) { bin == "tsc" }) do
-          res = @adapter.check_syntax(file_path)
-          assert res[:ok]
-          assert_equal "tsc --noEmit #{escaped}", captured_cmd
-        end
+        res = @adapter.check_syntax(source_path("app.ts"))
+        assert res[:ok]
+        assert_equal "#{Shellwords.escape(tsc)} --noEmit #{Shellwords.escape(source_path('app.ts'))}", captured_cmd
       end
     end
   end
 
-  def test_check_syntax_tsx_npx_tsc_available
+  def test_check_syntax_tsx_uses_local_project_tsc
+    tsc = install_local_binary("tsc")
     captured_cmd = nil
     mock_run = lambda do |cmd|
       captured_cmd = cmd
       { ok: true, output: "", exit_code: 0, duration: 0.01 }
     end
 
-    file_path = "src/Component.tsx"
-    escaped = Shellwords.escape(file_path)
+    Rubik::Adapter::ProcessRunner.stub(:run, mock_run) do
+      @adapter.stub(:available?, true) do
+        res = @adapter.check_syntax(source_path("Component.tsx"))
+        assert res[:ok]
+        assert_equal "#{Shellwords.escape(tsc)} --noEmit #{Shellwords.escape(source_path('Component.tsx'))}", captured_cmd
+      end
+    end
+  end
+
+  # Issue #675: `npx tsc` installs the unrelated npm package named "tsc".
+  def test_check_syntax_typescript_never_falls_back_to_npx
+    process_called = false
+    mock_run = lambda do |_cmd|
+      process_called = true
+      { ok: true, output: "", exit_code: 0, duration: 0.01 }
+    end
 
     Rubik::Adapter::ProcessRunner.stub(:run, mock_run) do
       @adapter.stub(:available?, true) do
         Rubik::Runtime::Discovery.stub(:binary_available?, ->(bin) { bin == "npx" }) do
-          res = @adapter.check_syntax(file_path)
-          assert res[:ok]
-          assert_equal "npx tsc --noEmit #{escaped}", captured_cmd
+          res = @adapter.check_syntax(source_path("app.ts"))
+          refute process_called, "npx must never install an unrelated tsc package"
+          refute res[:ok]
+          assert_includes res[:output], "local"
         end
       end
     end
   end
 
-  # Issue #588: `node --check` cannot parse TypeScript — without tsc/npx the
-  # adapter must report unavailability instead of a false syntax error.
-  def test_check_syntax_typescript_unavailable_without_tsc_or_npx
+  def test_check_syntax_vue_uses_local_project_vue_tsc
+    vue_tsc = install_local_binary("vue-tsc")
+    captured_cmd = nil
+    mock_run = lambda do |cmd|
+      captured_cmd = cmd
+      { ok: true, output: "", exit_code: 0, duration: 0.01 }
+    end
+
+    Rubik::Adapter::ProcessRunner.stub(:run, mock_run) do
+      @adapter.stub(:available?, true) do
+        res = @adapter.check_syntax(source_path("App.vue"))
+        assert res[:ok]
+        assert_equal "#{Shellwords.escape(vue_tsc)} --noEmit", captured_cmd
+      end
+    end
+  end
+
+  # Issue #675: same hazard for `npx vue-tsc`.
+  def test_check_syntax_vue_never_falls_back_to_npx
+    process_called = false
+    mock_run = lambda do |_cmd|
+      process_called = true
+      { ok: true, output: "", exit_code: 0, duration: 0.01 }
+    end
+
+    Rubik::Adapter::ProcessRunner.stub(:run, mock_run) do
+      @adapter.stub(:available?, true) do
+        Rubik::Runtime::Discovery.stub(:binary_available?, ->(bin) { bin == "npx" }) do
+          res = @adapter.check_syntax(source_path("App.vue"))
+          refute process_called
+          refute res[:ok]
+          assert_includes res[:output], "local"
+        end
+      end
+    end
+  end
+
+  # Issue #588: `node --check` cannot parse TypeScript — without a local
+  # project compiler the adapter must report unavailability, not a false error.
+  def test_check_syntax_typescript_unavailable_without_local_tsc
     process_called = false
     mock_run = lambda do |_cmd|
       process_called = true
@@ -116,51 +185,11 @@ class TestNodeAdapterCheckSyntax < Minitest::Test
     Rubik::Adapter::ProcessRunner.stub(:run, mock_run) do
       @adapter.stub(:available?, true) do
         Rubik::Runtime::Discovery.stub(:binary_available?, false) do
-          res = @adapter.check_syntax("src/app.ts")
+          res = @adapter.check_syntax(source_path("app.ts"))
           refute process_called, "must not run node --check on a TypeScript file"
           refute res[:ok]
           assert_equal 127, res[:exit_code]
-          assert_includes res[:output], "No syntax checker available for TypeScript files"
-        end
-      end
-    end
-  end
-
-  def test_check_syntax_vue_vue_tsc_available
-    captured_cmd = nil
-    mock_run = lambda do |cmd|
-      captured_cmd = cmd
-      { ok: true, output: "", exit_code: 0, duration: 0.01 }
-    end
-
-    file_path = "src/App.vue"
-
-    Rubik::Adapter::ProcessRunner.stub(:run, mock_run) do
-      @adapter.stub(:available?, true) do
-        Rubik::Runtime::Discovery.stub(:binary_available?, ->(bin) { bin == "vue-tsc" }) do
-          res = @adapter.check_syntax(file_path)
-          assert res[:ok]
-          assert_equal "vue-tsc --noEmit", captured_cmd
-        end
-      end
-    end
-  end
-
-  def test_check_syntax_vue_npx_available
-    captured_cmd = nil
-    mock_run = lambda do |cmd|
-      captured_cmd = cmd
-      { ok: true, output: "", exit_code: 0, duration: 0.01 }
-    end
-
-    file_path = "src/App.vue"
-
-    Rubik::Adapter::ProcessRunner.stub(:run, mock_run) do
-      @adapter.stub(:available?, true) do
-        Rubik::Runtime::Discovery.stub(:binary_available?, ->(bin) { bin == "npx" }) do
-          res = @adapter.check_syntax(file_path)
-          assert res[:ok]
-          assert_equal "npx vue-tsc --noEmit", captured_cmd
+          assert_includes res[:output], "local"
         end
       end
     end
@@ -173,16 +202,14 @@ class TestNodeAdapterCheckSyntax < Minitest::Test
       { ok: true }
     end
 
-    file_path = "src/App.vue"
-
     Rubik::Adapter::ProcessRunner.stub(:run, mock_run) do
       @adapter.stub(:available?, true) do
         Rubik::Runtime::Discovery.stub(:binary_available?, false) do
-          res = @adapter.check_syntax(file_path)
+          res = @adapter.check_syntax(source_path("App.vue"))
           refute process_called
           refute res[:ok]
           assert_equal 127, res[:exit_code]
-          assert_includes res[:output], "No syntax checker available for Vue files. Install vue-tsc."
+          assert_includes res[:output], "local"
         end
       end
     end

@@ -44,6 +44,8 @@ class TestMcpStdioErrorPaths < Minitest::Test
     def closed? = false
 
     def gets = raise IOError, "simulated stream close"
+
+    def readpartial(*) = raise EOFError, "simulated stream close"
   end
 
   def test_unbalanced_quote_raises_connection_error
