@@ -29,6 +29,19 @@ module Rubik
       end
 
       def transient? = @transient
+
+      # A ClientError raised from inside a streaming body read leaves the
+      # pooled socket's framing state unknown. Marking it lets the pool drop
+      # that session while keeping the original error object (and therefore
+      # its class, transient flag and redaction) intact.
+      attr_reader :stream_integrity_lost
+
+      def mark_stream_integrity_lost!
+        @stream_integrity_lost = true
+        self
+      end
+
+      def stream_integrity_lost? = @stream_integrity_lost == true
     end
 
     # HTTP 429 (rate limited), carrying the parsed Retry-After hint when the
@@ -55,6 +68,21 @@ module Rubik
     # Subclass of ClientError so every existing `rescue ClientError` site
     # keeps working.
     class StreamCallbackError < ClientError; end
+
+    # Internal signal, never surfaced to callers: an HTTP 429/5xx arrived
+    # before any event reached the consumer, so `post_stream_json` may apply
+    # the same bounded drain/backoff/retry policy as `post_json`. After the
+    # first event, errors propagate untouched instead (issue #674 finding 5).
+    class RetryStreamRequest < Rubik::Error
+      attr_reader :response, :body, :status
+
+      def initialize(response, body, status)
+        @response = response
+        @body = body
+        @status = status
+        super("HTTP #{status} before first stream event")
+      end
+    end
 
     class HTTPClient
       # Errors that are safe to retry with an idempotent bounded backoff:
@@ -169,15 +197,24 @@ module Rubik
         )
       end
 
+      # Userinfo is a credential. A malformed URL can embed it in URI's own
+      # exception text too, so both the URL and the exception message are
+      # scrubbed before they reach an error message (issue #674 finding 7).
+      USERINFO_IN_TEXT = %r{[^/\s@:]+(?::[^\s/@]*)?@}
+
+      def self.redact_userinfo(text)
+        text.to_s.gsub(USERINFO_IN_TEXT, "[REDACTED]@")
+      end
+
       def self.parse_and_validate_uri(url_str)
         uri = URI.parse(url_str.to_s)
         unless uri.is_a?(URI::HTTP) || uri.is_a?(URI::HTTPS)
-          raise ClientError, "Invalid endpoint URL '#{url_str}'. URL must start with http:// or https:// (e.g. https://api.openai.com/v1/chat/completions)"
+          raise ClientError, "Invalid endpoint URL '#{redact_userinfo(url_str)}'. URL must start with http:// or https:// (e.g. https://api.openai.com/v1/chat/completions)"
         end
 
         uri
       rescue URI::InvalidURIError => e
-        raise ClientError, "Invalid endpoint URL '#{url_str}': #{e.message}"
+        raise ClientError, "Invalid endpoint URL '#{redact_userinfo(url_str)}': #{redact_userinfo(e.message)}"
       end
 
       def self.perform_post_request(uri, headers, payload, timeout:, open_timeout:, http_factory:)
@@ -199,7 +236,7 @@ module Rubik
       # throttled" distinctly. The generic 5xx budget is untouched, so
       # one 429 burst cannot exhaust the transport-failure budget.
       def self.handle_429_retry(res, rate_limit_retries:, max_429_retries:, start_time:, backoff_base:, max_wall_clock:, on_retry:,
-                                rate_limit_max_delay: RATE_LIMIT_MAX_DELAY_S)
+                                rate_limit_max_delay: RATE_LIMIT_MAX_DELAY_S, body: nil)
         if rate_limit_retries < max_429_retries
           elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - start_time
           delay = retry_delay_after(res, rate_limit_retries + 1, backoff_base, max_delay: rate_limit_max_delay)
@@ -210,7 +247,7 @@ module Rubik
             return rate_limit_retries
           end
         end
-        raise rate_limit_error(res, rate_limit_retries)
+        raise rate_limit_error(res, rate_limit_retries, body)
       end
 
       def self.attempt_backoff_retry(retries:, max_retries:, start_time:, backoff_base:, max_wall_clock:, reason:, on_retry:)
@@ -349,13 +386,23 @@ module Rubik
       # last "chunk" via `flush`.
       def self.post_stream_json(url_str, headers: {}, payload: {}, timeout: 120, open_timeout: 15,
                                 idle_timeout: nil,
-                                terminator: SSEParser::SSE_TERMINATOR, http_factory: nil, &)
+                                max_retries: 2, max_429_retries: 5, backoff_base: 0.2,
+                                max_wall_clock: 120, rate_limit_max_delay: RATE_LIMIT_MAX_DELAY_S,
+                                on_retry: nil,
+                                terminator: SSEParser::SSE_TERMINATOR, http_factory: nil, &callback)
         uri = parse_and_validate_uri(url_str)
 
         effective_timeout = idle_timeout || timeout
-        state = { surfaced: false }
+        state = { surfaced: false, events: 0 }
         req = build_post_request(uri, headers, payload, accept: "text/event-stream")
         attempts = 0
+        retries = 0
+        rate_limit_retries = 0
+        start_time = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        deliver = lambda do |event|
+          state[:events] += 1
+          callback&.call(event)
+        end
 
         begin
           attempts += 1
@@ -363,12 +410,38 @@ module Rubik
             http = http_factory.call(uri)
             http.read_timeout = effective_timeout if http.respond_to?(:read_timeout=)
             http.open_timeout = open_timeout if http.respond_to?(:open_timeout=)
-            stream_attempt(http, uri, req, terminator: terminator, state: state, &)
+            stream_attempt(http, uri, req, terminator: terminator, state: state, &deliver)
           else
             with_pooled_connection(uri, timeout: effective_timeout, open_timeout: open_timeout) do |http|
-              stream_attempt(http, uri, req, terminator: terminator, state: state, &)
+              stream_attempt(http, uri, req, terminator: terminator, state: state, &deliver)
             end
           end
+        rescue RetryStreamRequest => e
+          # 429/5xx before the first event: the caller has seen nothing, so
+          # apply the same bounded drain/backoff/retry policy as post_json.
+          if e.status == 429
+            rate_limit_retries = handle_429_retry(
+              e.response, rate_limit_retries: rate_limit_retries, max_429_retries: max_429_retries,
+                          start_time: start_time, backoff_base: backoff_base,
+                          max_wall_clock: max_wall_clock, rate_limit_max_delay: rate_limit_max_delay,
+                          on_retry: on_retry, body: e.body
+            )
+          else
+            new_retries = attempt_backoff_retry(
+              retries: retries, max_retries: max_retries, start_time: start_time,
+              backoff_base: backoff_base, max_wall_clock: max_wall_clock,
+              reason: "HTTP #{e.status}", on_retry: on_retry
+            )
+            unless new_retries
+              raise ClientError.new(
+                "HTTP Request failed with code #{e.status}: #{error_body_detail(e.body)}",
+                transient: e.status >= 500
+              )
+            end
+
+            retries = new_retries
+          end
+          retry
         rescue ClientError
           raise
         rescue *RETRYABLE_ERRORS, IOError => e
@@ -402,42 +475,48 @@ module Rubik
             status_code = response.code.to_i
 
             unless status_code >= 200 && status_code < 300
-              # Drain the body so the connection can be released, then raise.
+              # Drain the body so the connection can be released. In block
+              # form res.body is a Net::ReadAdapter sink, so the drained
+              # chunks are the real body (fresh-eye R7).
               body_chunks = []
               response.read_body { |chunk| body_chunks << chunk }
-              # Streaming never retries a 429 (once headers surface, events
-              # may already be consumed) — but the failure is still typed as
-              # RateLimitError for callers to report distinctly. retries: nil
-              # because the streaming path has no retry loop (fresh-eye R5);
-              # the drained chunks are the real body — in block form res.body
-              # is a Net::ReadAdapter sink, not the bytes (fresh-eye R7).
-              raise rate_limit_error(response, nil, body_chunks.join) if status_code == 429
+              body = body_chunks.join
+
+              # Retry only while literally no event reached the consumer.
+              raise RetryStreamRequest.new(response, body, status_code) if state[:events].zero? && (status_code == 429 || status_code >= 500)
+
+              raise rate_limit_error(response, nil, body) if status_code == 429
 
               # Same status-decided split as the batch path (issue #106):
               # exhausted 5xx → transient, 4xx → permanent.
               raise ClientError.new(
-                "HTTP Request failed with code #{status_code}: #{error_body_detail(body_chunks.join)}",
+                "HTTP Request failed with code #{status_code}: #{error_body_detail(body)}",
                 transient: status_code >= 500
               )
             end
 
             response.read_body do |chunk|
-              # Any exception escaping the consumer's callback (or the SSE
-              # parse) cuts the body mid-stream. Re-type it as
-              # StreamCallbackError so ConnectionPool#with_connection can
-              # tell "socket integrity unknown" apart from a status-decided
-              # ClientError raised after a full drain (issue #587).
               parser.feed(chunk).each(&callback)
             rescue Interrupt
               raise
+            rescue ClientError => e
+              # Typed provider errors (Anthropic event:error, Ollama in-band
+              # error, OpenAI error objects) must keep their class, transient
+              # flag and redaction. Only mark the socket as suspect so the
+              # pool discards it; never re-wrap the error (issue #674 #2).
+              e.mark_stream_integrity_lost! if e.respond_to?(:mark_stream_integrity_lost!)
+              raise
             rescue StandardError => e
+              # A plain consumer/parse failure still becomes the narrow
+              # StreamCallbackError so the pool drops the half-read session
+              # (issue #587).
               raise Rubik::LLM::StreamCallbackError, "Streaming callback failed: #{e.class}: #{e.message}"
             end
           end
 
           # After the connection closes, flush any trailing event.
           parser.flush.each(&callback)
-        rescue ClientError,
+        rescue ClientError, RetryStreamRequest,
                *RETRYABLE_ERRORS, IOError, Net::ReadTimeout
           # Propagate untouched so the pooled layer can drop a suspect session
           # and the caller decides on a transparent fresh-socket retry.

@@ -198,15 +198,26 @@ module Rubik
 
         thinking_opt = opts[:thinking]
         thinking_disabled = [false, :disabled].include?(thinking_opt)
+        # The Messages API requires the prior turn's thinking/redacted_thinking
+        # blocks whenever a replayed assistant turn carries tool_use, and it
+        # verifies their signatures verbatim. Rubik's history rows keep only
+        # text + tool_calls, so a tool loop would be rejected with a 400.
+        # Use the API's documented alternative: disable thinking for turns
+        # that send tools (issue #674 finding 3).
+        thinking_disabled = true if payload[:tools] && !payload[:tools].empty?
         ratio = (opts[:thinking_budget_ratio] || 0.5).to_f
         # Thinking is on for every model line that supports it unless
         # explicitly disabled; thinking_budget_ratio only shapes the legacy
         # budget form — adaptive models reason as they see fit.
         mode = self.class.thinking_mode_for(target_model)
 
-        if thinking_opt.is_a?(Hash)
+        if thinking_disabled
+          # Explicit Hash configs are skipped too: a tool loop cannot replay
+          # thinking blocks Rubik never stored.
+          nil
+        elsif thinking_opt.is_a?(Hash)
           payload[:thinking] = thinking_opt
-        elsif !thinking_disabled && (thinking_opt == true || mode)
+        elsif thinking_opt == true || mode
           if mode == :legacy
             if max_tokens > 2048
               budget = [(max_tokens * ratio).to_i, 1024].max
