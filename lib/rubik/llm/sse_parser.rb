@@ -23,6 +23,22 @@ module Rubik
       # disabled, so the cap never affects genuine event parsing.
       MAX_RAW_BODY_BYTES = 64 * 1024
 
+      # A provider that ignores `stream: true` answers with ONE plain JSON
+      # body. Retain that body whole (within a still-bounded cap) so the
+      # flush fallback can parse it; the small cap above applies only to
+      # keepalive/comment-only streams (issue #674 finding 1).
+      MAX_PLAIN_BODY_BYTES = 8 * 1024 * 1024
+
+      # A line that is neither blank, an SSE comment, nor an SSE field marks
+      # a plain body. Checked against the raw bytes, so it also works when a
+      # chunk boundary splits a multi-byte character.
+      PLAIN_BODY_LINE = /(?:\A|[\r\n])[ \t]*(?![:\r\n])(?!(?:data|event|id|retry):)[^\r\n]/
+
+      # Detect the body kind from its beginning, never from the capped tail:
+      # byteslicing a keepalive stream can leave a partial line that would
+      # otherwise look like a plain body.
+      RAW_HEAD_BYTES = 4096
+
       def initialize(terminator: SSE_TERMINATOR)
         @terminator = terminator
         @terminator_bin = terminator.is_a?(String) ? terminator.b : terminator
@@ -32,6 +48,7 @@ module Rubik
         # true` answers with one plain JSON body carrying no SSE fields.
         # Remember that body until flush so the turn is not silently empty.
         @raw_body = String.new(encoding: Encoding::ASCII_8BIT)
+        @raw_body_head = String.new(encoding: Encoding::ASCII_8BIT)
         @any_event = false
       end
 
@@ -44,7 +61,9 @@ module Rubik
         # a genuine SSE stream and the fallback must never fire.
         if @sse_mode && !@any_event
           @raw_body << bytes
-          @raw_body = @raw_body.byteslice(-MAX_RAW_BODY_BYTES, MAX_RAW_BODY_BYTES) if @raw_body.bytesize > MAX_RAW_BODY_BYTES
+          @raw_body_head << bytes.byteslice(0, RAW_HEAD_BYTES - @raw_body_head.bytesize) if @raw_body_head.bytesize < RAW_HEAD_BYTES
+          cap = plain_body?(@raw_body_head) ? MAX_PLAIN_BODY_BYTES : MAX_RAW_BODY_BYTES
+          @raw_body = @raw_body.byteslice(-cap, cap) if @raw_body.bytesize > cap
         end
         drain_complete_events(final: false)
       end
@@ -57,9 +76,15 @@ module Rubik
 
           unless @buffer.empty?
             remaining = @buffer.dup
-            parsed = parse_event(remaining)
-            events << parsed if parsed
-            @any_event = true if parsed
+            parsed_events = if @sse_mode && !@any_event && single_newline_framed?(remaining)
+                              split_single_newline_events(remaining)
+                            else
+                              [parse_event(remaining)].compact
+                            end
+            parsed_events.each do |parsed|
+              events << parsed
+              @any_event = true
+            end
           end
 
           # No SSE event ever surfaced but the body carried real content: emit
@@ -70,6 +95,7 @@ module Rubik
 
         @buffer = String.new(encoding: Encoding::ASCII_8BIT)
         @raw_body = String.new(encoding: Encoding::ASCII_8BIT)
+        @raw_body_head = String.new(encoding: Encoding::ASCII_8BIT)
         @any_event = false
         events
       end
@@ -113,6 +139,42 @@ module Rubik
       # True when the raw body holds at least one line that is neither blank
       # nor an SSE comment. Pure keepalive/comment bodies must not trigger the
       # full-body fallback (they are not a provider answer).
+      def plain_body?(raw)
+        PLAIN_BODY_LINE.match?(raw)
+      end
+
+      # Some gateways omit the SSE blank line and separate `data:` lines with
+      # a single newline. At flush the whole body is known, so each field
+      # line can become its own event without disturbing the feed-time
+      # multi-line `data:` joining used by standards-compliant streams
+      # (issue #674 finding 4).
+      def single_newline_framed?(text)
+        lines = text.split(/\r\n|\r|\n/).map(&:strip).reject(&:empty?)
+        return false if lines.count { |line| line.start_with?("data:", "event:") } < 2
+
+        lines.all? { |line| line.start_with?("data:", "event:", ":") || line == "[DONE]" }
+      end
+
+      def split_single_newline_events(text)
+        events = []
+        pending_type = nil
+        text.split(/\r\n|\r|\n/).each do |line|
+          stripped = line.strip
+          next if stripped.empty? || stripped.start_with?(":")
+
+          if (m = stripped.match(/\Aevent:\s*(.+)\z/))
+            pending_type = m[1]
+          elsif stripped.start_with?("data:") || stripped == "[DONE]"
+            field = stripped == "[DONE]" ? "data: [DONE]" : stripped
+            field = "event: #{pending_type}\n#{field}" if pending_type
+            pending_type = nil
+            parsed = parse_event(field)
+            events << parsed if parsed
+          end
+        end
+        events
+      end
+
       def substantive_body?(raw)
         utf8 = decode_utf8(raw)
         utf8.each_line do |line|

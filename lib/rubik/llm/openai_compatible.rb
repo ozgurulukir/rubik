@@ -10,33 +10,59 @@ module Rubik
     class OpenAICompatibleProvider < BaseProvider
       attr_reader :name, :endpoint, :api_key, :api_key_env, :headers, :model, :default_context_limit, :default_max_output_tokens, :formatter
 
+      # Decide on the PATH only, then re-attach the original query/fragment.
+      # Appending to the raw string corrupts Azure-style URLs whose api-version
+      # lives in the query (issue #675). Valid HTTP(S) URLs are rebuilt through
+      # URI; anything else keeps the historical string behavior.
       def self.normalize_endpoint(url)
         raw = url.to_s.strip
         return raw if raw.empty?
 
+        parsed = begin
+          URI.parse(raw)
+        rescue URI::Error
+          nil
+        end
+        return legacy_normalize_endpoint(raw) unless parsed.is_a?(URI::HTTP) && parsed.host
+
+        path = parsed.path.to_s
+        path = path.chomp("/") while path.end_with?("/") && path != "/"
+        path = "" if path == "/"
+
+        normalized_path = if path.end_with?("/chat/completions") || path.end_with?("/completions")
+                            path
+                          elsif parsed.host == "api.deepseek.com" && path.empty?
+                            "/chat/completions"
+                          elsif ["openrouter.ai", "www.openrouter.ai", "api.cline.bot"].include?(parsed.host) &&
+                                (path.empty? || path == "/api")
+                            "/api/v1/chat/completions"
+                          elsif parsed.host == "api.openai.com" && path.empty?
+                            "/v1/chat/completions"
+                          elsif path.match?(%r{/v\d+\z}i) || path.end_with?("/api") || path.end_with?("/openai")
+                            "#{path}/chat/completions"
+                          elsif path.end_with?("/chat")
+                            "#{path}/completions"
+                          else
+                            "#{path}/v1/chat/completions"
+                          end
+
+        rebuilt = parsed.dup
+        rebuilt.path = normalized_path
+        rebuilt.to_s
+      end
+
+      def self.legacy_normalize_endpoint(raw)
         clean = raw
         clean = clean.delete_suffix("/") while clean.end_with?("/")
         return clean if clean.end_with?("/chat/completions") || clean.end_with?("/completions")
 
-        if clean == "https://api.deepseek.com"
-          "https://api.deepseek.com/chat/completions"
-        elsif clean == "https://api.deepseek.com/v1"
-          "https://api.deepseek.com/v1/chat/completions"
-        elsif ["https://openrouter.ai", "https://openrouter.ai/api"].include?(clean)
-          "https://openrouter.ai/api/v1/chat/completions"
-        elsif clean == "https://api.openai.com"
-          "https://api.openai.com/v1/chat/completions"
-        elsif ["https://api.cline.bot", "https://api.cline.bot/api"].include?(clean)
-          "https://api.cline.bot/api/v1/chat/completions"
-        elsif clean =~ %r{/v\d+\z}i || clean.end_with?("/api") || clean.end_with?("/openai")
-          # The bare "/openai" tail covers OpenAI-compatible gateway bases
-          # that already carry their version segment inside (Gemini's
-          # documented .../v1beta/openai compat path lists /chat/completions).
+        if clean.match?(%r{/v\d+\z}i) || clean.end_with?("/api") || clean.end_with?("/openai")
           "#{clean}/chat/completions"
         else
           "#{clean}/v1/chat/completions"
         end
       end
+      private_class_method :legacy_normalize_endpoint
 
       def initialize(name: "openai_compatible", endpoint: "https://api.openai.com/v1/chat/completions", api_key: nil, api_key_env: nil, headers: {},
                      model: "gpt-4o", default_context_limit: 32_768, default_max_output_tokens: nil, tool_native: true, formatter: nil)
@@ -101,7 +127,9 @@ module Rubik
           payload: payload,
           timeout: timeout,
           open_timeout: open_timeout,
-          idle_timeout: opts[:idle_timeout]
+          idle_timeout: opts[:idle_timeout],
+          on_retry: opts[:on_retry],
+          **HTTPClient.retry_opts_from(opts)
         ) do |event|
           chunk = @formatter.parse_stream_event(event)
           next if chunk.nil?

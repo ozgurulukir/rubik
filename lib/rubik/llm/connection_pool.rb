@@ -18,12 +18,20 @@ module Rubik
     class ConnectionPool
       CONNECTION_IDLE_TIMEOUT = 300
 
+      # A contended endpoint used to queue behind one mutex for every call.
+      # Callers now open a bounded single-use connection instead so parallel
+      # agent lanes do not serialize. Once all private slots are taken the
+      # caller still queues, keeping the socket count bounded (issue #674 #6).
+      MAX_PRIVATE_CONNECTIONS = 8
+
       @pool_mutex = Mutex.new
       @pool = {}
       @pool_locks = {}
       @pool_locks_guard = Mutex.new
       @pool_owners = {}
       @pool_owners_guard = Mutex.new
+      @private_connections = 0
+      @private_connections_guard = Mutex.new
       @integrity_lost_errors = nil
 
       class << self
@@ -59,9 +67,18 @@ module Rubik
 
           unless lock.try_lock
             # Held by another thread — re-check for a same-thread re-entry that
-            # landed between the first check and try_lock, then queue normally.
+            # landed between the first check and try_lock.
             return with_private_connection(uri, timeout: timeout, open_timeout: open_timeout, &block) if owned_by_current_thread?(key)
 
+            if acquire_private_slot
+              begin
+                return with_private_connection(uri, timeout: timeout, open_timeout: open_timeout, &block)
+              ensure
+                release_private_slot
+              end
+            end
+
+            # Every private slot is in use — queue on the pooled session.
             lock.lock
           end
 
@@ -81,6 +98,12 @@ module Rubik
             block.call(http)
           rescue *integrity_lost_errors
             drop(key, http)
+            raise
+          rescue ClientError => e
+            # A typed provider error raised mid-body also leaves the socket
+            # framing unknown, but its class must survive untouched. The
+            # marker set in stream_attempt carries that signal here.
+            drop(key, http) if e.respond_to?(:stream_integrity_lost?) && e.stream_integrity_lost?
             raise
           ensure
             @pool_owners_guard.synchronize do
@@ -111,6 +134,19 @@ module Rubik
         end
 
         private
+
+        def acquire_private_slot
+          @private_connections_guard.synchronize do
+            return false if @private_connections >= MAX_PRIVATE_CONNECTIONS
+
+            @private_connections += 1
+            true
+          end
+        end
+
+        def release_private_slot
+          @private_connections_guard.synchronize { @private_connections -= 1 }
+        end
 
         def owned_by_current_thread?(key)
           @pool_owners_guard.synchronize { @pool_owners[key].equal?(Thread.current) }

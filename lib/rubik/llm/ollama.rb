@@ -128,7 +128,9 @@ module Rubik
           payload: payload,
           timeout: timeout,
           open_timeout: open_timeout,
-          terminator: SSEParser::NDJSON_TERMINATOR
+          terminator: SSEParser::NDJSON_TERMINATOR,
+          on_retry: opts[:on_retry],
+          **HTTPClient.retry_opts_from(opts)
         ) do |event|
           # Ollama's NDJSON may not include event types. The `data` field
           # carries the full JSON line, and `type` is empty. Forward both

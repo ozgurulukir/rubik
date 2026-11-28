@@ -23,7 +23,15 @@ module Rubik
         # Errno::EPIPE after this many seconds instead of a deadlock.
         STDIN_WRITE_TIMEOUT = 5.0
 
+        # A single stdout line is JSON-RPC; anything larger is a runaway server.
+        # readpartial feeds a bounded buffer instead of gets() growing without
+        # limit on a newline-free flood (issue #676).
+        MAX_STDOUT_LINE_BYTES = 1_048_576
+        SERVER_REQUEST_ERROR_CODE = -32_601
+        TOOLS_LIST_CHANGED = "notifications/tools/list_changed"
+
         attr_reader :command, :args, :env, :inherit_env, :root_dir, :running, :wait_thr
+        attr_accessor :on_notification
 
         def initialize(command, args: [], env: {}, inherit_env: true, root_dir: Dir.pwd, guard: nil)
           @command = command
@@ -36,6 +44,7 @@ module Rubik
           @req_id = 0
           @stdin = nil
           @stdout = nil
+          @stdout_buffer = +""
           @stderr = nil
           @wait_thr = nil
           @reader_thr = nil
@@ -124,6 +133,8 @@ module Rubik
               @req_id = 0
               @responses.clear
               @pending_requests.clear
+              @stdout_buffer = +""
+              @eof_stdout = false
             end
             @stderr_mutex.synchronize { @stderr_tail.clear }
 
@@ -393,7 +404,7 @@ module Rubik
           @reader_thr = Thread.new do
             while @mutex.synchronize { @running } && @stdout && !@stdout.closed?
               line = begin
-                @stdout.gets
+                read_bounded_stdout_line
               rescue IOError, Errno::EBADF
                 nil
               end
@@ -455,15 +466,12 @@ module Rubik
         end
 
         def handle_incoming_message(msg)
-          return unless msg.is_a?(Hash) && msg.key?("id")
+          return unless msg.is_a?(Hash)
 
-          # A server-initiated request/notification (e.g. a "ping" carrying an
-          # id) is NOT a reply to one of our pending requests. Mirror the LSP
-          # transport's dispatch guard: only id-bearing messages WITHOUT a
-          # method can be responses, and only ones carrying result/error can
-          # satisfy a waiter. Otherwise a colliding id stores a nil-result
-          # "response" and the real reply is later discarded as a late dup.
-          return if msg.key?("method")
+          # A message carrying a method is server-initiated, never a reply to
+          # one of our pending requests — even when its id collides (issue #555).
+          return handle_server_message(msg) if msg.key?("method")
+          return unless msg.key?("id")
           return unless msg.key?("result") || msg.key?("error")
 
           @mutex.synchronize do
@@ -471,6 +479,83 @@ module Rubik
 
             @responses[msg["id"]] = msg
             @cv.broadcast
+          end
+        end
+
+        # Server-initiated requests need an answer or the server stalls waiting
+        # for one; notifications need to be surfaced instead of silently
+        # dropped so callers can re-list tools after a list_changed (issue #676).
+        def handle_server_message(msg)
+          id = msg["id"]
+          unless id
+            return unless msg["method"] == TOOLS_LIST_CHANGED
+
+            begin
+              @on_notification&.call(msg)
+            rescue StandardError => e
+              Rubik::Log.warn(:mcp, "tools/list_changed handler failed (#{e.class}: #{e.message})")
+            end
+            return
+          end
+
+          result = case msg["method"]
+                   when "ping" then {}
+                   when "roots/list" then { "roots" => [] }
+                   end
+          reply = if result
+                    { "jsonrpc" => "2.0", "id" => id, "result" => result }
+                  else
+                    { "jsonrpc" => "2.0", "id" => id,
+                      "error" => { "code" => SERVER_REQUEST_ERROR_CODE,
+                                   "message" => "Unsupported server-to-client request: #{msg['method']}" } }
+                  end
+          write_message(reply)
+        rescue StandardError => e
+          Rubik::Log.warn(:mcp, "failed to answer server request '#{msg['method']}' (#{e.class}: #{e.message})")
+        end
+
+        # Read one newline-terminated line through a bounded buffer. An
+        # oversized line is logged and drained to its newline instead of being
+        # accumulated in memory.
+        def read_bounded_stdout_line
+          loop do
+            if (index = @stdout_buffer.index("\n"))
+              return @stdout_buffer.slice!(0, index + 1).strip
+            end
+            return nil if @eof_stdout && @stdout_buffer.empty?
+
+            if @stdout_buffer.bytesize > MAX_STDOUT_LINE_BYTES
+              Rubik::Log.warn(:mcp, "dropping oversized MCP stdout line (> #{MAX_STDOUT_LINE_BYTES} bytes)")
+              discard_oversized_stdout_line
+              next
+            end
+
+            begin
+              @stdout_buffer << @stdout.readpartial(4096)
+            rescue EOFError
+              @eof_stdout = true
+              return nil if @stdout_buffer.empty?
+
+              line = @stdout_buffer
+              @stdout_buffer = +""
+              return line.strip
+            end
+          end
+        end
+
+        def discard_oversized_stdout_line
+          loop do
+            if (index = @stdout_buffer.index("\n"))
+              @stdout_buffer.slice!(0, index + 1)
+              return
+            end
+            begin
+              @stdout_buffer << @stdout.readpartial(4096)
+            rescue EOFError
+              @eof_stdout = true
+              @stdout_buffer = +""
+              return
+            end
           end
         end
       end
