@@ -50,6 +50,10 @@ module Rubik
         lines.each_with_index do |line, idx|
           if (m = line.match(/^([^:]+):(\d+): (syntax error, unexpected .*)$/))
             entries << Entry.new(file: m[1], line: m[2], message: m[3], category: :syntax, raw_text: line)
+          elsif (m = line.match(/^ruby:\s+(.+?):(\d+):\s+syntax errors? found\b/i))
+            # Ruby 3.4+ ruby -c emits a annotated multi-line diagnostic whose
+            # first line names the file and line; keep it as one syntax entry.
+            entries << Entry.new(file: m[1], line: m[2], message: line.strip, category: :syntax, raw_text: line)
           elsif line.match?(/^\s*\d+\)\s+Failure:/)
             # Minitest puts the "FooTest#test_x [test/foo_test.rb:12]:" header
             # on the line AFTER the "1) Failure:" marker.

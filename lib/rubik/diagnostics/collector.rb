@@ -18,6 +18,10 @@ module Rubik
       # appending stale duplicates forever.
       MAX_ENTRIES = 2000
 
+      # A successful test run produces no diagnostics; its summary line is
+      # not an error just because no parser pattern matched it (issue #698).
+      SUCCESSFUL_RUN_PATTERN = /(?:Finished in \d|\b\d+ runs?, \d+ assertions?\b|\b\d+ examples?, \d+ failures?\b)/.freeze
+
       attr_reader :root_dir, :lsp_manager
 
       def initialize(lsp_manager: nil, root_dir: Dir.pwd)
@@ -51,9 +55,12 @@ module Rubik
         parsed = Parser.parse(output, lang)
         @mutex.synchronize do
           parsed.each do |e|
-            # Parser's no-match fallback holds the entire output; recording
-            # it as an error mislabels a successful run (issue #698).
-            next if e.category == :unknown && e.message == output.to_s.strip
+            # Only a successful test-run summary is ignored. The parser's
+            # no-match fallback also carries real compiler errors in formats
+            # it does not recognize yet — dropping those would hide them
+            # (issue #698 must not regress the diagnostic fusion E2E).
+            next if e.category == :unknown && e.message == output.to_s.strip &&
+                    SUCCESSFUL_RUN_PATTERN.match?(output.to_s)
 
             rel_file = normalize_rel_path(e.file)
             @entries << Entry.new(
