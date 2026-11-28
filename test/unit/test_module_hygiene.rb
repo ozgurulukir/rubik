@@ -172,7 +172,9 @@ class TestModuleHygiene < Minitest::Test
     # vocabulary itself already moved to lifecycle.rb.
     # 385 (was 365): session-review 2026-10-07 (fffcr B3/B4/B11) — grant
     # telemetry + live-result clearing + grant-aware halt wording.
-    assert line_count("orchestrator/subagent/instance.rb") < 385, "instance.rb must stay under 385 lines"
+    # 395 (was 385): issue #681 moves answer pairing to the in_reply_to id
+    # and stops budget grants from closing a live question window.
+    assert line_count("orchestrator/subagent/instance.rb") < 395, "instance.rb must stay under 395 lines"
     # 130: the lifecycle vocabulary (TRANSITIONS table + predicates + the
     # guarded transition! seam) extracted from instance.rb — a pure state
     # machine deserves its own page, not headroom to grow back.
