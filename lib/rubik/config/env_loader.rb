@@ -31,7 +31,7 @@ module Rubik
           parts = stripped.split("_")
           matching_key = match_schema_key(parts, schema)
           if matching_key
-            coerced = Schema.coerce(matching_key, v)
+            coerced = Schema.coerce(matching_key, v, inferred_spec(matching_key, schema))
             deep_set(resolved, matching_key, coerced)
           end
         end
@@ -59,12 +59,32 @@ module Rubik
           full = prefix.empty? ? head : "#{prefix}.#{head}"
 
           next unless schema.is_a?(Hash) && schema.key?(head)
+          # A section is a Hash container, not a settable leaf. Without this
+          # guard RUBIK_TEST=1 replaces the whole "test" section with a String.
+          next if tail.empty? && schema[head].is_a?(Hash)
           return full if tail.empty?
 
           nested = match_schema_key(tail, schema[head], full)
           return nested if nested
         end
         nil
+      end
+
+      # Env values arrive as Strings. Keys with no DEFINITIONS entry would
+      # otherwise stay Strings even when their default is an Integer/Array.
+      # Infer from the default instead of widening strict validation globally.
+      def inferred_spec(key, schema)
+        spec = Schema::DEFINITIONS[key]
+        return spec if spec
+
+        type = case deep_fetch(schema, key)
+               when true, false then :boolean
+               when Integer then :integer
+               when Float then :float
+               when Array then :array
+               when String then :string
+               end
+        type ? { type: type } : nil
       end
 
       def deep_set(hash, dotted_key, value)

@@ -187,8 +187,9 @@ module Rubik
         hash
       end
 
-      def coerce(key, val)
-        spec = DEFINITIONS[key.to_s]
+      # `spec` is overridable so the env loader can infer a type from the
+      # default value for keys that have no explicit DEFINITIONS entry.
+      def coerce(key, val, spec = DEFINITIONS[key.to_s])
         return val unless spec && val.is_a?(String)
 
         case spec[:type]

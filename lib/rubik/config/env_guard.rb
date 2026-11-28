@@ -38,6 +38,31 @@ module Rubik
         end
         layer
       end
+
+      # File-sourced layers are hand-edited, so a mistyped known key must
+      # degrade to a warning (and the default) instead of aborting boot.
+      # Mirrors validate_env_layer!'s fail-soft path, but also drops a
+      # section whose value is not a Hash so its leaves cannot be nilled.
+      def sanitize_file_layer!(layer, warnings, schema = DEFAULT_CONFIG, prefix = "")
+        return layer unless layer.is_a?(Hash)
+
+        layer.each_key do |key|
+          full = prefix.empty? ? key.to_s : "#{prefix}.#{key}"
+          val = layer[key]
+          section = schema.is_a?(Hash) ? schema[key.to_s] : nil
+
+          if section.is_a?(Hash) && !section.empty? && !val.is_a?(Hash)
+            warnings << "[CONFIG] Ignoring invalid '#{full}': expected a configuration section (Hash), got #{val.class}."
+            layer.delete(key)
+          elsif val.is_a?(Hash)
+            sanitize_file_layer!(val, warnings, section, full)
+          elsif Schema::DEFINITIONS.key?(full) && !validate_typed_value!(full, val, strict: false)
+            warnings << "[CONFIG] Ignoring invalid value '#{full}=#{val.inspect}'; using the configured default instead."
+            layer.delete(key)
+          end
+        end
+        layer
+      end
     end
   end
 end

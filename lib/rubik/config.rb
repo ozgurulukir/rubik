@@ -66,11 +66,12 @@ module Rubik
     def fetch(key, default = nil)
       @monitor.synchronize do
         keys = key.to_s.split(".")
-        keys.reduce(@data) do |acc, k|
+        value = keys.reduce(@data) do |acc, k|
           return default unless acc.is_a?(Hash) && acc.key?(k)
 
           acc[k]
         end
+        deep_dup(value)
       end
     end
 
@@ -253,22 +254,13 @@ module Rubik
     def recompute_data!
       merged = deep_dup(@defaults_layer || DEFAULT_CONFIG)
       [@global_layer, @project_layer, @env_layer, @session_layer].each do |layer|
-        merged = deep_merge(merged, layer) if layer.is_a?(Hash)
-      end
+        next unless layer.is_a?(Hash)
 
-      [@global_layer, @project_layer].each do |cfg|
-        next unless cfg.is_a?(Hash)
-
-        if cfg["models"].is_a?(Hash)
-          cfg["models"].each do |role, spec|
-            if spec.is_a?(Hash) && spec["provider"] && spec["name"]
-              merged["models"] ||= {}
-              merged["models"][role.to_s] = deep_dup(spec)
-            end
-          end
-        end
-
-        merged["model"] = deep_dup(cfg["model"]) if cfg["model"].is_a?(Hash) && cfg["model"]["provider"] && cfg["model"]["name"]
+        merged = deep_merge(merged, layer)
+        # Replace complete specs after each layer so higher-precedence layers
+        # (env/session) still win, while a stale endpoint from a lower layer
+        # is not inherited.
+        replace_complete_model_specs!(merged, layer)
       end
 
       @data = merged
@@ -278,8 +270,10 @@ module Rubik
       @defaults_layer = deep_dup(DEFAULT_CONFIG)
       @global_layer = load_yaml(global_config_path)
       @global_layer = {} unless @global_layer.is_a?(Hash)
+      sanitize_file_layer!(@global_layer, @warnings)
       @project_layer = load_yaml(project_config_path)
       @project_layer = {} unless @project_layer.is_a?(Hash)
+      sanitize_file_layer!(@project_layer, @warnings)
 
       if @project_layer.any? && defined?(Rubik::CLI::WorkspaceTrust) && !Rubik::CLI::WorkspaceTrust.trusted?(@root_dir)
         @project_layer = filter_untrusted_project_config(@project_layer)
