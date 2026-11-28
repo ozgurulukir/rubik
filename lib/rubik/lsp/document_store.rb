@@ -31,7 +31,7 @@ module Rubik
     class DocumentStore
       # Per-path pre-transition state. A nil field means "path absent before
       # the transition", so the restore deletes instead of writing.
-      Snapshot = Struct.new(:version, :content, :state, :diagnostics)
+      Snapshot = Struct.new(:version, :content, :state, :diagnostics, :closed)
 
       def initialize(diagnostic_mutex, diagnostics_cv)
         @diagnostic_mutex = diagnostic_mutex
@@ -40,6 +40,10 @@ module Rubik
         @document_contents = {}
         @diagnostic_states = {}
         @diagnostics = {}
+        # Tombstones for documents that were opened and then closed. A late
+        # publishDiagnostics for one of these must not resurrect its errors
+        # into the system prompt (issue #697).
+        @closed_documents = {}
         @version_counter = 0
       end
 
@@ -49,6 +53,7 @@ module Rubik
         @open_documents.clear
         @document_contents.clear
         @version_counter = 0
+        @closed_documents.clear
         @diagnostic_mutex.synchronize do
           @diagnostic_states.clear
           @diagnostics.clear
@@ -61,6 +66,12 @@ module Rubik
 
       def content_for(path)
         @document_contents[path]
+      end
+
+      # True after did_close evicted the document and before any subsequent
+      # did_open. Callers hold the document mutex.
+      def closed?(path)
+        @closed_documents.key?(path)
       end
 
       # The version the server currently knows for an open document, nil
@@ -77,6 +88,7 @@ module Rubik
       # version of an open document): publish the version/content pair and
       # invalidate the diagnostic snapshot for the new version.
       def stage_version(path, content, version)
+        @closed_documents.delete(path)
         @open_documents[path] = version
         @document_contents[path] = content
         @diagnostic_mutex.synchronize do
@@ -86,6 +98,7 @@ module Rubik
 
       # Forward mutation of didClose: remove every trace of the document.
       def evict(path)
+        @closed_documents[path] = true
         @open_documents.delete(path)
         @document_contents.delete(path)
         @diagnostic_mutex.synchronize do
@@ -126,8 +139,15 @@ module Rubik
         true
       end
 
+      # Only open, answered documents contribute diagnostics: stale entries
+      # left by a late publish or a still-pending snapshot must never reach
+      # the prompt (issue #697).
       def all_diagnostics
-        @diagnostic_mutex.synchronize { @diagnostics.dup }
+        @diagnostic_mutex.synchronize do
+          @diagnostics.reject do |path, _|
+            @closed_documents.key?(path) || @diagnostic_states[path]&.dig(:state) == :pending
+          end
+        end
       end
 
       def diagnostic_snapshot(path)
@@ -171,7 +191,7 @@ module Rubik
         state, published = @diagnostic_mutex.synchronize do
           [@diagnostic_states[path], @diagnostics[path]]
         end
-        Snapshot.new(@open_documents[path], @document_contents[path], state, published)
+        Snapshot.new(@open_documents[path], @document_contents[path], state, published, @closed_documents[path])
       end
 
       # Writes the captured pre-transition state back. nil fields mean the
@@ -179,6 +199,7 @@ module Rubik
       def restore(path, before)
         restore_entry(@open_documents, path, before.version)
         restore_entry(@document_contents, path, before.content)
+        restore_entry(@closed_documents, path, before.closed)
         @diagnostic_mutex.synchronize do
           restore_entry(@diagnostic_states, path, before.state)
           restore_entry(@diagnostics, path, before.diagnostics)

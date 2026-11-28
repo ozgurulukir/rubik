@@ -139,6 +139,14 @@ module Rubik
         i = 0
         while i < history.size
           msg = history[i]
+          # Restored sessions can carry non-hash junk rows (issue #698).
+          # Treat each as its own atomic unit instead of indexing it as a Hash.
+          unless ConversationRows.row?(msg)
+            units << [msg]
+            i += 1
+            next
+          end
+
           role = ConversationRows.role_of(msg)
           tool_calls = msg[:tool_calls] || msg["tool_calls"]
 
@@ -258,9 +266,14 @@ module Rubik
         remaining = droppable.dup
         # Plan 61 D-9: drop first, THEN measure — the previous loop measured
         # the candidate before shifting, so it could drop one unit too many.
+        # estimate_history is additive, so subtract each dropped unit instead
+        # of re-estimating the whole window on every pass (issue #698).
+        total_tokens = TokenEstimator.estimate_history(history) + TokenEstimator.estimate_message(summary_message(0))
         until remaining.empty?
-          dropped_indexes << remaining.shift
-          break if TokenEstimator.estimate_history(assemble_window(units, dropped_indexes)) <= threshold
+          dropped = remaining.shift
+          dropped_indexes << dropped
+          total_tokens -= TokenEstimator.estimate_history(units[dropped])
+          break if total_tokens <= threshold
         end
 
         result = assemble_window(units, dropped_indexes)

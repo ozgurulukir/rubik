@@ -46,11 +46,22 @@ module Rubik
 
       def parse_ruby(text)
         entries = []
-        text.each_line do |line|
+        lines = text.lines
+        lines.each_with_index do |line, idx|
           if (m = line.match(/^([^:]+):(\d+): (syntax error, unexpected .*)$/))
             entries << Entry.new(file: m[1], line: m[2], message: m[3], category: :syntax, raw_text: line)
-          elsif (m = line.match(/Failure:\s*([^\n]+)/))
-            entries << Entry.new(message: m[1], category: :test_failure, raw_text: line)
+          elsif line.match?(/^\s*\d+\)\s+Failure:/)
+            # Minitest puts the "FooTest#test_x [test/foo_test.rb:12]:" header
+            # on the line AFTER the "1) Failure:" marker.
+            header = lines[idx + 1].to_s.strip
+            loc = header.match(/\[([^\]]+):(\d+)\]/)
+            entries << Entry.new(
+              file: loc && loc[1], line: loc && loc[2],
+              message: header.sub(/\[[^\]]+\]\s*:?\z/, "").strip,
+              category: :test_failure, raw_text: line
+            )
+          elsif (m = line.match(%r{Failure/Error:\s*(.+)$}))
+            entries << Entry.new(message: m[1].strip, category: :test_failure, raw_text: line)
           end
         end
         entries
@@ -78,13 +89,16 @@ module Rubik
         current_error = nil
 
         text.each_line do |line|
-          if (m = line.match(/^error\[(E\d+)\]:(.*)$/))
-            current_error = { code: m[1], message: m[2].strip, category: :type }
+          if (m = line.match(/^error(?:\[(E\d+)\])?:\s*(.*)$/))
+            current_error = { code: m[1], message: m[2].strip, category: :type, severity: :error }
+          elsif (m = line.match(/^warning(?:\[(\w+)\])?:\s*(.*)$/))
+            current_error = { code: m[1], message: m[2].strip, category: :lint, severity: :warning }
           elsif current_error && (m = line.match(/-->\s*+([^:\s]++):(\d++):(\d++)/))
             entries << Entry.new(
               file: m[1],
               line: m[2],
               col: m[3],
+              severity: current_error[:severity],
               code: current_error[:code],
               message: current_error[:message],
               category: current_error[:category],

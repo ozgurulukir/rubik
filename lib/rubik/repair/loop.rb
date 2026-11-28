@@ -85,6 +85,9 @@ module Rubik
       def check_buffer_syntax(target_file, lang)
         adapter = @adapter_registry.get(lang.to_s)
         return { ok: false, unverified: true, error: "No adapter registered for #{lang}" } unless adapter
+        if adapter.respond_to?(:verifies_file_path?) && !adapter.verifies_file_path?
+          return { ok: false, unverified: true, error: "Adapter for #{lang} cannot verify a scratch file" }
+        end
 
         content = @buffer_manager.read(target_file)
         ext = File.extname(target_file)
@@ -107,22 +110,32 @@ module Rubik
           Target File: #{target_file}
           Current Content:
           ```
-          #{current_content}
+          #{escape_fences(current_content)}
           ```
 
           Diagnostics:
-          #{diag_str}
+          #{escape_fences(diag_str)}
 
           Output ONLY the corrected code for #{target_file} wrapped in ```code``` blocks.
         PROMPT
       end
 
+      # A model often shows an illustrative snippet before the actual fix.
+      # Use the largest well-formed fenced block, not the first one (#698).
+      # The regex requires the opening fence to end with a newline, so inline
+      # "```label```" fragments are not mistaken for blocks.
       def extract_code(text)
-        if text.include?("```")
-          text.split("```").at(1).to_s.sub(/\A[^\n]*\n/, "").strip
-        else
-          text.strip
-        end
+        return text.strip unless text.include?("```")
+
+        blocks = text.scan(/```[^\n]*\n(.*?)```/m).map { |m| m.first.strip }.reject(&:empty?)
+        # An empty fenced response means "no code", not "use the fences".
+        blocks.max_by(&:length) || ""
+      end
+
+      # Model-authored content must not be able to close the prompt's fences
+      # early and inject instructions as ordinary text (issue #698).
+      def escape_fences(text)
+        text.to_s.gsub("```") { "\\`\\`\\`" }
       end
     end
   end

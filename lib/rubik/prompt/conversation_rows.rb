@@ -63,10 +63,12 @@ module Rubik
 
         content = raw_content.to_s
         if role == "user"
-          content = content.gsub("<user_task>", "&lt;user_task&gt;")
-                           .gsub("</user_task>", "&lt;/user_task&gt;")
-                           .gsub("<protocol>", "&lt;protocol&gt;")
-                           .gsub("</protocol>", "&lt;/protocol&gt;")
+          # Restored / externally supplied user rows may carry ANY structural
+          # tag (<system_context>, <lsp_diagnostics>, <goal_ledger>, ...).
+          # Escape all of them, not just the four originally listed (issue
+          # #698); the pin tags stay consistently neutralized, matching
+          # goal_message?/ledger_message?'s literal-tag recognition.
+          content = content.gsub("<", "&lt;").gsub(">", "&gt;")
         end
 
         sanitized = { role: role, content: content }

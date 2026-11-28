@@ -30,27 +30,35 @@ module Rubik
         }
       end
 
+      # Cap the file read so an arbitrarily large (or hostile) source file
+      # cannot flood the prompt (issue #698).
+      MAX_SNIPPET_BYTES = 64 * 1024
+
       def format_prompt_snippet(_graph = nil, root_dir = Dir.pwd, buffer_manager = nil)
         lines = []
         lines << "Diagnostic [#{@category.upcase}]: #{@message}"
         lines << "File: #{@file}:#{@line}:#{@col}" if @file && @line
 
+        # An absolute @file must be used as-is; File.join(root, "/abs") would
+        # mangle it into a non-existent nested path (issue #698).
+        source_path = @file && (File.absolute_path?(@file) ? @file : File.join(root_dir, @file))
         file_content_str = if buffer_manager && @file
                              buffer_manager.read(@file)
-                           elsif @file && File.exist?(File.join(root_dir, @file))
-                             File.read(File.join(root_dir, @file))
+                           elsif source_path && File.file?(source_path) && File.size(source_path) <= MAX_SNIPPET_BYTES
+                             File.read(source_path)
                            end
 
         if file_content_str && @line
-          file_lines = file_content_str.lines
+          file_lines = file_content_str.to_s[0, MAX_SNIPPET_BYTES].lines
           start_line = [@line - 10, 0].max
           end_line = [@line + 10, file_lines.size - 1].min
 
-          lines << "Context Snippet:"
+          lines << "<diagnostic_snippet>"
           (start_line..end_line).each do |idx|
             prefix = (idx + 1) == @line ? "=> " : "   "
             lines << "#{prefix}#{idx + 1}: #{file_lines[idx]}"
           end
+          lines << "</diagnostic_snippet>"
         end
 
         lines.join("\n")

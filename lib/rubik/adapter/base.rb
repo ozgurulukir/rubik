@@ -26,6 +26,12 @@ module Rubik
         !Rubik::Platform.which(@binary_name).nil?
       end
 
+      # Adapters whose check runs against the project (e.g. cargo check)
+      # cannot verify a scratch file handed by Repair::Loop.
+      def verifies_file_path?
+        true
+      end
+
       def check_syntax(_file_path)
         return unavailable_result unless available?
 

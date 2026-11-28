@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "uri"
+
 module Rubik
   module Platform
     # Path resolution, normalization, URI conversion and path safety checks.
@@ -62,14 +64,26 @@ module Rubik
         windows? || File.executable?(path)
       end
 
+      # Every byte except unreserved path characters and "/" is percent-encoded
+      # (issue #697). Spaces, "%", "+" and "#" in a filename must not reach a
+      # strict language server raw — URI.parse rejects them and the server
+      # silently truncates the path, which looks like "no diagnostics".
+      URI_PATH_UNSAFE = %r{[^A-Za-z0-9\-._~/]}
+
       # RFC 8089 Compliant File URI (e.g. file:///C:/path/file vs file:///path/file)
       def to_file_uri(path)
         normalized = normalize_path_raw(path)
         if (windows? || windows_shaped?(normalized)) && normalized =~ %r{^([a-zA-Z]):/(.*)$}
-          "file:///#{::Regexp.last_match(1)}:/#{::Regexp.last_match(2)}"
+          "file:///#{::Regexp.last_match(1)}:/#{encode_uri_path(::Regexp.last_match(2))}"
         else
-          normalized.start_with?("/") ? "file://#{normalized}" : "file:///#{normalized}"
+          prefix = normalized.start_with?("/") ? "file://" : "file:///"
+          "#{prefix}#{encode_uri_path(normalized)}"
         end
+      end
+
+      # Inverse of from_file_uri's CGI.unescape for the characters we encode.
+      def encode_uri_path(path)
+        URI::DEFAULT_PARSER.escape(path, URI_PATH_UNSAFE)
       end
 
       def from_file_uri(uri)

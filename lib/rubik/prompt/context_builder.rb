@@ -17,6 +17,10 @@ module Rubik
       # unaffected by this display-only bound.
       MAX_CUSTOM_SUBAGENTS_IN_PROMPT = 8
 
+      # A single server message must not crowd out the rest of the system
+      # prompt (issue #697).
+      MAX_DIAGNOSTIC_MESSAGE_CHARS = 2000
+
       def self.find_protocol_files(root_dir = Dir.pwd)
         Rubik::Context::RepoContextReader.new(root_dir: root_dir).find_protocol_files
       end
@@ -250,11 +254,18 @@ module Rubik
         parsed_diags = []
 
         all_diags.each do |fpath, diags|
-          diags.each do |d|
-            sev = Rubik::Tools::LSPSeverity.label(d["severity"])
+          Array(diags).each do |d|
+            next unless d.is_a?(Hash)
+
+            # Missing severity is an error (matching Diagnostics::Collector),
+            # not a hint; malformed payloads must not abort prompt building.
+            sev = d["severity"].nil? ? "error" : Rubik::Tools::LSPSeverity.label(d["severity"])
             total_errors += 1 if sev == "error"
-            start_line = (d.dig("range", "start", "line") || 0) + 1
-            msg = Rubik::Platform.xml_escape(d["message"])
+            range = d["range"].is_a?(Hash) ? d["range"] : {}
+            start = range["start"].is_a?(Hash) ? range["start"] : {}
+            line_no = start["line"].is_a?(Numeric) ? start["line"] : 0
+            start_line = line_no + 1
+            msg = Rubik::Platform.xml_escape(truncate_diagnostic_message(d["message"]))
             parsed_diags << {
               severity: sev,
               tag: "    <diagnostic file=\"#{Rubik::Platform.xml_escape(fpath)}\" line=\"#{start_line}\" severity=\"#{sev}\">#{msg}</diagnostic>"
@@ -292,6 +303,14 @@ module Rubik
           XML
         end
       end
+
+      def self.truncate_diagnostic_message(message)
+        text = message.to_s
+        return text if text.length <= MAX_DIAGNOSTIC_MESSAGE_CHARS
+
+        "#{text[0, MAX_DIAGNOSTIC_MESSAGE_CHARS]}…"
+      end
+      private_class_method :truncate_diagnostic_message
 
       # `services:` is the only input: a frozen Prompt::Services view built
       # at the composition boundary (Shell integration happens once, in

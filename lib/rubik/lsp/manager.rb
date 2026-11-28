@@ -333,13 +333,28 @@ module Rubik
           Client::SERVERS.each do |lang, def_cmd|
             cmd = Rubik::Storage::Layout.config_get(@config, "lsp.servers.#{lang}", nil) || def_cmd
             active_c = @clients[lang]
-            avail = active_c ? active_c.available? : Runtime::Discovery.binary_available?(cmd)
+            # A malformed configured command is a real error, not a reason to
+            # advertise a probed fallback as "available" (issue #697).
+            config_error = begin
+              ServerCommand.argv(cmd)
+              nil
+            rescue ArgumentError => e
+              e.message
+            end
+            avail = if config_error
+                      false
+                    elsif active_c
+                      active_c.available?
+                    else
+                      Runtime::Discovery.binary_available?(cmd)
+                    end
             probed = avail ? cmd : Runtime::Discovery.probe_lsp(lang, root_dir: @root_dir)
 
             client_statuses[lang] = {
               server_cmd: ServerCommand.display(cmd),
               probed_cmd: probed,
-              available: avail || !probed.nil?,
+              available: avail || (!config_error && !probed.nil?),
+              config_error: config_error,
               running: active_c&.running || false,
               diagnostics_count: active_c ? active_c.all_diagnostics.values.flatten.size : 0,
               diagnostics_pending_count: active_c ? active_c.all_diagnostic_snapshots.values.count { |s| s[:state] == :pending } : 0
