@@ -237,6 +237,44 @@ class TestLLMProvider < Minitest::Test
     end
   end
 
+  def test_providers_pass_retry_opts_to_post_stream_json
+    captured = []
+    stub_stream = lambda do |_url, **kwargs|
+      captured << kwargs
+      :ok
+    end
+
+    on_retry = ->(_a, _m, _r) {}
+    opts = {
+      on_retry: on_retry, max_retries: 4, max_429_retries: 7,
+      backoff_base: 0.1, max_wall_clock: 30, rate_limit_max_delay: 9
+    }
+
+    old_key = ENV.fetch("ANTHROPIC_API_KEY", nil)
+    ENV["ANTHROPIC_API_KEY"] = "sk-ant-test"
+    begin
+      Rubik::LLM::HTTPClient.stub :post_stream_json, stub_stream do
+        Rubik::LLM::OllamaProvider.new.stream_chat([{ role: "user", content: "hi" }], opts) { |_| }
+        Rubik::LLM::OpenAICompatibleProvider.new(
+          endpoint: "https://api.example.com/v1/chat/completions", api_key: "sk-test", model: "m"
+        ).stream_chat([{ role: "user", content: "hi" }], opts) { |_| }
+        Rubik::LLM::AnthropicProvider.new.stream_chat([{ role: "user", content: "hi" }], opts) { |_| }
+      end
+    ensure
+      old_key ? ENV["ANTHROPIC_API_KEY"] = old_key : ENV.delete("ANTHROPIC_API_KEY")
+    end
+
+    assert_equal 3, captured.size
+    captured.each do |kwargs|
+      assert_same on_retry, kwargs[:on_retry]
+      assert_equal 4, kwargs[:max_retries]
+      assert_equal 7, kwargs[:max_429_retries]
+      assert_equal 0.1, kwargs[:backoff_base]
+      assert_equal 30, kwargs[:max_wall_clock]
+      assert_equal 9, kwargs[:rate_limit_max_delay]
+    end
+  end
+
   def test_anthropic_resolve_api_key_empty_env_fallback
     old_key = ENV.delete("ANTHROPIC_API_KEY")
     ENV["ANTHROPIC_API_KEY"] = "fallback_env_key"

@@ -178,15 +178,14 @@ module Rubik
           "set RUBIK_DEBUG for full body)"
       end
 
-      # `retries` is nil on paths that never entered the retry loop (streaming)
-      # — the message then omits the attempt count instead of falsely claiming
-      # "gave up after 0 retries" (fresh-eye R5).
+      # `retries` is nil when the streaming path fails after events were
+      # already delivered (no retry applies), so the message omits the
+      # attempt count instead of falsely claiming "gave up after 0 retries".
       #
       # `body` overrides `res.body` for the streaming path: inside Net::HTTP's
       # block form (`http.request { |response| ... }`) the accessor returns an
       # unmaterialized Net::ReadAdapter sink, not the transferred bytes, so the
-      # caller must pass the chunks it drained (fresh-eye R7 — a live 429 paste
-      # showed "#<Net::ReadAdapter:0x...>" instead of the provider's error JSON).
+      # caller must pass the chunks it drained.
       def self.rate_limit_error(res, retries, body = nil)
         hint = parse_retry_after(header_value(res, "Retry-After"))
         detail = hint ? "server hinted #{hint}s" : "no Retry-After hint"
@@ -200,7 +199,10 @@ module Rubik
       # Userinfo is a credential. A malformed URL can embed it in URI's own
       # exception text too, so both the URL and the exception message are
       # scrubbed before they reach an error message (issue #674 finding 7).
-      USERINFO_IN_TEXT = %r{[^/\s@:]+(?::[^\s/@]*)?@}
+      # One greedy run up to the `@` covers both `user@` and `user:pass@`.
+      # `@` is excluded from the class, so the match is linear; the earlier
+      # nested-quantifier form was flagged as a polynomial ReDoS.
+      USERINFO_IN_TEXT = %r{[^/\s@]+@}
 
       def self.redact_userinfo(text)
         text.to_s.gsub(USERINFO_IN_TEXT, "[REDACTED]@")
@@ -364,11 +366,13 @@ module Rubik
       end
 
       # Streaming variant of `post_json`. Yields each SSE event (as a Hash
-      # `{ type:, data: }`) to the block. Does NOT retry once any part of the
-      # response has surfaced — partial chunks are dangerous in a stream.
-      # Exception: a transport failure before ANY byte arrived (a stale
-      # pooled socket hit at connect/request time) is retried once on a
-      # fresh connection, since the caller has seen nothing yet.
+      # `{ type:, data: }`) to the block. Retries 429/5xx only while NO event
+      # has been delivered to the caller, using the batch path's bounded
+      # drain/backoff budgets; after the first event, errors propagate
+      # untouched because replaying a partially consumed stream would
+      # duplicate work. A transport failure before any byte arrived (a stale
+      # pooled socket hit at connect/request time) is likewise retried once
+      # on a fresh connection.
       #
       # The transport uses `Net::HTTP`'s block form of `#request`, which
       # gives access to streaming response bytes. We feed them to an

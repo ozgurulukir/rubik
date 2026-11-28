@@ -23,6 +23,8 @@ module Rubik
       CREDENTIAL_FLAGS = [
         "token", "access-token", "access_token", "api-key", "api_key", "key", "secret", "password", "passwd", "auth", "authorization", "credential"
       ].freeze
+      # Short flags have no word for the shared Redactor vocabulary to key on.
+      CREDENTIAL_SHORT_FLAGS = ["k", "p"].freeze
 
       # Frozen-by-copy snapshot of the boot states (Context#services
       # precedent); the guarded write path is transition_server!. The former
@@ -389,13 +391,16 @@ module Rubik
         mask_next = false
         parts.each do |part|
           token = part.to_s
-          if mask_next
+          flag, separator, = token.partition("=")
+          # A credential flag with no value must not swallow the next flag:
+          # re-classify it so both values stay masked (issue #676).
+          if mask_next && !(separator.empty? && flag.start_with?("-") && credential_flag?(flag))
             masked << Rubik::Security::Redactor::MASK_STRING
             mask_next = false
             next
           end
 
-          flag, separator, = token.partition("=")
+          mask_next = false
           if credential_flag?(flag)
             if separator.empty?
               mask_next = true
@@ -411,7 +416,12 @@ module Rubik
       end
 
       def credential_flag?(flag)
-        CREDENTIAL_FLAGS.include?(flag.to_s.sub(/\A--?/, "").downcase)
+        token = flag.to_s
+        name = token.sub(/\A--?/, "").downcase
+        return true if CREDENTIAL_FLAGS.include?(name)
+        return true if token.start_with?("-") && !token.start_with?("--") && CREDENTIAL_SHORT_FLAGS.include?(name)
+
+        Rubik::Security::Redactor.secret_key?(name)
       end
 
       # Config boot, decomposed into a BootRun (boot_run.rb): the five named

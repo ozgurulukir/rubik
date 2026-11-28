@@ -174,7 +174,9 @@ module Rubik
           payload: payload,
           timeout: timeout,
           open_timeout: open_timeout,
-          idle_timeout: opts[:idle_timeout]
+          idle_timeout: opts[:idle_timeout],
+          on_retry: opts[:on_retry],
+          **HTTPClient.retry_opts_from(opts)
         ) do |event|
           chunk = @formatter.parse_stream_event(event)
           next if chunk.nil?

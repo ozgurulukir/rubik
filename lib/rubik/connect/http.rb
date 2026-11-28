@@ -8,10 +8,10 @@ module Rubik
   module Connect
     # Minimal GET-only JSON transport for the connect wizard: catalog fetch
     # and live endpoint probes. Deliberately probe-grade — short fixed
-    # timeouts, no retry budgets, no pooling; the retry-hardened POST path
-    # stays in LLM::HTTPClient. Never raises: outcome hashes only, so the
-    # wizard can degrade honestly (retry / save-anyway / cancel) instead of
-    # unwinding mid-question.
+    # timeouts, bounded redirect following (no application retry budgets),
+    # no pooling; the retry-hardened POST path stays in LLM::HTTPClient.
+    # Never raises: outcome hashes only, so the wizard can degrade honestly
+    # (retry / save-anyway / cancel) instead of unwinding mid-question.
     module Http
       DEFAULT_TIMEOUT = 10
       DEFAULT_OPEN_TIMEOUT = 5
