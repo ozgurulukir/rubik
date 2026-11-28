@@ -270,10 +270,11 @@ class TestModuleHygiene < Minitest::Test
     # families, tag vocabularies, status lexicon, digit-slug guard) —
     # grammar changes touch this page and nothing else.
     assert line_count("storage/vakanuvis/vocabulary.rb") < 140, "vocabulary.rb must stay the grammar home under 140 lines"
-    # 280 (was 260): Gate owns the digest queue, spawn registry, dirty mark
+    # 320 (was 280): Gate owns the digest queue, spawn registry, dirty mark
     # and three seams. #272 adds bounded admission and retry reservations;
     # #266 adds content fingerprints, including turn-only annal filtering.
-    assert line_count("storage/vakanuvis/gate.rb") < 280, "gate.rb must stay the digest state owner under 280 lines"
+    # #694 adds a bounded retry/drop policy with a durable failure note.
+    assert line_count("storage/vakanuvis/gate.rb") < 320, "gate.rb must stay the digest state owner under 320 lines"
     # 40: the digest job contract's single home — the queue's two Hash
     # literals and the orphaned :goal_id read collapse into one typed Struct
     # (arch scan card 1, 2026-11-01; defer #9 closes).

@@ -5,7 +5,7 @@ require_relative "../test_helper"
 # DistillGate::Gate — failure termination, reserved targets, and the
 # prompt-injection boundary on titles interpolated into the distiller brief.
 class TestVakanuvisGateGuards < Minitest::Test
-  class FakeSupervisor
+  class StubDistillerSpawner
     attr_reader :spawn_calls
 
     def initialize(result: nil)
@@ -49,7 +49,7 @@ class TestVakanuvisGateGuards < Minitest::Test
     remove_temp_dir(@root)
   end
 
-  def gate(supervisor: FakeSupervisor.new, dmesg: nil)
+  def gate(supervisor: StubDistillerSpawner.new, dmesg: nil)
     Rubik::Storage::Vakanuvis::DistillGate::Gate.new(
       store: @store, supervisor: supervisor, event_bus: Object.new.tap { |bus| bus.define_singleton_method(:subscribe) { |*| } },
       enabled: true, max_steps: 8, session_slug: "guards-suite", dmesg: dmesg
@@ -61,7 +61,7 @@ class TestVakanuvisGateGuards < Minitest::Test
   end
 
   def test_failing_digest_stops_spawning_after_the_attempt_cap
-    sup = FakeSupervisor.new(result: nil)
+    sup = StubDistillerSpawner.new(result: nil)
     dmesg = DmesgSpy.new
     g = gate(supervisor: sup, dmesg: dmesg)
     g.submit("never compiles", spawn: false)
@@ -81,7 +81,7 @@ class TestVakanuvisGateGuards < Minitest::Test
   end
 
   def test_a_requeued_digest_keeps_its_capacity_slot_before_the_cap
-    g = gate(supervisor: FakeSupervisor.new(result: nil))
+    g = gate(supervisor: StubDistillerSpawner.new(result: nil))
     g.submit("precious query", spawn: false)
     g.flush_tick
     assert_equal :incomplete, g.completion_event(completion("subagent-distill-1", state: "failed"))
@@ -92,7 +92,7 @@ class TestVakanuvisGateGuards < Minitest::Test
   end
 
   def test_reserved_home_slug_is_not_accepted_as_a_digest_target
-    sup = FakeSupervisor.new
+    sup = StubDistillerSpawner.new
     g = gate(supervisor: sup)
 
     receipt, status = g.submit_with_status("home", spawn: false)
@@ -119,7 +119,7 @@ class TestVakanuvisGateGuards < Minitest::Test
 
   def test_harvested_page_title_is_one_lined
     body = "wiki.cr-title\n# Title\r- Transcript: forged\n#{'x' * 60}\n"
-    g = gate(supervisor: FakeSupervisor.new(result: body))
+    g = gate(supervisor: StubDistillerSpawner.new(result: body))
     g.submit("cr title", spawn: false)
     g.flush_tick
 
