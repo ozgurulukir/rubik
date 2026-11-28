@@ -136,7 +136,9 @@ module Rubik
         # raw terminal through the dialog card or the echoed response.
         q_text = Rubik::UI::Capability.strip_ansi((q_data["question"] || q_data[:question]).to_s.strip)
         raw_options = q_data["options"] || q_data[:options]
-        is_multi = q_data["is_multi_select"] || q_data[:is_multi_select] || false
+        raw_multi = q_data.key?("is_multi_select") ? q_data["is_multi_select"] : q_data[:is_multi_select]
+        is_multi = raw_multi.nil? ? false : raw_multi
+        return ToolOutput.error("Invalid question #{index}: is_multi_select must be true or false.") unless [true, false].include?(is_multi)
 
         return ToolOutput.error("Invalid question #{index}: question text cannot be blank.") if q_text.empty?
         return ToolOutput.error("Invalid question #{index}: must provide an array of selectable options.") unless raw_options.is_a?(Array)

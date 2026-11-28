@@ -5,13 +5,13 @@ require "monitor"
 require "time"
 require_relative "../log"
 require_relative "../platform"
+require_relative "task_retention"
 require_relative "../security/guard" unless defined?(Rubik::Security::Guard)
 require_relative "../security/redactor" unless defined?(Rubik::Security::Redactor)
 
 module Rubik
   module Runtime
-    # Bounded ring buffer for child stdout/stderr (Plan 93): bounded by entry
-    # count AND per-line bytes; lines are Redactor-redacted at push time (#586).
+    # Bounded ring buffer for child stdout/stderr (Plan 93), redacted at push (#586).
     class RingBuffer
       MAX_LINE_BYTES = 64 * 1024 # byte cap per line (scrub re-validates cut chars)
       attr_reader :capacity
@@ -81,8 +81,7 @@ module Rubik
       end
     end
 
-    # Manages asynchronous long-running background processes with
-    # deadlock-immune streaming, AST guard verification and LIFO rollback.
+    # Manages async background processes with deadlock-immune streaming.
     class TaskManager
       attr_reader :guard, :context, :root_dir, :max_buffer_lines
       attr_accessor :init
@@ -154,12 +153,8 @@ module Rubik
         stdin, stdout, stderr, wait_thr = open_task_pipes(cmd_str, chdir, target_ctx)
         task = build_running_task(task_id, cmd_str, stdin, wait_thr, ring_buf, target_ctx)
 
-        # Register before the wiring below can fail: once tracked, the task
-        # stays reachable by kill/kill_all/at_exit and by the rollback
-        # rescue. The registration MUST also precede the on_dispose inverse:
-        # an inverse firing against an empty @tasks returns false and leaks
-        # the only handle to the spawned process. (Ids are never reused —
-        # @task_counter is monotonic — so the id-keyed inverse is exact.)
+        # Register before wiring: kill/kill_all/at_exit and the on_dispose
+        # inverse need the handle. Ids are monotonic, so the inverse is exact.
         @monitor.synchronize { @tasks[task.id] = task }
 
         begin
@@ -195,13 +190,9 @@ module Rubik
         task&.ring_buffer&.tail(tail)
       end
 
-      # Resolve the stdin pipe under the monitor, but write OUTSIDE it: a
-      # pipe write blocks once the OS pipe buffer fills, and blocking while
-      # holding @monitor would deadlock kill/status/logs/kill_all and the
-      # at_exit sweep for the whole manager. The deadline-bounded write
-      # (Rubik::Platform.write_until, single-homed with the other process
-      # IO plumbing) converts a never-reading child into a false return
-      # instead of a hang.
+      # Resolve stdin under the monitor but write OUTSIDE it: a full pipe
+      # buffer would otherwise deadlock kill/status/logs and the at_exit sweep.
+      # Platform.write_until turns a never-reading child into a false return.
       SEND_INPUT_TIMEOUT = 5.0
 
       def send_input(task_id, input)
@@ -236,13 +227,14 @@ module Rubik
             end
             Rubik::Platform.kill_tree(task.pid) if task.pid
           end
+          TaskRetention.prune!(@tasks)
           true
         end
       end
 
       def kill_all
         @monitor.synchronize do
-          @tasks.each_key { |id| kill(id) }
+          @tasks.dup.each_key { |id| kill(id) }
         end
       end
       alias dispose kill_all
@@ -313,6 +305,7 @@ module Rubik
               task.status = status.success? ? :completed : :failed
               task.ended_at = Time.now
             end
+            TaskRetention.prune!(@tasks)
           end
           resolve_init(target_ctx)&.get(task.id)&.sync_state!
         rescue StandardError => e

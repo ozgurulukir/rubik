@@ -50,7 +50,7 @@ module Rubik
           allowed_tools = parse_allowed_tools(frontmatter["allowed-tools"], path, warnings)
 
           (frontmatter.keys - KNOWN_KEYS).each do |key|
-            warnings << build_issue(path, key.to_sym, "unknown frontmatter key ignored", :warning)
+            warnings << build_issue(path, key.to_s.to_sym, "unknown frontmatter key ignored", :warning)
           end
 
           issues = fatal + warnings

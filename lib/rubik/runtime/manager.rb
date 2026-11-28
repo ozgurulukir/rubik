@@ -15,27 +15,19 @@ module Rubik
         @context = context || Context.new
         @fibers = {}
         @monitor = Monitor.new
-        # Fiber names with a factory currently in flight (reentrant reconcile
-        # guard): a factory that re-provides its own dependency re-enters
-        # reconcile_all on the same thread; without this marker the pending/
-        # active branches would re-activate the fiber and recurse unbounded
-        # (Monitor is reentrant, so the spiral ends in SystemStackError, not
-        # a deadlock).
+        # Fiber names whose factory is in flight (reentrant reconcile guard):
+        # without it a self-providing factory recurses until SystemStackError.
         @activating = {}
         # Failed-fiber retry budget/backoff (G4): the gate owns the
         # bookkeeping; the manager routes clear/attempt through it.
         @retry_gate = FiberRetryGate.new(@monitor, @context)
-        # name -> Set of canonical coeffect keys this fiber's factory injects.
-        # The reactive surface (provide/unprovide) consults this to decide which
-        # fibers are gated on a coeffect that changed, so retracting a service
-        # through the reactive path retracts (deactivates) every fiber gated on
-        # it — matching provide's on-demand reactivation (AGENTS.md §5, Finding B).
+        # name -> canonical coeffect keys injected; the reactive surface uses
+        # it to deactivate fibers gated on a retracted service (AGENTS.md §5).
         @fiber_deps = {}
         @disposed = false
       end
 
-      # Retry-policy constants moved to FiberRetryGate (G4); aliases keep the
-      # Manager-facing names (tests, warn-message text) stable.
+      # Retry-policy aliases keep Manager-facing names stable (G4).
       MAX_FIBER_RETRIES = FiberRetryGate::MAX_RETRIES
       RETRY_BACKOFF_BASE_S = FiberRetryGate::BACKOFF_BASE_S
 
@@ -53,19 +45,27 @@ module Rubik
         register_fiber(fiber)
       end
 
-      # Reentrant lock safety: Monitor#synchronize is explicitly reentrant (recursive),
-      # allowing register_fiber to store the fiber and activate it. The activation
-      # is performed OUTSIDE the lock (via reconcile_fiber) so a failing fiber's
-      # backoff sleep never serializes other threads (Finding 3).
+      # Monitor is reentrant: register_fiber stores the fiber and activates it
+      # OUTSIDE the lock (reconcile_fiber), so backoff sleeps never serialize.
       def register_fiber(fiber)
         deps = Array(fiber.inject).map { |n| n.to_s.downcase }
-        @monitor.synchronize do
+        previous = @monitor.synchronize do
           raise ContextDisposedError, "Cannot register fiber on a disposed Manager" if @disposed
 
+          old = @fibers[fiber.name]
           @fiber_deps.delete(fiber.name) unless deps.empty?
           @fiber_deps[fiber.name] = deps.to_set unless deps.empty?
           @fibers[fiber.name] = fiber
           @retry_gate.clear(fiber.name) # explicit re-registration resets the retry budget
+          old
+        end
+        # Dispose OUTSIDE the monitor: inverses may re-enter the manager (§3.2).
+        if previous && !previous.equal?(fiber)
+          begin
+            previous.dispose!
+          rescue StandardError => e
+            Rubik::Log.warn(:runtime, "replaced fiber '#{previous.name}' dispose failed: #{e.class}: #{e.message}")
+          end
         end
         reconcile_fiber(fiber)
         fiber

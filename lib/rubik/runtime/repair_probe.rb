@@ -111,7 +111,7 @@ module Rubik
             Rubik::Platform.kill_tree(pid) unless reaped
           else
             begin
-              Process.kill("KILL", -pid)
+              Process.kill("KILL", -pid) unless reaped
             rescue Errno::ESRCH
               nil
             end

@@ -10,6 +10,7 @@ require_relative "../errors"
 require_relative "../platform"
 require_relative "../log"
 require_relative "../plugin/package_inventory"
+require_relative "manifest_store"
 require_relative "synthesized_command_context"
 require_relative "synthesized_tool_context"
 require_relative "overlay_guard"
@@ -186,7 +187,7 @@ module Rubik
       def eval_command(shell, cmd_name, code, scope)
         description = overlay_description(code, scope, "command")
 
-        proc_handler = if code.include?("->") || code.include?("lambda") || code.include?("proc")
+        proc_handler = if handler_literal?(code)
                          overlay_eval(code)
                        else
                          # Sealed default (issue #398): a bare body (no proc marker)
@@ -207,29 +208,7 @@ module Rubik
         registered = shell.register_command(cmd_name, description: "#{description} [#{scope}]", custom: true) do |args, ctx|
           if proc_handler.arity == 1
             proc_handler.call(args)
-          elsif proc_handler.arity == 2
-            Rubik::Log.warn(:overlay, "[rubik] overlay command invoked without a dispatch CommandContext") unless ctx || ENV["RUBIK_TEST"]
-            sealed_ctx = if ctx.is_a?(Rubik::REPL::SynthesizedCommandContext)
-                           ctx
-                         else
-                           output_io = if ctx.respond_to?(:out)
-                                         ctx.out
-                                       elsif ctx
-                                         ctx
-                                       elsif shell.respond_to?(:output)
-                                         shell.output
-                                       else
-                                         $stdout
-                                       end
-                           runtime_ctx = if shell.respond_to?(:runtime_manager)
-                                           shell.runtime_manager&.context
-                                         elsif ctx.respond_to?(:runtime_manager)
-                                           ctx.runtime_manager&.context
-                                         end
-                           Rubik::REPL::SynthesizedCommandContext.new(output: output_io, coeffects: runtime_ctx || {})
-                         end
-            proc_handler.call(args, sealed_ctx)
-          else
+          elsif raw_shell_handler?(proc_handler)
             # Trust model (issue #398): this branch serves EXPLICITLY authored
             # 3-arity handlers only — bare-body saves are sealed by the default
             # wrap above. Such a handler receives the RAW interactive
@@ -251,6 +230,31 @@ module Rubik
                         shell.output
                       end
             proc_handler.call(args, out_ctx.respond_to?(:out) ? out_ctx.out : out_ctx, shell)
+          else
+            # Sealed path for 2-arity AND variadic handlers. A splat/kwargs
+            # proc can report arity -3 but is not the explicit 3-required-
+            # positional escape hatch, so it must never receive the raw shell.
+            Rubik::Log.warn(:overlay, "[rubik] overlay command invoked without a dispatch CommandContext") unless ctx || ENV["RUBIK_TEST"]
+            sealed_ctx = if ctx.is_a?(Rubik::REPL::SynthesizedCommandContext)
+                           ctx
+                         else
+                           output_io = if ctx.respond_to?(:out)
+                                         ctx.out
+                                       elsif ctx
+                                         ctx
+                                       elsif shell.respond_to?(:output)
+                                         shell.output
+                                       else
+                                         $stdout
+                                       end
+                           runtime_ctx = if shell.respond_to?(:runtime_manager)
+                                           shell.runtime_manager&.context
+                                         elsif ctx.respond_to?(:runtime_manager)
+                                           ctx.runtime_manager&.context
+                                         end
+                           Rubik::REPL::SynthesizedCommandContext.new(output: output_io, coeffects: runtime_ctx || {})
+                         end
+            proc_handler.call(args, sealed_ctx)
           end
         end
         # register_command, built-in çakışmasında sessizce false döner; red,
@@ -381,6 +385,39 @@ module Rubik
 
       private
 
+      # A bare body containing the word "proc" (e.g. "processing") must stay
+      # on the sealed path; only a trailing lambda/proc literal is an explicit
+      # handler (issue #691). AST parsing is CRuby-only, so other runtimes fall
+      # back to an anchored prefix check rather than a substring scan.
+      def handler_literal?(code)
+        source = code.to_s
+        return source.strip.match?(/\A(?:->|lambda\b|proc\b)/) unless defined?(RubyVM::AbstractSyntaxTree)
+
+        tail = RubyVM::AbstractSyntaxTree.parse(source).children.last
+        return false unless tail.is_a?(RubyVM::AbstractSyntaxTree::Node)
+
+        # A literal may also be called inline (->(...) { ... }.call(...)); that
+        # is still an explicit handler, not an ordinary bare body.
+        receiver = tail.type == :CALL ? tail.children.first : tail
+        return true if receiver.is_a?(RubyVM::AbstractSyntaxTree::Node) && receiver.type == :LAMBDA
+        return false unless receiver.type == :ITER
+
+        call = receiver.children.first
+        call.is_a?(RubyVM::AbstractSyntaxTree::Node) && call.type == :FCALL && [:lambda, :proc].include?(call.children.first)
+      rescue ArgumentError, SyntaxError
+        false
+      end
+
+      # The raw-shell escape hatch requires exactly three REQUIRED positional
+      # parameters. A splat/optional/kwargs handler can look 3-arity by
+      # `arity` (e.g. -3) but is not an explicit operator-authored contract.
+      def raw_shell_handler?(handler)
+        return handler.arity == 3 unless handler.respond_to?(:parameters)
+
+        positional = handler.parameters.select { |param| [:req, :opt, :rest].include?(param[0]) }
+        positional.size == 3 && positional.all? { |kind, _| kind == :req }
+      end
+
       # Directory layout → guard wiring (issue #447): the containment guard
       # needs the legit overlay dirs and their trusted roots; the storage
       # owns the layout, the guard owns the enforcement.
@@ -416,10 +453,27 @@ module Rubik
         file_path = File.join(target_dir, filename)
         @overlay_guard.ensure_contained_path!(file_path, target_dir)
 
+        # Consent must be checked BEFORE the file appears on disk: recording
+        # afterwards on a corrupt manifest would leave an unconsented overlay
+        # that the next integrity scan rejects (issue #691).
+        refuse_corrupt_manifest!(target_dir, :record, filename)
+
         header = kind.header_lines(name: clean_name, scope: scope, description: description,
                                    risk: risk, schema: params_schema ? JSON.dump(params_schema) : "{}")
-        File.write(file_path, "#{header.join("\n")}\n#{code.strip}\n")
-        record_hash(target_dir, filename, scope)
+        previous = File.file?(file_path) ? File.binread(file_path) : nil
+        Platform.atomic_write(file_path, "#{header.join("\n")}\n#{code.strip}\n")
+        begin
+          record_hash(target_dir, filename, scope)
+        rescue StandardError
+          # Roll back the new bytes so a failed consent never leaves a working
+          # overlay in hash drift (AGENTS.md §1.A).
+          if previous
+            Platform.atomic_write(file_path, previous)
+          else
+            FileUtils.rm_f(file_path)
+          end
+          raise
+        end
         { ok: true, path: file_path, name: clean_name, scope: scope }
       rescue StandardError => e
         # Audit 1: surfaced to the caller as ok:false; tool kind logs under RUBIK_DEBUG.
@@ -473,7 +527,7 @@ module Rubik
             Rubik::Log.warn(:overlay, "[OVERLAY] Custom #{kind.label} '#{name}' from #{file_path} did not evaluate to a usable tool.")
           end
         rescue StandardError => e
-          Rubik::Log.warn(:overlay, "[OVERLAY] Failed to load custom #{kind.label} '#{name}' from #{file_path}: #{e.class}: #{e.message}")
+          Rubik::Log.error(:overlay, "[OVERLAY] Failed to load custom #{kind.label} '#{name}' from #{file_path}: #{e.class}: #{e.message}")
         end
         loaded
       end

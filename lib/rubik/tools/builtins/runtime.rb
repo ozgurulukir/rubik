@@ -109,11 +109,30 @@ module Rubik
         return ToolOutput.error("Service name cannot be empty.") if name.empty?
         return ToolOutput.error("Runtime manager is not available.") unless @runtime_manager
 
+        # Fail-closed: a model-supplied object must never shadow a coeffect the
+        # runtime or another fiber already owns (issue #683). Runtime::Context#provide
+        # registers the delete-inverse, so a newly provided key returns to its
+        # baseline on dispose; refusing overwrites keeps that inverse sound.
+        return ToolOutput.error("Service name '#{name}' is reserved by the runtime; choose a distinct name.") if reserved_coeffect?(name)
+
+        ctx = @runtime_manager.context if @runtime_manager.respond_to?(:context)
+        return ToolOutput.error("Service '#{name}' is already provided; choose a distinct name.") if ctx.respond_to?(:has?) && ctx.has?(name)
+
         @runtime_manager.provide(name, val)
         active_count = @runtime_manager.active_fibers.size
         pending_count = @runtime_manager.pending_fibers.size
 
         "Service '#{name}' provided to runtime context. Reconciled fibers: #{active_count} Active, #{pending_count} Pending."
+      end
+
+      private
+
+      # A canonical coeffect constant or a legacy alias is runtime-owned; a
+      # model-supplied object would break every consumer bound to that key.
+      def reserved_coeffect?(name)
+        key = name.to_s.downcase
+        Rubik::Coeffects::ALIAS_TO_CANONICAL.key?(key) || Rubik::Coeffects::LEGACY_ALIASES.key?(key) ||
+          Rubik::Coeffects.constants(false).any? { |const| Rubik::Coeffects.const_get(const) == key }
       end
     end
   end

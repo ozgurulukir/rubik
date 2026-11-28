@@ -49,16 +49,16 @@ module Rubik
 
         # Resolve dmesg before the monitor: walking to the parent while held is a child→parent inversion (#552).
         dmesg = disposed? ? resolve_dmesg : nil
+        run_now = false
         @monitor.synchronize do
           if @disposed
-            # Ω is sealed: the context is already torn down, so there is no
-            # later drain that would run this inverse. Execute it now instead
-            # of silently storing it in a dead accumulator (leaked cleanup).
-            run_inverse(inverse, dmesg: dmesg)
+            # Sealed Ω: run AFTER unlocking; a Manager re-entry inverts the lock order.
+            run_now = true
           else
             @disposables << inverse
           end
         end
+        run_inverse(inverse, dmesg: dmesg) if run_now
         inverse
       end
       alias on_dispose register_disposable

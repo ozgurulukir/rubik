@@ -8,6 +8,7 @@ require "time"
 require_relative "../platform"
 require_relative "../log"
 require_relative "../runtime/manifest_store"
+require_relative "install_transaction"
 require_relative "package_inventory"
 
 module Rubik
@@ -93,15 +94,13 @@ module Rubik
       def record_package(plugin_dir, name, scope: :project)
         target_dir = scope.to_sym == :global ? global_plugins_dir : project_plugins_dir
         # Fail-closed on a corrupt manifest (issue #596, cf. record_hash).
-        manifest_store.refuse_corrupt_manifest!(target_dir, :record, name.to_s)
-        manifest = load_manifest(target_dir)
-        manifest[name.to_s] = {
-          "type" => "directory",
-          "scope" => scope.to_s,
-          "created_at" => Time.now.iso8601,
-          "files" => PackageInventory.inventory(plugin_dir)
-        }
-        save_manifest(target_dir, manifest)
+        manifest_store.with_manifest_lock(target_dir) do
+          manifest_store.refuse_corrupt_manifest!(target_dir, :record, name.to_s)
+          manifest = load_manifest(target_dir)
+          entry = { "type" => "directory", "scope" => scope.to_s,
+                    "created_at" => Time.now.iso8601, "files" => PackageInventory.inventory(plugin_dir) }
+          save_manifest(target_dir, manifest.merge(name.to_s => entry))
+        end
       end
 
       def discover_plugins(scope: nil)
@@ -164,19 +163,10 @@ module Rubik
             return { ok: true, name: plugin_name, path: dest_path, type: :directory }
           end
 
-          # Deterministic re-add (also the legacy re-consent path): replace
-          # any previous copy so stale helpers cannot survive the re-consent.
-          FileUtils.rm_rf(dest_path)
-          FileUtils.cp_r(source_path, dest_path)
-
-          entry_file = File.join(dest_path, "#{plugin_name}.rb")
-          entry_file = File.join(dest_path, "lib", "#{plugin_name}.rb") unless File.exist?(entry_file)
-          unless File.exist?(entry_file)
-            FileUtils.rm_rf(dest_path)
-            return { ok: false, error: "Plugin package '#{plugin_name}' has no entry file (#{plugin_name}.rb)." }
+          manifest_store.refuse_corrupt_manifest!(target_dir, :record, plugin_name)
+          InstallTransaction.directory(source_path, dest_path, self, load_manifest(target_dir), plugin_name) do |staged|
+            record_package(staged, plugin_name, scope: scope)
           end
-
-          record_package(dest_path, plugin_name, scope: scope)
 
           { ok: true, name: plugin_name, path: dest_path, type: :directory }
         else
@@ -186,8 +176,8 @@ module Rubik
           return { ok: false, error: "Invalid plugin name: #{plugin_name.inspect}." } unless safe_plugin_name?(source_name, target_dir)
 
           dest_path = File.join(target_dir, source_name)
-          FileUtils.cp(source_path, dest_path)
-          record_hash(dest_path, scope: scope)
+          manifest_store.refuse_corrupt_manifest!(target_dir, :record, source_name)
+          InstallTransaction.file(source_path, dest_path, self, load_manifest(target_dir), source_name, scope)
 
           { ok: true, name: plugin_name, path: dest_path, type: :file }
         end
@@ -202,6 +192,10 @@ module Rubik
 
         file_path = File.join(target_dir, "#{name}.rb")
         dir_path = File.join(target_dir, name.to_s)
+
+        # Fail-closed before any rm: load_manifest heals a corrupt manifest to
+        # {}, which would evict every other consented plugin (issue #691).
+        manifest_store.refuse_corrupt_manifest!(target_dir, :delete, name.to_s)
 
         removed = false
 
@@ -226,6 +220,8 @@ module Rubik
         else
           { ok: false, error: "Plugin '#{name}' not found in #{scope} scope." }
         end
+      rescue StandardError => e
+        { ok: false, error: e.message }
       end
 
       private

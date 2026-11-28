@@ -55,9 +55,11 @@ module Rubik
     module DiagnosticEngine
       class << self
         def diagnose(cmd:, exit_code:, stdout: "", stderr: "", duration: 0.0, metadata: {})
-          cmd_str = cmd.to_s
-          stderr_str = stderr.to_s
-          stdout_str = stdout.to_s
+          # /i category regexes raise on invalid UTF-8-tagged process output;
+          # normalize once at the boundary so every downstream matcher is safe.
+          cmd_str = Rubik::Platform.safe_utf8(cmd.to_s)
+          stderr_str = Rubik::Platform.safe_utf8(stderr.to_s)
+          stdout_str = Rubik::Platform.safe_utf8(stdout.to_s)
           combined = "#{stderr_str}\n#{stdout_str}"
 
           category = determine_category(cmd_str, exit_code, stderr_str, stdout_str, combined)

@@ -10,10 +10,8 @@ require_relative "../../storage/layout"
 module Rubik
   module Tools
     class ApplyBufferTool < BaseTool
-      # maestro_blocked: false is DECLARED policy, not drift (TOOLS.md maestro
-      # paragraph): apply_buffer is the manual-mode flush of a coder branch's
-      # merge — the root orchestrator persists it directly, and with the gate
-      # off the root edits-and-flushes itself.
+      # maestro_blocked: false is declared policy (TOOLS.md): apply_buffer is
+      # the manual flush of a coder branch's merge.
       DECLARATION = Declaration.new(
         name: "apply_buffer", aliases: ["save_buffer", "commit_changes", "save"],
         description: "Persist all pending in-memory file buffer modifications to disk immediately (skips files with external conflicts unless force: true)",
@@ -151,6 +149,8 @@ module Rubik
         auto_probe = args.fetch("auto_probe", args.fetch(:auto_probe, true))
 
         return ToolOutput.error("Target and language_or_type must be provided.") if target.empty? || lang.empty?
+        # lang is a config-key leaf (test.runners.<lang>); a dot would nest it.
+        return ToolOutput.error("Invalid language_or_type '#{lang}' — use lowercase letters, digits, '_', '+' and '-' only.") unless lang.match?(/\A[a-z0-9_+-]+\z/)
 
         # Phase 1: discovery (automatic probing when no command was provided)
         if !command_provided?(proposed_cmd) && auto_probe

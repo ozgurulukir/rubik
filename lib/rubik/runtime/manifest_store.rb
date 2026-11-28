@@ -63,33 +63,40 @@ module Rubik
       # a corrupt manifest — recording would rewrite it with only the new
       # entry and evict the other consented records (issue #596).
       def record_hash(dir, filename, hash, scope:)
-        refuse_corrupt_manifest!(dir, :record, filename)
-        manifest = load_manifest(dir)
-        manifest[filename] = {
-          "sha256" => hash,
-          "scope" => scope.to_s,
-          "created_at" => Time.now.iso8601
-        }
-        save_manifest(dir, manifest)
+        with_manifest_lock(dir) do
+          refuse_corrupt_manifest!(dir, :record, filename)
+          manifest = load_manifest(dir)
+          manifest[filename] = {
+            "sha256" => hash,
+            "scope" => scope.to_s,
+            "created_at" => Time.now.iso8601
+          }
+          save_manifest(dir, manifest)
+        end
       end
 
       # Symmetric retraction: remove a basename and persist. Returns whether
       # the key existed (mirrors Hash#delete's semantics). Fail-closed on a
       # corrupt manifest for the same eviction reason as record_hash.
       def remove_entry(dir, filename)
-        refuse_corrupt_manifest!(dir, :delete, filename)
-        manifest = load_manifest(dir)
-        existed = manifest.delete(filename)
-        save_manifest(dir, manifest) if existed
-        !existed.nil?
+        with_manifest_lock(dir) do
+          refuse_corrupt_manifest!(dir, :delete, filename)
+          manifest = load_manifest(dir)
+          existed = manifest.delete(filename)
+          save_manifest(dir, manifest) if existed
+          !existed.nil?
+        end
       end
 
       # The ONE hash-comparison policy. Returns :verified, :drift (recorded
       # hash mismatch) or :unknown (basename not consented). Callers own the
       # user-facing warn wording for :drift/:unknown — both map to :rejected.
       def verify_entry(manifest, basename, current_hash)
-        return :unknown unless manifest.key?(basename)
-        return :verified if Rubik::Plugin::PackageInventory.secure_compare(current_hash, manifest[basename]["sha256"])
+        return :unknown unless manifest.is_a?(Hash) && manifest.key?(basename)
+
+        entry = manifest[basename]
+        return :drift unless entry.is_a?(Hash) && entry["sha256"].is_a?(String)
+        return :verified if Rubik::Plugin::PackageInventory.secure_compare(current_hash, entry["sha256"])
 
         :drift
       end
@@ -109,9 +116,36 @@ module Rubik
         return :missing unless File.exist?(path)
 
         parsed = JSON.parse(File.read(path))
-        parsed.is_a?(Hash) ? :valid : :corrupt
+        valid = parsed.is_a?(Hash) && parsed.values.all? { |entry| valid_entry?(entry) }
+        valid ? :valid : :corrupt
       rescue JSON::ParserError
         :corrupt
+      end
+
+      # Two consent shapes share a manifest: hashed file entries and directory
+      # package inventories. Anything else is malformed and must fail closed.
+      def valid_entry?(entry)
+        return false unless entry.is_a?(Hash)
+
+        return entry["sha256"].is_a?(String) if entry.key?("sha256")
+
+        entry["type"] == "directory" && entry["files"].is_a?(Hash)
+      end
+
+      # The index flock only covers touch_index; record/delete need their own
+      # cross-process lock so concurrent writers cannot lose each other's
+      # entries in the load → merge → atomic_write cycle (issue #691).
+      def with_manifest_lock(dir)
+        path = manifest_path(dir)
+        FileUtils.mkdir_p(File.dirname(path))
+        File.open("#{path}.lock", File::RDWR | File::CREAT, 0o600) do |lock|
+          lock.flock(File::LOCK_EX)
+          begin
+            yield
+          ensure
+            lock.flock(File::LOCK_UN)
+          end
+        end
       end
 
       # Single home of the fail-closed corrupt-manifest contract (issue #407):
