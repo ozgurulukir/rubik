@@ -363,9 +363,11 @@ class TestSubagentOrchestration < Minitest::Test
     assert_equal inst.storage_id, File.basename(File.dirname(inst.to_h[:transcript])),
                  "the advertised transcript path must live under the storage-id dir"
 
-    # Kill action
+    # Kill action: a run that already finished is reported truthfully and
+    # left untouched (#680).
     kill_res = tool.execute("action" => "kill", "conversation_ids" => [inst.id])
-    assert_includes kill_res, "Killed subagent(s): #{inst.id}"
+    assert_includes kill_res, "Already finished subagent(s): #{inst.id}"
+    assert_includes kill_res, "left untouched"
   end
 
   # Plan 110: storage ids are process-unique and the root is injected, so

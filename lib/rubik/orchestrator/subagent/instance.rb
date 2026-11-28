@@ -177,10 +177,11 @@ module Rubik
 
         def post_message(message, sender: nil, additional_steps: nil, in_reply_to: nil)
           @monitor.synchronize do
-            # Answer pairing (#595-4 follow-up): only a reply that echoes the
-            # id of the question currently waiting poses as the answer — a
-            # bare steering message pushed mid-window stays untagged.
-            answer = awaiting_human? && !in_reply_to.to_s.empty? && in_reply_to == @pending_question_id
+            # Answer pairing (#595-4 follow-up / #681): the pairing id is the
+            # authority, NOT the current state. A steps-bearing steer can
+            # legitimately resume the run before the actual reply arrives;
+            # keying the tag on :waiting_input would lose that answer.
+            answer = !in_reply_to.to_s.empty? && in_reply_to == @pending_question_id
             @inbox.push(InboxMessage.new(message, sender, answer, in_reply_to))
             if error_paused?
               resume!(additional_steps: additional_steps)
@@ -269,7 +270,11 @@ module Rubik
             extra, total = @budget.grant!(steps)
             return false if extra <= 0
 
-            transition!(:running)
+            # A grant attached to a steering message must not close a live
+            # ask_question window (#681): the worker is blocked in its poll
+            # and will pick up the new budget on the next step. :pending is
+            # likewise left alone — its worker has not been armed yet.
+            transition!(:running) unless awaiting_human? || pending?
             @grants_received += 1
             @pause_facts = nil # the wake retires the wait fact with the pause (B3's clearer, now fact-only)
             @history << { role: "user", content: note.call(extra, total) }

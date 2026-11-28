@@ -60,7 +60,11 @@ module Rubik
             drain_inbox_into_history
             @history << { role: "user", content: "[New task from maestro]: #{prompt}" }
             @prompt = prompt.to_s
-            @budget = Budget.new(max_steps: max_steps.to_i, max_total_steps: @budget.max_total_steps)
+            @budget = Budget.new(max_steps: Budget.normalize_max_steps(max_steps),
+                                 max_total_steps: @budget.max_total_steps)
+            # A new lineage starts with a clean grant count — otherwise the
+            # halt message claims grants from the previous run (#681).
+            @grants_received = 0
             # @result reset is the ONE sanctioned clearer (terminal-only
             # contract): a new lineage begins. @pause_facts rides along —
             # the old run's wait fact must not narrate the new one.
@@ -116,7 +120,8 @@ module Rubik
               profile = inst.profile_snapshot || @type_registry.get(inst.type_name)
               preflight_redeploy_coeffects!(profile, type_name: inst.type_name)
               scoped_registry = build_scoped_registry(profile, child_ctx, inst.buffer_manager)
-              lost_race = !inst.redeploy_for!(prompt: prompt_str, max_steps: (max_steps || @default_max_steps).to_i,
+              lost_race = !inst.redeploy_for!(prompt: prompt_str,
+                                              max_steps: Budget.normalize_max_steps(max_steps, default: @default_max_steps),
                                               context: child_ctx, tool_registry: scoped_registry,
                                               owner_task: eff_owner)
               if lost_race

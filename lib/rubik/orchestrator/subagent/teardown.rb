@@ -46,9 +46,13 @@ module Rubik
             return false unless @monitor.try_enter
           end
           begin
-            return true if disposed?
+            # A settled run already owns its terminal outcome. Flipping it to
+            # :canceling here would erase the retained result on the next sweep
+            # and append a cancelled record after run_finished (#680). Report it
+            # as already finished instead of pretending to kill it.
+            return :already_finished if disposed? || settled?
 
-            announce = !settled? && !@cancelled_by_operator
+            announce = !@cancelled_by_operator
             @cancelled_by_operator ||= announce
             transition!(:canceling)
             @ended_at = Time.now

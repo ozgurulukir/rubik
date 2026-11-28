@@ -296,7 +296,15 @@ module Rubik
 
         def write!(line)
           FileUtils.mkdir_p(File.dirname(@path))
-          File.write(@path, line, mode: "a")
+          File.open(@path, "a") do |f|
+            f.write(line)
+            f.flush
+            begin
+              f.fsync
+            rescue StandardError, ScriptError
+              nil # filesystems without fsync still get a flushed append
+            end
+          end
           true
         rescue StandardError => e
           @last_error = "#{e.class}: #{e.message}"

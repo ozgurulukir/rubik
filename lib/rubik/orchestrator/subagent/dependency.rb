@@ -172,6 +172,10 @@ module Rubik
             inst = @instances[spec.id]
             return [:launched, inst] if inst
             return [:cancelled, spec] if spec.cancelled?
+            # release_ready! may have claimed this spec between the batch's
+            # snapshot and here — the worker is starting but not yet in the
+            # roster. Report the real state instead of a stale :queued (#681).
+            return [:launching, spec] if spec.spawning?
 
             [:queued, spec]
           end
@@ -284,8 +288,9 @@ module Rubik
           DeferredSpec.new(
             id: "subagent-#{provisional_id}", role: role, prompt: prompt,
             type_name: (raw[:type_name] || "research").to_s.strip, deps: DependencyGraph.normalize_deps(raw[:depends_on]),
-            system_prompt: raw[:system_prompt], workspace: (raw[:workspace] || "inherit").to_s,
-            model: (raw[:model] || "inherit").to_s, max_steps: (raw[:max_steps] || @default_max_steps).to_i,
+            system_prompt: raw[:system_prompt], workspace: normalize_workspace!(raw[:workspace] || "inherit"),
+            model: (raw[:model] || "inherit").to_s,
+            max_steps: Budget.normalize_max_steps(raw[:max_steps], default: @default_max_steps),
             provider: raw[:provider], parent_id: (raw[:parent_id] || ConversationId::ROOT_ID).to_s,
             owner: raw[:detach] ? nil : owner
           )
@@ -332,7 +337,11 @@ module Rubik
         # mutasyon + iptal listesi toplama (announce/sweep arayanın işi,
         # kilidin dışında). :spawning spec SİLİNMEZ (launch_claimed! ile
         # uzlaştırılır): yalnız işaretlenir, bırakma yarışı burada ölür.
-        def kill_locked(id, cascade, cancelled)
+        # Instance#kill (thread kill, journal IO, context dispose, emit) is
+        # COLLECTED here and executed by the caller OUTSIDE the supervisor
+        # monitor (#680): a slow completion subscriber must not stall list/
+        # spawn/status behind it.
+        def kill_locked(id, cascade, cancelled, targets)
           if (spec = @deferred[id])
             if spec.spawning?
               spec.cancel!("killed while launching")
@@ -342,13 +351,17 @@ module Rubik
             cancelled.concat(cancel_dependents_of([spec.id]))
             true
           elsif (inst = @instances[id])
+            # A settled run already has its terminal outcome: neither its
+            # dependents nor its result may be rewritten by a kill (#680).
+            return :already_finished if inst.settled? || inst.disposed?
+
             if cascade
               @instances.values.select { |c| c.parent_id == inst.id }.each do |child|
-                kill_locked(child.id, cascade, cancelled)
+                kill_locked(child.id, cascade, cancelled, targets)
               end
             end
             cancelled.concat(cancel_dependents_of([inst.id]))
-            inst.kill
+            targets << inst
             true
           else
             false

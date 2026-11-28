@@ -12,9 +12,17 @@ module Rubik
         DEFAULT_BACKOFF_BASE = 0.5
         DEFAULT_ERROR_WAIT_TIMEOUT = 300
 
+        # A bare 5\d{2} matched any number in the 500s ("512 tokens",
+        # "line 550", "claude-500"); a bare `timeout` matched paths like
+        # timeout.conf. Anchor both to real error shapes and let the typed
+        # exception classes below carry the rest (#681).
         TRANSIENT_PATTERN = Regexp.union(
-          /5\d{2}|server_error|engine[-_]core error|rate[-_]limit|too many requests/i,
-          /read timeout|timeout|closed stream|closed socket/i,
+          /\b(?:status|code|http)[^0-9]{0,10}5\d{2}\b/i,
+          /server_error|engine[-_]core error|rate[-_]limit|too many requests/i,
+          /\b(?:read|open|write|connect|connection|request|network)\s+timeout\b/i,
+          /\btimeout\s+(?:after|of|while|during)\b/i,
+          /Net::(?:Read|Open|Write)?Timeout/i,
+          /closed stream|closed socket/i,
           /connection reset|connection refused|broken pipe/i
         )
 
@@ -24,8 +32,11 @@ module Rubik
           return false unless err.is_a?(StandardError)
 
           msg = err.message.to_s
-          return true if msg.match?(TRANSIENT_PATTERN)
           return true if defined?(Rubik::LLM::RateLimitError) && err.is_a?(Rubik::LLM::RateLimitError)
+          # An error that explicitly declares itself permanent wins over the
+          # status-shaped fallback ("exit code 502 not transient", #681).
+          return false if msg.match?(/\bnot transient\b/i)
+          return true if msg.match?(TRANSIENT_PATTERN)
           return true if defined?(Rubik::LLM::ClientError) && err.is_a?(Rubik::LLM::ClientError) && msg.match?(TRANSIENT_PATTERN)
 
           transient_exception_class?(err)
