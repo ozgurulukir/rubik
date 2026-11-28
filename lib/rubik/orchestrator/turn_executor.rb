@@ -145,12 +145,12 @@ module Rubik
         raw_calls = channel.raw_tool_calls(res).to_a
         if raw_calls.empty?
           parsed = self.class.parse_tool_call(text_resp)
-          raw_calls = parsed ? [parsed] : []
+          raw_calls = [parsed] if parsed.is_a?(Hash) && (parsed["tool"] || parsed[:tool]).to_s.match?(/\S/) # only {"tool": ...} is a call (issue #678)
         end
 
         raw_calls.map.with_index do |tc, idx|
           id = tc["id"] || tc[:id] || channel.mint_call_id(idx)
-          name = tc["tool"] || tc[:tool] || tc["name"] || tc[:name]
+          name = tc["tool"] || tc[:tool]
           normalize_one_tool_call(tc, id, name)
         end
       end

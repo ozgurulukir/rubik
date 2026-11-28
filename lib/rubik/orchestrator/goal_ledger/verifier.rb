@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "json"
 require_relative "verify_spec"
 
 module Rubik
@@ -64,7 +65,12 @@ module Rubik
               # ok hiçbir şey yapmaz (sessiz) — stale temizliği yalnızca
               # modelin normal ΔΣ patch'idir; harness asla iyileştirmez.
             elsif verdict == :failed
-              flips << entry(collection, idx, item, "failed", detail)
+              # A failed check is sticky until the spec itself changes:
+              # re-emitting it every step churns rev, events and store rows
+              # without reporting a real transition (issue #679).
+              next if already_failed?(item, spec)
+
+              flips << entry(collection, idx, item, "failed", detail, spec_fingerprint(spec))
             else
               unknowns << { collection: collection, index: idx, id: item_id(item), reason: detail }
             end
@@ -111,9 +117,27 @@ module Rubik
           [:failed, "file_contains #{spec[:path]}: needle absent"]
         end
 
-        def entry(collection, idx, item, state, reason)
-          { collection: collection, index: idx, id: item_id(item), state: state, reason: reason,
-            from: item["status"], at: Time.now.utc.iso8601 }
+        def already_failed?(item, spec)
+          verify = item.is_a?(Hash) ? item["verify"] : nil
+          last = verify.is_a?(Hash) ? verify["last_check"] : nil
+          last.is_a?(Hash) && last["state"] == "failed" && last["spec"] == spec_fingerprint(spec)
+        end
+
+        # Canonical identity of the predicate being checked. A model patch
+        # that changes type/path/needle starts a fresh check; an unchanged
+        # spec that stays broken does not re-flip on every step.
+        def spec_fingerprint(raw)
+          verdict, spec = VerifySpec.normalize(raw)
+          return raw.to_s unless verdict == :ok
+
+          JSON.generate([spec[:type], spec[:path], spec[:needle]])
+        end
+
+        def entry(collection, idx, item, state, reason, spec = nil)
+          row = { collection: collection, index: idx, id: item_id(item), state: state, reason: reason,
+                  from: item["status"], at: Time.now.utc.iso8601 }
+          row[:spec] = spec if spec
+          row
         end
 
         def item_id(item)

@@ -106,16 +106,31 @@ module Rubik
         end
         worker.name = "rubik-tool-#{name}"
 
-        unless worker.join(budget)
-          abandoned = true
-          elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - t0
-          # Opt-in grace-then-kill (issue #449): with `tools.timeout_kill_after`
-          # set, the abandoned worker is handed to the reaper, which force-kills
-          # it once the grace elapses. Knob unset ⇒ pure abandonment (the
-          # late-completion warn below remains the only trail).
-          grace = kill_after_for(config)
-          register_for_kill(worker, tool_name: name, budget: budget, grace: grace) if grace
-          raise BudgetExceeded.new(tool_name: name, budget_seconds: budget, elapsed_seconds: elapsed)
+        begin
+          unless worker.join(budget)
+            abandoned = true
+            elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - t0
+            # Opt-in grace-then-kill (issue #449): with `tools.timeout_kill_after`
+            # set, the abandoned worker is handed to the reaper, which force-kills
+            # it once the grace elapses. Knob unset ⇒ pure abandonment (the
+            # late-completion warn below remains the only trail).
+            grace = kill_after_for(config)
+            register_for_kill(worker, tool_name: name, budget: budget, grace: grace) if grace
+            raise BudgetExceeded.new(tool_name: name, budget_seconds: budget, elapsed_seconds: elapsed)
+          end
+        ensure
+          # An Interrupt (Ctrl-C) during join skips the timeout branch above,
+          # leaving the worker running with no reaper registration (issue #678).
+          # The caller is unwinding, so a worker with no grace policy must be
+          # killed here instead of leaked into a dying process.
+          if worker.alive? && !abandoned
+            grace = kill_after_for(config)
+            if grace
+              register_for_kill(worker, tool_name: name, budget: budget, grace: grace)
+            else
+              worker.kill
+            end
+          end
         end
         raise error if error
         raise Rubik::Error, "tool worker for '#{name}' died without completing or raising" unless done

@@ -76,7 +76,14 @@ module Rubik
         # finish_reason=length cycles) in front of the current text, so a
         # long final report cut off mid-way is delivered whole (issue #610).
         def final_text(res, text)
-          return text if continuation_manager.continuation_buffer.empty?
+          if continuation_manager.continuation_buffer.empty?
+            # A normal response closes the consecutive truncation chain. The
+            # user channel does the same in its no-pending-truncation branch;
+            # without it a subagent inherits an exhausted strike count across
+            # unrelated later truncations (issue #678).
+            continuation_manager.reset_strikes!
+            return text
+          end
 
           raw = res.respond_to?(:text) ? res.text : text
           continuation_manager.stitch_and_reset(Platform.safe_utf8(raw).to_s, history: @inst.history)
@@ -188,7 +195,8 @@ module Rubik
             @inst.raise_max_output_tokens!(MAX_OUTPUT_TOKENS_CEILING)
           end
           if action[:thought]
-            @inst.history << { role: "assistant", content: nil, thought: Platform.safe_utf8(action[:thought]) }
+            thought = Platform.safe_utf8(action[:thought]).to_s
+            @inst.history << { role: "assistant", content: "<thought>\n#{thought[0, ContinuationManager::THOUGHT_CONTENT_CAP]}\n</thought>", thought: thought }
           elsif action[:partial_text]
             @inst.history << { role: "assistant", content: action[:partial_text] }
           end

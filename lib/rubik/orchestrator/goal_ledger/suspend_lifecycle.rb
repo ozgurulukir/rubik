@@ -89,6 +89,18 @@ module Rubik
 
         private
 
+        # Ancestor revision ids of the active row via ledger_prev (issue #679).
+        # Pruning uses this to stay inside this ledger's own chain.
+        def own_revision_ids
+          ids = {}
+          cursor = @storage_id
+          while cursor && !ids[cursor]
+            ids[cursor] = true
+            cursor = @store.get(type: "goal", id: cursor)&.dig("links", "ledger_prev")
+          end
+          ids
+        end
+
         # Satır links'indeki askı damgası meta'sını çözer (bozuk JSON →
         # nil: load dürüst devam eder, yalnız sayaç geri yüklenemez).
         # Ayrıştırma arızası debug'da görünür: tekrarlayan bozulma deseni

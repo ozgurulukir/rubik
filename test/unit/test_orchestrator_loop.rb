@@ -181,6 +181,41 @@ class TestOrchestratorLoop < Minitest::Test
     refute_includes user_msg[:content], "User approved", "no user approved anything in the unattended path"
   end
 
+  def test_continue_loop_keeps_the_per_run_model_override
+    @provider.responses = [
+      '{"tool": "finish", "args": { "message": "first leg" }}',
+      '{"tool": "finish", "args": { "message": "continued" }}'
+    ]
+    loop_inst = create_loop(max_steps: 5)
+    loop_inst.run("first leg", model: "per-run-override")
+    assert_equal "per-run-override", @provider.last_opts[:model]
+
+    loop_inst.continue_loop(5)
+
+    assert_equal "per-run-override", @provider.last_opts[:model],
+                 "continuation must reuse the run's model override (issue #679)"
+  end
+
+  def test_system_prompt_refresh_keeps_the_initial_context
+    File.write(File.join(@temp_dir, "note.txt"), "hello")
+    @on_step = lambda do |event|
+      @registry.register(Rubik::Tools::WriteFileTool.new(@buffer_manager)) if event[:type] == :thinking && event[:step] == 1
+    end
+    @provider.responses = [
+      Rubik::LLM::Response.new(text: "", tool_calls: [{ "tool" => "read_file", "args" => { "path" => "note.txt" } }]),
+      '{"tool": "finish", "args": { "message": "done" }}'
+    ]
+    loop_inst = create_loop(max_steps: 5)
+
+    result = loop_inst.run("task", initial_context: "PRIVATE CONTEXT")
+
+    assert result[:ok]
+    system_row = loop_inst.history.find { |m| m[:role] == "system" }
+    assert_includes system_row[:content], "<extra_context>"
+    assert_includes system_row[:content], "PRIVATE CONTEXT",
+                    "a mid-run prompt refresh must not discard initial_context (issue #679)"
+  end
+
   # --- Run & Lifecycle ---
 
   def test_run_initializes_history_and_executes_loop

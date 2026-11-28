@@ -131,6 +131,63 @@ class TestToolTimeoutReaper < Minitest::Test
            "worker_b must be killed by the reaper after the grace"
   end
 
+  # A deterministic stand-in for a worker interrupted mid-join: Thread#join
+  # is a C method whose singleton override forwards the exception to the
+  # worker instead of the caller, so drive the seam with a duck-typed worker.
+  class InterruptingWorker
+    attr_accessor :name
+    attr_reader :killed
+
+    def initialize
+      @alive = true
+      @killed = false
+    end
+
+    def join(_budget) = raise(Interrupt)
+
+    def alive? = @alive
+
+    def kill
+      @alive = false
+      @killed = true
+    end
+  end
+
+  def with_interrupted_join(config, tool_name)
+    worker = InterruptingWorker.new
+    original_new = Thread.method(:new)
+    calls = 0
+    stub = lambda do |&blk|
+      calls += 1
+      calls == 1 ? worker : original_new.call(&blk) # later calls spawn the real reaper
+    end
+
+    Thread.stub(:new, stub) do
+      assert_raises(Interrupt) do
+        TOOL_TIMEOUT.call(nil, config: config, canonical_name: tool_name) { raise "worker body must not run" }
+      end
+    end
+    worker
+  end
+
+  def test_interrupt_during_join_registers_the_worker_for_kill
+    config = ConfigDouble.new("tools.call_timeout" => CALL_TIMEOUT, "tools.timeout_kill_after" => GRACE)
+    worker = with_interrupted_join(config, "interrupted_tool")
+
+    assert_equal ["interrupted_tool"], TOOL_TIMEOUT.pending_kills.map { |e| e[:tool_name] },
+                 "an interrupted caller must still hand the worker to the reaper (issue #678)"
+    assert wait_until(3) { TOOL_TIMEOUT.pending_kills.empty? }
+    assert wait_until(2) { worker.killed }, "the reaper must kill the interrupted worker"
+  end
+
+  def test_interrupt_during_join_kills_the_worker_without_a_grace_policy
+    config = ConfigDouble.new("tools.call_timeout" => CALL_TIMEOUT)
+    worker = with_interrupted_join(config, "interrupted_no_grace")
+
+    assert worker.killed, "a caller unwinding without a grace policy must not leak the worker"
+    assert_empty TOOL_TIMEOUT.pending_kills
+  end
+
   private
 
   # Runs a tool whose body loops forever, lets the budget abandon it, and
