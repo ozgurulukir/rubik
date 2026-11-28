@@ -16,8 +16,8 @@ module Rubik
       # literally — including its `<2-3 terms>` placeholder. Escaping such a
       # restored row hides it and suppresses the once-per-session injection,
       # so a genuine orientation row is passed through untouched.
-      ORIENTATION_OPEN_TAG = "<vakanuvis_orientation>".freeze
-      ORIENTATION_DEPTH_HINT = "Ask `vakanuvis(action: 'recall', query: '<2-3 terms>')` for depth.".freeze
+      ORIENTATION_OPEN_TAG = "<vakanuvis_orientation>"
+      ORIENTATION_DEPTH_HINT = "Ask `vakanuvis(action: 'recall', query: '<2-3 terms>')` for depth."
 
       # Row guard: nils and non-hash junk rows appear from restored
       # sessions and test doubles.

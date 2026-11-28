@@ -20,7 +20,7 @@ module Rubik
 
       # A successful test run produces no diagnostics; its summary line is
       # not an error just because no parser pattern matched it (issue #698).
-      SUCCESSFUL_RUN_PATTERN = /(?:Finished in \d|\b\d+ runs?, \d+ assertions?\b|\b\d+ examples?, \d+ failures?\b)/.freeze
+      SUCCESSFUL_RUN_PATTERN = /(?:Finished in \d|\b\d+ runs?, \d+ assertions?\b|\b\d+ examples?, \d+ failures?\b)/
 
       attr_reader :root_dir, :lsp_manager
 
