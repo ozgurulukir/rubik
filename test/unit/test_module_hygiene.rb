@@ -337,7 +337,9 @@ class TestModuleHygiene < Minitest::Test
     # 130 (was 100): issue #147 status plumbing — extract_result carries the
     # parse verdict (ok/partial/failed/unavailable) next to the symbols so a
     # crashed parse is never confused with an empty file.
-    assert line_count("ast/treesitter_extractor.rb") < 130, "treesitter_extractor.rb must stay under 130 lines"
+    # 165 (was 130): issue #695 adds the .h C++-header sniff and the
+    # .pyi/.mjs/.mts/.cc/.cxx/.hxx extension map to this single dispatch home.
+    assert line_count("ast/treesitter_extractor.rb") < 165, "treesitter_extractor.rb must stay under 165 lines"
     # 310 (was 280): issue #147 — per-file extraction status plus the
     # failed-extraction guard that keeps previously indexed symbols.
     assert line_count("ast/graph.rb") < 310, "graph.rb must stay under 310 lines"
