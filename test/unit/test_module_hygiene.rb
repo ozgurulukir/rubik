@@ -289,7 +289,9 @@ class TestModuleHygiene < Minitest::Test
     assert line_count("storage/vakanuvis/recall.rb") < 120, "recall.rb must stay the pure recall plane under 120 lines"
     # 340: distill_gate.rb stays rules-only (validator/brief/harvest/smoke);
     # the spawn choreography lives in Gate.
-    assert line_count("storage/vakanuvis/distill_gate.rb") < 340, "distill_gate.rb must stay rules-only under 340 lines"
+    # 360 (was 340): issue #694 adds the reserved-target receipt and
+    # one-line quoting of model-authored titles in the distiller brief.
+    assert line_count("storage/vakanuvis/distill_gate.rb") < 360, "distill_gate.rb must stay rules-only under 360 lines"
   end
 
   def test_pruner_module_hygiene
