@@ -31,6 +31,9 @@ module Rubik
     # remains available via tools.native: off.
     module NativeSearch
       BASE_FLAGS = ["--no-messages", "--no-heading", "-n", "--hidden"].freeze
+      # Upper bound for the early-kill cap: an unbounded value streams every
+      # match into memory before the tool's own output cap can trim it.
+      MAX_RESULTS_CAP = 1000
 
       @mutex = Mutex.new
       @rg_path = nil
@@ -86,6 +89,7 @@ module Rubik
         # test isolation). Grouping them into a bag-hash would hide the
         # contract without reducing real complexity.
         def search(pattern, root_dir:, path: ".", glob: nil, case_sensitive: false, max_results: 50, env: ENV, runner: nil)
+          max_results = max_results.to_i.clamp(1, MAX_RESULTS_CAP)
           rg = rg_path(env: env)
           return nil if rg.nil? && runner.nil?
 
@@ -93,7 +97,9 @@ module Rubik
           argv << "-i" unless case_sensitive
           argv += ["-g", glob] if glob && !glob.empty?
           argv += prune_globs
-          argv += ["-e", pattern.to_s, path]
+          # "--" terminates options so a model-supplied path beginning with
+          # "-" can never become an rg flag (e.g. --pre=...).
+          argv += ["-e", pattern.to_s, "--", path]
 
           matches = []
           trusted = run_spawn(argv, root_dir: root_dir, runner: runner) do |raw|
@@ -112,32 +118,44 @@ module Rubik
           @mutex.synchronize { @rg_path = nil }
         end
 
-        # "path:12:content". The SPLIT anchors on the FIRST :digits: boundary
-        # and the candidate path is existence-checked against root_dir: a
-        # matched content line like `ts = 12:34:56` must not hijack the line
-        # number (a greedy split would attribute 34 as the line). If no
-        # boundary yields a real file — a path that itself contains :digits:
-        # — fall back to the greedy split. Both the path and the content are
-        # scrubbed to valid UTF-8: rg emits raw bytes, and a broken-encoding
-        # file must not poison JSON payloads downstream.
+        # "path:12:content". Every :digits: boundary is a candidate split;
+        # the one with the longest prefix that is an actual file wins. A
+        # filename containing ":digits:" (e.g. `x.rb:1:fake`) must not be
+        # truncated at an earlier boundary, while a content line such as
+        # `ts = 12:34:56` cannot win because its prefix is not a file. When no
+        # prefix is a file, the first boundary is used (rg paths may be
+        # virtual). Path and content are scrubbed to valid UTF-8: rg emits raw
+        # bytes, and a broken-encoding file must not poison JSON payloads.
         def parse_line(raw, root_dir: nil)
-          match = raw.match(/\A(.+?):(\d+):(.*)\z/m)
-          return nil unless match
+          boundaries = []
+          offset = 0
+          while (match = raw.match(/:(\d+):/, offset))
+            boundaries << [match.begin(0), match[1].to_i, match.end(0)]
+            offset = match.begin(0) + 1
+          end
+          return nil if boundaries.empty?
 
-          file = scrub_utf8(match[1])
-          if root_dir && !File.exist?(File.join(root_dir, file.tr("\\", "/")))
-            match = raw.match(/\A(.+):(\d+):(.*)\z/m)
-            return nil unless match
+          chosen = nil
+          if root_dir
+            boundaries.each do |start_pos, line, after|
+              path = scrub_utf8(raw[0...start_pos])
+              next if path.include?("\0")
+              next unless File.file?(File.join(root_dir, path.tr("\\", "/")))
 
-            file = scrub_utf8(match[1])
+              chosen = [path, line, after]
+            end
+          end
+          chosen ||= begin
+            first = boundaries.first
+            [scrub_utf8(raw[0...first[0]]), first[1], first[2]]
           end
 
-          content = scrub_utf8(match[3])
+          content = scrub_utf8(raw[chosen[2]..])
           content = Rubik::Tools::Truncator.clip_line(content, 500) if content.length > 500
 
           {
-            file: file.tr("\\", "/").sub(%r{\A\./}, ""),
-            line: match[2].to_i,
+            file: chosen[0].tr("\\", "/").sub(%r{\A\./}, ""),
+            line: chosen[1],
             content: content
           }
         end

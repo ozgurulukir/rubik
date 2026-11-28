@@ -117,6 +117,8 @@ module Rubik
       #   no filter (the root itself); error is a user-facing message for a
       #   path outside the workspace, in which case filter is nil.
       def self.normalize_path_filter(raw, root_dir)
+        return [nil, "Path '#{raw}' contains a null byte."] if raw.to_s.include?("\0")
+
         filter = raw.to_s.strip.tr("\\", "/").sub(%r{^\./}, "")
         return ["", nil] if filter.empty? || filter == "." || filter == "/"
 

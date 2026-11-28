@@ -68,7 +68,7 @@ module Rubik
 
         case_sensitive = param(args, :case_sensitive, type: :flag, default: false)
         max_results = param(args, :max_results, type: :integer, default: 50)
-        max_results = 50 if max_results <= 0
+        max_results = max_results.clamp(1, Rubik::Tools::NativeSearch::MAX_RESULTS_CAP)
 
         regex = regex_for(query, case_sensitive)
 
@@ -122,6 +122,8 @@ module Rubik
         scope_note ? "#{scope_note}\n#{result}" : result
       rescue Errno::EACCES => e
         ToolOutput.error(DiagnosticReporter.render_permission_denied(path_filter.empty? ? @root_dir : path_filter, operation: "read", reason: e.message))
+      rescue SystemCallError, ArgumentError => e
+        ToolOutput.error(DiagnosticReporter.render_io_error(path_filter.empty? ? @root_dir : path_filter, e, operation: "read"))
       rescue Rubik::Buffer::InvalidPathError
         ToolOutput.error(DiagnosticReporter.render_traversal_blocked(path_filter.empty? ? @root_dir : path_filter))
       end

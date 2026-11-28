@@ -179,6 +179,23 @@ module Rubik
         lines.join("\n")
       end
 
+      # Elm-style diagnostic for filesystem/argument errors that must not leak
+      # raw exception text (EISDIR, NUL bytes in paths, IO failures).
+      def self.render_io_error(path, error, operation: "read")
+        lines = [box_header("File Access Error")]
+        safe_path = path.to_s.gsub(/[[:cntrl:]]/, "?")[0, 120]
+        lines << "I could not #{operation} `#{safe_path}` because the filesystem rejected the request."
+        lines << ""
+        detail = "#{error.class}: #{error.message}".gsub(/[[:cntrl:]]/, " ")[0, 200]
+        lines << "Details: #{detail}"
+        lines << ""
+        lines << "Actionable Next Steps:"
+        lines << "  1. Verify the path points to a file, not a directory."
+        lines << "  2. Use a path relative to the project root (e.g. 'lib/app.rb')."
+        lines << "  3. Remove NUL or other control characters from the path."
+        lines.join("\n")
+      end
+
       # Elm-style diagnostic when path traversal is blocked outside allowed workspace roots.
       def self.render_traversal_blocked(path, allowed_roots: [], allowed_exts: []) # rubocop:disable Lint/UnusedMethodArgument -- arayüz kwarg'i korunuyor
         lines = [box_header("Path Access Restricted (Sandbox Gate)")]

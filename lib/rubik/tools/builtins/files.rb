@@ -8,6 +8,7 @@ require_relative "../output"
 require_relative "../diagnostic_reporter"
 require_relative "../fuzzy_matcher"
 require_relative "../../buffer/path_validator"
+require_relative "../line_ending_preserver"
 
 module Rubik
   module Tools
@@ -75,12 +76,16 @@ module Rubik
         offset > 1 || limit.positive? ? "[lines #{start_idx + 1}-#{start_idx + slice.length} of #{lines.length} total]\n#{numbered}" : numbered
       rescue Errno::EACCES => e
         ToolOutput.error(DiagnosticReporter.render_permission_denied(path, operation: "read", reason: e.message))
+      rescue SystemCallError, ArgumentError => e
+        ToolOutput.error(DiagnosticReporter.render_io_error(path, e, operation: "read"))
       rescue Rubik::Buffer::InvalidPathError
         ToolOutput.error(DiagnosticReporter.render_traversal_blocked(path))
       end
     end
 
     class WriteFileTool < BaseTool
+      MAX_CONTENT_BYTES = 10 * 1024 * 1024
+
       DECLARATION = Declaration.new(
         name: "write_file", aliases: ["create_file", "save_file", "overwrite_file"],
         description: "Write full content to the in-memory buffer (does not write to disk until apply_buffer is called). " \
@@ -107,6 +112,9 @@ module Rubik
         content = param(args, :content)
 
         return ToolOutput.error("Error: `path` parameter is required.") if path.empty?
+        return ToolOutput.error("Error: `content` parameter is required.") if content.nil?
+        return ToolOutput.error("Error: `content` parameter must be a string, got #{content.class}.") unless content.is_a?(String)
+        return ToolOutput.error("Error: `content` exceeds the #{MAX_CONTENT_BYTES}-byte limit.") if content.bytesize > MAX_CONTENT_BYTES
         unless Rubik::Buffer::PathValidator.valid?(path)
           return ToolOutput.error("Error: Invalid file path '#{path}'. Path must be a valid file path " \
                                   "relative to the project root (e.g. 'lib/app.rb', 'src/main.go', 'Gemfile').")
@@ -195,6 +203,8 @@ module Rubik
         partial_note ? "#{listing}#{partial_note}" : listing
       rescue Errno::EACCES => e
         ToolOutput.error(DiagnosticReporter.render_permission_denied(path_filter || @root_dir, operation: "read", reason: e.message))
+      rescue SystemCallError, ArgumentError => e
+        ToolOutput.error(DiagnosticReporter.render_io_error(path_filter || @root_dir, e, operation: "read"))
       end
 
       private
@@ -258,6 +268,11 @@ module Rubik
         allow_multiple = param(args, :allow_multiple, type: :flag)
 
         return ToolOutput.error("Error: `path` parameter is required.") if path.empty?
+        unless Rubik::Buffer::PathValidator.valid?(path)
+          return ToolOutput.error("Error: Invalid file path '#{path}'. Path must be a valid file path " \
+                                  "relative to the project root (e.g. 'lib/app.rb', 'src/main.go', 'Gemfile').")
+        end
+        return ToolOutput.error(DiagnosticReporter.render_traversal_blocked(path)) unless Rubik::Buffer::PathValidator.contained_relative?(path)
         return ToolOutput.error("Error: `target_content` parameter is required.") if target.nil?
         return ToolOutput.error("Error: `target_content` cannot be empty.") if target.to_s.empty?
         return ToolOutput.error("Error: `replacement_content` parameter is required.") if replacement.nil?
@@ -265,25 +280,32 @@ module Rubik
         content = @buffer_manager.read(path)
         return ToolOutput.error(BaseTool.file_not_found_message(@buffer_manager, path)) unless content
 
-        has_crlf = content.to_s.include?("\r\n")
-        norm_file = content.to_s.gsub("\r\n", "\n")
+        raw_file = content.to_s
+        norm_file, raw_index = Rubik::Tools::LineEndingPreserver.normalize(raw_file)
+        first_ending = raw_file[/\r\n|\n/]
+        eol = first_ending == "\r\n" ? "\r\n" : "\n"
         norm_target = target.to_s.gsub("\r\n", "\n")
         norm_replacement = replacement.to_s.gsub("\r\n", "\n")
+        # Only the replaced text adopts the file's line ending; every other
+        # byte (including mixed CRLF/LF lines) is carried over verbatim.
+        insert_text = norm_replacement.gsub("\n") { eol }
 
         if start_line || end_line
-          perform_scoped_replace(path, norm_file, norm_target, norm_replacement, start_line, end_line, allow_multiple, has_crlf)
+          perform_scoped_replace(path, raw_file, norm_file, raw_index, norm_target, insert_text, start_line, end_line, allow_multiple)
         else
-          perform_full_replace(path, norm_file, norm_target, norm_replacement, allow_multiple, has_crlf)
+          perform_full_replace(path, raw_file, norm_file, raw_index, norm_target, insert_text, norm_replacement, allow_multiple)
         end
       rescue Errno::EACCES => e
         ToolOutput.error(DiagnosticReporter.render_permission_denied(path, operation: "write", reason: e.message))
+      rescue SystemCallError, ArgumentError => e
+        ToolOutput.error(DiagnosticReporter.render_io_error(path, e, operation: "write"))
       rescue Rubik::Buffer::InvalidPathError
         ToolOutput.error(DiagnosticReporter.render_traversal_blocked(path))
       end
 
       private
 
-      def perform_scoped_replace(path, norm_file, norm_target, norm_replacement, start_line, end_line, allow_multiple, has_crlf)
+      def perform_scoped_replace(path, raw_file, norm_file, raw_index, norm_target, insert_text, start_line, end_line, allow_multiple)
         s_line = [start_line.to_i, 1].max
         e_line = end_line ? end_line.to_i : norm_file.lines.size
         s_line, e_line = e_line, s_line if s_line > e_line
@@ -292,6 +314,8 @@ module Rubik
         slice_start_idx = s_line - 1
         slice_len = [e_line - s_line + 1, 0].max
         slice_text = lines[slice_start_idx, slice_len]&.join || ""
+        range_start = lines[0...slice_start_idx]&.sum(&:length) || 0
+        range_end = range_start + slice_text.length
         match_count = slice_text.scan(norm_target).size
 
         if match_count.zero?
@@ -309,17 +333,13 @@ module Rubik
           return ToolOutput.error(DiagnosticReporter.render_target_not_unique(path, norm_target, match_count, occurrences))
         end
 
-        new_slice = allow_multiple ? slice_text.gsub(norm_target) { norm_replacement } : slice_text.sub(norm_target) { norm_replacement }
-        pre_text = lines[0...slice_start_idx]&.join || ""
-        post_text = lines[(slice_start_idx + slice_len)..]&.join || ""
-        final_content = "#{pre_text}#{new_slice}#{post_text}"
-        final_content = final_content.gsub("\n", "\r\n") if has_crlf && !final_content.include?("\r\n")
+        final_content = Rubik::Tools::LineEndingPreserver.replace_in_range(raw_file, norm_file, raw_index, range_start, range_end, norm_target, insert_text, allow_multiple)
 
         @buffer_manager.write(path, final_content)
         "Successfully replaced content in in-memory buffer: #{path} (scoped to lines #{s_line}..#{e_line})"
       end
 
-      def perform_full_replace(path, norm_file, norm_target, norm_replacement, allow_multiple, has_crlf)
+      def perform_full_replace(path, raw_file, norm_file, raw_index, norm_target, insert_text, norm_replacement, allow_multiple)
         match_count = norm_file.scan(norm_target).size
 
         if match_count.zero?
@@ -335,13 +355,12 @@ module Rubik
           return ToolOutput.error(DiagnosticReporter.render_target_not_unique(path, norm_target, match_count, occurrences))
         end
 
-        final_content = allow_multiple ? norm_file.gsub(norm_target) { norm_replacement } : norm_file.sub(norm_target) { norm_replacement }
+        final_content = Rubik::Tools::LineEndingPreserver.replace_in_range(raw_file, norm_file, raw_index, 0, norm_file.length, norm_target, insert_text, allow_multiple)
         first_occ_idx = norm_file.index(norm_target)
         first_occ_line = first_occ_idx ? (norm_file[0...first_occ_idx].count("\n") + 1) : 1
         rep_lines_size = norm_replacement.lines.size
         end_mod_line = [first_occ_line + rep_lines_size - 1, first_occ_line].max
 
-        final_content = final_content.gsub("\n", "\r\n") if has_crlf && !final_content.include?("\r\n")
         @buffer_manager.write(path, final_content)
         "Successfully replaced content in in-memory buffer: #{path} (modified lines #{first_occ_line}..#{end_mod_line})"
       end
