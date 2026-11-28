@@ -155,6 +155,19 @@ module Rubik
         return Chunk.new(done: true) if data.strip == "[DONE]"
 
         parsed = JSON.parse(data)
+        # OpenRouter and other OpenAI-compatible gateways report failures as
+        # an in-band `{"error":...}` object with no `choices`. Without this
+        # check the event is silently dropped and the turn ends as a partial
+        # success (issue #674 finding 2).
+        if (error = parsed["error"])
+          message = if error.is_a?(Hash)
+                      error["message"] || error[:message] || error.to_s
+                    else
+                      error.to_s
+                    end
+          raise ClientError, message.to_s.empty? ? "OpenAI streaming error" : message.to_s
+        end
+
         choices = parsed["choices"] || []
 
         usage = nil
