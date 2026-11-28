@@ -73,6 +73,13 @@ module Rubik
         File.join(project_directory, "store")
       end
 
+      # Cross-process flock for a project's whole read-modify-write cycle.
+      # The per-instance Monitor in Store only serialises threads of one
+      # process; two rubik processes sharing a storage root need this file.
+      def project_lock_path(project_directory)
+        File.join(store_dir(project_directory), ".lock")
+      end
+
       def index_path(root)
         File.join(root, "index.json")
       end

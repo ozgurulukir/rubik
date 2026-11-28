@@ -24,9 +24,10 @@ module Rubik
     #   fiziki  => <root>/<project>/store/{meta.json,<type>.jsonl}
     #   indeks  => <root>/index.json (merkezi; proje sayıları + zaman damgaları)
     #
-    # Tek kullanıcı CLI ölçeği: süreç içi Monitor ile thread-güvenli; index.json
-    # çapraz süreç yazımlarında flock ile serileştirilir, meta.json ise
-    # last-writer-wins (belgelenmiş sınırlama).
+    # Tek kullanıcı CLI ölçeği: süreç içi Monitor ile thread-güvenli; proje
+    # başına flock ile çapraz süreç yazımları da serileştirilir (issue #692).
+    # index.json ayrı bir flock ile korunur ve yazım sonrası en iyi çabadır:
+    # bir indeks hatası zaten tamamlanmış varlık verisini gölgelemez.
     # Yazmalar Platform.atomic_write ile tmp+rename; kurulum tembeldir —
     # ilk mutasyona kadar hiçbir dizin oluşturulmaz (standalone/test
     # kurulumu dosya sistemine dokunmaz).
@@ -74,40 +75,46 @@ module Rubik
 
         now = Time.now.utc.iso8601
         @monitor.synchronize do
-          meta = load_meta
-          records = load_records(type)
-          existing = id && resolve_record(records, id.to_s, meta)
-          raise ArgumentError, "entity '#{id}' not found in #{type}" if id && !existing
+          with_project_lock do
+            # Validate the index lock path before committing a single byte: a
+            # symlinked lock must fail fast, not after the row is on disk
+            # where a retry would mint a duplicate (issue #692).
+            preflight_index_lock!
+            meta = load_meta
+            records = load_records(type)
+            existing = id && resolve_record(records, id.to_s, meta)
+            raise ArgumentError, "entity '#{id}' not found in #{type}" if id && !existing
 
-          record =
-            if existing
-              existing.merge(
-                "title" => title.to_s, "body" => body.to_s, "tags" => normalize_tags(tags),
-                "links" => normalize_links(links), "status" => status.to_s,
-                "hash" => content_hash(type, title, body, tags, links),
-                "version" => existing["version"].to_i + 1, "updated_at" => now
-              )
-            else
-              row = allocate_row(meta, records, type)
-              hash = content_hash(type, title, body, tags, links)
-              { "id" => "#{type}.#{row}.#{hash[0, 16]}", "type" => type, "project" => @project,
-                "row" => row, "hash" => hash, "title" => title.to_s, "body" => body.to_s,
-                "tags" => normalize_tags(tags), "links" => normalize_links(links),
-                "status" => status.to_s, "version" => 1, "created_at" => now, "updated_at" => now }
-            end
+            record =
+              if existing
+                existing.merge(
+                  "title" => title.to_s, "body" => body.to_s, "tags" => normalize_tags(tags),
+                  "links" => normalize_links(links), "status" => status.to_s,
+                  "hash" => content_hash(type, title, body, tags, links),
+                  "version" => existing["version"].to_i + 1, "updated_at" => now
+                )
+              else
+                row = allocate_row(meta, records, type)
+                hash = content_hash(type, title, body, tags, links)
+                { "id" => "#{type}.#{row}.#{hash[0, 16]}", "type" => type, "project" => @project,
+                  "row" => row, "hash" => hash, "title" => title.to_s, "body" => body.to_s,
+                  "tags" => normalize_tags(tags), "links" => normalize_links(links),
+                  "status" => status.to_s, "version" => 1, "created_at" => now, "updated_at" => now }
+              end
 
-          records = records.reject { |r| r["row"] == record["row"] } << record
-          ensure_project_dirs
-          meta_bump_counts(meta, type) unless existing
-          meta_set_ref(meta, ref, record["id"]) if ref
-          # Journal order (issue #562): commit the allocator state BEFORE the
-          # entity row. A crash between the two writes then costs a row number
-          # (harmless gap) instead of leaving a row on disk with a stale
-          # next_row — which the next put would reallocate and silently evict.
-          save_meta(meta)
-          write_records(type, records.sort_by { |r| r["row"].to_i })
-          touch_index(meta)
-          record.dup
+            records = records.reject { |r| r["row"] == record["row"] } << record
+            ensure_project_dirs
+            meta_bump_counts(meta, type) unless existing
+            meta_set_ref(meta, ref, record["id"]) if ref
+            # Journal order (issue #562): commit the allocator state BEFORE the
+            # entity row. A crash between the two writes then costs a row number
+            # (harmless gap) instead of leaving a row on disk with a stale
+            # next_row — which the next put would reallocate and silently evict.
+            save_meta(meta)
+            write_records(type, records.sort_by { |r| r["row"].to_i })
+            touch_index(meta)
+            record.dup
+          end
         end
       end
 
@@ -192,15 +199,17 @@ module Rubik
         raise ArgumentError, "invalid ref name '#{name}'" unless name.match?(REF_PATTERN)
 
         @monitor.synchronize do
-          meta = load_meta
-          target = TYPES.lazy.map { |t| resolve_record(load_records(t), id.to_s, meta) }
-                        .find(&:itself)
-          raise ArgumentError, "entity '#{id}' not found in any type" unless target
+          with_project_lock do
+            meta = load_meta
+            target = TYPES.lazy.map { |t| resolve_record(load_records(t), id.to_s, meta) }
+                          .find(&:itself)
+            raise ArgumentError, "entity '#{id}' not found in any type" unless target
 
-          meta_set_ref(meta, name, target["id"])
-          ensure_project_dirs
-          save_meta(meta)
-          { "ref" => name, "id" => target["id"], "uri" => uri_for(target["type"], target["id"]) }
+            meta_set_ref(meta, name, target["id"])
+            ensure_project_dirs
+            save_meta(meta)
+            { "ref" => name, "id" => target["id"], "uri" => uri_for(target["type"], target["id"]) }
+          end
         end
       end
 
@@ -215,17 +224,20 @@ module Rubik
         return nil unless TYPES.include?(type)
 
         @monitor.synchronize do
-          meta = load_meta
-          records = load_records(type)
-          target = resolve_record(records, id.to_s, meta)
-          return nil unless target
+          with_project_lock do
+            preflight_index_lock!
+            meta = load_meta
+            records = load_records(type)
+            target = resolve_record(records, id.to_s, meta)
+            return nil unless target
 
-          write_records(type, records.reject { |r| r["row"] == target["row"] })
-          meta["counts"] = (meta["counts"] || {}).then { |c| c.merge(type => [c[type].to_i - 1, 0].max) }
-          meta["refs"] = meta.fetch("refs", {}).reject { |_k, v| v == target["id"] }
-          save_meta(meta)
-          touch_index(meta)
-          target
+            write_records(type, records.reject { |r| r["row"] == target["row"] })
+            meta["counts"] = (meta["counts"] || {}).then { |c| c.merge(type => [c[type].to_i - 1, 0].max) }
+            meta["refs"] = meta.fetch("refs", {}).reject { |_k, v| v == target["id"] }
+            save_meta(meta)
+            touch_index(meta)
+            target
+          end
         end
       end
 
@@ -244,12 +256,18 @@ module Rubik
       # projeler). Disk okunur; eksikse boş iskelet.
       def self.index_snapshot(root)
         path = Layout.index_path(File.expand_path(root.to_s))
-        return { "version" => 1, "updated_at" => nil, "projects" => {} } unless File.exist?(path)
+        empty = { "version" => 1, "updated_at" => nil, "projects" => {} }
+        return empty unless File.exist?(path)
 
         raw = JSON.parse(File.read(path, encoding: "UTF-8").scrub)
-        raw.merge("projects" => raw.fetch("projects", {}))
-      rescue JSON::ParserError, Errno::ENOENT
-        { "version" => 1, "updated_at" => nil, "projects" => {} }
+        return empty unless raw.is_a?(Hash)
+
+        # A hand-edited index must not turn the next touch into a TypeError
+        # after the entity rows are already committed (issue #692).
+        projects = raw["projects"].is_a?(Hash) ? raw["projects"] : {}
+        raw.merge("projects" => projects)
+      rescue JSON::ParserError, SystemCallError
+        empty
       end
 
       def index_snapshot
@@ -371,6 +389,14 @@ module Rubik
 
         JSON.parse(File.read(path, encoding: "UTF-8").scrub)
       rescue JSON::ParserError, Errno::ENOENT
+        # Degrade to {} on read (pinned), but preserve the corrupt bytes so a
+        # later save cannot silently erase every ref/count (issue #692).
+        Rubik::Log.warn(:storage, "#{path}: corrupt meta.json — refs and counts reset; original quarantined")
+        begin
+          File.rename(path, "#{path}.corrupt") unless File.exist?("#{path}.corrupt")
+        rescue SystemCallError
+          nil
+        end
         {}
       end
 
@@ -428,24 +454,26 @@ module Rubik
         # Bozuk/Hash-olmayan satır atlanır ve SAYILIR (review: sessiz
         # kısmi-okuma gözlemlenebilir olsun); Hash olmayan JSON değeri
         # (elle düzenleme: "42", ["x"]) tüm tipi zehirlemesin.
-        skipped = 0
-        records = File.foreach(path, encoding: "UTF-8").filter_map do |line|
-          line.strip!
-          next if line.empty?
+        records = []
+        skipped = []
+        File.foreach(path, encoding: "UTF-8") do |line|
+          stripped = line.strip
+          next if stripped.empty?
 
           parsed = begin
-            JSON.parse(line.valid_encoding? ? line : line.scrub)
+            JSON.parse(stripped.valid_encoding? ? stripped : stripped.scrub)
           rescue JSON::ParserError
             nil
           end
           if parsed.is_a?(Hash)
-            parsed
+            records << parsed
           else
-            skipped += 1
-            nil
+            # Keep the raw line: write_records quarantines it before the
+            # parsed set is rewritten, so a torn row is never silently lost.
+            skipped << stripped
           end
         end
-        Rubik::Log.warn(:storage, "#{path}: skipped #{skipped} malformed row(s)") if skipped.positive?
+        Rubik::Log.warn(:storage, "#{path}: skipped #{skipped.size} malformed row(s)") if skipped.any?
         # Paylaşılan cache girdisi dondurulur: dizi + her kayıt hash'i +
         # kayıtların iç koleksiyonları (tags/links — shallow freeze yeterli
         # değildi, en çok uzatılan alanlar sessiz bozulabilirdi).
@@ -456,25 +484,60 @@ module Rubik
           record.each_value { |v| v.freeze if v.is_a?(Array) || v.is_a?(Hash) }
           record.freeze
         end
-        @records_cache[type] = { mtime: mtime, records: records }
+        @records_cache[type] = { mtime: mtime, records: records, corrupt: skipped.freeze }
         records
       rescue Errno::ENOENT
         []
       end
 
       def write_records(type, records)
-        @records_cache.delete(type) # mtime da yenilenir; çifte güvence
+        entry = @records_cache.delete(type) # mtime da yenilenir; çifte güvence
+        quarantine_rows(type, entry[:corrupt]) if entry && entry[:corrupt] && !entry[:corrupt].empty?
         body = records.map { |r| Rubik::Platform.safe_json_generate(r) }.join("\n")
         body += "\n" unless body.empty?
         Rubik::Platform.atomic_write(Layout.entities_path(project_dir, type), body)
       end
 
+      # Malformed rows live on disk until a rewrite; move them aside first so
+      # the parsed-set overwrite is not their only remaining copy (issue #692).
+      def quarantine_rows(type, lines)
+        path = "#{Layout.entities_path(project_dir, type)}.corrupt"
+        File.open(path, "a", encoding: "UTF-8") { |f| lines.each { |line| f.puts(line) } }
+      rescue SystemCallError => e
+        Rubik::Log.warn(:storage, "could not quarantine malformed rows in #{path} (#{e.class}: #{e.message})")
+      end
+
+      # Cross-process serialisation of the whole read-modify-write (issue #692):
+      # the in-process Monitor alone cannot stop two processes from minting the
+      # same row or overwriting each other's meta/records.
+      def with_project_lock
+        ensure_project_dirs
+        File.open(Layout.project_lock_path(project_dir), File::RDWR | File::CREAT | LOCK_NOFOLLOW, 0o600) do |lock|
+          lock.flock(File::LOCK_EX)
+          begin
+            yield
+          ensure
+            lock.flock(File::LOCK_UN)
+          end
+        end
+      end
+
+      # Fail fast on an unsafe index lock path BEFORE any entity bytes are
+      # committed: a symlinked lock must raise here, not after the row is on
+      # disk where a retry would mint a duplicate (issue #692).
+      def preflight_index_lock!
+        lock_path = "#{Layout.index_path(@root)}.lock"
+        FileUtils.mkdir_p(File.dirname(lock_path))
+        File.open(lock_path, File::RDWR | File::CREAT | LOCK_NOFOLLOW, 0o600, &:close)
+      end
+
       # Merkezi indeksi günceller: bu projenin girdisi canlı meta'dan
-      # yeniden yazılır, diğer projelerin girdileri korunur.
-      # @monitor yalnızca TEK Store örneğini serileştirir; farkı projelerin
-      # Store'ları (ve ayrı süreçler) aynı indeksi hedefleyebilir. Okuma-değiştirme-
-      # yazımı indeksten türetilen sabit bir kilit dosyasında flock ile seri
-      # hale getiririz; kilit yalnızca bu kısa kritik bölümü kapsar.
+      # yeniden yazılır, diğer projelerin girdileri korunur. @monitor yalnızca
+      # TEK Store örneğini serileştirir; farklı projelerin Store'ları (ve ayrı
+      # süreçler) aynı indeksi hedefleyebilir. Okuma-değiştirme-yazımı indeksten
+      # türetilen sabit bir kilit dosyasında flock ile seri hale getiririz.
+      # İndeks ikincil bir görünümdür: varlık/meta yazımı tamamlandıktan sonra
+      # burada hata olursa çağıranı asla düşürmeyiz (issue #692).
       def touch_index(meta)
         path = Layout.index_path(@root)
         lock_path = "#{path}.lock"
@@ -497,6 +560,8 @@ module Rubik
             lock.flock(File::LOCK_UN)
           end
         end
+      rescue StandardError => e
+        Rubik::Log.warn(:storage, "index update failed for '#{@project}' (#{e.class}: #{e.message}) — entity data is committed; index retries on the next write")
       end
     end
   end

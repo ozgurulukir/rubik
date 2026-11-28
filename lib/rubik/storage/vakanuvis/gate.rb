@@ -22,6 +22,9 @@ module Rubik
         # Harness'e ASLA geri dokunmaz.
         class Gate
           DEFAULT_MAX_DIGEST_JOBS = 100
+          # A targeted digest that can never compile must not spawn a fresh
+          # LLM subagent on every flush forever (issue #694).
+          MAX_DISTILLER_ATTEMPTS = 3
           attr_reader :store, :supervisor, :dmesg, :session_slug, :max_steps, :model
 
           def initialize(store:, max_steps:, session_slug:, supervisor: nil, dmesg: nil,
@@ -62,6 +65,10 @@ module Rubik
           # 2026-11-01) — işe işlenir, brief goal kaydını kaynak gösterir.
           def submit_with_status(query, spawn: true, goal_ordinal: nil)
             target = Vocabulary.wiki_ref(query)
+            # wiki.home is rebuilt from the compiled pages; a targeted digest
+            # promises a page that would be overwritten immediately (issue #694).
+            return [DistillGate.reserved_receipt(target), :reserved] if target == Vocabulary::HOME_REF
+
             # v2 §4-V5: aynı hedefli iş zaten kuyrukta ya da uçuştaysa makbuz
             # 'already queued' varyantına düşer — çift doğum yok.
             admission = @lock.synchronize do
@@ -97,6 +104,7 @@ module Rubik
             job = @lock.synchronize { @distillers.delete(payload[:id].to_s) }
             return unless job
 
+            crash_detail = nil
             outcome = begin
               inst = @supervisor.respond_to?(:get) ? @supervisor.get(payload[:id].to_s) : nil
               finish_body = inst.respond_to?(:result) ? inst.result : nil
@@ -106,29 +114,22 @@ module Rubik
                 DistillGate.harvest(self, job, finish_body)
               end
             rescue StandardError => e
-              if job[:target]
-                @lock.synchronize { @pending_digests << job }
-                Vakanuvis.log_via(@dmesg, :warn,
-                                  "harvest crashed for #{job[:target]} (#{e.class}: #{e.message}) — digest requeued")
-              else
-                Vakanuvis.log_via(@dmesg, :warn,
-                                  "harvest crashed for batch compile (#{e.class}: #{e.message}) — compile dropped")
-              end
+              crash_detail = "harvest crashed for #{job[:target] || 'batch compile'} (#{e.class}: #{e.message})"
               :crashed
             end
 
             case outcome
             when :compiled
               Vakanuvis.log_via(@dmesg, :info, "distiller compiled #{job[:target] || 'a wiki page'}")
-            when :incomplete
+            when :incomplete, :crashed
               if job[:target]
-                @lock.synchronize { @pending_digests << job }
-                Vakanuvis.log_via(@dmesg, :warn,
-                                  "distiller for #{job[:target]} ended state=#{payload[:state]} — digest requeued")
+                detail = crash_detail || "distiller for #{job[:target]} ended state=#{payload[:state]}"
+                retry_or_drop(job, detail)
               else
-                Vakanuvis.log_via(@dmesg, :warn, "batch distiller ended state=#{payload[:state]} — compile dropped")
+                Vakanuvis.log_via(@dmesg, :warn,
+                                  crash_detail || "batch distiller ended state=#{payload[:state]} — compile dropped")
               end
-            when :crashed, :rejected then nil # kendi dalında detay loglandı (crash requeue/drop; B6 ret sebebi + trim)
+            when :rejected then nil # kendi dalında detay loglandı (B6 ret sebebi + trim)
             else
               # Beklenmedik outcome — yanlış "schema ret" etiketi yerine
               # gerçek değeri yaz (future harvest sembolleri sessiz kalmasın).
@@ -209,6 +210,39 @@ module Rubik
                 nil
               end
             end
+          end
+
+          # Requeue while attempts remain; after the cap release the slot and
+          # leave a durable trace. Without the cap an uncompilable target
+          # respawns an LLM on every flush forever (issue #694).
+          def retry_or_drop(job, detail)
+            attempts = job[:attempts].to_i + 1
+            if attempts < MAX_DISTILLER_ATTEMPTS
+              job[:attempts] = attempts
+              @lock.synchronize { @pending_digests << job }
+              Vakanuvis.log_via(@dmesg, :warn,
+                                "#{detail} — digest requeued (attempt #{attempts}/#{MAX_DISTILLER_ATTEMPTS})")
+            else
+              @lock.synchronize { @digest_targets.delete(job[:target]) }
+              persist_digest_failure(job, attempts)
+              Vakanuvis.log_via(@dmesg, :warn,
+                                "#{detail} — digest dropped after #{attempts} failed attempts; see the persisted failure note")
+            end
+          end
+
+          def persist_digest_failure(job, attempts)
+            slug = Vocabulary.wiki_slug(job[:target]) || Vocabulary.slug(job[:target])
+            Vakanuvis.upsert(
+              @store, type: "note", ref: "annal.digest-failed.#{slug}",
+                      title: "Digest failed — #{job[:target]}",
+                      body: "- Target: #{job[:target]}\n- Query: #{AnnalWriter.one_line(job[:query], 120)}\n" \
+                            "- Failed attempts: #{attempts}",
+                      tags: Vocabulary::ANNAL_TAGS,
+                      links: { "target" => job[:target].to_s }
+            )
+          rescue StandardError => e
+            Vakanuvis.log_via(@dmesg, :warn,
+                              "could not persist digest failure note for #{job[:target]} (#{e.class}: #{e.message})")
           end
 
           # Bus yoksa hasat da olamaz (damıtıcının tamamlanma olayı gelmez):

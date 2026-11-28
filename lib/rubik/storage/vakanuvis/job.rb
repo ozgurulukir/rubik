@@ -18,7 +18,9 @@ module Rubik
         # - goal_ordinal: goal-end auto-digest taşıyıcısı (Q2, 2026-11-01) — brief
         #   goal kaydını (annal.goal.<n> note'u) kaynak listesine ekler;
         #   kapanış ve toplu işlerde nil, satır brief'e hiç girmez
-        Job = Struct.new(:query, :target, :transcript_uris, :batch, :goal_ordinal, keyword_init: true)
+        # - attempts: başarısız damıtıcı koşularının sayısı (issue #694) — kap
+        #   dolduğunda iş kuyruktan ve kapasite rezervasyonundan düşer
+        Job = Struct.new(:query, :target, :transcript_uris, :batch, :goal_ordinal, :attempts, keyword_init: true)
       end
     end
   end
