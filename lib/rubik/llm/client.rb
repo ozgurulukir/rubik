@@ -199,10 +199,11 @@ module Rubik
       # Userinfo is a credential. A malformed URL can embed it in URI's own
       # exception text too, so both the URL and the exception message are
       # scrubbed before they reach an error message (issue #674 finding 7).
-      # One greedy run up to the `@` covers both `user@` and `user:pass@`.
-      # `@` is excluded from the class, so the match is linear; the earlier
-      # nested-quantifier form was flagged as a polynomial ReDoS.
-      USERINFO_IN_TEXT = %r{[^/\s@]+@}
+      # One possessive run up to the `@` covers both `user@` and `user:pass@`.
+      # `@` is excluded from the class, so nothing is lost by refusing to
+      # backtrack; the earlier nested-quantifier form was a polynomial ReDoS
+      # (and a plain greedy `+` still re-scans from every `gsub` start offset).
+      USERINFO_IN_TEXT = %r{[^/\s@]++@}
 
       def self.redact_userinfo(text)
         text.to_s.gsub(USERINFO_IN_TEXT, "[REDACTED]@")
