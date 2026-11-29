@@ -127,20 +127,52 @@ class TestStorageProjectIdentity < Minitest::Test
     assert_nil Layout.migrate_legacy_project(@root, root_dir), "a second migration is a no-op"
   end
 
-  def test_migrate_legacy_project_never_clobbers_an_existing_canonical_dir
+  def test_migrate_legacy_project_merges_into_a_canonical_dir_created_by_sessions
     root_dir = make_dir("workspace", "app")
     legacy_slug = Layout.legacy_project_slug(root_dir)
     canonical_slug = Layout.project_slug(root_dir)
     legacy_dir = Layout.project_dir(@root, legacy_slug)
     canonical_dir = Layout.project_dir(@root, canonical_slug)
-    FileUtils.mkdir_p(legacy_dir)
-    FileUtils.mkdir_p(canonical_dir)
-    File.write(File.join(legacy_dir, "legacy.txt"), "old")
-    File.write(File.join(canonical_dir, "canonical.txt"), "keep")
+    # First run with absorb_artifacts: the recorder creates sessions/ before
+    # the user can run the opt-in migration.
+    FileUtils.mkdir_p(File.join(canonical_dir, "sessions"))
+    File.write(File.join(canonical_dir, "sessions", "new.jsonl"), "new")
+    FileUtils.mkdir_p(File.join(legacy_dir, "store"))
+    File.write(File.join(legacy_dir, "store", "meta.json"), "{}")
+    FileUtils.mkdir_p(File.join(legacy_dir, "sessions"))
+    File.write(File.join(legacy_dir, "sessions", "old.jsonl"), "old")
 
-    assert_nil Layout.migrate_legacy_project(@root, root_dir)
-    assert File.exist?(File.join(legacy_dir, "legacy.txt")), "the legacy dir is preserved on a conflict"
-    assert_equal "keep", File.read(File.join(canonical_dir, "canonical.txt"))
+    assert_equal canonical_dir, Layout.migrate_legacy_project(@root, root_dir)
+
+    assert File.exist?(File.join(canonical_dir, "store", "meta.json")), "legacy store is merged into the existing canonical dir"
+    assert File.exist?(File.join(canonical_dir, "sessions", "old.jsonl"))
+    assert File.exist?(File.join(canonical_dir, "sessions", "new.jsonl"))
+    refute Dir.exist?(File.join(canonical_dir, legacy_slug)), "the legacy dir must not be nested inside canonical"
+    refute Dir.exist?(legacy_dir), "a fully merged legacy dir is removed"
+    assert_nil Layout.migrate_legacy_project(@root, root_dir), "a second migration is a no-op"
+  end
+
+  def test_migrate_legacy_project_keeps_canonical_files_on_conflict
+    root_dir = make_dir("workspace", "app")
+    legacy_slug = Layout.legacy_project_slug(root_dir)
+    canonical_slug = Layout.project_slug(root_dir)
+    legacy_dir = Layout.project_dir(@root, legacy_slug)
+    canonical_dir = Layout.project_dir(@root, canonical_slug)
+    FileUtils.mkdir_p(File.join(legacy_dir, "store"))
+    FileUtils.mkdir_p(File.join(canonical_dir, "store"))
+    File.write(File.join(legacy_dir, "legacy.txt"), "old")
+    File.write(File.join(legacy_dir, "store", "meta.json"), '{"legacy":true}')
+    File.write(File.join(canonical_dir, "canonical.txt"), "keep")
+    File.write(File.join(canonical_dir, "store", "meta.json"), '{"canonical":true}')
+
+    assert_equal canonical_dir, Layout.migrate_legacy_project(@root, root_dir)
+
+    assert_equal '{"canonical":true}', File.read(File.join(canonical_dir, "store", "meta.json")),
+                 "canonical files win a conflict"
+    assert File.exist?(File.join(canonical_dir, "legacy.txt")), "non-conflicting legacy files still move"
+    assert File.exist?(File.join(legacy_dir, "store", "meta.json")),
+           "conflicting legacy files stay behind for the read fallback"
+    refute File.exist?(File.join(legacy_dir, "legacy.txt"))
   end
 
   def test_migrate_legacy_project_is_inert_for_an_explicit_project

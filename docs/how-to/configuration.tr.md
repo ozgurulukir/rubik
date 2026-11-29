@@ -820,8 +820,12 @@ mv ~/.rubik/rubikstorage/<basename> ~/.rubik/rubikstorage/<basename>-<digest>
 ```
 
 ya da konsoldan `Rubik::Storage::Layout.migrate_legacy_project(root, root_dir, config)`
-çağırın. Yardımcı, dizini yalnızca kanonik dizin henüz yoksa taşır; aksi halde
-hiçbir şey yapmaz.
+çağırın. Kanonik proje dizini yoksa yardımcı legacy dizini bütün olarak taşır.
+Dizin zaten varsa (örneğin ilk açılışta session recorder `sessions/`
+oluşturduysa) alt girişleri özyinelemeli birleştirir ve kanonik dosyaların
+üzerine asla yazmaz; çakışan legacy dosyalar okuma fallback'i için geride
+kalır. Birleştirme tamamlandıktan sonra ikinci çağrı etkisizdir. Kanonik
+dizin hâlihazırda var olabileceğinden `mv` yerine yardımcıyı tercih edin.
 
 Fallback eski dosyaları asla silmez. Merkezi `index.json` ikincil ve en iyi
 çaba bir görünümdür; eski yalın taban adı girdisi, proje bir sonraki kez

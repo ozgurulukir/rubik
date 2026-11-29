@@ -72,9 +72,11 @@ module Rubik
         slugify(File.basename(expanded_root(root_dir)))
       end
 
-      # Belgelendirilmiş opt-in temizlik yolu: legacy dizin varsa ve kanonik
-      # dizin yoksa taşır; kanonik zaten varsa üzerine YAZMAZ (nil). Okuma
-      # fallback'i taşıma olmadan da çalışır.
+      # Belgelendirilmiş opt-in temizlik yolu. Kanonik dizin yoksa legacy
+      # dizini bütün olarak taşır. Kanonik dizin zaten varsa (örneğin ilk
+      # çalıştırmada session recorder `sessions/` oluşturduysa) alt girişleri
+      # özyinelemeli birleştirir ve kanonik dosyaların ÜZERİNE YAZMAZ.
+      # Çakışan girişler legacy dizinde bırakılır (okuma fallback'i çalışır).
       def migrate_legacy_project(root, root_dir = Dir.pwd, config = nil)
         legacy = legacy_project_slug(root_dir, config)
         current = project_slug(root_dir, config)
@@ -83,10 +85,29 @@ module Rubik
         legacy_dir = project_dir(root, legacy)
         current_dir = project_dir(root, current)
         return nil unless File.directory?(legacy_dir)
-        return nil if File.exist?(current_dir)
 
-        FileUtils.mv(legacy_dir, current_dir)
+        if File.exist?(current_dir)
+          merge_legacy_tree(legacy_dir, current_dir)
+        else
+          FileUtils.mv(legacy_dir, current_dir)
+        end
         current_dir
+      end
+
+      # Canonical-wins merge: move `from` only when `to` is absent; recurse
+      # into shared directories. Never overwrites and never nests the legacy
+      # directory inside the canonical one.
+      def merge_legacy_tree(from, to)
+        unless File.exist?(to)
+          FileUtils.mv(from, to)
+          return
+        end
+        return unless File.directory?(from) && !File.symlink?(from) && File.directory?(to)
+
+        Dir.children(from).each do |child|
+          merge_legacy_tree(File.join(from, child), File.join(to, child))
+        end
+        Dir.rmdir(from) if Dir.empty?(from)
       end
 
       def expanded_root(root_dir)
