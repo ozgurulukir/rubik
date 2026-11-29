@@ -80,7 +80,7 @@ module Rubik
             # symlinked lock must fail fast, not after the row is on disk
             # where a retry would mint a duplicate (issue #692).
             preflight_index_lock!
-            meta = load_meta
+            meta = load_meta(quarantine: true)
             records = load_records(type)
             existing = id && resolve_record(records, id.to_s, meta)
             raise ArgumentError, "entity '#{id}' not found in #{type}" if id && !existing
@@ -200,7 +200,7 @@ module Rubik
 
         @monitor.synchronize do
           with_project_lock do
-            meta = load_meta
+            meta = load_meta(quarantine: true)
             target = TYPES.lazy.map { |t| resolve_record(load_records(t), id.to_s, meta) }
                           .find(&:itself)
             raise ArgumentError, "entity '#{id}' not found in any type" unless target
@@ -226,7 +226,7 @@ module Rubik
         @monitor.synchronize do
           with_project_lock do
             preflight_index_lock!
-            meta = load_meta
+            meta = load_meta(quarantine: true)
             records = load_records(type)
             target = resolve_record(records, id.to_s, meta)
             return nil unless target
@@ -266,7 +266,7 @@ module Rubik
         # after the entity rows are already committed (issue #692).
         projects = raw["projects"].is_a?(Hash) ? raw["projects"] : {}
         raw.merge("projects" => projects)
-      rescue JSON::ParserError, SystemCallError
+      rescue JSON::ParserError, Errno::ENOENT
         empty
       end
 
@@ -383,21 +383,29 @@ module Rubik
         FileUtils.mkdir_p(Layout.store_dir(project_dir))
       end
 
-      def load_meta
+      def load_meta(quarantine: false)
         path = Layout.meta_path(project_dir)
         return {} unless File.exist?(path)
 
         JSON.parse(File.read(path, encoding: "UTF-8").scrub)
-      rescue JSON::ParserError, Errno::ENOENT
+      rescue JSON::ParserError
         # Degrade to {} on read (pinned), but preserve the corrupt bytes so a
-        # later save cannot silently erase every ref/count (issue #692).
-        Rubik::Log.warn(:storage, "#{path}: corrupt meta.json — refs and counts reset; original quarantined")
-        begin
-          File.rename(path, "#{path}.corrupt") unless File.exist?("#{path}.corrupt")
-        rescue SystemCallError
-          nil
-        end
+        # later save cannot silently erase every ref/count (issue #692). Only
+        # write paths quarantine: a read must not mutate the filesystem.
+        suffix = quarantine ? "; original quarantined" : ""
+        Rubik::Log.warn(:storage, "#{path}: corrupt meta.json — refs and counts reset#{suffix}")
+        quarantine_corrupt_meta(path) if quarantine
         {}
+      rescue Errno::ENOENT
+        {}
+      end
+
+      def quarantine_corrupt_meta(path)
+        # Keep the first corrupt copy; a repeated corruption must not overwrite
+        # the evidence an operator is about to inspect.
+        File.rename(path, "#{path}.corrupt") unless File.exist?("#{path}.corrupt")
+      rescue SystemCallError => e
+        Rubik::Log.warn(:storage, "could not quarantine corrupt meta #{path} (#{e.class}: #{e.message})")
       end
 
       def save_meta(meta)
@@ -500,11 +508,11 @@ module Rubik
 
       # Malformed rows live on disk until a rewrite; move them aside first so
       # the parsed-set overwrite is not their only remaining copy (issue #692).
+      # A failed quarantine aborts the rewrite: overwriting unbacked-up rows
+      # would destroy evidence and data.
       def quarantine_rows(type, lines)
         path = "#{Layout.entities_path(project_dir, type)}.corrupt"
         File.open(path, "a", encoding: "UTF-8") { |f| lines.each { |line| f.puts(line) } }
-      rescue SystemCallError => e
-        Rubik::Log.warn(:storage, "could not quarantine malformed rows in #{path} (#{e.class}: #{e.message})")
       end
 
       # Cross-process serialisation of the whole read-modify-write (issue #692):
@@ -529,6 +537,15 @@ module Rubik
         lock_path = "#{Layout.index_path(@root)}.lock"
         FileUtils.mkdir_p(File.dirname(lock_path))
         File.open(lock_path, File::RDWR | File::CREAT | LOCK_NOFOLLOW, 0o600, &:close)
+      rescue SystemCallError => e
+        # A symlinked lock is a security condition: fail before committing a
+        # row so a retry cannot mint a duplicate. Any other index failure
+        # (permissions, disk) must not block the entity write — the index is
+        # a secondary view and touch_index already degrades best-effort.
+        raise if e.is_a?(Errno::ELOOP)
+
+        Rubik::Log.warn(:storage,
+                        "index lock preflight failed for '#{@project}' (#{e.class}: #{e.message}); continuing (index is best-effort)")
       end
 
       # Merkezi indeksi günceller: bu projenin girdisi canlı meta'dan
