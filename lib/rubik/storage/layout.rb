@@ -66,6 +66,8 @@ module Rubik
 
       # Eski (dar basename) kimlik: yalnız geriye dönük okuma temizliği için.
       # Açık storage.project override'ı varsa legacy kavramı yoktur — nil.
+      # UYARI: legacy anahtar kaynak kökü kodlamaz; aynı taban adlı YENİ bir
+      # checkout eski veriyi kendisinin sanabilir (bkz. configuration.md).
       def legacy_project_slug(root_dir = Dir.pwd, config = nil)
         return nil unless config_get(config, "storage.project", nil).to_s.strip.empty?
 

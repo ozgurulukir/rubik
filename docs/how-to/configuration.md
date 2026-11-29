@@ -953,6 +953,8 @@ By default, a project's storage directory is `<basename>-<digest>`, where
 `/srv/a/app` and `/home/u/other/app`, therefore no longer share one store or
 one snapshot directory.
 
+### New checkouts with a legacy basename
+
 This isolation applies once a project uses the digest identity. A brand-new
 checkout whose basename matches a pre-digest legacy store cannot be told apart
 from the old layout: it reads that legacy store through the fallback until the

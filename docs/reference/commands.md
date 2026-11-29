@@ -620,6 +620,13 @@ Agent work artifacts — goals, plans, memory notes, wiki knowledge, reviews —
 - **Entity types:** `goal`, `plan`, `memory`, `wiki`, `transcript`, `review`, `note`.
 - **Transcript indexing:** when a subagent completes, its transcript is automatically indexed as a `transcript` entity (alias `subagent-<storage-id>`; searchable via `storage search`).
 - **Worktree cleanliness (absorb):** with `storage.absorb_artifacts: true` (the default), NEW session files and subagent transcripts are written under `~/.rubik/rubikstorage/<project>/`; the legacy `.rubik/sessions|subagents` locations keep being read (the `!session` list sees both).
+- **Project identity and legacy data:** the default project key is
+  `<basename>-<digest of the absolute root>`. A brand-new checkout whose
+  basename matches a pre-digest store will read that legacy data until it is
+  migrated/removed, because old keys cannot encode the originating root.
+  Migrate or remove the old directory first, or pin a distinct
+  `storage.project`. See
+  [Project identity](../how-to/configuration.md#project-identity).
 
 ## Plugin (Drop-in Plugin) Management
 The `!plugin` subcommands are used to manage plugins dynamically from inside the REPL:

@@ -806,6 +806,8 @@ Varsayılan olarak bir projenin depo dizini `<basename>-<digest>` biçimindedir;
 taban adı paylaşan iki checkout artık tek bir depoyu veya snapshot dizinini
 paylaşmaz.
 
+### Eski taban adıyla yeni checkout'lar
+
 Bu izolasyon, proje digest kimliğini kullanmaya başladığında geçerlidir.
 Taban adı eski (digest öncesi) bir depoyla eşleşen yepyeni bir checkout eski
 düzenden ayırt edilemez: kanonik depo, oturumlar/transcriptler ve snapshotlar

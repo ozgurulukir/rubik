@@ -597,6 +597,12 @@ Ajan iş dosyaları — hedefler, planlar, bellek notları, wiki bilgisi, incele
 - **Varlık tipleri:** `goal`, `plan`, `memory`, `wiki`, `transcript`, `review`, `note`.
 - **Transcript indeksleme:** subagent tamamlandığında transcriptı otomatik `transcript` varlığı olarak indekslenir (alias `subagent-<storage-id>`; `storage search` ile aranabilir).
 - **Worktree temizliği (absorb):** `storage.absorb_artifacts: true` (varsayılan) iken YENİ oturum dosyaları ve subagent transcriptları `~/.rubik/rubikstorage/<project>/` altına yazılır; eski `.rubik/sessions|subagents` konumları okunmaya devam eder (`!session` listesi ikisini de görür).
+- **Proje kimliği ve eski veri:** varsayılan proje anahtarı
+  `<taban adı>-<mutlak kökün karması>` biçimindedir. Taban adı digest öncesi
+  bir depoyla eşleşen yepyeni bir checkout, eski anahtarlar kaynak kökü
+  kodlayamadığı için taşınana/kaldırılana kadar o eski veriyi okur. Önce eski
+  dizini taşıyın veya kaldırın ya da farklı bir `storage.project` sabitleyin.
+  Bkz. [Proje kimliği](../how-to/configuration.md#project-identity).
 
 ## Eklenti (Drop-in Plugin) Yönetimi
 REPL içerisinden eklentileri (plugins) dinamik olarak yönetmek için `!plugin` alt komutları kullanılır:
