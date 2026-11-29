@@ -607,6 +607,10 @@ When the session closes or the context is disposed, the spatiotemporal LIFO inve
 Agent work artifacts — goals, plans, memory notes, wiki knowledge, reviews — are kept in the central virtual FS-DB instead of files scattered across the worktree; the maestro and `coder` subagents write with the `storage` tool, and everyone reads via URI through `read_file`:
 
 - **Writing (the `coder` archetype only):** the `storage` tool — actions `put` (create/update; returns the id + a `rubik://storage/...` URI), `get`, `list`, `search` (case-insensitive over title/body/tags), `set_ref` (human-readable alias), `delete`.
+  - **Partial updates:** `put` with an existing `id` preserves fields you omit.
+    Pass `replace: true` to restore the old destructive full-replace behavior
+    (omitted body/tags/links/status reset to their defaults). `title` is
+    required to create and optional when updating by id.
 - **Reading (all archetypes — research included, via `read_file`):**
   - `rubik://storage/index` — the central index (projects, counts, timestamps)
   - `rubik://storage/<project>/<type>` — type listing · `rubik://storage/<project>/<type>/<id>` — entity

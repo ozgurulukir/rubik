@@ -32,12 +32,27 @@ module Rubik
         File.join(File.expand_path(home_dir || "."), ".rubik", "sessions")
       end
 
+      # Absorbed session dirs in read-preference order: canonical identity
+      # first, then the legacy bare-basename dir (issue #715) so sessions
+      # written before the digest change stay visible.
+      def self.absorbed_sessions_dirs(root_dir = Dir.pwd, config = nil)
+        root = Rubik::Storage::Layout.storage_root(config)
+        dirs = [absorbed_sessions_dir(root_dir, config)]
+        legacy = Rubik::Storage::Layout.legacy_absorbed_sessions_dir(root, root_dir, config)
+        dirs << legacy if legacy
+        dirs
+      end
+
+      # [dir, scope] pairs for readers that need to label project vs global.
+      def self.session_search_dirs(root_dir = Dir.pwd, home_dir = ENV.fetch("HOME", nil), config: nil)
+        absorbed_sessions_dirs(root_dir, config).map { |dir| [dir, :project] } +
+          [[project_sessions_dir(root_dir), :project], [global_sessions_dir(home_dir), :global]]
+      end
+
       def self.list_sessions(root_dir = Dir.pwd, home_dir = ENV.fetch("HOME", nil), config: nil)
-        dirs = [absorbed_sessions_dir(root_dir, config), project_sessions_dir(root_dir), global_sessions_dir(home_dir)]
         sessions = []
 
-        dirs.each_with_index do |dir, idx|
-          scope = idx < 2 ? :project : :global
+        session_search_dirs(root_dir, home_dir, config: config).each do |dir, scope|
           next unless File.directory?(dir)
 
           Dir.glob(File.join(dir, "*.jsonl")).each do |file|
@@ -52,7 +67,7 @@ module Rubik
 
       def self.find_latest_session(root_dir = Dir.pwd, home_dir = ENV.fetch("HOME", nil), exclude_file: nil, config: nil)
         # Absorbed (project-scope) first, then legacy project, then global.
-        [absorbed_sessions_dir(root_dir, config), project_sessions_dir(root_dir), global_sessions_dir(home_dir)].each do |dir|
+        session_search_dirs(root_dir, home_dir, config: config).map(&:first).each do |dir|
           latest = latest_jsonl_in(dir, exclude_file)
           return latest if latest
         end

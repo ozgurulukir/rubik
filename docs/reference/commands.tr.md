@@ -584,6 +584,10 @@ Oturum kapandığında veya context dispose edildiğinde, spatiotemporal LIFO te
 Ajan iş dosyaları — hedefler, planlar, bellek notları, wiki bilgisi, incelemeler — worktree'ye dağıtılan dosyalar yerine merkezi sanal FS-DB'de tutulur; maestro ve `coder` subagent'ları `storage` aracıyla yazar, herkes `read_file` üzerinden URI ile okur:
 
 - **Yazma (yalnız `coder` archetype'ı):** `storage` aracı — eylemler `put` (oluştur/güncelle; id + `rubik://storage/...` URI'si döner), `get`, `list`, `search` (başlık/gövde/etiket büyük-küçük harf duyarsız), `set_ref` (okunabilir alias), `delete`.
+  - **Kısmi güncelleme:** mevcut bir `id` ile `put`, vermediğiniz alanları korur.
+    Eski yıkıcı tam-değiştirme davranışı için `replace: true` geçin (verilmeyen
+    gövde/etiket/bağlantı/durum varsayılana sıfırlanır). `title` oluştururken
+    zorunlu, id ile güncellerken isteğe bağlıdır.
 - **Okuma (tüm archetype'lar — research dahil, `read_file` üzerinden):**
   - `rubik://storage/index` — merkezi indeks (projeler, sayılar, zaman damgaları)
   - `rubik://storage/<project>/<type>` — tip listesi · `rubik://storage/<project>/<type>/<id>` — varlık

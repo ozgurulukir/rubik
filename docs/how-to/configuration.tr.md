@@ -322,7 +322,7 @@ storage:
   # Depo kökü (~ genişletilir). Projeler altında: <root>/<project>/store/
   root: ~/.rubik/rubikstorage
 
-  # Proje slug'ı override'u; null ise worktree kök dizin adından türetilir
+  # Proje slug'ı override'u; null ise <kök taban adı>-<mutlak kökün 12 hex karması> olarak türetilir
   project: null
 
   # true: yeni oturum dosyaları + subagent transcriptları storage köküne
@@ -795,6 +795,33 @@ subagents:
     orientation: true
     orientation_max_topics: 10
 ```
+
+---
+
+## Proje kimliği
+
+Varsayılan olarak bir projenin depo dizini `<basename>-<digest>` biçimindedir;
+`<digest>`, mutlak (normalize edilmiş) worktree kökünün SHA-256 karmasının ilk
+12 onaltılık karakteridir. Böylece `/srv/a/app` ve `/home/u/other/app` gibi aynı
+taban adı paylaşan iki checkout artık tek bir depoyu veya snapshot dizinini
+paylaşmaz.
+
+`storage.project` ayarlanırsa okunabilir slug sabitlenir. Açık override karmayı
+devre dışı bırakır (depo slug'ı aynen kullanır) ve legacy fallback'i yoktur.
+
+Eski Rubik sürümlerinin yalın taban adı altında yazdığı depolar okunabilir
+kalır: okumalar `<root>/<basename>` dizinine düşer, yazmalar ise her zaman
+kanonik `<basename>-<digest>` dizinine gider. İlk yazma legacy meta'yı ve
+yazılan tipi taşır; diğer tipler fallback üzerinden okunmaya devam eder.
+Okumalar asla taşıma yapmaz. Eski dizini açıkça temizlemek için ya taşıyın:
+
+```bash
+mv ~/.rubik/rubikstorage/<basename> ~/.rubik/rubikstorage/<basename>-<digest>
+```
+
+ya da konsoldan `Rubik::Storage::Layout.migrate_legacy_project(root, root_dir, config)`
+çağırın. Yardımcı, dizini yalnızca kanonik dizin henüz yoksa taşır; aksi halde
+hiçbir şey yapmaz.
 
 ---
 

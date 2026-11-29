@@ -27,6 +27,8 @@ module Rubik
         description: "Central rubik://storage database for goals, plans, memory, wiki, transcripts, reviews, " \
                      "and notes. Actions: 'put' (create/update work artifacts — goal, plan, review, note; " \
                      "returns id and rubik://storage URI), 'get', 'list', 'search', 'set_ref' (alias), 'delete'. " \
+                     "On update-by-id, omitted fields are preserved; pass replace:true to reset them to defaults. " \
+                     "Title is required to create and optional when updating by id. " \
                      "When `vakanuvis` is in your toolbelt, write durable `memory` via `vakanuvis(action: 'record')` " \
                      "and compiled `wiki` via `vakanuvis(action: 'digest')`, reserving direct `put` on `memory`/`wiki` " \
                      "for roles or sessions where `vakanuvis` is unavailable. Keep agent workfiles HERE — not in " \
@@ -46,7 +48,7 @@ module Rubik
               enum: Rubik::Storage::Store::TYPES,
               description: "Entity type: goal, plan, memory, wiki, transcript, review, or note (prefer vakanuvis record/digest for memory/wiki writes when available)."
             },
-            title: { type: "string", description: "Entity title (required for put)." },
+            title: { type: "string", description: "Entity title (required to create; optional when updating by id)." },
             body: { type: "string", description: "Entity body (markdown text)." },
             tags: {
               type: "array", items: { type: "string" },
@@ -59,6 +61,10 @@ module Rubik
             status: { type: "string", description: "Lifecycle status (default 'active')." },
             id: { type: "string", description: "Entity id to update/get/delete: full 'plan.3.<hash16>', 'plan.3', row '3', hash prefix, or ref alias." },
             ref: { type: "string", description: "Alias name bound to the entity (upsert semantics)." },
+            replace: {
+              type: "boolean",
+              description: "On update-by-id, omitted fields are preserved unless replace:true resets them to defaults."
+            },
             query: { type: "string", description: "Search query; every space-separated term must appear (case-insensitive over title/body/tags)." },
             format: { type: "string", enum: ["markdown", "json"], description: "Output format (default markdown)." }
           }
@@ -113,12 +119,21 @@ module Rubik
         # Work artifacts are persisted and searchable: apply the same
         # redaction the session recorder and transcript indexer use so a
         # credential pasted into a title/body cannot land in the DB (#673).
-        record = store.put(
-          type: arg(args, "type"), title: Rubik::Security::Redactor.redact(arg(args, "title").to_s),
-          body: Rubik::Security::Redactor.redact(arg(args, "body", "")), tags: normalize_tags(args),
-          links: arg(args, "links", {}) || {}, status: arg(args, "status", "active"),
-          id: arg(args, "id"), ref: arg(args, "ref")
-        )
+        # Only SUPPLIED fields are forwarded: Store#put preserves omitted
+        # fields on update-by-id (issue #714), so forwarding a default here
+        # would silently wipe them.
+        fields = { type: arg(args, "type"), id: arg(args, "id"), ref: arg(args, "ref") }
+        fields[:title] = Rubik::Security::Redactor.redact(field(args, "title").to_s) if supplied?(args, "title")
+        fields[:body] = Rubik::Security::Redactor.redact(field(args, "body").to_s) if supplied?(args, "body")
+        fields[:tags] = normalize_tags(args) if supplied?(args, "tags")
+        fields[:links] = field(args, "links") || {} if supplied?(args, "links")
+        if supplied?(args, "status")
+          status = field(args, "status")
+          fields[:status] = status unless status.nil?
+        end
+        fields[:replace] = true if field(args, "replace") == true
+
+        record = store.put(**fields)
         return JSON.pretty_generate(record) if json
 
         uri = store.uri_for(record["type"], record["id"])
@@ -204,6 +219,14 @@ module Rubik
 
       def arg(args, key, default = nil)
         args[key] || args[key.to_sym] || default
+      end
+
+      def supplied?(args, key)
+        args.key?(key) || args.key?(key.to_sym)
+      end
+
+      def field(args, key)
+        args.key?(key) ? args[key] : args[key.to_sym]
       end
 
       def normalize_tags(args)

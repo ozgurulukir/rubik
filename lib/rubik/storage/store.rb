@@ -33,6 +33,9 @@ module Rubik
     # kurulumu dosya sistemine dokunmaz).
     class Store
       TYPES = ["goal", "plan", "memory", "wiki", "transcript", "review", "note"].freeze
+      # Omitted-field sentinel for put: nil/false are legitimate VALUES, so
+      # presence cannot be inferred from falsiness (issue #714).
+      UNSET = Object.new.freeze
       ID_PATTERN = /\A([a-z]+)\.(\d+)\.([0-9a-f]{16})\z/
       HASH_PREFIX_MIN = 8
       REF_PATTERN = /\A[a-zA-Z0-9._-]+\z/
@@ -42,11 +45,12 @@ module Rubik
 
       Summary = Struct.new(:id, :row, :title, :status, :updated_at, :tags, keyword_init: true)
 
-      attr_reader :root, :project
+      attr_reader :root, :project, :legacy_project
 
-      def initialize(project:, root: Layout.storage_root)
+      def initialize(project:, root: Layout.storage_root, legacy_project: nil)
         @root = File.expand_path(root.to_s)
         @project = Layout.slugify(project)
+        @legacy_project = legacy_project.nil? ? nil : Layout.slugify(legacy_project)
         @monitor = Monitor.new
         # Parse cache (vakanuvis-v2 §4-V8): tip => {mtime:, records:}. mtime
         # doğrulaması hem yazı sonrası tazeliği hem dış müdahaleyi kapatır.
@@ -61,6 +65,14 @@ module Rubik
         Layout.project_dir(@root, @project)
       end
 
+      # Legacy bare-basename store (issue #715): read-only fallback until an
+      # opt-in Layout.migrate_legacy_project moves it. nil when absent/same.
+      def legacy_project_dir
+        return nil if @legacy_project.nil? || @legacy_project == @project
+
+        Layout.project_dir(@root, @legacy_project)
+      end
+
       def uri_for(type, id)
         Rubik::Uris.storage_entity(project: @project, type: type, id: id)
       end
@@ -68,10 +80,22 @@ module Rubik
       # Oluşturur veya günceller. id verilirse o kayıt (satır adresli)
       # güncellenir — version artar, hash yeniden hesaplanır, id sabit kalır.
       # ref verilirse alias o kaydın id'sine bağlanır.
-      def put(type:, title:, body: "", tags: [], links: {}, status: "active", id: nil, ref: nil)
+      #
+      # Alan semantiği (issue #714): güncellemede verilmeyen alanlar mevcut
+      # kayıttan korunur; replace: true eski tam-değiştirme sözleşmesine
+      # döner (verilmeyen alanlar varsayılana sıfırlanır). create ve
+      # replace: true için title zorunludur.
+      def put(type:, title: UNSET, body: UNSET, tags: UNSET, links: UNSET, status: UNSET, id: nil, ref: nil, replace: false)
         type = type.to_s.downcase
         raise ArgumentError, "unknown entity type '#{type}' (valid: #{TYPES.join(', ')})" unless TYPES.include?(type)
-        raise ArgumentError, "title is required" if title.to_s.strip.empty?
+
+        # Fail fast on a blank supplied title; UNSET is only illegal when the
+        # call cannot resolve an existing record to inherit from.
+        if title.equal?(UNSET)
+          raise ArgumentError, "title is required" if id.nil? || replace
+        elsif title.to_s.strip.empty?
+          raise ArgumentError, "title is required"
+        end
 
         now = Time.now.utc.iso8601
         @monitor.synchronize do
@@ -85,21 +109,25 @@ module Rubik
             existing = id && resolve_record(records, id.to_s, meta)
             raise ArgumentError, "entity '#{id}' not found in #{type}" if id && !existing
 
+            effective_title, effective_body, effective_tags, effective_links, effective_status =
+              effective_fields(existing, replace, title: title, body: body, tags: tags, links: links, status: status)
+
             record =
               if existing
                 existing.merge(
-                  "title" => title.to_s, "body" => body.to_s, "tags" => normalize_tags(tags),
-                  "links" => normalize_links(links), "status" => status.to_s,
-                  "hash" => content_hash(type, title, body, tags, links),
+                  "title" => effective_title.to_s, "body" => effective_body.to_s,
+                  "tags" => normalize_tags(effective_tags), "links" => normalize_links(effective_links),
+                  "status" => effective_status.to_s,
+                  "hash" => content_hash(type, effective_title, effective_body, effective_tags, effective_links),
                   "version" => existing["version"].to_i + 1, "updated_at" => now
                 )
               else
                 row = allocate_row(meta, records, type)
-                hash = content_hash(type, title, body, tags, links)
+                hash = content_hash(type, effective_title, effective_body, effective_tags, effective_links)
                 { "id" => "#{type}.#{row}.#{hash[0, 16]}", "type" => type, "project" => @project,
-                  "row" => row, "hash" => hash, "title" => title.to_s, "body" => body.to_s,
-                  "tags" => normalize_tags(tags), "links" => normalize_links(links),
-                  "status" => status.to_s, "version" => 1, "created_at" => now, "updated_at" => now }
+                  "row" => row, "hash" => hash, "title" => effective_title.to_s, "body" => effective_body.to_s,
+                  "tags" => normalize_tags(effective_tags), "links" => normalize_links(effective_links),
+                  "status" => effective_status.to_s, "version" => 1, "created_at" => now, "updated_at" => now }
               end
 
             records = records.reject { |r| r["row"] == record["row"] } << record
@@ -282,6 +310,25 @@ module Rubik
                     tags: Array(record["tags"]).dup)
       end
 
+      # Resolve the fields a put actually persists. On an update-by-id without
+      # replace, UNSET fields inherit the existing record; otherwise (create or
+      # replace: true) the historical defaults apply (issue #714).
+      def effective_fields(existing, replace, title:, body:, tags:, links:, status:)
+        if existing && !replace
+          [title.equal?(UNSET) ? existing["title"].to_s : title,
+           body.equal?(UNSET) ? existing["body"].to_s : body,
+           tags.equal?(UNSET) ? existing["tags"] : tags,
+           links.equal?(UNSET) ? existing["links"] : links,
+           status.equal?(UNSET) ? existing["status"].to_s : status]
+        else
+          [title.equal?(UNSET) ? "" : title,
+           body.equal?(UNSET) ? "" : body,
+           tags.equal?(UNSET) ? [] : tags,
+           links.equal?(UNSET) ? {} : links,
+           status.equal?(UNSET) ? "active" : status]
+        end
+      end
+
       def resolve_record(records, selector, meta)
         selector = selector.to_s.strip
         return nil if selector.empty?
@@ -384,8 +431,8 @@ module Rubik
       end
 
       def load_meta(quarantine: false)
-        path = Layout.meta_path(project_dir)
-        return {} unless File.exist?(path)
+        path = readable_meta_path
+        return {} unless path
 
         JSON.parse(File.read(path, encoding: "UTF-8").scrub)
       rescue JSON::ParserError
@@ -398,6 +445,20 @@ module Rubik
         {}
       rescue Errno::ENOENT
         {}
+      end
+
+      # Canonical meta wins; a legacy bare-basename store is only consulted
+      # when the canonical file does not exist (issue #715). A corrupt file is
+      # quarantined at the path actually read, never at the other one.
+      def readable_meta_path
+        canonical = Layout.meta_path(project_dir)
+        return canonical if File.exist?(canonical)
+
+        legacy = legacy_project_dir
+        return nil unless legacy
+
+        legacy_meta = Layout.meta_path(legacy)
+        File.exist?(legacy_meta) ? legacy_meta : nil
       end
 
       def quarantine_corrupt_meta(path)
@@ -447,12 +508,12 @@ module Rubik
       end
 
       def load_records(type)
-        path = Layout.entities_path(project_dir, type)
-        return [] unless File.exist?(path)
+        path = readable_records_path(type)
+        return [] unless path && File.exist?(path)
 
         mtime = File.mtime(path)
         cached = @records_cache[type]
-        return cached[:records] if cached && cached[:mtime] == mtime
+        return cached[:records] if cached && cached[:mtime] == mtime && cached[:path] == path
 
         # Depo dosyaları her zaman UTF-8 yazılır (safe_json_generate + "wb");
         # okuma da işlem dış kodlamasına değil UTF-8'a kilitlenir —
@@ -492,10 +553,23 @@ module Rubik
           record.each_value { |v| v.freeze if v.is_a?(Array) || v.is_a?(Hash) }
           record.freeze
         end
-        @records_cache[type] = { mtime: mtime, records: records, corrupt: skipped.freeze }
+        @records_cache[type] = { mtime: mtime, path: path, records: records, corrupt: skipped.freeze }
         records
       rescue Errno::ENOENT
         []
+      end
+
+      # Canonical <type>.jsonl wins; otherwise the legacy file is read (issue
+      # #715). Reads never migrate — the first write lands canonical.
+      def readable_records_path(type)
+        canonical = Layout.entities_path(project_dir, type)
+        return canonical if File.exist?(canonical)
+
+        legacy = legacy_project_dir
+        return nil unless legacy
+
+        legacy_records = Layout.entities_path(legacy, type)
+        File.exist?(legacy_records) ? legacy_records : nil
       end
 
       def write_records(type, records)

@@ -128,11 +128,16 @@ module Rubik
 
       def initialize(storage_dir: File.join(Rubik::Platform.home_dir, ".rubik", "snapshots", "default"),
                      min_interval: DEFAULT_MIN_INTERVAL,
-                     max_snapshots: DEFAULT_MAX_SNAPSHOTS)
+                     max_snapshots: DEFAULT_MAX_SNAPSHOTS,
+                     legacy_storage_dir: nil)
         @storage_dir = storage_dir
+        @legacy_storage_dir = normalized_legacy_dir(legacy_storage_dir, storage_dir)
         @min_interval = min_interval.to_f
         @max_snapshots = [max_snapshots.to_i, 1].max
         @snapshots = []
+        # id => path for snapshots restored from disk, so rotation can clean
+        # up a legacy-directory file instead of looking only canonical.
+        @loaded_paths = {}
         @current_index = -1
         @last_file_write_at = nil
         # The store is written from the manager's write path (outside the
@@ -167,10 +172,11 @@ module Rubik
         @monitor.synchronize do
           return @snapshots.size if @snapshots.any?
 
-          entries = Dir.glob(File.join(@storage_dir, "*.zdeflate")).filter_map do |path|
+          entries = snapshot_paths.filter_map do |path|
             snapshot = load_snapshot_file(path)
             [path, snapshot] if snapshot
           end
+          entries = dedupe_by_id(entries) if @legacy_storage_dir
           # Second-resolution timestamps tie for rapid edits and glob order
           # follows random hex ids. created_at carries sub-second precision.
           # Every loaded value is validated numeric by load_snapshot_file, so
@@ -188,6 +194,7 @@ module Rubik
             end
           end
 
+          @loaded_paths = entries.to_h { |path, snapshot| [snapshot.id, path] }
           @snapshots = entries.map { |_path, snapshot| snapshot }
           @current_index = @snapshots.empty? ? -1 : @snapshots.size - 1
           @snapshots.size
@@ -292,6 +299,34 @@ module Rubik
 
       private
 
+      # Issue #715: legacy bare-basename snapshot dirs are still readable.
+      # nil when absent or identical to the canonical dir.
+      def normalized_legacy_dir(candidate, canonical)
+        return nil if candidate.nil?
+        return nil if File.expand_path(candidate.to_s) == File.expand_path(canonical.to_s)
+
+        candidate
+      end
+
+      def snapshot_paths
+        [@storage_dir, @legacy_storage_dir].compact.flat_map do |dir|
+          Dir.exist?(dir) ? Dir.glob(File.join(dir, "*.zdeflate")) : []
+        end
+      end
+
+      # The same snapshot id can exist in both dirs. Keep the newest
+      # created_at; canonical is listed first so it wins an exact tie.
+      def dedupe_by_id(entries)
+        by_id = {}
+        entries.each do |path, snapshot|
+          current = by_id[snapshot.id]
+          next if current && current[1].created_at >= snapshot.created_at
+
+          by_id[snapshot.id] = [path, snapshot]
+        end
+        by_id.values
+      end
+
       def load_snapshot_file(path)
         snapshot = Snapshot.decompress(File.binread(path))
         return nil unless snapshot.is_a?(Snapshot) && snapshot.files.is_a?(Hash)
@@ -309,6 +344,7 @@ module Rubik
       # storage root. Returns nil for anything else (defense in depth).
       def snapshot_file_path(id)
         return nil unless id.is_a?(String) && id.match?(SNAPSHOT_ID_PATTERN)
+        return @loaded_paths[id] if @loaded_paths.key?(id)
 
         path = File.expand_path(File.join(@storage_dir, "#{id}.zdeflate"))
         root = File.expand_path(@storage_dir) + File::SEPARATOR
