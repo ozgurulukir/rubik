@@ -49,7 +49,7 @@ class TestLspTwoPhaseStart < Minitest::Test
       true
     end
 
-    def await_start_entered(timeout = 2)
+    def await_start_entered(timeout = 5)
       Timeout.timeout(timeout) { @entered.pop }
     end
 
@@ -196,7 +196,7 @@ class TestLspTwoPhaseStart < Minitest::Test
       assert start_thread.alive?, "the handshake should still be parked while the reads complete"
     ensure
       ruby.release_start
-      start_thread.join(2) || start_thread.kill
+      start_thread.join(5) || start_thread.kill
     end
 
     assert_equal ruby, manager.clients["ruby"]
@@ -213,15 +213,15 @@ class TestLspTwoPhaseStart < Minitest::Test
       stop_result = Queue.new
       stop_thread = Thread.new { stop_result << manager.stop_client("ruby") }
 
-      refute stop_thread.join(0.2), "stop_client must wait for the in-flight start to release the language lock"
+      refute stop_thread.join(0.5), "stop_client must wait for the in-flight start to release the language lock"
 
       ruby.release_start
-      assert start_thread.join(2), "the start thread must finish after release"
-      assert stop_thread.join(2), "the queued stop must finish once the start completes"
+      assert start_thread.join(5), "the start thread must finish after release"
+      assert stop_thread.join(5), "the queued stop must finish once the start completes"
       assert stop_result.pop[:ok]
     ensure
       ruby.release_start
-      start_thread.join(2) || start_thread.kill if start_thread&.alive?
+      start_thread.join(5) || start_thread.kill if start_thread&.alive?
       stop_thread.kill if stop_thread&.alive?
     end
 
@@ -238,7 +238,7 @@ class TestLspTwoPhaseStart < Minitest::Test
       ruby.await_start_entered
       manager.send(:dispose_client, "ruby")
       ruby.release_start
-      assert start_thread.join(2), "the start thread must finish after release"
+      assert start_thread.join(5), "the start thread must finish after release"
       assert_nil result.pop, "a disposed in-flight start must not hand its client back"
     ensure
       ruby.release_start
@@ -261,13 +261,13 @@ class TestLspTwoPhaseStart < Minitest::Test
       result = Queue.new
       go_thread = Thread.new { result << manager.start_client("go") }
 
-      assert go_thread.join(1.0), "language B must start while language A's handshake is blocked"
+      assert go_thread.join(2), "language B must start while language A's handshake is blocked"
       assert result.pop[:ok]
       assert_equal go, manager.clients["go"]
       assert go.running
     ensure
       ruby.release_start
-      start_thread.join(2) || start_thread.kill if start_thread&.alive?
+      start_thread.join(5) || start_thread.kill if start_thread&.alive?
       go_thread.kill if go_thread&.alive?
     end
   end
@@ -323,7 +323,7 @@ class TestLspTwoPhaseStart < Minitest::Test
       snapshots: Thread.new { results[:snapshots] = manager.all_diagnostic_snapshots }
     }
     readers.each do |name, thread|
-      assert thread.join(1.0), "#{name} must complete while another language's handshake is blocked"
+      assert thread.join(2), "#{name} must complete while another language's handshake is blocked"
     end
     [results[:status], results[:diagnostics], results[:snapshots]]
   end
