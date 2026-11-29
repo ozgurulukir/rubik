@@ -30,7 +30,7 @@ module Rubik
           @indexer_thread = Thread.new do
             Thread.current[:rubik_ast_warmup_token] = warmup_token
             perform_warm_ast_graph
-          rescue StandardError => e
+          rescue StandardError, SystemStackError => e
             @ast_graph.finish_warmup(warmup_token, state: :failed) if warmup_token
             @logger&.warn("AST graph background indexer thread error: #{e.class}: #{e.message}")
           ensure
@@ -114,13 +114,12 @@ module Rubik
           break if @indexer_stop_requested
 
           full_path = File.join(root_d, rel_file)
-          ext = File.extname(rel_file).downcase
-          files_to_index << rel_file if Rubik::AST::Extractor.supported_extensions.include?(ext) && !(indexed_files.include?(full_path) || indexed_files.include?(rel_file))
+          files_to_index << rel_file if Rubik::AST::Extractor.supports_path?(full_path) && !(indexed_files.include?(full_path) || indexed_files.include?(rel_file))
         end
 
         files_to_process = files_to_index.uniq.select do |rel_file|
-          ext = File.extname(rel_file).downcase
-          Rubik::AST::Extractor.supported_extensions.include?(ext) && File.exist?(File.join(root_d, rel_file))
+          full_path = File.join(root_d, rel_file)
+          Rubik::AST::Extractor.supports_path?(full_path) && File.exist?(full_path)
         end
         total_operations = files_to_process.length + delta[:deleted].length
         @ast_graph.update_warmup(warmup_token, indexed: 0, total: total_operations) if warmup_token
@@ -152,7 +151,7 @@ module Rubik
            (!files_to_index.empty? || !delta[:deleted].empty? || purged.positive?)
           @ast_graph.save_to_cache(@cache_store)
         end
-      rescue StandardError => e
+      rescue StandardError, SystemStackError => e
         warmup_state = :failed
         @logger&.warn("AST graph warm failed: #{e.message}")
         @event_bus&.emit(:ast_warm_failed, error: e.message)

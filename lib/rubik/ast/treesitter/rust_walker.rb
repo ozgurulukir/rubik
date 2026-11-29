@@ -26,6 +26,12 @@ module Rubik
               walk_struct(child, symbols)
             when "enum_item"
               walk_enum(child, symbols)
+            when "trait_item"
+              walk_trait(child, symbols, depth: depth + 1)
+            when "union_item"
+              walk_union(child, symbols)
+            when "type_item"
+              walk_type_alias(child, symbols)
             when "impl_item"
               walk_impl(child, symbols, depth: depth + 1)
             when "function_item"
@@ -63,6 +69,52 @@ module Rubik
             kind: :enum,
             node: node,
             signature: sig.empty? ? "enum #{name}" : sig
+          )
+        end
+
+        def walk_trait(node, symbols, depth:)
+          name_node = node.child_by_field_name("name")
+          return unless name_node
+
+          name = text_for(name_node)
+          sig = clean_signature(node)
+          symbols << build_symbol(
+            name: name,
+            kind: :trait,
+            node: node,
+            signature: sig.empty? ? "trait #{name}" : sig
+          )
+
+          # Default trait methods belong to the trait, not to the top level.
+          body = node.child_by_field_name("body")
+          walk_children(body, symbols, name, depth: depth + 1) if body
+        end
+
+        def walk_union(node, symbols)
+          name_node = node.child_by_field_name("name")
+          return unless name_node
+
+          name = text_for(name_node)
+          sig = clean_signature(node)
+          symbols << build_symbol(
+            name: name,
+            kind: :union,
+            node: node,
+            signature: sig.empty? ? "union #{name}" : sig
+          )
+        end
+
+        def walk_type_alias(node, symbols)
+          name_node = node.child_by_field_name("name")
+          return unless name_node
+
+          name = text_for(name_node)
+          sig = clean_signature(node)
+          symbols << build_symbol(
+            name: name,
+            kind: :type,
+            node: node,
+            signature: sig.empty? ? "type #{name}" : sig
           )
         end
 

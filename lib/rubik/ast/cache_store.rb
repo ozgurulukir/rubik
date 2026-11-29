@@ -5,12 +5,28 @@ require "fileutils"
 require "digest"
 require_relative "symbol"
 require_relative "extraction_result"
+require_relative "treesitter_extractor"
 require_relative "../platform"
 
 module Rubik
   module AST
     class CacheStore
       SCHEMA_VERSION = 2
+
+      # Invalidates cache entries when the extractor that produced them may
+      # have changed: a rubik upgrade, tree-sitter becoming (un)available, or
+      # a different grammar pack. A cache written under a different
+      # fingerprint is discarded wholesale instead of serving stale symbols.
+      def self.extractor_fingerprint
+        version = defined?(Rubik::VERSION) ? Rubik::VERSION : "unknown"
+        ts = defined?(Rubik::AST::TreeSitterExtractor) && Rubik::AST::TreeSitterExtractor.available?
+        grammar = if ts && defined?(TreeSitterLanguagePack)
+                    TreeSitterLanguagePack.respond_to?(:version) ? TreeSitterLanguagePack.version.to_s : "unknown"
+                  else
+                    "none"
+                  end
+        "#{version}|#{ts ? 'ts' : 'no-ts'}|#{grammar}"
+      end
 
       LANGUAGE_MAP = {
         ".rb" => "ruby",
@@ -23,6 +39,11 @@ module Rubik
         ".cpp" => "cpp",
         ".hpp" => "cpp",
         ".cc" => "cpp",
+        ".cxx" => "cpp",
+        ".hxx" => "cpp",
+        ".mjs" => "javascript",
+        ".mts" => "typescript",
+        ".pyi" => "python",
         ".ts" => "typescript",
         ".tsx" => "typescript",
         ".js" => "javascript",
@@ -45,13 +66,16 @@ module Rubik
         File.join(@home_dir, ".rubik", "cache", project_hash, "ast_index.json")
       end
 
-      def save(file_symbols_hash, statuses: {})
+      def save(file_symbols_hash, statuses: {}, sources: {})
         return false unless file_symbols_hash.is_a?(Hash)
 
         statuses = {} unless statuses.is_a?(Hash)
+        sources = {} unless sources.is_a?(Hash)
+        previous = previous_entries
 
         data = {
           "version" => SCHEMA_VERSION,
+          "fingerprint" => self.class.extractor_fingerprint,
           "last_scan" => Time.now.to_i,
           "files" => {}
         }
@@ -79,7 +103,11 @@ module Rubik
           ext = File.extname(full_path).downcase
           lang = LANGUAGE_MAP[ext] || "unknown"
 
-          digest = begin
+          # Unchanged files keep the digest computed at index/load time;
+          # re-hashing every file on each watcher batch dominated save cost.
+          prior = previous[rel_path]
+          digest = (prior["digest"] if prior && self.class.entry_matches_stat?(prior, stat))
+          digest ||= begin
             Digest::SHA256.file(full_path).hexdigest
           rescue Errno::ENOENT, Errno::EACCES
             nil
@@ -98,6 +126,7 @@ module Rubik
             "size" => stat.size,
             "digest" => digest,
             "status" => (statuses[file_path] || :ok).to_s,
+            "source" => (sources[file_path] || :unknown).to_s,
             "symbols" => syms.map { |sym| sym.to_h(include_body: false) }
           }
         end
@@ -127,16 +156,45 @@ module Rubik
       # pre-probe code did. respond_to_missing?-backed proxies report
       # [[:rest]] and are therefore treated as 1-arity: behavioral probing
       # would risk double invocation.
-      def self.save_via(store, snapshot, statuses)
-        accepts_statuses = begin
-          store.method(:save).parameters.any? do |param|
-            kind, name = param
-            kind == :keyrest || ([:key, :keyreq].include?(kind) && name == :statuses)
-          end
+      def self.entry_matches_stat?(entry, stat)
+        return false unless entry.is_a?(Hash)
+        return false unless entry["size"].to_i == stat.size
+
+        cached_mtime_f = entry["mtime_f"]&.to_f
+        if cached_mtime_f
+          (stat.mtime.to_f - cached_mtime_f).abs < 0.0001
+        else
+          stat.mtime.to_i == entry["mtime"].to_i
+        end
+      end
+
+      def previous_entries
+        target = cache_path
+        return {} unless File.exist?(target)
+
+        data = JSON.parse(File.read(target))
+        data.is_a?(Hash) && data["files"].is_a?(Hash) ? data["files"] : {}
+      rescue JSON::ParserError, SystemCallError
+        {}
+      end
+
+      def self.save_via(store, snapshot, statuses, sources = {})
+        params = begin
+          store.method(:save).parameters
         rescue NameError
           nil
         end
-        return store.save(snapshot, statuses: statuses) if accepts_statuses != false
+        accepts_statuses = params.nil? || params.any? do |kind, name|
+          kind == :keyrest || ([:key, :keyreq].include?(kind) && name == :statuses)
+        end
+        if accepts_statuses
+          accepts_sources = params.nil? || params.any? do |kind, name|
+            kind == :keyrest || ([:key, :keyreq].include?(kind) && name == :sources)
+          end
+          return store.save(snapshot, statuses: statuses, sources: sources) if accepts_sources
+
+          return store.save(snapshot, statuses: statuses)
+        end
 
         non_ok = statuses.count { |_, status| status != :ok }
         Rubik::Log.warn(:ast, "#{store.class}#save cannot carry extraction statuses; #{non_ok} file(s) will reload as :ok") if non_ok.positive?
@@ -168,14 +226,20 @@ module Rubik
 
       def load_with_statuses
         target_path = cache_path
-        return [{}, {}] unless File.exist?(target_path)
+        return [{}, {}, {}] unless File.exist?(target_path)
 
         content = File.read(target_path)
         data = JSON.parse(content)
-        return [{}, {}] unless data.is_a?(Hash) && data["version"] == SCHEMA_VERSION && data["files"].is_a?(Hash)
+        return [{}, {}, {}] unless data.is_a?(Hash) && data["version"] == SCHEMA_VERSION && data["files"].is_a?(Hash)
+
+        # A cache written by a different extractor configuration must not be
+        # trusted. Legacy entries have no fingerprint and stay loadable.
+        fingerprint = data["fingerprint"]
+        return [{}, {}, {}] if fingerprint && fingerprint != self.class.extractor_fingerprint
 
         result = {}
         statuses = {}
+        sources = {}
         data["files"].each do |rel_path, cached_info|
           full_path = confined_path(rel_path)
           next unless full_path
@@ -213,14 +277,16 @@ module Rubik
                                   end
                                   status
                                 end
+          raw_source = cached_info["source"]
+          sources[full_path] = raw_source.is_a?(String) ? raw_source.to_sym : :unknown
         end
 
-        [result, statuses]
+        [result, statuses, sources]
       rescue JSON::ParserError, Errno::ENOENT, Errno::EACCES, TypeError, NoMethodError
         # Corrupt-but-valid JSON shapes raise TypeError/NoMethodError inside
         # the entry loop; EACCES covers an unreadable cache file. All mean
         # "cache unusable" → rebuild from scratch.
-        [{}, {}]
+        [{}, {}, {}]
       end
 
       def valid_entry?(file_path, cached_info)

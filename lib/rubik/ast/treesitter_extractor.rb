@@ -25,18 +25,37 @@ module Rubik
 
       LANGUAGE_MAP = {
         ".py" => { parser: "python", walker: TreeSitter::PythonWalker },
+        ".pyi" => { parser: "python", walker: TreeSitter::PythonWalker },
         ".go" => { parser: "go", walker: TreeSitter::GoWalker },
         ".rs" => { parser: "rust", walker: TreeSitter::RustWalker },
         ".ts" => { parser: "typescript", walker: TreeSitter::TypeScriptWalker },
         ".tsx" => { parser: "tsx", walker: TreeSitter::TypeScriptWalker },
+        ".mts" => { parser: "typescript", walker: TreeSitter::TypeScriptWalker },
         ".js" => { parser: "javascript", walker: TreeSitter::TypeScriptWalker },
         ".jsx" => { parser: "javascript", walker: TreeSitter::TypeScriptWalker },
+        ".mjs" => { parser: "javascript", walker: TreeSitter::TypeScriptWalker },
         ".c" => { parser: "c", walker: TreeSitter::CWalker },
         ".h" => { parser: "c", walker: TreeSitter::CWalker },
         ".cpp" => { parser: "cpp", walker: TreeSitter::CWalker },
         ".hpp" => { parser: "cpp", walker: TreeSitter::CWalker },
+        ".cc" => { parser: "cpp", walker: TreeSitter::CWalker },
+        ".cxx" => { parser: "cpp", walker: TreeSitter::CWalker },
+        ".hxx" => { parser: "cpp", walker: TreeSitter::CWalker },
         ".zig" => { parser: "zig", walker: TreeSitter::ZigWalker }
       }.freeze
+
+      # A `.h` file is ambiguous: plain C headers and C++ headers share the
+      # extension. Sniff for constructs C cannot express so a C++ header is
+      # parsed with the cpp grammar instead of producing ERROR nodes and bogus
+      # top-level symbols.
+      CPP_HEADER_MARKERS = [
+        /\bnamespace\s+[A-Za-z_]/,
+        /\btemplate\s*</,
+        /\bclass\s+[A-Za-z_]\w*\s*:/,
+        /\b(?:public|private|protected)\s*:/,
+        /\busing\s+namespace\b/,
+        /\bstd::/
+      ].freeze
 
       class << self
         def available?
@@ -79,13 +98,13 @@ module Rubik
           return unavailable_result unless available?
 
           ext = File.extname(file_path).downcase
-          mapping = LANGUAGE_MAP[ext]
-          return unavailable_result unless mapping
-
           code = content || (File.exist?(file_path) ? File.read(file_path) : "")
           return ExtractionResult.new(symbols: [], status: :ok, source: :tree_sitter) if code.empty?
 
           code = code.encode("UTF-8", invalid: :replace, undef: :replace) unless code.valid_encoding?
+          mapping = mapping_for(ext, code)
+          return unavailable_result unless mapping
+
           parser = parser_for(mapping[:parser])
           return failed_result("no parser for #{mapping[:parser]}") unless parser
 
@@ -107,6 +126,17 @@ module Rubik
         end
 
         private
+
+        def mapping_for(ext, code)
+          mapping = LANGUAGE_MAP[ext]
+          return mapping unless ext == ".h" && cpp_header?(code)
+
+          LANGUAGE_MAP[".hpp"] || mapping
+        end
+
+        def cpp_header?(code)
+          CPP_HEADER_MARKERS.any? { |marker| marker.match?(code) }
+        end
 
         def root_has_error?(node)
           if node.respond_to?(:has_error?)

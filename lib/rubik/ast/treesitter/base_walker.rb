@@ -51,9 +51,9 @@ module Rubik
           node ? node.end_position.row + 1 : 1
         end
 
-        def build_symbol(name:, kind:, node:, signature: nil, calls: [], docstring: nil)
+        def build_symbol(name:, kind:, node:, signature: nil, calls: [], docstring: nil, end_line: nil)
           l_start = line_start(node)
-          l_end = line_end(node)
+          l_end = end_line || line_end(node)
           sig = (signature || name).to_s
           sig = "#{sig[0...300]}..." if sig.length > 300
           Symbol.new(
@@ -65,7 +65,7 @@ module Rubik
             signature: sig,
             calls: calls,
             body_loader: body_loader_for(l_start, l_end),
-            docstring: docstring
+            docstring: docstring || docstring_before(node)
           )
         end
 
@@ -93,10 +93,19 @@ module Rubik
 
         # Helper to extract leading comment or docstring
         def docstring_before(node)
-          parent = node&.parent
+          # Lightweight mock nodes in unit tests may not expose the full
+          # tree-sitter node surface; treat them as having no docstring.
+          return nil unless node.respond_to?(:parent) && node.respond_to?(:start_byte)
+
+          parent = node.parent
           return nil unless parent
 
-          idx = (0...parent.named_child_count).find { |i| parent.named_child(i) == node }
+          # tree-sitter Ruby returns fresh node wrappers, so identity/`==`
+          # never matches; compare source ranges instead.
+          idx = (0...parent.named_child_count).find do |i|
+            sibling = parent.named_child(i)
+            sibling.start_byte == node.start_byte && sibling.end_byte == node.end_byte
+          end
           return nil unless idx&.positive?
 
           prev = parent.named_child(idx - 1)

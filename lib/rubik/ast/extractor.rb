@@ -24,11 +24,22 @@ module Rubik
         ".cpp" => CExtractor,
         ".hpp" => CExtractor,
         ".py" => PythonExtractor,
+        ".pyi" => PythonExtractor,
         ".ts" => TypeScriptExtractor,
         ".tsx" => TypeScriptExtractor,
+        ".mts" => TypeScriptExtractor,
         ".js" => TypeScriptExtractor,
-        ".jsx" => TypeScriptExtractor
+        ".jsx" => TypeScriptExtractor,
+        ".mjs" => TypeScriptExtractor,
+        ".cc" => CExtractor,
+        ".cxx" => CExtractor,
+        ".hxx" => CExtractor
       }.freeze
+
+      # Extensionless Ruby entry points (Rakefile, bin/*, …) are real source
+      # files even though their name carries no language hint.
+      RUBY_BASENAMES = ["Rakefile", "Gemfile", "Guardfile", "Rantfile", "Vagrantfile", "Podfile", "Brewfile", "Thorfile", "Capfile", "Berksfile"].freeze
+      RUBY_EXTRA_EXTENSIONS = [".rake", ".gemspec", ".thor", ".ru"].freeze
 
       EXTENSIONS = FALLBACK_EXTRACTORS
 
@@ -44,7 +55,7 @@ module Rubik
         ext = File.extname(file_path).downcase
 
         # 1. Ruby files: always use Prism-powered RubyExtractor first
-        return RubyExtractor.extract_result(file_path, content) if ext == ".rb"
+        return RubyExtractor.extract_result(file_path, content) if ext == ".rb" || ruby_path?(file_path, content)
 
         # 2. Polyglot files: use the Tree-Sitter AST extractor if available
         if TreeSitterExtractor.available? && TreeSitterExtractor.supports?(ext)
@@ -63,7 +74,7 @@ module Rubik
         # in environments without the tree-sitter pack or for extensions no
         # language extractor claims (:unavailable, legacy Ruby parse).
         fallback_result(file_path, content, ext)
-      rescue StandardError, ScriptError => e
+      rescue StandardError, ScriptError, SystemStackError => e
         Rubik::Log.warn(:ast, "Extraction failed for #{file_path}: #{e.class}: #{e.message}") if ENV["RUBIK_DEBUG"]
         ExtractionResult.new(symbols: [], status: :failed, source: :none, detail: "#{e.class}: #{e.message}")
       end
@@ -77,6 +88,29 @@ module Rubik
 
       def self.supported_extensions
         EXTENSIONS.keys
+      end
+
+      # Warm-up uses this instead of a bare extension list so extensionless
+      # Ruby entry points are indexed too (issue #695).
+      def self.supports_path?(file_path)
+        supported_extensions.include?(File.extname(file_path).downcase) || ruby_path?(file_path)
+      end
+
+      def self.ruby_path?(file_path, content = nil)
+        base = File.basename(file_path.to_s)
+        return true if RUBY_BASENAMES.include?(base)
+        return true if RUBY_EXTRA_EXTENSIONS.include?(File.extname(base).downcase)
+
+        # each_line reads only until the first newline (unlike lines, which
+        # materializes every line) and, unlike a regex, tolerates invalid
+        # UTF-8 bytes in model-generated or on-disk source.
+        shebang = content.to_s.each_line.first
+        shebang ||= begin
+          File.open(file_path, "rb") { |f| f.gets("\n", 4096) } if File.file?(file_path)
+        rescue StandardError
+          nil
+        end
+        shebang.to_s.start_with?("#!") && shebang.to_s.include?("ruby")
       end
     end
   end

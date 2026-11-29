@@ -11,8 +11,18 @@ module Rubik
     # scope of its own, so every loader would resolve the loop's LAST
     # line_num/end_line (regression: test_lazy_hash_and_lazy_body.rb).
     module BodyLoader
+      # A Ruby block always captures its defining `self`, so a lambda built
+      # inside an extractor pins that extractor (and its @content) for as long
+      # as the symbol lives. Build the lambda from a detached owner instead:
+      # its binding then holds only the small body string, not the source.
+      LOADER_FACTORY = Object.new
+
+      def LOADER_FACTORY.build(body)
+        -> { body }
+      end
+
       def body_loader_for(start_line, end_line)
-        -> { extract_lines(start_line, end_line) }
+        LOADER_FACTORY.build(extract_lines(start_line, end_line))
       end
     end
   end
