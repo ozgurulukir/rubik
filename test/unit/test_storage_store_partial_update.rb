@@ -129,6 +129,29 @@ class TestStorageStorePartialUpdate < Minitest::Test
     assert_equal "active", record["status"]
   end
 
+  def test_storage_tool_treats_string_true_as_replace
+    created = seed
+    tool.execute({ "action" => "put", "type" => "plan", "id" => created["id"],
+                   "title" => "String replaced", "replace" => "true" })
+
+    record = @store.get(type: "plan", id: created["id"])
+    assert_equal "String replaced", record["title"]
+    assert_equal "", record["body"]
+    assert_equal [], record["tags"]
+    assert_equal({}, record["links"])
+    assert_equal "active", record["status"]
+  end
+
+  def test_storage_tool_rejects_an_unusable_replace_value
+    created = seed
+    out = tool.execute({ "action" => "put", "type" => "plan", "id" => created["id"],
+                         "replace" => "yes" })
+
+    assert out.error?, "an unusable replace value must be reported, not silently ignored"
+    assert_includes out, "replace must be true or false"
+    assert_equal "Original", @store.get(type: "plan", id: created["id"])["title"]
+  end
+
   def test_storage_tool_does_not_treat_string_false_as_replace
     created = seed
     tool.execute({ "action" => "put", "type" => "plan", "id" => created["id"],

@@ -963,7 +963,7 @@ new checkout with a common basename (`app`, `main`, `src`), migrate or remove
 the legacy directory first, or pin a distinct `storage.project` slug.
 
 Set `storage.project` to pin a human-readable slug. An explicit override
-disables the digest (the store uses the slug verbatim) and has no legacy
+disables the digest (the store uses the slugified override) and has no legacy
 fallback.
 
 Stores written by older Rubik versions under the bare basename remain

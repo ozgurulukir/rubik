@@ -107,7 +107,10 @@ module Rubik
         return unless File.directory?(from) && !File.symlink?(from) && File.directory?(to)
 
         Dir.children(from).each do |child|
-          merge_legacy_tree(File.join(from, child), File.join(to, child))
+          target = File.join(to, child)
+          next if File.symlink?(target) # never write through a planted symlink
+
+          merge_legacy_tree(File.join(from, child), target)
         end
         Dir.rmdir(from) if Dir.empty?(from)
       end

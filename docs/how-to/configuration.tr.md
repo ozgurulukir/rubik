@@ -817,7 +817,7 @@ dizini taşıyın veya kaldırın ya da farklı bir `storage.project` slug'ı
 sabitleyin.
 
 `storage.project` ayarlanırsa okunabilir slug sabitlenir. Açık override karmayı
-devre dışı bırakır (depo slug'ı aynen kullanır) ve legacy fallback'i yoktur.
+devre dışı bırakır (slugify edilmiş override kullanılır) ve legacy fallback'i yoktur.
 
 Eski Rubik sürümlerinin yalın taban adı altında yazdığı depolar okunabilir
 kalır: okumalar `<root>/<basename>` dizinine düşer, yazmalar ise her zaman

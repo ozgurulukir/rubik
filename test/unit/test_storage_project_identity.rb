@@ -175,6 +175,26 @@ class TestStorageProjectIdentity < Minitest::Test
     refute File.exist?(File.join(legacy_dir, "legacy.txt"))
   end
 
+  def test_migrate_legacy_project_never_writes_through_a_child_symlink
+    root_dir = make_dir("workspace", "app")
+    legacy_dir = Layout.project_dir(@root, Layout.legacy_project_slug(root_dir))
+    canonical_dir = Layout.project_dir(@root, Layout.project_slug(root_dir))
+    outside = make_dir("outside")
+    FileUtils.mkdir_p(File.join(legacy_dir, "store"))
+    File.write(File.join(legacy_dir, "store", "meta.json"), "{}")
+    FileUtils.mkdir_p(canonical_dir)
+    begin
+      File.symlink(outside, File.join(canonical_dir, "store"))
+    rescue NotImplementedError, SystemCallError
+      skip "File.symlink not supported on this platform/privilege level"
+    end
+
+    Layout.migrate_legacy_project(@root, root_dir)
+
+    refute File.exist?(File.join(outside, "meta.json")), "the symlink target must not receive legacy files"
+    assert File.exist?(File.join(legacy_dir, "store", "meta.json")), "the legacy file stays put"
+  end
+
   def test_migrate_legacy_project_is_inert_for_an_explicit_project
     root_dir = make_dir("workspace", "app")
     config = { "storage" => { "project" => "pinned" } }

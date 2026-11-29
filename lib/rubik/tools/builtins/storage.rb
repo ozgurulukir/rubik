@@ -131,7 +131,12 @@ module Rubik
           status = field(args, "status")
           fields[:status] = status unless status.nil?
         end
-        fields[:replace] = true if field(args, "replace") == true
+        # Adapters sometimes serialize the boolean as a string; never silently
+        # discard an explicit request to reset omitted fields.
+        replace = field(args, "replace")
+        raise ArgumentError, "replace must be true or false (got #{replace.inspect})" unless [true, false, "true", "false", nil].include?(replace)
+
+        fields[:replace] = true if [true, "true"].include?(replace)
 
         record = store.put(**fields)
         return JSON.pretty_generate(record) if json
