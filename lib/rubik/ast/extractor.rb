@@ -101,7 +101,10 @@ module Rubik
         return true if RUBY_BASENAMES.include?(base)
         return true if RUBY_EXTRA_EXTENSIONS.include?(File.extname(base).downcase)
 
-        shebang = content.to_s[/\A[^\n]*/]
+        # each_line reads only until the first newline (unlike lines, which
+        # materializes every line) and, unlike a regex, tolerates invalid
+        # UTF-8 bytes in model-generated or on-disk source.
+        shebang = content.to_s.each_line.first
         shebang ||= begin
           File.open(file_path, "rb") { |f| f.gets("\n", 4096) } if File.file?(file_path)
         rescue StandardError
