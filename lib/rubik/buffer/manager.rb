@@ -209,7 +209,7 @@ module Rubik
 
             return read_file_content(full_path)
           elsif @buffer.key?(rel_path)
-            return @buffer[rel_path]
+            return @buffer[rel_path].dup
           end
 
           full_path = File.expand_path(rel_path, @root_dir)
@@ -234,6 +234,8 @@ module Rubik
       end
 
       def write(path, content, reset_baseline: false)
+        raise ArgumentError, "Buffer content must be a String, got #{content.class}" unless content.is_a?(String)
+
         @monitor.synchronize do
           rel_path = sanitize_path(path, for_write: true)
           if reset_baseline || !@original_hashes.key?(rel_path)
@@ -241,7 +243,7 @@ module Rubik
             @original_hashes[rel_path] = (Digest::SHA256.hexdigest(read_file_content(full_path)) if File.exist?(full_path))
           end
 
-          @buffer[rel_path] = content
+          @buffer[rel_path] = content.dup
           @dirty_files[rel_path] = true
           @event_bus&.emit(:buffer_changed, path: rel_path)
           content
@@ -395,7 +397,7 @@ module Rubik
         @monitor.synchronize do
           state = {}
           @dirty_files.each_key do |rel_path|
-            state[rel_path] = @buffer[rel_path]
+            state[rel_path] = @buffer[rel_path].dup
           end
           state
         end
@@ -406,7 +408,7 @@ module Rubik
           @buffer.clear
           @dirty_files.clear
           state.each do |rel_path, content|
-            @buffer[rel_path] = content
+            @buffer[rel_path] = content.dup
             @dirty_files[rel_path] = true
           end
         end

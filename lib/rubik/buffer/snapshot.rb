@@ -53,7 +53,10 @@ module Rubik
       def compress
         payload = to_h
         payload["files"] = @files.transform_values { |content| encode_file_content(content) }
-        Zlib::Deflate.deflate(JSON.dump(payload))
+        json = JSON.dump(payload)
+        raise Zlib::DataError, "snapshot exceeds #{MAX_SNAPSHOT_BYTES} bytes" if json.bytesize > MAX_SNAPSHOT_BYTES
+
+        Zlib::Deflate.deflate(json)
       end
 
       def self.decompress(binary_data)
@@ -234,6 +237,9 @@ module Rubik
         File.binwrite(File.join(@storage_dir, "#{snapshot.id}.zdeflate"), snapshot.compress)
         @last_file_write_at = now
         true
+      rescue Zlib::DataError => e
+        Rubik::Log.warn(:buffer, "snapshot not persisted: #{e.class}: #{e.message}")
+        false
       end
 
       # Retention cap (issue #589): drop the oldest snapshots beyond the cap
