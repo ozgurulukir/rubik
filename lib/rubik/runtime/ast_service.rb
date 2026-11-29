@@ -61,7 +61,7 @@ module Rubik
         supported = Rubik::AST::Extractor.supported_extensions
         stale = []
 
-        ast_graph.file_symbols.each_key do |path|
+        ast_graph.indexed_paths.each do |path|
           norm = Rubik::Platform.normalize_path_raw(path)
           norm_cmp = is_win ? norm.downcase : norm
           next unless norm_cmp.start_with?(root_prefix_cmp)

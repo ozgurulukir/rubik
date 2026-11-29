@@ -3,6 +3,7 @@
 require_relative "symbol"
 require_relative "extractor"
 require_relative "cache_store"
+require_relative "lookup_index"
 
 module Rubik
   module AST
@@ -38,6 +39,7 @@ module Rubik
         @file_symbols = Hash.new { |h, k| h[k] = [] }
         @extraction_status = {}
         @extraction_source = {}
+        @lookup_index = LookupIndex.new
         @mutex = Mutex.new
         @warmup_generation = 0
         @warmup_status = { state: :ready, indexed: 0, total: nil, generation: 0 }
@@ -68,8 +70,14 @@ module Rubik
       # file is indexed; avoids building a full snapshot via #file_symbols.
       def indexed?(file_path)
         @mutex.synchronize do
-          @file_symbols.key?(file_path) || !_matching_key_for_path(@file_symbols, file_path).nil?
+          key = @lookup_index.key_for_path(file_path)
+          !key.nil? && @file_symbols.key?(key)
         end
+      end
+
+      # Path-key snapshot without duplicating every symbol array.
+      def indexed_paths
+        @mutex.synchronize { @file_symbols.keys }
       end
 
       def clear
@@ -79,6 +87,7 @@ module Rubik
           @file_symbols.clear
           @extraction_status.clear
           @extraction_source.clear
+          @lookup_index.clear
           @warmup_generation += 1
           @warmup_status = { state: :ready, indexed: 0, total: nil, generation: @warmup_generation }
         end
@@ -118,7 +127,8 @@ module Rubik
         @mutex.synchronize do
           total_symbols = 0
           loaded_files.each do |file_path, syms|
-            ext = File.extname(file_path).downcase
+            stored_key = @lookup_index.canonical_or_self(file_path)
+            ext = File.extname(stored_key).downcase
             lang = CacheStore::LANGUAGE_MAP[ext] || "code"
 
             result = refreshed[file_path]
@@ -128,16 +138,19 @@ module Rubik
               sources[file_path] = result.source
             end
 
-            @file_symbols[file_path] = syms.dup
-            @extraction_status[file_path] = statuses[file_path] || :ok
-            @extraction_source[file_path] = sources ? sources[file_path] : :unknown
+            @file_symbols[stored_key] = syms.dup
+            @extraction_status[stored_key] = statuses[file_path] || :ok
+            @extraction_source[stored_key] = sources ? sources[file_path] : :unknown
+            @lookup_index.register_path(stored_key, stored_key)
             syms.each do |sym|
               @symbols[sym.name] = sym
-              q_key = "#{lang}:#{file_path}##{sym.name}"
+              q_key = "#{lang}:#{stored_key}##{sym.name}"
               @qualified_symbols[q_key] = sym
+              @lookup_index.register_symbol(q_key, sym)
               total_symbols += 1
             end
           end
+          @lookup_index.invalidate_sorted_entries
           total_symbols
         end
       end
@@ -240,27 +253,29 @@ module Rubik
       end
 
       def _remove_file_unlocked(file_path, clear_status: false)
+        stored_key = @lookup_index.key_for_path(file_path) || file_path
+
         if clear_status
-          @extraction_status.delete(file_path)
-          status_key = _matching_key_for_path(@extraction_status, file_path)
-          @extraction_status.delete(status_key) if status_key
-          @extraction_source.delete(file_path)
+          @extraction_status.delete(stored_key)
+          @extraction_source.delete(stored_key)
         end
 
-        existing = @file_symbols.delete(file_path)
-        if existing.nil? || existing.empty?
-          matching_key = _matching_key_for_path(@file_symbols, file_path)
-          existing = @file_symbols.delete(matching_key) if matching_key
-        end
+        existing = @file_symbols.delete(stored_key) || []
+        @lookup_index.unregister_path(stored_key)
+        return if existing.empty?
 
-        return unless existing && !existing.empty?
-
-        ext = File.extname(file_path).downcase
+        ext = File.extname(stored_key).downcase
         lang = CacheStore::LANGUAGE_MAP[ext] || "code"
 
         existing.each do |sym|
-          @qualified_symbols.delete("#{lang}:#{file_path}##{sym.name}")
-          @qualified_symbols.delete("#{lang}:#{sym.file}##{sym.name}") if sym.file
+          q_key = "#{lang}:#{stored_key}##{sym.name}"
+          @qualified_symbols.delete(q_key)
+          @lookup_index.unregister_symbols(q_key, [sym])
+          next unless sym.file
+
+          alt_key = "#{lang}:#{sym.file}##{sym.name}"
+          @qualified_symbols.delete(alt_key)
+          @lookup_index.unregister_symbols(alt_key, [sym])
         end
 
         removed = {}.compare_by_identity
@@ -271,6 +286,7 @@ module Rubik
           replacement = _find_remaining_symbol_unlocked(name)
           replacement ? @symbols[name] = replacement : @symbols.delete(name)
         end
+        @lookup_index.invalidate_sorted_entries
       end
 
       # The plain map keeps the most recently indexed definition of a name, so
@@ -285,28 +301,17 @@ module Rubik
       end
 
       def _get_file_symbols_unlocked(file_path)
-        syms = @file_symbols[file_path]
-        return syms if syms && !syms.empty?
+        key = @lookup_index.key_for_path(file_path)
+        stored = key && @file_symbols.fetch(key, nil)
+        return stored if stored
 
-        matching_key = _matching_key_for_path(@file_symbols, file_path)
-        (matching_key && @file_symbols[matching_key]) || []
+        # Directly-populated maps (tests, migrations) may predate the index.
+        @file_symbols.fetch(file_path, nil) || []
       end
 
       def _get_extraction_status_unlocked(file_path)
-        return @extraction_status[file_path] if @extraction_status.key?(file_path)
-
-        matching_key = _matching_key_for_path(@extraction_status, file_path)
-        matching_key ? @extraction_status[matching_key] : nil
-      end
-
-      def _matching_key_for_path(map, file_path)
-        canonical_target = Rubik::Platform.normalize_path(File.expand_path(file_path))
-        resolved_target = Rubik::Platform.normalize_path(Rubik::Platform.resolved_path_best_effort(file_path))
-        map.keys.find do |k|
-          Rubik::Platform.path_equal?(k, file_path) ||
-            Rubik::Platform.normalize_path(File.expand_path(k)) == canonical_target ||
-            Rubik::Platform.normalize_path(Rubik::Platform.resolved_path_best_effort(k)) == resolved_target
-        end
+        key = @lookup_index.key_for_path(file_path)
+        key ? @extraction_status[key] : nil
       end
     end
   end
