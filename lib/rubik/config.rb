@@ -8,6 +8,7 @@ require_relative "config/deep_ops"
 require_relative "config/store"
 require_relative "config/yaml_scalar"
 require_relative "config/model_catalog"
+require_relative "config/multi_set"
 require_relative "config/pruner"
 require_relative "config/schema"
 require_relative "config/env_loader"
@@ -21,6 +22,7 @@ module Rubik
     include DeepOps
     include Store
     include ModelCatalog
+    include MultiSet
     include SecretPolicy
 
     DEFAULT_CONFIG = Defaults::DEFAULT_CONFIG
@@ -223,43 +225,6 @@ module Rubik
     end
 
     private
-
-    # Sets several dotted keys in one monitor hold and one disk save. Used
-    # when two storage shapes must agree on disk (a default model spec and
-    # its legacy "model" alias). All keys are validated before any mutation,
-    # so a blocked/failed later key cannot leave a partial in-memory update.
-    def set_many(pairs, persist: nil)
-      changes = []
-      res = @monitor.synchronize do
-        entries = pairs.map do |key, value|
-          typed_val = normalize_value(key, value)
-          policy = guard_secret_write(key, typed_val, persist)
-          return { ok: false, error: policy[:block], reason: :policy_blocked } if policy&.key?(:block)
-
-          typed_val = policy[:typed_val] if policy&.key?(:typed_val)
-          [key, typed_val]
-        end
-
-        layer = if persisting?(persist)
-                  persist.to_s.downcase.to_sym == :project ? (@project_layer ||= {}) : (@global_layer ||= {})
-                else
-                  @session_layer ||= {}
-                end
-
-        entries.each do |key, typed_val|
-          old_val = fetch(key)
-          deep_set_key(@data, key, typed_val)
-          deep_set_key(layer, key, typed_val)
-          changes << [key, typed_val, old_val]
-        end
-
-        result = persisting?(persist) ? persist_result(save!(persist)) : { ok: true }
-        result[:reason] = :persist_failed unless result[:ok]
-        result
-      end
-      changes.each { |key, new_val, old_val| notify_change(key, new_val, old_val) if old_val != new_val }
-      res
-    end
 
     # save! returns itself for no-write scopes; persist outcomes are hashes.
     def persist_result(res)
