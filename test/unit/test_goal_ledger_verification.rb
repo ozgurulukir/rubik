@@ -204,6 +204,52 @@ class TestGoalLedgerVerification < Minitest::Test
     assert_equal "stale", JSON.parse(row["body"])["tasks"][0]["status"]
   end
 
+  def test_an_unchanged_failed_check_does_not_reflip_on_every_step
+    led = ledger(tasks: [{ "id" => "t1", "status" => "done", "verify" => exists_spec("lib/gone.rb") }])
+
+    rev_before = led.snapshot[:rev]
+    4.times { GL::Verifier.verify!(led, trigger: :step, root_dir: @root, config: {}) }
+
+    assert_equal rev_before + 1, led.snapshot[:rev], "only the real transition bumps rev (issue #679)"
+    assert_equal 1, @bus_events.size, "one drift event, not one per step"
+    row = @store.get(type: "goal", id: led.snapshot[:storage_id])
+    assert_equal led.snapshot[:rev], JSON.parse(row["body"])["rev"], "the store is rewritten only on transition"
+  end
+
+  def test_a_changed_verify_spec_is_checked_again_after_a_failed_check
+    led = ledger(tasks: [{ "id" => "t1", "status" => "done", "verify" => exists_spec("lib/gone.rb") }])
+    GL::Verifier.verify!(led, trigger: :step, root_dir: @root, config: {})
+    rev_after_first = led.snapshot[:rev]
+
+    # A genuinely new predicate must be re-checked even though the previous
+    # one was already recorded as failed.
+    new_spec = exists_spec("lib/also_gone.rb")
+    ops = [{ "op" => "replace", "path" => "/tasks/0/verify", "value" => new_spec }]
+    led.update(JSON.generate({ "rev" => rev_after_first, "ops" => ops }))
+    rev_before_second = led.snapshot[:rev]
+    GL::Verifier.verify!(led, trigger: :step, root_dir: @root, config: {})
+
+    assert_equal rev_before_second + 1, led.snapshot[:rev], "a changed spec produces a fresh flip"
+    assert_equal 2, @bus_events.size
+  end
+
+  def test_a_status_reset_rechecks_an_unchanged_failed_spec
+    led = ledger(tasks: [{ "id" => "t1", "status" => "done", "verify" => exists_spec("lib/gone.rb") }])
+    GL::Verifier.verify!(led, trigger: :step, root_dir: @root, config: {})
+
+    # The model resets the stale task to done without touching the spec.
+    rev = led.snapshot[:rev]
+    ops = [{ "op" => "replace", "path" => "/tasks/0/status", "value" => "done" }]
+    led.update(JSON.generate({ "rev" => rev, "ops" => ops }))
+    rev_before = led.snapshot[:rev]
+
+    result = GL::Verifier.verify!(led, trigger: :step, root_dir: @root, config: {})
+
+    assert_equal 1, result[:flipped], "a status reset must not hide a still-failing predicate"
+    assert_equal rev_before + 1, led.snapshot[:rev]
+    assert_includes led.to_xml, 'status="stale"'
+  end
+
   def test_environment_note_failure_annotates_last_check_without_status_flip
     led = ledger(notes: [{ "id" => "e1", "text" => "note", "verify" => exists_spec("lib/gone.rb") }])
     GL::Verifier.verify!(led, trigger: :step, root_dir: @root, config: {})

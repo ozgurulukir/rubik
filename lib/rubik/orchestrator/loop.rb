@@ -130,6 +130,7 @@ module Rubik
         # set per run so a reused Loop instance cannot inherit the flag;
         # continue_loop deliberately keeps it (same run resumed).
         @goal_mode = goal_mode
+        @initial_context = initial_context # the mid-run refresh reuses it (issue #679)
         # Fresh inbox per run, aligned with the history reset; continue_loop
         # deliberately keeps the queue (SubagentNoticeInbox contract docs).
         subagent_notice_inbox.reset_for_new_run!
@@ -184,9 +185,7 @@ module Rubik
         begin
           subagent_notice_inbox.keep_for_continuation # retention seam: SubagentNoticeInbox#keep_for_continuation
           extend_budget(extra_steps)
-          target_model = @model
-          opts = target_model ? { model: target_model } : {}
-          opts[:tools] = @tool_registry.schemas
+          opts = resume_request_opts # keeps run(model:)'s override (issue #679)
 
           # Plan 61 D-14: notifications travel as their own user message — appending to
           # @history.last may target a tool/tool-less row that formatters mangle.
@@ -337,7 +336,8 @@ module Rubik
         return unless @history&.first && Prompt::ConversationRows.role_of(@history.first) == "system"
         return if (current_fp = prompt_state_fingerprint(plan_only: plan_only)) == @last_prompt_fingerprint
 
-        @history.first[Prompt::ConversationRows.content_key_of(@history.first)] = render_system_prompt(mode: mode, plan_only: plan_only, extra_context: extra_context)
+        extra = extra_context || @initial_context
+        @history.first[Prompt::ConversationRows.content_key_of(@history.first)] = render_system_prompt(mode: mode, plan_only: plan_only, extra_context: extra)
         @last_prompt_fingerprint = current_fp
       rescue StandardError => e
         Rubik::Log.warn(:orchestrator, "system prompt refresh failed (#{e.class}: #{e.message}); keeping previous system prompt")

@@ -283,6 +283,55 @@ class TestTurnExecutor < Minitest::Test
     refute File.exist?(File.join(@temp_dir, "evil.rb"))
   end
 
+  def test_plain_json_answer_is_not_dispatched_as_a_tool_call
+    result = @executor.call(response(text: '{"name": "Bob", "age": 30}'))
+
+    assert result[:ok], "a bare JSON answer stays an answer, not a tool dispatch (issue #678)"
+    assert_equal '{"name": "Bob", "age": 30}', result[:output]
+    assert_empty(@loop.history.select { |m| m[:role] == "tool" })
+    refute @loop.history.any? { |m| m[:tool_calls] }, "no assistant tool row for a plain answer"
+  end
+
+  def test_fenced_json_answer_without_a_tool_key_is_not_dispatched
+    text = "Add this to config.yml:\n```json\n{\"name\": \"Bob\"}\n```\nThen restart."
+    result = @executor.call(response(text: text))
+
+    assert result[:ok], "prose around a fenced JSON answer is preserved (issue #678)"
+    assert_includes result[:output], "Then restart."
+    assert_empty(@loop.history.select { |m| m[:role] == "tool" })
+  end
+
+  def test_thinking_exhausted_row_carries_the_thought_in_bounded_content
+    long_thought = "reasoning " * 400
+    res = response(text: "", raw: { "finish_reason" => "length" }, thought: long_thought)
+
+    assert_nil @executor.call(res)
+    row = @loop.history.first
+    assert_equal "assistant", row[:role]
+    assert_includes row[:content], "<thought>"
+    assert_includes row[:content], "reasoning"
+    assert_operator row[:content].length, :<=, Rubik::Orchestrator::ContinuationManager::THOUGHT_CONTENT_CAP + 40,
+                    "the wire content is bounded even when reasoning is huge (issue #678)"
+    assert_equal long_thought, row[:thought], "in-process observers keep the full thought"
+  end
+
+  def test_text_before_a_cut_off_tool_call_is_stitched_into_the_answer
+    File.write(File.join(@temp_dir, "note.txt"), "hello")
+    truncated = response(
+      text: "Partial answer before the tool ",
+      raw: { "finish_reason" => "length" },
+      tool_calls: [{ "tool" => "read_file", "args" => { "path" => "note.txt" } }]
+    )
+    assert_nil @executor.call(truncated), "a tool truncation continues the loop"
+
+    result = @executor.call(response(text: "and the rest."))
+    assert result[:ok]
+    assert_equal "Partial answer before the tool and the rest.", result[:output],
+                 "text produced before the cut-off tool call must not be dropped (issue #678)"
+    refute @loop.history.any? { |m| m[:role] == "user" && m[:content].to_s.start_with?("Your tool call was cut off") },
+           "the consumed nudge must not survive the stitch"
+  end
+
   def test_emergency_compact_announces_on_the_channel_event_with_layer
     @loop.instance_variable_set(:@step_count, 2)
     @loop.history << { role: "system", content: "sys" }

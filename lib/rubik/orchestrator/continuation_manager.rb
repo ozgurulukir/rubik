@@ -15,6 +15,8 @@ module Rubik
     # 4. Enforcing the max_auto_continues safety ceiling to prevent runaways.
     class ContinuationManager
       TRUNCATION_REASONS = ["length", "max_tokens"].freeze
+      # Thought-only rows need real content for providers (issue #678).
+      THOUGHT_CONTENT_CAP = 2_000
 
       # The continuation nudges handle_truncation appends right after each
       # partial row; they anchor absorb_partial_rows! to the genuine partial
@@ -119,9 +121,18 @@ module Rubik
             step_event: { type: :auto_continue, reason: :text_truncated, count: @auto_continue_count, max: @max_auto_continues }
           }
         when :tool_truncated
+          # Text produced before the cut-off tool call is still part of the
+          # answer: buffer it like :text_truncated so the stitch keeps it
+          # instead of dropping it (issue #678).
+          partial = text_resp.to_s
+          unless partial.strip.empty?
+            @continuation_buffer << partial
+            @partial_texts << partial
+          end
           {
             continue: true,
             scenario: :tool_truncated,
+            partial_text: partial.strip.empty? ? nil : partial,
             nudge: "Your tool call was cut off due to the output token limit. Please re-invoke the tool call directly with concise arguments.",
             step_event: { type: :auto_continue, reason: :tool_truncated, count: @auto_continue_count, max: @max_auto_continues }
           }
@@ -156,12 +167,19 @@ module Rubik
           history.each_index do |i|
             row = history[i]
             next unless row.is_a?(Hash)
-            next unless continuation_nudge_row?(history[i + 1])
+
+            nudge = history[i + 1]
+            next unless continuation_nudge_row?(nudge)
 
             role = row[:role] || row["role"]
             tool_calls = row[:tool_calls] || row["tool_calls"]
             content = row[:content] || row["content"]
-            history[i] = nil if role == "assistant" && tool_calls.nil? && content == partial
+            next unless role == "assistant" && tool_calls.nil? && content == partial
+
+            # The nudge is the anchor that identifies this row as a partial;
+            # it has no value once the stitched answer replaces it (issue #678).
+            history[i] = nil
+            history[i + 1] = nil
           end
           history.compact!
         end

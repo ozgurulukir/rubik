@@ -93,6 +93,39 @@ class TestOrchestratorContinuationManager < Minitest::Test
     assert_equal "an unrelated later user row", history[1][:content], "history keeps its shape"
   end
 
+  def test_tool_truncation_buffers_text_written_before_the_cut_off_call
+    action = @manager.handle_truncation(
+      finish_reason: "length",
+      text_resp: "Partial report before the tool ",
+      tool_calls: [{ "tool" => "read_file" }],
+      max_tokens: 4096
+    )
+
+    assert_equal :tool_truncated, action[:scenario]
+    assert_equal "Partial report before the tool ", action[:partial_text]
+    assert_equal "Partial report before the tool ", @manager.continuation_buffer,
+                 "text before a cut-off tool call must survive for the stitch (issue #678)"
+  end
+
+  def test_absorb_partial_rows_removes_the_anchored_nudge_rows
+    @manager.handle_truncation(
+      finish_reason: "length", text_resp: "first chunk ", tool_calls: [], max_tokens: 4096
+    )
+    @manager.handle_truncation(
+      finish_reason: "length", text_resp: "second chunk ", tool_calls: [], max_tokens: 4096
+    )
+    history = [
+      { role: "assistant", content: "first chunk " },
+      { role: "user", content: "Your previous response was cut off because it reached the output token limit. Continue." },
+      { role: "assistant", content: "second chunk " },
+      { role: "user", content: "Your previous response was cut off because it reached the output token limit. Continue." }
+    ]
+
+    @manager.absorb_partial_rows!(history)
+
+    assert_empty history, "both partial rows AND their consumed nudges are absorbed (issue #678)"
+  end
+
   def test_stitch_and_reset
     @manager.handle_truncation(
       finish_reason: "length",

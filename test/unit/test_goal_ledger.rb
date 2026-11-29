@@ -331,6 +331,19 @@ class TestGoalLedger < Minitest::Test
     assert_equal current, @store.refs["goal-ledger"], "the ref still names the latest row"
   end
 
+  def test_pruning_never_deletes_another_active_ledgers_rows
+    other = ledger(goal_text: "another process")
+    15.times { |i| other.update(JSON.generate({ "rev" => i, "ops" => [add_task_op(id: "other#{i}")] })) }
+    other_active = other.snapshot[:storage_id]
+    assert @store.get(type: "goal", id: other_active), "setup: the sibling ledger has a live row"
+
+    worker = ledger(goal_text: "this process")
+    20.times { |i| worker.update(JSON.generate({ "rev" => i, "ops" => [add_task_op(id: "worker#{i}")] })) }
+
+    assert @store.get(type: "goal", id: other_active),
+           "a sibling ledger's active row must survive our pruning (issue #679)"
+  end
+
   def test_retention_never_drops_a_suspended_resume_row
     led = ledger
     led.suspend!("attempt" => 1, "goal_id" => "g")

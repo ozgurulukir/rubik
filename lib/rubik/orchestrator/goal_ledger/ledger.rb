@@ -230,9 +230,10 @@ module Rubik
               next unless item.is_a?(Hash)
 
               item["status"] = "stale" if flip[:collection] == "tasks"
+              applied_status = flip[:collection] == "tasks" ? "stale" : item["status"].to_s
               verify_h = item["verify"].is_a?(Hash) ? item["verify"].dup : {}
-              verify_h["last_check"] = { "state" => "failed", "from" => flip[:from].to_s,
-                                         "reason" => flip[:reason].to_s, "at" => flip[:at].to_s }
+              verify_h["last_check"] = { "state" => "failed", "from" => flip[:from].to_s, "to" => applied_status,
+                                         "reason" => flip[:reason].to_s, "at" => flip[:at].to_s, "spec" => flip[:spec] }
               item["verify"] = verify_h
             end
             return nil if flips.empty?
@@ -310,15 +311,13 @@ module Rubik
           Result.new(status: :applied, rev: @doc["rev"], uri: ledger_uri)
         end
 
-        # Keep newest N superseded rows plus the active row and the newest
-        # suspended row (the `.last` resume target). Stale suspended rows from
-        # dead processes are bounded too. A pruning error never rolls back.
         def prune_superseded_rows!
-          rows = @store.list(type: "goal").select { |s| s.tags.include?("goal-ledger") }.sort_by(&:row)
+          rows = @store.list(type: "goal").select { |s| s.tags.include?("goal-ledger") }
+          own_ids = own_revision_ids
+          own = rows.select { |s| own_ids.key?(s.id) }.sort_by(&:row)
           suspended = rows.select { |s| s.status == "suspended" }.sort_by(&:updated_at)
-          keep = [@storage_id, suspended.last&.id].compact
-          keep += rows.reject { |s| keep.include?(s.id) }.last(MAX_RETAINED_REVISIONS).map(&:id)
-          rows.each { |s| @store.delete(type: "goal", id: s.id) unless keep.include?(s.id) }
+          keep = (own.last(MAX_RETAINED_REVISIONS + 1) + suspended.last(MAX_RETAINED_REVISIONS)).to_set(&:id)
+          (own + suspended).map(&:id).uniq.each { |id| @store.delete(type: "goal", id: id) unless keep.include?(id) }
         rescue StandardError => e
           degrade("revision row pruning", e)
         end

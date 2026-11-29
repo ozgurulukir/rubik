@@ -189,6 +189,22 @@ class TestTurnExecutorChannels < Minitest::Test
     assert_equal :completed, inst.state
   end
 
+  def test_subagent_normal_response_resets_the_truncation_strike_count
+    inst = Rubik::TestSupport::TurnScenarioHarness.build_subagent(
+      root_dir: @ws_root, responses: [], max_steps: 6
+    )
+    channel = inst.turn_executor.channel
+    manager = channel.continuation_manager
+    manager.instance_variable_set(:@auto_continue_count, 3)
+    assert manager.ceiling_reached?, "setup: the strike ceiling is exhausted"
+
+    channel.final_text(Rubik::LLM::Response.new(text: "a normal answer"), "a normal answer")
+
+    refute manager.ceiling_reached?, "a normal response closes the truncation chain on the subagent channel (issue #678)"
+    assert_equal 0, manager.auto_continue_count
+    assert_empty manager.continuation_buffer, "resetting strikes must not drop buffered partial text"
+  end
+
   def test_subagent_tool_rows_record_status_and_duration
     File.write(File.join(@ws_root, "note.txt"), "timed row")
     tool_then_finish = [

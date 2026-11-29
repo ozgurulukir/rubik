@@ -228,13 +228,11 @@ module Rubik
         if res[:ok]
           active = goal_active_subagent_count(ctx)
           if active.positive?
-            # Defense behind the loop-level goal guard (GoalWait): a
-            # success terminal escaping with live subagents means the
-            # pipeline is mid-flight — an honest stop beats a false
-            # "Goal Achieved" (field incident 2026-10-05).
+            # Behind the loop-level GoalWait guard: an honest stop beats a false "Goal Achieved".
             reason = "Goal loop concluded with #{active} active subagent(s) still running — not marked complete"
             goal_state.stop!(reason)
             finalize_goal_ledger(goal_ledger, goal_state, :stopped)
+            forget_suspended_goal(ctx, goal_id) # terminal: never revive this as a no-op resume (issue #679)
             ctx.out.puts "\n⚠️ [Rubik::Goal] #{reason}."
             record_pair.call("[Goal attempt ended after #{goal_state.step_count} steps: #{reason}]", tokens: res[:tokens])
           else

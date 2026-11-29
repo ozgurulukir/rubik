@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../shell_deps"
+require_relative "../continuation_manager"
 require_relative "../tool_call_id"
 require_relative "../tool_history"
 
@@ -104,8 +105,8 @@ module Rubik
           if trunc_action[:continue]
             nudge_policy.reset!
             if trunc_action[:thought]
-              thought = Platform.safe_utf8(trunc_action[:thought])
-              @deps.history << { role: "assistant", content: nil, thought: thought }
+              thought = Platform.safe_utf8(trunc_action[:thought]).to_s
+              @deps.history << { role: "assistant", content: "<thought>\n#{thought[0, ContinuationManager::THOUGHT_CONTENT_CAP]}\n</thought>", thought: thought }
             elsif trunc_action[:partial_text]
               @deps.history << { role: "assistant", content: trunc_action[:partial_text] }
             end
