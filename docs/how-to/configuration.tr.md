@@ -806,6 +806,14 @@ Varsayılan olarak bir projenin depo dizini `<basename>-<digest>` biçimindedir;
 taban adı paylaşan iki checkout artık tek bir depoyu veya snapshot dizinini
 paylaşmaz.
 
+Bu izolasyon, proje digest kimliğini kullanmaya başladığında geçerlidir.
+Taban adı eski (digest öncesi) bir depoyla eşleşen yepyeni bir checkout eski
+düzenden ayırt edilemez: kanonik depo, oturumlar/transcriptler ve snapshotlar
+onun yerini alana kadar eski depoyu fallback üzerinden okur. `app`, `main`,
+`src` gibi yaygın bir taban adıyla yeni checkout oluştururken önce eski
+dizini taşıyın veya kaldırın ya da farklı bir `storage.project` slug'ı
+sabitleyin.
+
 `storage.project` ayarlanırsa okunabilir slug sabitlenir. Açık override karmayı
 devre dışı bırakır (depo slug'ı aynen kullanır) ve legacy fallback'i yoktur.
 
