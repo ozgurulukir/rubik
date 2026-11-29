@@ -233,6 +233,23 @@ class TestGoalLedgerVerification < Minitest::Test
     assert_equal 2, @bus_events.size
   end
 
+  def test_a_status_reset_rechecks_an_unchanged_failed_spec
+    led = ledger(tasks: [{ "id" => "t1", "status" => "done", "verify" => exists_spec("lib/gone.rb") }])
+    GL::Verifier.verify!(led, trigger: :step, root_dir: @root, config: {})
+
+    # The model resets the stale task to done without touching the spec.
+    rev = led.snapshot[:rev]
+    ops = [{ "op" => "replace", "path" => "/tasks/0/status", "value" => "done" }]
+    led.update(JSON.generate({ "rev" => rev, "ops" => ops }))
+    rev_before = led.snapshot[:rev]
+
+    result = GL::Verifier.verify!(led, trigger: :step, root_dir: @root, config: {})
+
+    assert_equal 1, result[:flipped], "a status reset must not hide a still-failing predicate"
+    assert_equal rev_before + 1, led.snapshot[:rev]
+    assert_includes led.to_xml, 'status="stale"'
+  end
+
   def test_environment_note_failure_annotates_last_check_without_status_flip
     led = ledger(notes: [{ "id" => "e1", "text" => "note", "verify" => exists_spec("lib/gone.rb") }])
     GL::Verifier.verify!(led, trigger: :step, root_dir: @root, config: {})

@@ -230,8 +230,9 @@ module Rubik
               next unless item.is_a?(Hash)
 
               item["status"] = "stale" if flip[:collection] == "tasks"
+              applied_status = flip[:collection] == "tasks" ? "stale" : item["status"].to_s
               verify_h = item["verify"].is_a?(Hash) ? item["verify"].dup : {}
-              verify_h["last_check"] = { "state" => "failed", "from" => flip[:from].to_s,
+              verify_h["last_check"] = { "state" => "failed", "from" => flip[:from].to_s, "to" => applied_status,
                                          "reason" => flip[:reason].to_s, "at" => flip[:at].to_s, "spec" => flip[:spec] }
               item["verify"] = verify_h
             end
@@ -315,7 +316,7 @@ module Rubik
           own_ids = own_revision_ids
           own = rows.select { |s| own_ids.key?(s.id) }.sort_by(&:row)
           suspended = rows.select { |s| s.status == "suspended" }.sort_by(&:updated_at)
-          keep = (own.last(MAX_RETAINED_REVISIONS + 1) + suspended.last(MAX_RETAINED_REVISIONS)).map(&:id)
+          keep = (own.last(MAX_RETAINED_REVISIONS + 1) + suspended.last(MAX_RETAINED_REVISIONS)).to_set(&:id)
           (own + suspended).map(&:id).uniq.each { |id| @store.delete(type: "goal", id: id) unless keep.include?(id) }
         rescue StandardError => e
           degrade("revision row pruning", e)

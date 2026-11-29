@@ -120,7 +120,12 @@ module Rubik
         def already_failed?(item, spec)
           verify = item.is_a?(Hash) ? item["verify"] : nil
           last = verify.is_a?(Hash) ? verify["last_check"] : nil
-          last.is_a?(Hash) && last["state"] == "failed" && last["spec"] == spec_fingerprint(spec)
+          # Suppress only while the status the flip installed is still the
+          # current one. A model patch that resets a stale task to done must
+          # be re-checked; otherwise the same broken spec stays silently
+          # "done" for the rest of the run.
+          last.is_a?(Hash) && last["state"] == "failed" && last["spec"] == spec_fingerprint(spec) &&
+            last["to"].to_s == item["status"].to_s
         end
 
         # Canonical identity of the predicate being checked. A model patch
