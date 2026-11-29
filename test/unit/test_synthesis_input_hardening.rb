@@ -69,6 +69,16 @@ class TestSynthesisInputHardening < Minitest::Test
     assert_includes result, "Invalid language_or_type"
   end
 
+  def test_repair_runtime_service_accepts_a_versioned_command_name
+    tool = Rubik::Tools::RepairRuntimeTool.new
+
+    result = tool.execute("target" => "command", "language_or_type" => "python3.12",
+                          "proposed_command" => "true", "auto_probe" => false)
+
+    refute_includes result, "Invalid language_or_type",
+                    "a command target names a binary; a version dot must be accepted"
+  end
+
   def test_ask_question_rejects_string_multi_select_flag
     tool = Rubik::Tools::AskQuestionTool.new
 

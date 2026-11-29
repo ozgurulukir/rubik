@@ -93,12 +93,15 @@ module Rubik
       # against. Keyed by plugin name (the package root's basename).
       def record_package(plugin_dir, name, scope: :project)
         target_dir = scope.to_sym == :global ? global_plugins_dir : project_plugins_dir
+        # Inventory the staged package before taking the manifest lock: hashing
+        # every file can be slow and must not serialise unrelated installs.
+        files = PackageInventory.inventory(plugin_dir)
         # Fail-closed on a corrupt manifest (issue #596, cf. record_hash).
         manifest_store.with_manifest_lock(target_dir) do
           manifest_store.refuse_corrupt_manifest!(target_dir, :record, name.to_s)
           manifest = load_manifest(target_dir)
           entry = { "type" => "directory", "scope" => scope.to_s,
-                    "created_at" => Time.now.iso8601, "files" => PackageInventory.inventory(plugin_dir) }
+                    "created_at" => Time.now.iso8601, "files" => files }
           save_manifest(target_dir, manifest.merge(name.to_s => entry))
         end
       end

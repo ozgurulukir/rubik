@@ -93,4 +93,32 @@ class TestManifestConsistencyHardening < Minitest::Test
     manifest = JSON.parse(File.read(File.join(dir, Rubik::Runtime::ManifestStore::MANIFEST_NAME)))
     assert_equal 80, manifest.size, "the read-modify-write cycle must be serialized across processes"
   end
+
+  def test_failed_file_install_preserves_a_concurrent_manifest_entry
+    storage = Rubik::Plugin::Storage.new(root_dir: @temp_dir, home_dir: @home_dir)
+    dir = storage.project_plugins_dir
+    FileUtils.mkdir_p(dir)
+    source = File.join(@temp_dir, "new_plugin.rb")
+    File.write(source, "# new plugin\n")
+    dest = File.join(dir, "new_plugin.rb")
+    baseline = storage.load_manifest(dir)
+    concurrent = { "sha256" => "f" * 64, "scope" => "project", "created_at" => Time.now.to_s }
+
+    FileUtils.stub(:mv, lambda { |_src, staging_dest|
+      manifest_path = File.join(File.dirname(staging_dest), Rubik::Runtime::ManifestStore::MANIFEST_NAME)
+      manifest = JSON.parse(File.read(manifest_path))
+      manifest["other.rb"] = concurrent
+      File.write(manifest_path, JSON.generate(manifest))
+      raise IOError, "rename failed"
+    }) do
+      assert_raises(IOError) do
+        Rubik::Plugin::InstallTransaction.file(source, dest, storage, baseline, "new_plugin.rb", :project)
+      end
+    end
+
+    manifest = storage.load_manifest(dir)
+    assert_equal concurrent, manifest["other.rb"], "rollback must not clobber a concurrent consent entry"
+    refute manifest.key?("new_plugin.rb"), "the failed install must remove its own entry"
+    refute File.exist?(dest)
+  end
 end

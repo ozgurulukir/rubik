@@ -149,8 +149,12 @@ module Rubik
         auto_probe = args.fetch("auto_probe", args.fetch(:auto_probe, true))
 
         return ToolOutput.error("Target and language_or_type must be provided.") if target.empty? || lang.empty?
-        # lang is a config-key leaf (test.runners.<lang>); a dot would nest it.
-        return ToolOutput.error("Invalid language_or_type '#{lang}' — use lowercase letters, digits, '_', '+' and '-' only.") unless lang.match?(/\A[a-z0-9_+-]+\z/)
+
+        # lang is a config-key leaf (test.runners.<lang>) for runner/linter,
+        # where a dot would nest it. A command target names a binary, so a
+        # versioned name such as python3.12 must be accepted.
+        lang_pattern = target == "command" ? /\A[a-z0-9_+.-]+\z/ : /\A[a-z0-9_+-]+\z/
+        return ToolOutput.error("Invalid language_or_type '#{lang}' — use lowercase letters, digits, '.', '_', '+' and '-' only.") unless lang.match?(lang_pattern)
 
         # Phase 1: discovery (automatic probing when no command was provided)
         if !command_provided?(proposed_cmd) && auto_probe
