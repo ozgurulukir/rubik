@@ -31,8 +31,9 @@ module Rubik
             when "class_declaration"
               walk_class(child, symbols)
             when "class"
+              # A named class expression takes its own name; the override is
+              # only the fallback for an anonymous default export.
               walk_class(child, symbols, "default")
-              walk_class(child, symbols)
             when "function_declaration"
               walk_function(child, symbols, current_class, depth: depth + 1)
             when "lexical_declaration", "variable_declaration"

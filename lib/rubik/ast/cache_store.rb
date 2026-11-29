@@ -5,6 +5,7 @@ require "fileutils"
 require "digest"
 require_relative "symbol"
 require_relative "extraction_result"
+require_relative "treesitter_extractor"
 require_relative "../platform"
 
 module Rubik

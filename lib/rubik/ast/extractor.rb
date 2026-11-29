@@ -101,9 +101,9 @@ module Rubik
         return true if RUBY_BASENAMES.include?(base)
         return true if RUBY_EXTRA_EXTENSIONS.include?(File.extname(base).downcase)
 
-        shebang = content.to_s.lines.first
+        shebang = content.to_s[/\A[^\n]*/]
         shebang ||= begin
-          File.open(file_path, "rb", &:readline) if File.file?(file_path)
+          File.open(file_path, "rb") { |f| f.gets("\n", 4096) } if File.file?(file_path)
         rescue StandardError
           nil
         end

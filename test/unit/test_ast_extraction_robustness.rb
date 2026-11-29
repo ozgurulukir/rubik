@@ -4,6 +4,12 @@ require_relative "../test_helper"
 
 class TestASTExtractionRobustness < Minitest::Test
   def test_deeply_nested_ruby_source_returns_a_result_instead_of_raising
+    # 6000 nested arrays can exhaust the smaller Windows native parser stack
+    # before Ruby raises SystemStackError, killing the test process. The
+    # rescue path itself is covered platform-independently by
+    # test_ruby_extractor_reports_system_stack_error_as_failed.
+    skip "6000-deep nesting is not safely testable on Windows" if Rubik::Platform.windows?
+
     source = ("[" * 6000) + ("]" * 6000)
 
     result = Rubik::AST::Extractor.extract_result("deep.rb", source)
@@ -126,6 +132,15 @@ class TestASTExtractionRobustness < Minitest::Test
     assert_includes names, "default#foo"
     assert_includes names, "outer"
     assert_includes names, "inner"
+  end
+
+  def test_named_typescript_class_expression_is_extracted_once
+    skip "tree-sitter unavailable" unless Rubik::AST::TreeSitterExtractor.available?
+
+    symbols = Rubik::AST::Extractor.extract("app.ts", "const Foo = class Bar { baz() {} };\n")
+
+    assert_equal 1, symbols.count { |s| s.name == "Bar" }, "a named class expression must not be visited twice"
+    assert_includes symbols.map(&:name), "Bar#baz"
   end
 
   def test_preproc_include_ends_on_its_own_line

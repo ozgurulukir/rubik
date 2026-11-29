@@ -114,11 +114,12 @@ module Rubik
           break if @indexer_stop_requested
 
           full_path = File.join(root_d, rel_file)
-          files_to_index << rel_file if Rubik::AST::Extractor.supports_path?(rel_file) && !(indexed_files.include?(full_path) || indexed_files.include?(rel_file))
+          files_to_index << rel_file if Rubik::AST::Extractor.supports_path?(full_path) && !(indexed_files.include?(full_path) || indexed_files.include?(rel_file))
         end
 
         files_to_process = files_to_index.uniq.select do |rel_file|
-          Rubik::AST::Extractor.supports_path?(rel_file) && File.exist?(File.join(root_d, rel_file))
+          full_path = File.join(root_d, rel_file)
+          Rubik::AST::Extractor.supports_path?(full_path) && File.exist?(full_path)
         end
         total_operations = files_to_process.length + delta[:deleted].length
         @ast_graph.update_warmup(warmup_token, indexed: 0, total: total_operations) if warmup_token
