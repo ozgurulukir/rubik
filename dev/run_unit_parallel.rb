@@ -76,7 +76,11 @@ inverses = pids.map { |pid| -> { Rubik::Platform.kill_tree(pid) } }
 exit_codes = pids.map do |pid|
   _pid2, status = Process.wait2(pid)
   inverses.pop
-  status.exitstatus
+  # A worker killed by a signal has no exitstatus (nil on every platform).
+  # Report the conventional 128+signal code instead of handing nil to the
+  # zero? check below, which would abort the runner with a NoMethodError and
+  # hide the real failing worker.
+  status.exitstatus || (status.signaled? ? 128 + status.termsig : -1)
 rescue StandardError
   inverses.pop&.call
   -1

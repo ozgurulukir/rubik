@@ -61,6 +61,13 @@ puts "\n[2/4] Executing Lifecycle & Soak Families (#{epochs} epochs)..."
 soak_harness = Rubik::RuntimeValidation::SoakHarness.new(epochs: epochs)
 soak_results = soak_harness.run_all
 
+# Resource leak verdict is measured here, immediately after the lifecycle
+# soak and BEFORE the one-shot scheduler/cache benchmarks. Those benchmarks
+# allocate large scratch fixtures whose retained pages are not a lifecycle
+# leak; counting them made the RSS gate fail intermittently (the same runtime
+# passed or failed depending on allocator/GC timing).
+soak_telemetry = Rubik::RuntimeValidation::Telemetry.snapshot
+
 soak_results.each do |r|
   status = if r[:inconclusive]
              "INCONCLUSIVE"
@@ -103,7 +110,7 @@ final_telemetry = Rubik::RuntimeValidation::Telemetry.snapshot
 t_end = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 total_duration_s = (t_end - t_start).round(2)
 
-resource_checks = Rubik::RuntimeValidation::Assessment.resource_checks(baseline, final_telemetry)
+resource_checks = Rubik::RuntimeValidation::Assessment.resource_checks(baseline, soak_telemetry)
 checks = soak_results.map { |r| r[:inconclusive] ? nil : r[:passed] }
 checks.concat(resource_checks.values)
 checks.concat([:requests100, :requests1000].map do |key|
@@ -128,7 +135,8 @@ report_data = {
   system_info: sys_info,
   telemetry: {
     baseline: baseline,
-    final: final_telemetry
+    final: soak_telemetry,
+    after_benchmarks: final_telemetry
   },
   soak_results: soak_results,
   scheduler_results: sched_results,

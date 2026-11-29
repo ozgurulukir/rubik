@@ -45,7 +45,10 @@ module Rubik
           "| #{key} | #{baseline[key] || 'N/A'} | #{final[key] || 'N/A'} | #{delta || 'N/A'} | <= #{limit} | #{status(@d[:resource_checks][key])} |"
         end
         "## Resources\n\nSnapshots follow GC; threads exclude the stdlib timeout daemon. " \
-          "FD/RSS and process counts use Linux /proc; unavailable probes are INCONCLUSIVE. " \
+          "RSS/FD/process counts use Linux /proc; unavailable probes are INCONCLUSIVE. " \
+          "Resource deltas compare the baseline with the snapshot taken immediately after " \
+          "the lifecycle soak, before the one-shot scheduler/cache benchmarks, so benchmark " \
+          "scratch allocation is not counted as a lifecycle leak. " \
           "Ruby fibers count live Fiber objects; contexts count retained Context objects after GC.\n\n" \
           "| Metric | Baseline | Final | Delta | Tolerance | Verdict |\n|---|---|---|---|---|---|\n#{rows.join("\n")}"
       end
