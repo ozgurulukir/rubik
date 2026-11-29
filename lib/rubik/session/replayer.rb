@@ -5,7 +5,27 @@ require "json"
 module Rubik
   module Session
     class Replayer
-      DESTRUCTIVE_COMMANDS = ["apply", "sh", "rm", "execute"].freeze
+      # !replay re-executes recorded input, so only explicitly read-only bang
+      # commands may pass. A denylist silently re-ran mutating commands such
+      # as !provider set or !session prune --apply.
+      READ_ONLY_COMMANDS = [
+        "help", "commands", "status", "runtime", "fibers", "agents", "services", "dmesg", "history",
+        "diagnostics", "symbols", "outline", "refs", "ast", "providers", "skills", "plugins"
+      ].freeze
+      READ_ONLY_SUBCOMMANDS = {
+        "config" => ["get", "list", "path"],
+        "session" => ["list", "info"],
+        "model" => ["list"],
+        "lsp" => ["status", "servers", "diag", "diagnostics"],
+        "mcp" => ["status", "list", "ping"],
+        "context" => ["status"],
+        "buffer" => ["status"],
+        "tasks" => ["list", "status", "logs"],
+        "subagents" => ["status"],
+        "pruner" => ["status"],
+        "storage" => ["status", "list"],
+        "workspace" => ["list", "status"]
+      }.freeze
 
       # The recorder's current event vocabulary plus the legacy pair. Only
       # input-shaped events are re-executed; output-shaped ones are still
@@ -32,15 +52,15 @@ module Rubik
       end
 
       def replay_file(session_file_path)
-        return false unless File.exist?(session_file_path)
+        return false unless File.file?(session_file_path)
 
         @shell&.instance_variable_set(:@replaying, true)
         File.foreach(session_file_path) do |line|
           next if line.strip.empty?
 
           event = begin
-            JSON.parse(line)
-          rescue JSON::ParserError
+            JSON.parse(scrub_line(line))
+          rescue JSON::ParserError, EncodingError, ArgumentError
             nil
           end
           process_event(event) if event
@@ -66,20 +86,42 @@ module Rubik
         return if cmd_text.nil? || cmd_text.to_s.strip.empty?
 
         input_event = INPUT_EVENT_TYPES.include?(type)
-        if input_event && destructive?(cmd_text)
+        if input_event && !replay_safe?(cmd_text)
           @skipped_events << { event: event, reason: "[skipped: destructive]" }
-        else
+        elsif !input_event
           @replayed_events << event
-          @shell.execute_input(cmd_text.to_s) if input_event
+        else
+          begin
+            @shell.execute_input(cmd_text.to_s)
+            @replayed_events << event
+          rescue StandardError => e
+            # One failing command must not abort the rest of the file. Never
+            # log the text: a session line may quote a secret.
+            @skipped_events << { event: event, reason: "[skipped: #{e.class}]" }
+          end
         end
       end
 
-      def destructive?(cmd_text)
+      # Plain prompts are always replayable; bang commands must be on the
+      # read-only list (or carry a read-only subcommand).
+      def replay_safe?(cmd_text)
         stripped = cmd_text.to_s.strip
-        return false unless stripped.start_with?("!")
+        return true unless stripped.start_with?("!")
 
-        cmd_name = stripped[1..].split(/\s+/, 2).first.to_s.downcase
-        DESTRUCTIVE_COMMANDS.include?(cmd_name)
+        name, sub = stripped.delete_prefix("!").split(/\s+/, 2)
+        name = name.to_s.downcase
+        return true if READ_ONLY_COMMANDS.include?(name)
+
+        allowed = READ_ONLY_SUBCOMMANDS[name]
+        return false unless allowed
+
+        first = sub.to_s.strip.split(/\s+/, 2).first.to_s.downcase
+        first.empty? || allowed.include?(first)
+      end
+
+      def scrub_line(line)
+        text = line.encoding == Encoding::ASCII_8BIT ? line.dup.force_encoding(Encoding::UTF_8) : line
+        text.scrub
       end
     end
   end

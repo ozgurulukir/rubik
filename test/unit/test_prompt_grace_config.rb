@@ -48,8 +48,9 @@ class TestPromptGraceConfig < Minitest::Test
     end
     [-1, 0.5, "no", nil, false].each do |value|
       File.write(@config.project_config_path, YAML.dump("ui" => { "prompt_grace_window_ms" => value }))
-      error = assert_raises(ArgumentError) { Rubik::Config.new(root_dir: @root, home_dir: @home) }
-      assert_includes error.message, KEY
+      config = Rubik::Config.new(root_dir: @root, home_dir: @home)
+      assert_equal 1000, config.fetch(KEY), "invalid YAML value #{value.inspect} must fall back to the default"
+      assert(config.warnings.any? { |w| w.include?(KEY) }, "expected a boot warning for #{value.inspect}")
     end
   end
 end

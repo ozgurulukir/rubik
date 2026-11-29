@@ -32,9 +32,11 @@ module Rubik
           Rubik::Log.warn(:session, "Failed to create sessions directory #{@sessions_dir}: #{e.message}") if ENV["RUBIK_DEBUG"]
         end
 
-        filename = session_name || "session_#{Time.now.strftime('%Y%m%d_%H%M%S')}_#{Process.pid}_#{(Time.now.to_f * 1000).to_i % 1000}.jsonl"
+        filename = sanitized_session_name(session_name) ||
+                   "session_#{Time.now.strftime('%Y%m%d_%H%M%S')}_#{Process.pid}_#{(Time.now.to_f * 1000).to_i % 1000}.jsonl"
         @session_file = File.join(@sessions_dir, filename)
         @events = []
+        @write_warning_emitted = false
       end
 
       def record(type, payload)
@@ -46,18 +48,7 @@ module Rubik
         }
 
         push_event(event)
-        # Session transcripts hold full prompts and tool output: create and
-        # keep them owner-only (issue #673), matching the secret store.
-        File.open(@session_file, "a", 0o600) do |f|
-          begin
-            f.chmod(0o600)
-          rescue SystemCallError => e
-            # A chmod failure must not abort the turn; best-effort matches
-            # Config::Store#ensure_owner_only! and the secret store.
-            Rubik::Log.debug(:session, "could not enforce owner-only session file: #{e.class}: #{e.message}")
-          end
-          f.puts(Rubik::Platform.safe_json_dump(event))
-        end
+        write_event(event)
         event
       end
 
@@ -128,8 +119,8 @@ module Rubik
             next if line.strip.empty?
 
             begin
-              push_event(JSON.parse(line))
-            rescue JSON::ParserError => e
+              push_event(JSON.parse(scrub_line(line)))
+            rescue JSON::ParserError, EncodingError, ArgumentError => e
               # The message would quote session content; log the class only.
               Rubik::Log.debug(:session, "skipped malformed session line (#{e.class})")
             end
@@ -152,6 +143,44 @@ module Rubik
       end
 
       private
+
+      # !session save rejects traversal and dotfiles; the constructor takes
+      # the same care so a caller-supplied name cannot write outside the dir.
+      def sanitized_session_name(name)
+        return nil if name.nil?
+
+        base = File.basename(name.to_s)
+        base unless base.empty? || base.start_with?(".")
+      end
+
+      # An unwritable sessions directory must not abort every input: the
+      # constructor already degrades on mkdir failure, so recording does too.
+      # The event stays in @events; flush/save is where durability is reported.
+      def write_event(event)
+        File.open(@session_file, "a", 0o600) do |f|
+          begin
+            f.chmod(0o600)
+          rescue SystemCallError => e
+            # A chmod failure must not abort the turn; best-effort matches
+            # Config::Store#ensure_owner_only! and the secret store.
+            Rubik::Log.debug(:session, "could not enforce owner-only session file: #{e.class}: #{e.message}")
+          end
+          f.puts(Rubik::Platform.safe_json_dump(event))
+        end
+      rescue SystemCallError, IOError => e
+        unless @write_warning_emitted
+          @write_warning_emitted = true
+          Rubik::Log.warn(:session, "[Session] cannot record to #{@session_file} (#{e.class}: #{e.message}); keeping events in memory")
+        end
+        nil
+      end
+
+      # Binary-tagged lines are "valid" for any byte, so re-tag as UTF-8
+      # before scrubbing; one corrupt line must not hide the whole session.
+      def scrub_line(line)
+        text = line.encoding == Encoding::ASCII_8BIT ? line.dup.force_encoding(Encoding::UTF_8) : line
+        text.scrub
+      end
 
       def push_event(event)
         @events << event

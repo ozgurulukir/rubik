@@ -17,11 +17,12 @@ class TestConfigProviderModels < Minitest::Test
     FileUtils.remove_entry(@temp_home)
   end
 
-  def test_provider_spec_returns_live_hash_for_known_provider
+  def test_provider_spec_returns_a_copy_for_known_provider
     spec = @config.provider_spec("acme")
 
     assert_equal "openai_compatible", spec["type"]
-    assert_same @config.fetch("providers.acme"), spec
+    assert_equal @config.fetch("providers.acme"), spec
+    refute_same @config.fetch("providers.acme"), spec
   end
 
   def test_provider_spec_returns_nil_for_unknown_or_empty_provider

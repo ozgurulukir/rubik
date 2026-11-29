@@ -9,7 +9,7 @@ module Rubik
       private
 
       def normalize_value(key, value)
-        typed = Schema.coerce(key, parse_scalar_value(value))
+        typed = deep_stringify_keys(Schema.coerce(key, parse_scalar_value(value)))
         Schema.validate_value!(key, typed, strict: true)
         return typed unless typed.is_a?(Hash)
 

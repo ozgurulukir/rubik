@@ -157,16 +157,16 @@ module Rubik
       def self.restore_session(shell, session_file)
         return { ok: false, error: "Session file not found: #{session_file}" } unless File.exist?(session_file)
 
-        events = []
+        event_count = 0
         turns = []
         last_prompt = nil
 
-        File.foreach(session_file) do |line|
+        File.foreach(session_file, mode: "rb") do |line|
           next if line.strip.empty?
 
-          begin
-            event = JSON.parse(line)
-          rescue JSON::ParserError => e
+          event = begin
+            JSON.parse(scrub_line(line))
+          rescue JSON::ParserError, EncodingError, ArgumentError => e
             # A corrupt line is dropped from the replayed history — say so
             # instead of losing the row in silence (persistence-path
             # honesty; partial writes after a crash are the normal cause).
@@ -174,18 +174,18 @@ module Rubik
             next
           end
 
-          events << event
+          event_count += 1
           type = event["type"].to_s
           payload = event["payload"]
 
           case type
           when "user_turn"
-            content = payload.is_a?(Hash) ? (payload["content"] || payload.to_s) : payload.to_s
+            content = event_text(payload.is_a?(Hash) ? payload["content"] : payload)
             content = content.sub(/\A!goal\s+/i, "Goal: ")
             turns << { role: "user", content: content }
             last_prompt = content
           when "assistant_response"
-            content = payload.is_a?(Hash) ? (payload["content"] || payload.to_s) : payload.to_s
+            content = event_text(payload.is_a?(Hash) ? payload["content"] : payload)
             turns << { role: "assistant", content: content }
           when "repl_command"
             if payload.is_a?(Hash)
@@ -201,19 +201,19 @@ module Rubik
               end
             end
           when "input", "prompt"
-            content = if payload.is_a?(Hash)
-                        payload["raw"] || payload["content"] || payload["input"] || payload.to_s
-                      else
-                        payload.to_s
-                      end
+            content = event_text(if payload.is_a?(Hash)
+                                   payload["raw"] || payload["content"] || payload["input"] || payload
+                                 else
+                                   payload
+                                 end)
             turns << { role: "user", content: content }
             last_prompt = content
           when "output", "assistant"
-            content = if payload.is_a?(Hash)
-                        payload["content"] || payload["output"] || payload.to_s
-                      else
-                        payload.to_s
-                      end
+            content = event_text(if payload.is_a?(Hash)
+                                   payload["content"] || payload["output"] || payload
+                                 else
+                                   payload
+                                 end)
             turns << { role: "assistant", content: content }
           end
         end
@@ -244,7 +244,7 @@ module Rubik
           ok: true,
           path: session_file,
           turns_hydrated: turns.size,
-          event_count: events.size,
+          event_count: event_count,
           last_prompt: last_prompt || "No prompt",
           replayed_count: turns.size
         }
@@ -263,22 +263,19 @@ module Rubik
           first_line = f.gets
           return nil unless first_line
 
-          last_char = first_line[-1]
-          event_count = first_line.count("\n")
-          buf = +""
+          # Byte counting keeps a corrupt UTF-8 line from aborting the count.
+          last_byte = first_line.getbyte(-1)
+          event_count = first_line.bytes.count(10)
+          buf = String.new(encoding: Encoding::BINARY)
           while f.read(65_536, buf)
-            event_count += buf.count("\n")
-            last_char = buf[-1]
+            event_count += buf.bytes.count(10)
+            last_byte = buf.getbyte(-1)
           end
           # Count a final line left unterminated by a truncated write.
-          event_count += 1 if last_char && last_char != "\n"
+          event_count += 1 if last_byte && last_byte != 10
         end
 
-        first_event = begin
-          JSON.parse(first_line)
-        rescue JSON::ParserError
-          {}
-        end
+        first_event = parse_event_line(first_line) || {}
 
         last_prompt = nil
         chunk_size = 4096
@@ -301,21 +298,18 @@ module Rubik
             lines.reverse_each do |line|
               next if line.strip.empty?
 
-              ev = begin
-                JSON.parse(line)
-              rescue JSON::ParserError
-                next
-              end
+              ev = parse_event_line(line)
+              next unless ev
 
               type = ev["type"].to_s
               next unless PROMPT_EVENT_TYPES.include?(type)
 
               payload = ev["payload"]
-              last_prompt = if payload.is_a?(Hash)
-                              payload["content"] || payload["command"] || payload["raw"] || payload.to_s
-                            else
-                              payload.to_s
-                            end
+              last_prompt = event_text(if payload.is_a?(Hash)
+                                         payload["content"] || payload["command"] || payload["raw"] || payload
+                                       else
+                                         payload
+                                       end)
               break
             end
           end
@@ -336,6 +330,42 @@ module Rubik
       rescue StandardError
         nil
       end
+
+      # Session lines may be binary-tagged or carry a corrupt byte. Re-tag
+      # before scrubbing (ASCII-8BIT is "valid" for any byte) so a single bad
+      # line cannot make the whole session invisible to listing/restore.
+      def self.scrub_line(line)
+        text = line.encoding == Encoding::ASCII_8BIT ? line.dup.force_encoding(Encoding::UTF_8) : line
+        text.scrub
+      end
+      private_class_method :scrub_line
+
+      # Legacy/hand-edited files store turns as content-block arrays; extract
+      # their text instead of calling String#sub on an Array during restore.
+      def self.event_text(value)
+        case value
+        when String then value
+        when Array
+          value.filter_map do |part|
+            case part
+            when String then part
+            when Hash then part["text"] || part["content"]
+            end
+          end.join
+        when Hash then value["text"] || value["content"] || value.to_s
+        else value.to_s
+        end
+      end
+      private_class_method :event_text
+
+      def self.parse_event_line(line)
+        return nil if line.nil?
+
+        JSON.parse(scrub_line(line))
+      rescue JSON::ParserError, EncodingError, ArgumentError
+        nil
+      end
+      private_class_method :parse_event_line
     end
   end
 end

@@ -239,7 +239,10 @@ module Rubik
 
         config.each do |key, val|
           current_key = prefix.empty? ? key.to_s : "#{prefix}.#{key}"
-          validate_typed_value!(current_key, val)
+          # strict:false returns false for a bad typed value; re-validate
+          # strictly so callers still receive the actionable message.
+          validate_typed_value!(current_key, val, strict: strict) ||
+            validate_typed_value!(current_key, val, strict: true)
           if schema.is_a?(Hash) && !schema.key?(key.to_s)
             candidate_keys = schema.keys
             candidates = defined?(Rubik::Tools::FuzzyMatcher) ? Rubik::Tools::FuzzyMatcher.best_matches(key.to_s, candidate_keys) : []
@@ -256,7 +259,9 @@ module Rubik
             raise ArgumentError, suggestion_msg if strict
 
             @warnings << suggestion_msg
-          elsif val.is_a?(Hash) && schema.is_a?(Hash) && schema[key.to_s].is_a?(Hash) && !schema[key.to_s].empty?
+          elsif schema.is_a?(Hash) && schema[key.to_s].is_a?(Hash) && !schema[key.to_s].empty?
+            raise ArgumentError, "#{current_key} must be a Hash, got #{val.inspect}" unless val.is_a?(Hash)
+
             validate_schema(val, schema[key.to_s], current_key, strict: strict)
           end
         end

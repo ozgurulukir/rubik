@@ -10,36 +10,23 @@ module Rubik
     module ModelCatalog
       def set_model_spec(role, provider:, name:, endpoint: nil, host: nil, persist: nil)
         role_str = role.to_s.downcase
-        old_spec = fetch("models.#{role_str}")
-        @data["models"] ||= {}
         spec_hash = {
           "provider" => provider.to_s,
           "name" => name.to_s
         }
         target_endpoint = endpoint || host
         spec_hash["endpoint"] = target_endpoint if target_endpoint
-        @data["models"][role_str] = spec_hash
 
-        @data["model"] = spec_hash.dup if role_str == "default"
-
-        if persisting?(persist)
-          scope_sym = persist.to_s.downcase.to_sym == :project ? :project : :global
-          layer = scope_sym == :project ? (@project_layer ||= {}) : (@global_layer ||= {})
-          layer["models"] ||= {}
-          layer["models"][role_str] = deep_dup(spec_hash)
-          layer["model"] = deep_dup(spec_hash) if role_str == "default"
+        # Funnel through set so the write is monitor-synchronized, typed and
+        # layered like every other config mutation; set also notifies.
+        # A default role updates the legacy "model" alias too. Write both
+        # keys in one transaction so one disk save cannot leave them
+        # disagreeing, and a failed save is reported instead of swallowed.
+        if role_str == "default"
+          set_many({ "models.default" => spec_hash, "model" => spec_hash }, persist: persist)
         else
-          @session_layer ||= {}
-          @session_layer["models"] ||= {}
-          @session_layer["models"][role_str] = deep_dup(spec_hash)
-          @session_layer["model"] = deep_dup(spec_hash) if role_str == "default"
+          set("models.#{role_str}", spec_hash, persist: persist)
         end
-
-        res = persisting?(persist) ? persist_result(save!(persist)) : { ok: true }
-        res[:reason] = :persist_failed unless res[:ok]
-        notify_change("models.#{role_str}", spec_hash, old_spec)
-        notify_change("model", spec_hash, old_spec) if role_str == "default"
-        res
       end
 
       # ── Provider-model catalog (providers.<name> storage shape) ──────────
@@ -85,6 +72,22 @@ module Rubik
       end
 
       private
+
+      # A complete spec replaces the merged one wholesale so a stale endpoint
+      # from a lower-precedence layer is not inherited. Called per layer in
+      # precedence order by Config#recompute_data!.
+      def replace_complete_model_specs!(merged, cfg)
+        if cfg["models"].is_a?(Hash)
+          cfg["models"].each do |role, spec|
+            next unless spec.is_a?(Hash) && spec["provider"] && spec["name"]
+
+            merged["models"] ||= {}
+            merged["models"][role.to_s] = deep_dup(spec)
+          end
+        end
+        model = cfg["model"]
+        merged["model"] = deep_dup(model) if model.is_a?(Hash) && model["provider"] && model["name"]
+      end
 
       def mutate_provider_models(provider, persist:)
         p_spec = provider_spec(provider)

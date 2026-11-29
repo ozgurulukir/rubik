@@ -171,10 +171,12 @@ module Rubik
           store.roots.to_h { |root| [root, store[root]] }
         end
         data.is_a?(Hash) ? deep_stringify_keys(data) : {}
-      rescue Psych::Exception, SystemCallError => e
+      rescue Psych::Exception, PStore::Error, SystemCallError => e
         # Psych::Exception, not just SyntaxError: YAML::Store#load safe_loads
         # without aliases or Date, so a hand-edited "x: 2026-01-01" raises
         # Psych::DisallowedClass and must still boot with defaults + warning.
+        # PStore::Error covers a non-Hash document (a YAML sequence or scalar)
+        # whose roots cannot be enumerated — a hand-edit, not a boot crash.
         warn_msg = "Cannot load config because #{e.message}. To fix, verify valid YAML syntax in #{path}."
         @warnings << warn_msg
         {}
