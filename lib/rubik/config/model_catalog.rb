@@ -19,9 +19,14 @@ module Rubik
 
         # Funnel through set so the write is monitor-synchronized, typed and
         # layered like every other config mutation; set also notifies.
-        res = set("models.#{role_str}", spec_hash, persist: persist)
-        set("model", spec_hash, persist: persist) if role_str == "default"
-        res
+        # A default role updates the legacy "model" alias too. Write both
+        # keys in one transaction so one disk save cannot leave them
+        # disagreeing, and a failed save is reported instead of swallowed.
+        if role_str == "default"
+          set_many({ "models.default" => spec_hash, "model" => spec_hash }, persist: persist)
+        else
+          set("models.#{role_str}", spec_hash, persist: persist)
+        end
       end
 
       # ── Provider-model catalog (providers.<name> storage shape) ──────────

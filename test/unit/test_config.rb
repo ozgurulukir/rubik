@@ -94,6 +94,15 @@ class TestConfig < Minitest::Test
     end
   end
 
+  def test_default_model_spec_persists_both_keys
+    config1 = Rubik::Config.new(root_dir: @temp_dir, home_dir: @temp_home)
+    config1.set_model_spec(:default, provider: "ollama", name: "both-keys", persist: :global)
+
+    config2 = Rubik::Config.new(root_dir: @temp_dir, home_dir: @temp_home)
+    assert_equal "both-keys", config2.fetch("models.default.name")
+    assert_equal "both-keys", config2.fetch("model.name")
+  end
+
   def test_model_persistence_and_restart_without_stale_host
     config1 = Rubik::Config.new(root_dir: @temp_dir, home_dir: @temp_home)
     config1.set("providers.cline", {
