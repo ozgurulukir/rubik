@@ -20,7 +20,7 @@ architecture protocol).
 ```bash
 bundle exec rake              # default: full unit suite (single-process) + integration
 bundle exec rake test:fast    # measured-slow files excluded
-bundle exec rake test:slow    # the 16 isolated slow files
+bundle exec rake test:slow    # the 17 isolated slow files
 bundle exec rubocop           # zero-warning policy, repo-wide
 ```
 

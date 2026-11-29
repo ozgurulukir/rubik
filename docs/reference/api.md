@@ -16,10 +16,10 @@ require "rubik"      # lib/rubik.rb requires the full stack: Config, LLM,
                      # Tools, Orchestrator, Runtime, Buffer, Security, Sandbox.
 ```
 
-The gem root exposes only `Rubik::Error` (base class), the plain
-`Rubik.current_shell`/`Rubik.runtime_manager` accessors, and a deprecated
-ambient accessor (`Rubik.runtime` — warns; use the context/`shell` coeffect
-instead, see §4).
+The gem root exposes `Rubik::Error` (base class) and `Rubik::StateError < Rubik::Error`
+(shared state-machine violation error), the plain `Rubik.current_shell`/`Rubik.runtime_manager`
+accessors, and a deprecated ambient accessor (`Rubik.runtime` — warns; use the
+context/`shell` coeffect instead, see §4).
 
 ## 2. Minimal embedding example
 
@@ -146,7 +146,8 @@ manager.dispose!                     # full LIFO unwind
 
 | Error | Raised by | Meaning |
 | :--- | :--- | :--- |
-| `Rubik::Error` | gem root | Base class for Rubik errors |
+| `Rubik::Error` | gem root (`lib/rubik/errors.rb`) | Base class for Rubik errors |
+| `Rubik::StateError` | gem root (`lib/rubik/errors.rb`) | Shared state-machine transition error (`< Rubik::Error`) |
 | `Rubik::LLM::ClientError` | providers/HTTP client (llm/client.rb) | Provider request failed; `RateLimitError < ClientError` adds `retry_after` |
 | `Rubik::Buffer::InvalidPathError` | `Buffer::Manager#sanitize_path`/`write` | Path outside root/additional roots/allowed dirs (traversal blocked) |
 | `Rubik::Runtime::CoeffectMissingError` | `Context#require` | Declared coeffect unsatisfied on the whole context chain |

@@ -15,7 +15,7 @@ Rubik, devlerin omuzlarında yükselir. Bu belge; kodları, fikirleri ve araçla
 - **Lisans:** MIT License
 - **Rubik Entegrasyonu:**
   - [`lib/rubik/security/classifier/`](lib/rubik/security/classifier/) altında saf Ruby'ye port edildi.
-  - Kapsamlı komut veritabanını içerir ([`lib/rubik/security/classifier/commands/`](lib/rubik/security/classifier/commands/) altındaki 172 popüler CLI aracı tanım YAML dosyası).
+  - Kapsamlı komut veritabanını içerir ([`lib/rubik/security/classifier/commands/`](lib/rubik/security/classifier/commands/) altındaki 191 popüler CLI aracı tanım YAML dosyası).
   - AST ayrıştırma için `tree-sitter` kullanacak biçimde uyarlandı; birinci sınıf **PowerShell** (`pwsh`) cmdlet risk sınıflandırması ve yürütme politikası denetimi ile genişletildi.
 
 ```
@@ -123,7 +123,7 @@ SOFTWARE.
 | **`strings-ansi`** | Piotr Murach | MIT | REPL biçimlendiricileri için ANSI bilinçli dize kısaltma ve hizalama. |
 | **`reline`** | Hiroshi SHIBATA & Ruby Team | Ruby License / BSD-2-Clause | Satır düzenleme, geçmiş gezinme, otomatik tamamlama kancaları ve headless terminal adaptasyonu. |
 | **`prism`** | Kevin Newton & Ruby Core Team | MIT | Yüksek performanslı Ruby ayrıştırma ve AST çıkarımı ([`Rubik::AST::RubyExtractor`](lib/rubik/ast/ruby_extractor.rb)). |
-| **`minitest`** | Ryan Davis & seattlerb | MIT | Rubik'in 5.297+ birim, entegrasyon ve contract testini çalıştıran hızlı, modüler test suite'i. |
+| **`minitest`** | Ryan Davis & seattlerb | MIT | Rubik'in 5.487+ birim, entegrasyon ve contract testini çalıştıran hızlı, modüler test suite'i. |
 | **`rubocop`** | Bozhidar Batsov & contributors | MIT | Statik kod analizi, stil zorlaması ve mimari hijyen kapıları (gates). |
 | **`benchmark`, `logger`, `pstore`, `reline`, `fiddle`** | Ruby core / rubygems teams | Ruby License / BSD-2-Clause | Ruby 3.4/3.5'te varsayılan setten çıkarıldıkları için `rubik.gemspec` içinde açıkça sabitlenen (pinned) Ruby stdlib gem'leri. |
 

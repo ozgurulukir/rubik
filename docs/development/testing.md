@@ -11,7 +11,7 @@ range.
 | --- | --- |
 | `bundle exec rake test` | Full suite (unit + integration), serial loader — the reference run |
 | `bundle exec rake` | Same full suite via single-process loaders (`test:unit_once` + `test:integration`) |
-| `bundle exec rake test:fast` | Unit tests minus the 16 measured slow files (≈2640 runs, ~6 min) |
+| `bundle exec rake test:fast` | Unit tests minus the 17 measured slow files (excluded via `SLOW_UNIT_FILES`) |
 | `bundle exec rake test:slow` | Only the isolated slow unit files |
 | `bundle exec rake test:unit` / `test:integration` | One directory tree only |
 | `bundle exec rake test:parallel[4]` | N parallel worker processes; **N=4 is the only measured 0-failure config** on the dev machine (6/8 trip timing-fragile tests) |
@@ -284,11 +284,10 @@ SimpleCov merge all three suites into the final report. For local gap
 analysis, snapshot `coverage/.resultset.json` after each suite and union the
 snapshots yourself (one suite per `RUBIK_COVERAGE_SUITE` value).
 
-The CI lint step is a bare `bundle exec rubocop` — repo-wide (775 files:
-`lib/`, `test/`, Rakefile, benchmark), zero offenses as of the 2026-09-30
-pass that cleared the test tree's old style debt (~57 offenses, mostly
-autocorrectable). There is no separate scope to maintain: any new offense
-anywhere fails the push CI, so the debt cannot quietly regrow.
+The CI lint step is a bare `bundle exec rubocop` — repo-wide (`lib/`, `test/`,
+`dev/`, `Rakefile`, `rubik.gemspec`; 953 target files, zero offenses). There is
+no separate scope to maintain: any new offense anywhere fails the push CI, so
+the debt cannot quietly regrow.
 
 ---
 

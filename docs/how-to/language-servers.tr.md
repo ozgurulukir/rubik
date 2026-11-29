@@ -49,6 +49,7 @@ içindendir):
 | `lsp.enabled`          | `true`     | LSP motorunu etkinleştirir (`false` = yalnızca saf AST).        |
 | `lsp.auto_start`       | `true`     | Eşleşen bir dosya açıldığında dil sunucusunu otomatik başlatır. |
 | `lsp.auto_diagnostics` | `true`     | Düzenlemelerden sonra severity-1 hataları modele geri iletir.   |
+| `lsp.feedback_timeout` | `0.5`      | Düzenlemelerden sonra derleyici tanılaması için bekleme süresi (sn). |
 | `lsp.servers.<lang>`   | aşağıda    | Dil başına başlatma komutu.                                     |
 
 Varsayılan sunucu komutları (`lsp.servers`):
@@ -159,7 +160,9 @@ düzeltmesini söyler. Dilerseniz açıkça da sorgulayabilirsiniz:
   doğrulaması yapılmamış sonuçları ayırt eder.
 - `lsp_hover` (`get_hover`, `hover` takma adları) — 1 tabanlı `file_path` + `line` +
   `character` konumunda tip imzası/dokümantasyonu.
-- `lsp_definition` (`goto_definition`) — bir sembolün tanım konum(lar)ı.
+- `lsp_definition` (`goto_definition`, `definition`) — bir sembolün tanım konum(lar)ı.
+- `lsp_references` (`find_references_lsp`, `lsp_refs`) — 1 tabanlı `file_path` + `line` +
+  `character` konumundaki sembolün kullanımları, çağrı yerleri ve referansları.
 
 **REPL komutları.** Entegrasyonu kabuktan inceleyin ve denetleyin:
 

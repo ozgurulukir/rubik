@@ -1,6 +1,24 @@
-# Rubik REPL Command Reference
+# Rubik REPL & CLI Command Reference
 
-> All **Bang (`!`) Commands** you can use inside the Rubik interactive REPL shell for code writing, autonomous planning, provider management, the in-memory buffer, and AST inspection.
+> CLI flags (`rubik [options]`) and all **Bang (`!`) Commands** you can use inside the Rubik interactive REPL shell for code writing, autonomous planning, provider management, the in-memory buffer, and AST inspection.
+
+---
+
+## 🖥️ CLI Subcommands and Flags (`bin/rubik`)
+
+| Invocation | Behavior |
+| :--- | :--- |
+| `rubik connect [options]` | Runs the standalone interactive provider setup wizard and exits (`--global` default, `--project` supported). |
+| `rubik -v`, `--version` | Prints `rubik version <VERSION>` and exits `0`. |
+| `rubik -h`, `--help` | Prints CLI usage summary and exits `0`. |
+| `rubik -c`, `--continue [SESSION_ID]` | Resumes the latest recorded session (or the given `SESSION_ID`). |
+| `rubik --list-sessions` | Lists all past sessions for the current workspace and exits `0`. |
+| `rubik -s`, `--script FILE` | Executes commands/prompts from `FILE` non-interactively and exits `1` if the file is missing. |
+| `rubik --trust` | Explicitly trusts the current workspace without prompting. |
+| `rubik --no-color` | Sets `NO_COLOR=1` to disable ANSI colors, banner, and spinner. |
+| `rubik --color` | Sets `CLICOLOR_FORCE=1` to force ANSI colors even when piped. |
+
+If the interactive workspace trust prompt is declined on startup, `rubik` exits with status `1` so wrapper scripts can distinguish a refused launch from a normal session.
 
 ---
 
@@ -274,12 +292,15 @@ User-side surface of the semi-deterministic ROOT context pruner (context-pruner 
 Manages the Language Server Protocol (LSP) integration and inspects live compiler errors.
 ```bash
 !lsp status                                  # Shows the active language servers and their status
+!lsp servers                                 # Lists all supported and configured servers
 !lsp on                                      # Turns the LSP engine on
 !lsp off                                     # Turns the LSP engine off
 !lsp diag                                    # Lists all compiler/type errors in the project
 !lsp diag lib/rubik/repl/shell.rb            # Dumps the LSP diagnostics for a specific file
 !lsp start rust                              # Manually starts the Rust server (rust-analyzer)
 !lsp stop rust                               # Stops the Rust server
+!lsp restart [rust]                          # Restarts one server or all running servers
+!lsp reset [rust]                            # Resets the LSP crash circuit breaker
 ```
 
 ### `!diagnostics`
@@ -431,19 +452,22 @@ The subagent supervisor architecture models Linux `init` (PID 1: parent of the t
 ## 💾 7. Session, History & General Settings
 
 ### `!session`
-Lists past sessions, displays session details, or resumes an old session where it left off. On interactive terminals, `!session resume` (without an id) opens the arrow-key session picker.
+Lists past sessions, displays session details, saves a snapshot copy, prunes old sessions, or resumes an old session where it left off. On interactive terminals, `!session resume` (without an id) opens the arrow-key session picker. `!session prune` runs in dry-run mode by default; pass `--apply` to delete files older than `[days]` (default `7`; active session is always protected; `--all` includes global `~/.rubik/sessions`).
 ```bash
 !session list                                # Lists the recorded sessions
 !session resume                              # TTY: session picker · pipe: latest session
 !session resume sess_20260823_180000         # Loads the given session
+!session save checkpoint-auth                # Copies current session to .rubik/sessions/checkpoint-auth.jsonl and switches to it
 !session info                                # Shows the active session's event count and file
+!session prune 14                            # Dry-run: shows sessions older than 14 days
+!session prune 14 --apply                    # Deletes project sessions older than 14 days (use --all to include global)
 ```
 
 ### `!history` & `!replay`
-Inspects the session history or replays the command stream.
+Inspects the session history or replays a recorded session file. For safety, `!replay` re-executes plain prompts and explicitly read-only bang commands (`READ_ONLY_COMMANDS` / `READ_ONLY_SUBCOMMANDS` in `Session::Replayer`); mutating commands (such as `!provider set` or `!session prune --apply`) are skipped.
 ```bash
 !history                                     # Dumps the recent command and prompt history
-!replay .rubik/sessions/latest.jsonl         # Re-executes the session step by step from the start
+!replay .rubik/sessions/latest.jsonl         # Safely replays read-only commands and prompts from the session file
 ```
 
 ### `!config`
@@ -497,21 +521,23 @@ Dynamically manages, lists, or removes multiple workspace root directories in mo
 !workspace add ../shared-kernel              # Adds a read-only extra root directory and includes it in the AST index
 !workspace add ../proto --rw                 # Adds a writable (--rw) extra root directory
 !workspace add ../contracts -p               # Adds it persistently at the project level (.rubik/config.yml)
+!workspace allow ../shared-assets [--ro]     # Allows an external directory for Buffer I/O and Sandbox (no AST indexing)
 !workspace remove ../shared-kernel           # Removes the extra root directory from the workspace
 ```
 
 ### `!allow-dir` & `!allow-cmd`
-Operator-approved security allowlist for external directories and command prefixes. Both commands are **available to the human operator only** (`audience: :human`); the agent cannot invoke them via `exec_repl_command` (fail-closed). `!allow` is a deprecated one-liner alias of `!allow-dir`.
+Operator-approved security allowlist for external directories and command prefixes. Both commands are **available to the human operator only** (`audience: :human`); the agent cannot invoke them via `exec_repl_command` (fail-closed). `!allow` is a deprecated alias of `!allow-dir`.
 ```bash
-!allow-dir ../shared-assets                  # Adds the external directory to Buffer I/O and the Sandbox (default: read-write, no AST indexing)
-!allow-dir ../shared-assets --ro             # Adds it in read-only mode (--ro / -r)
+!allow-dir ../shared-assets                  # Adds the external directory to Buffer I/O and the Sandbox (default: read-only, no AST indexing)
+!allow-dir ../shared-assets --rw             # Grants read-write access explicitly (--rw / -w)
+!allow-dir ../shared-assets --ro             # Explicitly keeps read-only mode (--ro / -r)
 !allow-dir list                              # Lists the approved external directories
 !allow-dir remove ../shared-assets           # Removes the directory from the list
 !allow-cmd list                              # Lists the approved command prefixes
 !allow-cmd add "node .gitnexus/run.cjs"      # Allowlists a narrow command prefix (scope with --project/--global)
 !allow-cmd remove "node .gitnexus/run.cjs"   # Removes the prefix from the list
 ```
-> ℹ️ Security rules: ① Broad, dangerous stand-alone tokens (`node`, `python`, `bash`) **are rejected in all circumstances, even with `--force`** — an allowlist entry must contain a narrow prefix (e.g. `node <script>`); destructive chains (`rm -rf /`-style) can likewise never be added to the allowlist. ② The `!allow-dir` default is **Read-Write**; use `--ro`/`-r` for read-only (the `--rw`/`-w` flags are parsed but currently have no effect). Related configuration: `security.command_allowlist`.
+> ℹ️ Security rules: ① Broad, dangerous stand-alone tokens (`node`, `python`, `bash`) **are rejected in all circumstances, even with `--force`** — an allowlist entry must contain a narrow prefix (e.g. `node <script>`); destructive chains (`rm -rf /`-style) can likewise never be added to the allowlist. ② Under least privilege, `!allow-dir` defaults to **Read-Only**; pass `--rw` / `-w` (without `--ro`) to grant write access. Related configuration: `security.command_allowlist`.
 
 ### `!paste`
 Multi-line paste mode. Since the Windows console does not offer bracketed paste, a pasted block arrives line by line; with `!paste`, lines are collected until a lone `.` is entered, and the whole thing is executed as a **single prompt turn**. No reliance on timing heuristics whatsoever; blank and trailing lines are preserved verbatim. (Automatic path: rapidly consecutive lines merge into a single turn within the `ui.paste_join_window_ms` window — see the `ui:` template in the [configuration guide](../how-to/configuration.md).)
@@ -600,6 +626,7 @@ The `!plugin` subcommands are used to manage plugins dynamically from inside the
 - `!plugin list`: Lists the active plugins loaded on the system and in the project, with their scopes (global/project) and statuses.
 - `!plugins`: Shortcut for `!plugin list` — lists the loaded plugins directly.
 - `!plugin info <name>`: Prints the plugin's details, version, and dependencies.
+- `!plugin enable <name>` / `!plugin disable <name>`: Reserved subcommands in `!plugin` usage; currently not implemented (report no change made).
 
 ---
 

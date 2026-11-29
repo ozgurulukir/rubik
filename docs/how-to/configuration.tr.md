@@ -521,7 +521,7 @@ security:
   # !config set ile canlı değiştirilebilir (Plan: guard-policy-unification).
   audit_log_path: ~/.rubik/audit.log
 
-  # Operatörün yönettiği izin listesi: Guard'ın 175 kuralı ötesinde kabul
+  # Operatörün yönettiği izin listesi: Guard'ın 191 kuralı ötesinde kabul
   # edilen token-önek girdileri:
   command_allowlist: []
 
@@ -559,8 +559,8 @@ repair:
 1. **Safe Execution (Her Zaman Aktif Evrensel Politika — Tree-Sitter AST + Fail-Safe Regex):**
    - **Tree-Sitter AST Birincil Güvenlik Kalkanı:**
      Bash (`tree-sitter-bash`) ve PowerShell (`tree-sitter-powershell`) komutları çalıştırılmadan önce tam soyut sözdizim ağacı (AST) düzeyinde taranır.
-   - **175 CLI YAML Kural Veritabanı:**
-     175 popüler CLI aracı (`lib/rubik/security/classifier/commands/*.yaml`) için tanımlanmış kurallarla alt komutlar, argümanlar ve bayraklar semantik kategorilere (`read`, `write`, `execute`, `network`, `destructive`, `elevated` vb.) ayrılır.
+   - **191 CLI YAML Kural Veritabanı:**
+     191 popüler CLI aracı (`lib/rubik/security/classifier/commands/*.yaml`) için tanımlanmış kurallarla alt komutlar, argümanlar ve bayraklar semantik kategorilere (`read`, `write`, `execute`, `network`, `destructive`, `elevated` vb.) ayrılır.
    - **Yol Normalizasyonu & Kök Dizin Koruması:**
      AST düğümlerindeki dosya ve dizin argümanları normalize edilerek tehlikeli sistem kökleri (`/`, `C:\`, `~`, `/etc`, `/dev` vb.) ve `../` path traversal kaçışları yakalanır.
    - **Boru Hattı Zehirleme (Pipeline Poisoning) Kalkanı:**

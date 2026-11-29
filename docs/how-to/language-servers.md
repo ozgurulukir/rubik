@@ -17,7 +17,9 @@ stops servers as revertible effects on the runtime context.
   `PATH`. Rubik never installs servers for you; if the binary is missing, that
   language silently falls back to pure-AST analysis.
 - No other dependencies: servers are spawned as child processes rooted at your
-  project directory and stopped cleanly on context disposal.
+  project directory, with bundler/Ruby runtime and credential-shaped environment
+  variables stripped (`Platform.credential_free_env`), and stopped cleanly on
+  context disposal.
 
 ## 2. Quick setup
 
@@ -43,6 +45,7 @@ Configuration keys (defaults from `lib/rubik/config/defaults.rb`):
 | `lsp.enabled`        | `true`   | Enable the LSP engine (`false` = pure AST only).             |
 | `lsp.auto_start`     | `true`   | Auto-start a language server when a matching file is opened. |
 | `lsp.auto_diagnostics` | `true` | Push severity-1 errors back to the model after edits.        |
+| `lsp.feedback_timeout` | `0.5`  | Seconds to wait for compiler diagnostics after edits.        |
 | `lsp.servers.<lang>` | see below | Launch command per language.                                |
 
 Default server commands (`lsp.servers`):
@@ -133,8 +136,7 @@ replacement is used for both Full and Incremental change kinds. `didSave` is
 sent only when advertised, with text only when the server requests it. A
 versioned publication older than the current document is ignored. Unversioned
 results are shown as version-unverified, and missing results stay pending
-rather than appearing clean. Automatic feedback waits up to 200 ms for a
-publication, then reports pending analysis.
+rather than appearing clean. Automatic feedback waits up to `lsp.feedback_timeout` (default `0.5` s; direct `Client#wait_for_diagnostics` calls default to `0.2` s) for a publication, then reports pending analysis.
 
 **Real-time feedback after edits.** After a successful `write_file` or
 `replace_file_content`, the step executor syncs the file to the server and, if
@@ -147,7 +149,8 @@ to fix them before proceeding. You can also ask explicitly:
   distinguishes fresh, pending, unavailable, and version-unverified results.
 - `lsp_hover` (aliases `get_hover`, `hover`) — type signature/doc at a 1-based
   `file_path` + `line` + `character` position.
-- `lsp_definition` (`goto_definition`) — definition location(s) for a symbol.
+- `lsp_definition` (`goto_definition`, `definition`) — definition location(s) for a symbol.
+- `lsp_references` (`find_references_lsp`, `lsp_refs`) — usages, call sites, and references for a symbol at a 1-based `file_path` + `line` + `character` position.
 
 **REPL commands.** Inspect and control the integration from the shell:
 

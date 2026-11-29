@@ -54,7 +54,7 @@ patterns remain non-bypassable. Buffer approval settings do not change this comm
 behavior.
 
 1. **AST classification.** Commands are parsed into a full syntax tree (bash and PowerShell
-   parsers) and matched against per-tool rule files — 175 YAML rule definitions under
+   parsers) and matched against per-tool rule files — 191 YAML rule definitions under
    `lib/rubik/security/classifier/commands/` — covering subcommands, flags, delegation
    (`bash -c`, `sudo`, `xargs`), pipelines, and redirects. Verdicts: `readonly` /
    `local_effects` / `external_effects` (allowed), `dangerous` and `unknown` (blocked).
@@ -209,9 +209,10 @@ blocks the write loudly instead of landing outside the workspace.
 
 - **Language Server Protocol (LSP):** Language servers (`rust-analyzer`, `gopls`, `ruff`,
   `typescript-language-server`, `typeprof`, etc.) are external binaries running on the host system
-  as child processes with the user's privileges. Rubik communicates with them over stdio JSON-RPC. If
-  a language server binary is missing, unconfigured, or fails its handshake, Rubik degrades gracefully
-  to AST/regex analysis without interrupting the session.
+  as child processes with the user's privileges. Rubik communicates with them over stdio JSON-RPC
+  and strips bundler/Ruby runtime and credential-shaped environment variables (`Platform.credential_free_env`)
+  before spawning. If a language server binary is missing, unconfigured, or fails its handshake,
+  Rubik degrades gracefully to AST/regex analysis without interrupting the session.
 - **AST Parser Fallbacks:** Symbol analysis uses built-in Prism (for Ruby) and Tree-Sitter grammars for
   supported languages. If Tree-Sitter grammars or C extensions are unavailable or encounter syntax errors,
   the engine falls back to legacy regex extractors, which have known structural limitations with nested

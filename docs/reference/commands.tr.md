@@ -430,19 +430,22 @@ Alt ajan süpervizör mimarisi Linux `init`'i (PID 1: ağacın ebeveyni, öksüz
 ## 💾 7. Oturum, Geçmiş & Genel Ayarlar
 
 ### `!session`
-Geçmiş oturumları listeler, oturum detayını görüntüler veya eski bir oturuma kaldığı yerden devam eder. İnteraktif terminallerde `!session resume` (id'siz) ok tuşlu oturum seçiciyi açar.
+Geçmiş oturumları listeler, oturum detayını görüntüler, anlık kopya kaydeder, eski oturumları budar veya eski bir oturuma kaldığı yerden devam eder. İnteraktif terminallerde `!session resume` (id'siz) ok tuşlu oturum seçiciyi açar. `!session prune` varsayılan olarak dry-run modundadır; `[days]` (varsayılan `7`) gününden eski oturumları silmek için `--apply` verin (`--all` global `~/.rubik/sessions` dizinini de kapsar).
 ```bash
 !session list                                # Kayıtlı oturumları listeler
 !session resume                              # TTY: oturum seçici · boru: en son oturum
 !session resume sess_20260823_180000         # Belirtilen oturumu yükler
+!session save checkpoint-auth                # Aktif oturumu .rubik/sessions/checkpoint-auth.jsonl olarak kopyalar ve geçer
 !session info                                # Aktif oturum olay sayısını ve dosyasını gösterir
+!session prune 14                            # Dry-run: 14 günden eski oturumları gösterir
+!session prune 14 --apply                    # 14 günden eski proje oturumlarını siler (global için --all ekleyin)
 ```
 
 ### `!history` & `!replay`
-Oturum geçmişini inceler veya komut akışını yeniden oynatır.
+Oturum geçmişini inceler veya kaydedilmiş oturum dosyasını güvenli biçimde yeniden oynatır (`!replay` yalnızca düz istemleri ve salt-okunur bang komutlarını yeniden çalıştırır; mutasyon komutları atlanır).
 ```bash
 !history                                     # Son komut ve istem geçmişini döker
-!replay .rubik/sessions/latest.jsonl         # Oturumu adım adım baştan yürütür
+!replay .rubik/sessions/latest.jsonl         # Oturum dosyasındaki salt-okunur komutları ve istemleri yeniden oynatır
 ```
 
 ### `!config`
@@ -502,15 +505,16 @@ Monorepo veya çoklu paket mimarilerinde birden fazla çalışma alanı kök diz
 ### `!allow-dir` & `!allow-cmd`
 Harici dizin ve komut önekleri için operatör-onaylı güvenlik beyaz listesi. İki komut da **yalnızca insan operatörüne** açıktır (`audience: :human`); ajan bunları `exec_repl_command` üzerinden çağıramaz (fail-closed). `!allow`, `!allow-dir`'in tek satırlık kullanımdan kaldırılmış (deprecated) takma adıdır.
 ```bash
-!allow-dir ../shared-assets                  # Harici dizini Buffer I/O ve Sandbox'a ekler (varsayılan: okuma-yazma, AST indeksleme yok)
-!allow-dir ../shared-assets --ro             # Salt-okunur modda ekler (--ro / -r)
+!allow-dir ../shared-assets                  # Harici dizini Buffer I/O ve Sandbox'a ekler (varsayılan: salt-okunur, AST indeksleme yok)
+!allow-dir ../shared-assets --rw             # Okuma-yazma erişimini açıkça verir (--rw / -w)
+!allow-dir ../shared-assets --ro             # Salt-okunur modda tutar (--ro / -r)
 !allow-dir list                              # Onaylı harici dizinleri listeler
 !allow-dir remove ../shared-assets           # Dizini listeden çıkarır
 !allow-cmd list                              # Onaylı komut öneklerini listeler
 !allow-cmd add "node .gitnexus/run.cjs"      # Dar komut öneki beyaz listeye alınır (--project/--global ile kapsam)
 !allow-cmd remove "node .gitnexus/run.cjs"   # Öneki listeden çıkarır
 ```
-> ℹ️ Güvenlik kuralları: ① Tek başına geniş ve tehlikeli sınıflandırılan token'lar (`node`, `python`, `bash`) **`--force` ile bile her koşulda reddedilir** — beyaz liste girişi mutlaka dar bir önek içermelidir (örn. `node <script>`); yıkıcı zincirler (`rm -rf /` tarzı) aynı şekilde asla allowlist'e eklenemez. ② `!allow-dir` varsayılanı **Read-Write**'tır; salt-okunur için `--ro`/`-r` kullanın (`--rw`/`-w` bayrakları ayrıştırılır ama şimdilik etkisizdir). İlgili yapılandırma: `security.command_allowlist`.
+> ℹ️ Güvenlik kuralları: ① Tek başına geniş ve tehlikeli sınıflandırılan token'lar (`node`, `python`, `bash`) **`--force` ile bile her koşulda reddedilir** — beyaz liste girişi mutlaka dar bir önek içermelidir (örn. `node <script>`); yıkıcı zincirler (`rm -rf /` tarzı) aynı şekilde asla allowlist'e eklenemez. ② En az yetki ilkesi gereği `!allow-dir` varsayılanı **Salt-Okunur (Read-Only)**'dur; yazma izni vermek için (`--ro` olmadan) `--rw`/`-w` ekleyin. İlgili yapılandırma: `security.command_allowlist`.
 
 ### `!paste`
 Çok satırlı yapıştırma modu. Windows konsolu bracketed-paste sunmadığından yapıştırılan blok satır satır gelir; `!paste` ile satırlar tek başına `.` yazılana kadar toplanır ve **tek prompt turn** olarak yürütülür. Zamanlama sezgisine hiç güvenilmez; boş ve sondaki satırlar birebir korunur. (Otomatik yol: hızlı ardışık gelen satırlar `ui.paste_join_window_ms` penceresi içinde tek turn'e birleşir — bkz. [yapılandırma kılavuzundaki](../how-to/configuration.md) `ui:` şablonu.)

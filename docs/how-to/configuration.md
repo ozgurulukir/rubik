@@ -263,7 +263,7 @@ providers:
 # 🧠 2. Model and Multi-Role Routing (Multi-Role Router)
 # ------------------------------------------------------------------------------
 model:
-  provider: openrouter          # &apos;openrouter&apos;, &apos;cline&apos;, &apos;deepseek&apos;, &apos;mistral&apos;, &apos;anthropic&apos;, &apos;openai&apos;, &apos;ollama&apos;
+  provider: openrouter          # 'openrouter', 'cline', 'deepseek', 'mistral', 'anthropic', 'openai', 'ollama'
   name: deepseek/deepseek-flash  # Model name
   endpoint: https://openrouter.ai/api/v1/chat/completions
 
@@ -359,7 +359,7 @@ tools:
   # Maximum line limit
   max_output_lines: 300
 
-  # Truncation strategy: &apos;head_tail&apos; (keeps head and tail lines), &apos;head_only&apos;, &apos;tail_only&apos;.
+  # Truncation strategy: 'head_tail' (keeps head and tail lines), 'head_only', 'tail_only'.
   # Honored by both orchestrator planes: the root step executor and the subagent tool dispatch.
   truncation_strategy: head_tail
 
@@ -567,7 +567,7 @@ security:
   audit_log_path: ~/.rubik/audit.log
 
   # Operator-managed allowlist: token-prefix entries (e.g. "node .gitnexus/run.cjs")
-  # that Guard admits beyond the 175-rule classifier:
+  # that Guard admits beyond the 191-rule classifier:
   command_allowlist: []
 
   # `bash --version`-style version/help probes bypass the blocklist:
@@ -604,8 +604,8 @@ repair:
 1. **Safe Execution (Always-On Universal Policy — Tree-Sitter AST + Fail-Safe Regex):**
    - **Tree-Sitter AST Primary Security Shield:**
      Bash (`tree-sitter-bash`) and PowerShell (`tree-sitter-powershell`) commands are scanned at the full abstract syntax tree (AST) level before execution.
-   - **175 CLI YAML Rule Database:**
-     With the rules defined for 175 popular CLI tools (`lib/rubik/security/classifier/commands/*.yaml`), subcommands, arguments, and flags are sorted into semantic categories (`read`, `write`, `execute`, `network`, `destructive`, `elevated`, etc.).
+   - **191 CLI YAML Rule Database:**
+     With the rules defined for 191 popular CLI tools (`lib/rubik/security/classifier/commands/*.yaml`), subcommands, arguments, and flags are sorted into semantic categories (`read`, `write`, `execute`, `network`, `destructive`, `elevated`, etc.).
    - **Path Normalization & Root Directory Protection:**
      File and directory arguments in AST nodes are normalized so dangerous system roots (`/`, `C:\`, `~`, `/etc`, `/dev`, etc.) and `../` path traversal escapes are caught.
    - **Pipeline Poisoning Shield:**
@@ -644,10 +644,10 @@ context:
   max_tokens: 32768
 
   # Context compaction strategy:
-  #   • &apos;hybrid&apos;             : truncates stale tool outputs + summarizes the oldest dialogues (Default)
-  #   • &apos;prune_tool_results&apos; : prunes only stale tool outputs
-  #   • &apos;sliding_window&apos;     : drops turns outside a given window
-  #   • &apos;off&apos;                : disables automatic compaction
+  #   • 'hybrid'             : truncates stale tool outputs + summarizes the oldest dialogues (Default)
+  #   • 'prune_tool_results' : prunes only stale tool outputs
+  #   • 'sliding_window'     : drops turns outside a given window
+  #   • 'off'                : disables automatic compaction
   compaction_strategy: hybrid
   max_tokens_ratio: 0.85
   tool_result_prune_chars: 1500
@@ -656,10 +656,10 @@ context:
   safety_margin_tokens: 1024
   # Emergency truncation strategy: the strategy of the blind truncation layer of the
   # EmergencyCompactor, engaged when structural compaction/overflow recovery falls short.
-  #   • &apos;head_tail&apos; : message head + tail are kept, the middle is dropped (Default)
-  #   • &apos;head_only&apos; : only the message head is kept
-  #   • &apos;tail_only&apos; : only the message tail is kept
-  # Invalid values silently fall back to &apos;head_tail&apos;; it affects only the emergency
+  #   • 'head_tail' : message head + tail are kept, the middle is dropped (Default)
+  #   • 'head_only' : only the message head is kept
+  #   • 'tail_only' : only the message tail is kept
+  # Invalid values silently fall back to 'head_tail'; it affects only the emergency
   # truncation layer, NOT the structural layer governed by compaction_strategy.
   emergency_truncate_strategy: head_tail
   auto_recover_on_overflow: true
@@ -692,10 +692,10 @@ context:
 # ------------------------------------------------------------------------------
 ui:
   # Live agent monitoring and step output detail level:
-  #   • &apos;quiet&apos;   (0) : zero intermediate noise, only the final answer and errors
-  #   • &apos;normal&apos;  (1) : clean, aesthetic step & tool summary output (Default)
-  #   • &apos;verbose&apos; (2) : detailed JSON arguments, a first-5-lines output preview, and [Thought]
-  #   • &apos;debug&apos;   (3) : full raw tool I/O, millisecond timings, and diagnostics
+  #   • 'quiet'   (0) : zero intermediate noise, only the final answer and errors
+  #   • 'normal'  (1) : clean, aesthetic step & tool summary output (Default)
+  #   • 'verbose' (2) : detailed JSON arguments, a first-5-lines output preview, and [Thought]
+  #   • 'debug'   (3) : full raw tool I/O, millisecond timings, and diagnostics
   verbosity: normal
 
 # ------------------------------------------------------------------------------
