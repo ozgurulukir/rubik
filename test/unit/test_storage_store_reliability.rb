@@ -1,0 +1,175 @@
+# frozen_string_literal: true
+
+require_relative "../test_helper"
+
+# Rubik::Storage::Store — cross-process durability of the read-modify-write
+# cycle: concurrent writers, corrupt-row quarantine, and best-effort index.
+class TestStorageStoreReliability < Minitest::Test
+  def setup
+    @root = Dir.mktmpdir("rubik_store_reliability")
+    @store = Rubik::Storage::Store.new(root: @root, project: "reliability")
+  end
+
+  def teardown
+    remove_temp_dir(@root)
+  end
+
+  def test_concurrent_processes_keep_every_row_and_consistent_counts
+    skip "fork is unavailable on this platform" unless Process.respond_to?(:fork)
+
+    pids = 4.times.map do
+      Process.fork do
+        writer = Rubik::Storage::Store.new(root: @root, project: "reliability")
+        10.times { |i| writer.put(type: "note", title: "p#{Process.pid}-#{i}") }
+        exit! 0
+      end
+    end
+    pids.each { |pid| Process.wait(pid) }
+
+    assert_equal 40, @store.list(type: "note").size,
+                 "each process must keep all of its rows — no whole-file overwrite"
+    meta = JSON.parse(File.read(Rubik::Storage::Layout.meta_path(@store.project_dir)))
+    assert_equal 40, meta.dig("counts", "note")
+    assert_equal 40, meta.dig("next_row", "note")
+  end
+
+  def test_malformed_rows_are_quarantined_before_the_next_rewrite
+    @store.put(type: "note", title: "healthy")
+    path = Rubik::Storage::Layout.entities_path(@store.project_dir, "note")
+    File.open(path, "a") { |f| f.puts "{broken json" }
+    File.utime(0, Time.now + 3, path)
+
+    @store.put(type: "note", title: "second")
+
+    corrupt = "#{path}.corrupt"
+    assert File.exist?(corrupt), "the bad line must survive outside the rewritten file"
+    assert_includes File.read(corrupt), "{broken json"
+    refute_includes File.read(path), "{broken json"
+    assert_equal 2, @store.list(type: "note").size
+  end
+
+  def test_index_write_failure_does_not_raise_after_the_row_is_committed
+    original = Rubik::Platform.method(:atomic_write)
+    index_path = Rubik::Storage::Layout.index_path(@root)
+
+    Rubik::Platform.stub(:atomic_write, lambda { |path, *args|
+      raise IOError, "index disk full" if path == index_path
+
+      original.call(path, *args)
+    }) do
+      record = @store.put(type: "note", title: "committed anyway")
+      assert_equal 1, record["row"]
+    end
+
+    assert_equal "committed anyway", @store.get(type: "note", id: "1")["title"],
+                 "a secondary index failure must not fail the caller after commit"
+  end
+
+  def test_corrupt_index_shape_does_not_break_a_put
+    File.write(Rubik::Storage::Layout.index_path(@root), JSON.generate("projects" => "not-a-hash"))
+
+    record = @store.put(type: "note", title: "survives corrupt index")
+
+    assert_equal 1, record["row"]
+    snapshot = Rubik::Storage::Store.index_snapshot(@root)
+    assert_instance_of Hash, snapshot["projects"]
+    assert_equal({ "note" => 1 }, snapshot["projects"][@store.project]["entity_counts"])
+  end
+
+  def test_corrupt_meta_is_quarantined_and_logged_before_a_rewrite
+    meta_path = Rubik::Storage::Layout.meta_path(@store.project_dir)
+    FileUtils.mkdir_p(File.dirname(meta_path))
+    File.write(meta_path, "{oops")
+
+    _out, err = capture_io { @store.put(type: "note", title: "after corruption") }
+
+    assert File.exist?("#{meta_path}.corrupt"), "the corrupt bytes must be preserved"
+    assert_includes File.read("#{meta_path}.corrupt"), "{oops"
+    assert_includes err, "corrupt meta.json"
+    assert_equal 1, @store.list(type: "note").size
+  end
+
+  def test_symlinked_index_lock_fails_before_any_row_is_committed
+    skip "File::NOFOLLOW is POSIX-only" unless defined?(File::NOFOLLOW)
+
+    lock_path = File.join(@root, "index.json.lock")
+    target = File.join(@root, "victim.lock")
+    File.write(target, "original")
+    File.symlink(target, lock_path)
+
+    assert_raises(Errno::ELOOP) { @store.put(type: "note", title: "never written") }
+    assert_empty @store.list(type: "note"), "the failure must precede the commit, so a retry cannot duplicate a row"
+    assert_equal "original", File.read(target)
+  end
+
+  def test_non_symlink_index_lock_failure_is_best_effort
+    index_dir = File.dirname(Rubik::Storage::Layout.index_path(@root))
+    original = FileUtils.method(:mkdir_p)
+
+    FileUtils.stub(:mkdir_p, lambda { |path, *args, **kwargs|
+      raise Errno::EACCES, path.to_s if File.expand_path(path.to_s) == File.expand_path(index_dir)
+
+      original.call(path, *args, **kwargs)
+    }) do
+      record = @store.put(type: "note", title: "committed despite bad index dir")
+      assert_equal 1, record["row"]
+    end
+
+    assert_equal "committed despite bad index dir", @store.get(type: "note", id: "1")["title"]
+  end
+
+  def test_read_paths_do_not_quarantine_corrupt_meta
+    meta_path = Rubik::Storage::Layout.meta_path(@store.project_dir)
+    FileUtils.mkdir_p(File.dirname(meta_path))
+    File.write(meta_path, "{oops")
+
+    @store.project_summary
+
+    refute File.exist?("#{meta_path}.corrupt"), "a read must not mutate the filesystem"
+
+    _out, _err = capture_io { @store.put(type: "note", title: "after corruption") }
+    assert File.exist?("#{meta_path}.corrupt"), "a write path still preserves the corrupt bytes"
+  end
+
+  def test_unquarantinable_rows_abort_the_rewrite
+    @store.put(type: "note", title: "healthy")
+    path = Rubik::Storage::Layout.entities_path(@store.project_dir, "note")
+    File.open(path, "a") { |f| f.puts "{broken json" }
+    File.utime(0, Time.now + 3, path)
+    original = File.method(:open)
+
+    File.stub(:open, lambda { |p, *args, **kwargs, &block|
+      raise Errno::EACCES, p.to_s if p.to_s.end_with?(".corrupt")
+
+      original.call(p, *args, **kwargs, &block)
+    }) do
+      assert_raises(Errno::EACCES) { @store.put(type: "note", title: "second") }
+    end
+
+    assert_includes File.read(path), "{broken json", "unbacked-up rows must survive"
+    assert_equal 1, @store.list(type: "note").size
+  end
+
+  def test_unreadable_index_does_not_drop_other_project_entries
+    @store.put(type: "note", title: "one")
+    index_path = Rubik::Storage::Layout.index_path(@root)
+    snapshot = JSON.parse(File.read(index_path))
+    snapshot["projects"]["other"] = {
+      "path" => File.join(@root, "other"), "entity_counts" => { "note" => 7 },
+      "created_at" => "then", "updated_at" => "then"
+    }
+    File.write(index_path, JSON.generate(snapshot))
+    original = File.method(:read)
+
+    File.stub(:read, lambda { |p, *args, **kwargs|
+      raise Errno::EACCES, p.to_s if File.expand_path(p.to_s) == File.expand_path(index_path)
+
+      original.call(p, *args, **kwargs)
+    }) do
+      @store.put(type: "note", title: "two")
+    end
+
+    after = JSON.parse(File.read(index_path))
+    assert after["projects"].key?("other"), "an unreadable index must not be rewritten from an empty snapshot"
+  end
+end

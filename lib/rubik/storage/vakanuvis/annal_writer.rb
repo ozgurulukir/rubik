@@ -128,7 +128,7 @@ module Rubik
         # Çok satırlı/borulu metni tek satıra indirger (annal satırları
         # asla satır kırmasın — dedup anahtarı satır sonunda taşınır).
         def one_line(text, limit)
-          clean = text.to_s.tr("\n", " ").tr("|", "/").strip
+          clean = text.to_s.tr("\r\n", " ").tr("|", "/").strip
           return "(none)" if clean.empty?
 
           clean.size <= limit ? clean : "#{clean[0, limit]}…"
