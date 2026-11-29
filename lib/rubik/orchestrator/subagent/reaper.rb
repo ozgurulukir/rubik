@@ -23,6 +23,14 @@ module Rubik
 
         def archived? = !!@archived
 
+        # Existence alone is not durability: a save that raised left a torn
+        # file behind, and @transcript_path is only set on a successful save.
+        # Check the flag under the instance lock, then probe the FS outside it.
+        def transcript_durable?
+          saved = @monitor.synchronize { !@transcript_path.nil? }
+          saved && File.exist?(@transcript_uri.to_s)
+        end
+
         # History yalnız transcript diske DURABLY yazıldıysa silinir —
         # dosya yoksa reap sonraki süpürmeye kalır (yarım tasfiye yok). After
         # TRANSCRIPT_ARCHIVE_MAX_RETRIES the durability gate is released with
@@ -32,7 +40,7 @@ module Rubik
         # (legacy direct callers keep the retry semantics untouched).
         def archive!(durable: nil)
           @monitor.synchronize do
-            exists = durable.nil? ? File.exist?(@transcript_uri.to_s) : durable
+            exists = durable.nil? ? transcript_durable? : durable
             unless exists
               @archive_retries = (@archive_retries || 0) + 1
               if @archive_retries < TRANSCRIPT_ARCHIVE_MAX_RETRIES
@@ -74,7 +82,7 @@ module Rubik
             end
           end
           # OUTSIDE the supervisor monitor: per-candidate transcript probe.
-          durability = candidates.to_h { |inst| [inst.id, File.exist?(inst.transcript_uri.to_s)] }
+          durability = candidates.to_h { |inst| [inst.id, inst.transcript_durable?] }
 
           dropped_steering = []
           reaped_ids = evicted = nil
@@ -107,16 +115,6 @@ module Rubik
         end
 
         private
-
-        # reap_orphans gövdesinden çağrılır (handle_subagent_completion'ın
-        # hazır kancası) — disposed kabukları at, sonra grace dolanları
-        # tombstone'la. Tamamen sessiz bir oturumda SON biten subagent
-        # hiçbir tamamlanma tetikleyicisi bulamaz: sınırlı kalıntı, force
-        # ile elle reap edilebilir.
-        def sweep_disposed_and_finished
-          @instances.delete_if { |_k, v| v.disposed? }
-          reap_finished!
-        end
 
         def reap_grace_seconds
           raw = Rubik::Storage::Layout.config_get(@config, "subagents.reap_finished_after", 300)

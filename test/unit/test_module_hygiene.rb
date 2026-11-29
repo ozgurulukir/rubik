@@ -172,7 +172,9 @@ class TestModuleHygiene < Minitest::Test
     # vocabulary itself already moved to lifecycle.rb.
     # 385 (was 365): session-review 2026-10-07 (fffcr B3/B4/B11) — grant
     # telemetry + live-result clearing + grant-aware halt wording.
-    assert line_count("orchestrator/subagent/instance.rb") < 385, "instance.rb must stay under 385 lines"
+    # 395 (was 385): issue #681 moves answer pairing to the in_reply_to id
+    # and stops budget grants from closing a live question window.
+    assert line_count("orchestrator/subagent/instance.rb") < 395, "instance.rb must stay under 395 lines"
     # 130: the lifecycle vocabulary (TRANSITIONS table + predicates + the
     # guarded transition! seam) extracted from instance.rb — a pure state
     # machine deserves its own page, not headroom to grow back.
@@ -198,7 +200,8 @@ class TestModuleHygiene < Minitest::Test
     assert line_count("orchestrator/subagent/type_definition.rb") < 120, "type_definition.rb must stay under 120 lines"
     assert line_count("orchestrator/subagent/dynamic_store.rb") < 120, "dynamic_store.rb must stay under 120 lines"
     assert line_count("orchestrator/subagent/storage_id.rb") < 60, "storage_id.rb must stay under 60 lines"
-    assert line_count("orchestrator/subagent/reuse.rb") < 150, "reuse.rb must stay under 150 lines"
+    # 160 (was 150): issue #681 resets grant telemetry on redeploy.
+    assert line_count("orchestrator/subagent/reuse.rb") < 160, "reuse.rb must stay under 160 lines"
     assert line_count("orchestrator/subagent/redeploy_transaction.rb") < 100, "redeploy_transaction.rb must stay under 100 lines"
     assert line_count("orchestrator/subagent/reaper.rb") < 150, "reaper.rb must stay under 150 lines"
     assert line_count("orchestrator/subagent/completion.rb") < 100, "completion.rb must stay under 100 lines"

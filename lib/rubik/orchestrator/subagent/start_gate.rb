@@ -48,8 +48,13 @@ module Rubik
               end
             end
           end
-          @monitor.synchronize { @thread = thread }
-          ready.pop
+          @monitor.synchronize do
+            @thread = thread
+            # The readiness wait moves into release_start! (still under THIS
+            # monitor, never the supervisor's) so a deferred spawn can do its
+            # blocking gate wait outside the supervisor critical section (#680).
+            @start_ready = ready
+          end
           release_start! unless defer_start
           true
         rescue StandardError
@@ -62,6 +67,14 @@ module Rubik
         def release_start!
           @monitor.synchronize do
             return false unless @start_gate && !@start_aborted
+            # A kill landing between activation and release must win: never
+            # start a worker whose run was already cancelled (#680).
+            return false if canceling? || settled? || disposed?
+
+            # The worker arms its cleanup before enabling interrupts. Wait for
+            # that signal under the instance monitor (not the supervisor's).
+            @start_ready&.pop
+            @start_ready = nil
 
             profile_name = @profile_snapshot&.name || @type_name
             profile_version = @profile_snapshot ? @profile_snapshot.profile_version.to_s : "unknown"

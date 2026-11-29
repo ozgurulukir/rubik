@@ -109,13 +109,19 @@ module Rubik
         end
 
         launched, remaining = results.partition { |outcome, _obj| outcome == :launched }
-        queued, failed = remaining.partition { |outcome, _obj| outcome == :queued }
+        queued, failed = remaining.partition { |outcome, _obj| [:queued, :launching].include?(outcome) }
         lines = launched.empty? ? ["No subagents launched."] : ["Launched #{launched.size} background subagent(s):"]
         lines.concat(launched.map do |_o, i|
           "  • [#{i.id}] '#{i.role}' (#{i.type_name}) - #{i.state.to_s.upcase} | transcript: #{i.transcript_ref}"
         end)
         unless queued.empty?
-          rows = queued.map { |_o, s| "  • [#{s.id}] '#{s.role}' - QUEUED (waiting on: #{s.depends_on.join(', ')})" }
+          rows = queued.map do |_o, s|
+            if s.respond_to?(:spawning?) && s.spawning?
+              "  • [#{s.id}] '#{s.role}' - LAUNCHING (worker starting)"
+            else
+              "  • [#{s.id}] '#{s.role}' - QUEUED (waiting on: #{s.depends_on.join(', ')})"
+            end
+          end
           lines << ("\nQueued #{queued.size} subagent(s) on unmet dependencies (no slot, no cost until released): " + rows.join("\n"))
         end
         unless failed.empty?
@@ -158,7 +164,8 @@ module Rubik
       def normalize_spec(spec)
         spec[:type_name] = spec[:type_name].to_s.strip
         spec[:type_name] = code_modification_prompt?(spec[:role], spec[:prompt]) ? "coder" : "research" if spec[:type_name].empty?
-        spec[:max_steps] = spec[:max_steps].to_i if spec[:max_steps] && !spec[:max_steps].to_s.empty?
+        # Leave max_steps raw: Budget.normalize_max_steps is the single gate
+        # and reports non-integers as a tool error (#681).
         spec
       end
 
@@ -294,7 +301,21 @@ module Rubik
           ids = resolve_ids(args)
           return ToolOutput.error("Missing required parameter 'conversation_ids' for action 'kill'.#{id_format_hint}") if ids.empty?
 
-          "Killed subagent(s): #{ids.filter_map { |cid| sup.kill(cid, cascade: true) ? cid : nil }.join(', ')}."
+          killed = []
+          already_finished = []
+          ids.each do |cid|
+            outcome = sup.kill(cid, cascade: true)
+            if outcome == :already_finished
+              already_finished << cid
+            elsif outcome
+              killed << cid
+            end
+          end
+          lines = []
+          lines << "Killed subagent(s): #{killed.join(', ')}." unless killed.empty?
+          lines << "Already finished subagent(s): #{already_finished.join(', ')} (left untouched)." unless already_finished.empty?
+          lines << "No matching subagent(s) found.#{id_format_hint}" if lines.empty?
+          lines.join(" ")
         when "kill_all"
           sup.kill_all && "All active subagents have been terminated."
         else

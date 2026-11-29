@@ -54,7 +54,10 @@ module Rubik
           # inmez (review bulgusu). serialize aynı zamanda canlı okumanın
           # (TranscriptReader) kaynağıdır: hafıza ve disk baytları tek yerde.
           text = serialize(entries, prompt_reconstructible: prompt_reconstructible)
-          File.write(file_path, text)
+          # Temp + atomic rename (fsync included in Platform.atomic_write): a
+          # crash or a failed write can never leave a truncated transcript
+          # where the previous good history used to be (#680).
+          Rubik::Platform.atomic_write(file_path, text)
           file_path
         rescue StandardError => e
           Rubik::Log.warn(:orchestrator, "[Subagent transcript] Failed to save #{file_path}: #{e.class}: #{e.message}")

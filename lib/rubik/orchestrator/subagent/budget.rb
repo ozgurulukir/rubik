@@ -32,7 +32,7 @@ module Rubik
 
         def initialize(max_steps: nil, max_total_steps: DEFAULT_MAX_TOTAL_STEPS)
           @max_total_steps = [(max_total_steps || DEFAULT_MAX_TOTAL_STEPS).to_i, 1].max
-          @max_steps = [(max_steps || DEFAULT_MAX_STEPS).to_i, @max_total_steps].min
+          @max_steps = [self.class.normalize_max_steps(max_steps), @max_total_steps].min
           @current_step = 0
           @monitor = Monitor.new
         end
@@ -86,6 +86,21 @@ module Rubik
         # One-lock snapshot: the two counters can never straddle a grant.
         def to_h
           @monitor.synchronize { { current_step: @current_step, max_steps: @max_steps } }
+        end
+
+        # The single initial-budget normalization gate (issue #681). Unlike a
+        # grant, a spawn budget must be an INTEGER: a typo like "abc" or a
+        # truncated float like "2.7" must fail fast instead of silently
+        # producing an exhausted (0/negative) run that parks for minutes.
+        # Non-positive values clamp to one usable step.
+        def self.normalize_max_steps(value, default: DEFAULT_MAX_STEPS)
+          return [default.to_i, 1].max if value.nil?
+
+          raw = value.is_a?(String) ? value.strip : value
+          valid = raw.is_a?(Integer) || (raw.is_a?(String) && raw.match?(/\A[+-]?\d+\z/))
+          raise ArgumentError, "max_steps must be an integer (got #{value.inspect})" unless valid
+
+          [raw.to_i, 1].max
         end
 
         # Pure normalization half shared by grant! and the reporting edges

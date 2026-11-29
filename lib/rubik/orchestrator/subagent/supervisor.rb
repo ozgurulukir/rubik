@@ -155,19 +155,24 @@ module Rubik
 
         def kill(id, cascade: false)
           cancelled = []
+          targets = []
           found = @monitor.synchronize do
-            kill_locked(id.to_s, cascade, cancelled)
+            kill_locked(id.to_s, cascade, cancelled, targets)
           end
-          # Emit + süpürme kilidin DIŞINDA: cascade kill'in iç emit'i global
-          # monitörü 2s'ye kadar bloklar (emit kuralı ihlali olurdu).
+          # Instance#kill does thread kill, journal IO, context dispose and
+          # emit — all OUTSIDE the supervisor monitor (#680). A slow completion
+          # subscriber must never stall list/spawn/status behind it.
+          outcomes = targets.map(&:kill)
           announce_cancellations(cancelled)
           release_ready!
           notify_wait!
-          found
+          already = found == :already_finished || outcomes.any? { |o| o == :already_finished }
+          already ? :already_finished : found
         end
 
         def kill_all(parent_id: nil)
           cancelled = []
+          targets = []
           @monitor.synchronize do
             # Route through kill_locked (not a bare Instance#kill) so the
             # cascade reaches children and the dependency DAG's queued
@@ -178,27 +183,40 @@ module Rubik
                   else
                     @instances.keys + @deferred.keys
                   end
-            ids.each { |id| kill_locked(id.to_s, true, cancelled) }
+            ids.each { |id| kill_locked(id.to_s, true, cancelled, targets) }
             @deferred.clear if parent_id.nil?
-            true
           end
+          targets.each(&:kill)
           announce_cancellations(cancelled)
           notify_wait!
         end
 
         def shutdown_all
-          @monitor.synchronize do
-            # maestro: orderly LIFO shutdown of all instances
-            @instances.values.reverse_each(&:kill)
+          targets = @monitor.synchronize do
+            # maestro: orderly LIFO shutdown of all instances — collect under
+            # the monitor, unwind their effects outside it (#680).
+            instances = @instances.values.reverse
             @instances.clear
             @deferred.clear
+            instances
+          end
+          targets.each do |inst|
+            # Shutdown is unconditional teardown: a settled run has no result
+            # to protect, so dispose its context instead of skipping it via
+            # kill's already-finished guard (#680).
+            inst.respond_to?(:settled?) && (inst.settled? || inst.disposed?) ? inst.cleanup : inst.kill
           end
           notify_wait!
         end
 
         def reap_orphans
           @monitor.synchronize do
-            sweep_disposed_and_finished
+            @instances.delete_if { |_k, v| v.disposed? }
+          end
+          # reap_finished! is a three-pass sweep: its FS probes and tombstone
+          # cleanup must run with the supervisor monitor RELEASED (#680 / #595-5).
+          reap_finished!
+          @monitor.synchronize do
             surviving = @instances.values.select(&:active?).to_set(&:id)
             @instances.each_value do |inst|
               inst.parent_id = ConversationId::ROOT_ID if inst.parent_id != ConversationId::ROOT_ID && !surviving.include?(inst.parent_id)
@@ -245,8 +263,12 @@ module Rubik
           depth = 0
           curr = parent_id.to_s
           while curr != ConversationId::ROOT_ID && !curr.empty?
-            parent_inst = @instances[curr]
-            break unless parent_inst
+            # Finished instances live in the tombstone map; a disposed or
+            # unknown parent has no provable lineage. Fail closed instead of
+            # treating it as root, which would let a stale parent id bypass
+            # the recursion limit after the parent was reaped.
+            parent_inst = @instances[curr] || @finished[curr]
+            return @max_depth unless parent_inst
 
             depth += 1
             curr = parent_inst.parent_id

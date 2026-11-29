@@ -14,6 +14,8 @@ module Rubik
           "context pruner" => "pruner"
         }.freeze
 
+        VALID_WORKSPACES = ["inherit", "branch", "share"].freeze
+
         CHILD_CONTEXT_COEFFECTS = [
           Rubik::Coeffects::SUBAGENT_QUESTION_ASKER,
           Rubik::Coeffects::SUBAGENT_SENDER_ID,
@@ -30,6 +32,7 @@ module Rubik
                   parent_id: ConversationId::ROOT_ID, workspace: "inherit", model: "inherit",
                   max_steps: nil, provider: nil, depends_on: nil, reserved_id: nil, owner: nil)
           role_str, prompt_str = validate_spawn_args!(role, prompt)
+          workspace_str = normalize_workspace!(workspace)
 
           # Issue #125: the owner's task was cancelled — refuse before any
           # reservation, slot or context work happens.
@@ -39,12 +42,21 @@ module Rubik
           # kısıtı), bırakma süpürmesi gerçek koreografiyi oynatır.
           if depends_on
             return spawn_batch([{ role: role_str, prompt: prompt_str, type_name: type_name,
-                                  system_prompt: system_prompt, parent_id: parent_id, workspace: workspace,
+                                  system_prompt: system_prompt, parent_id: parent_id, workspace: workspace_str,
                                   model: model, max_steps: max_steps, provider: provider, depends_on: depends_on }],
                                owner: owner).first[1]
           end
 
-          created = @monitor.synchronize do
+          activation_init = nil
+          generated_id = nil
+          subagent_id = nil
+          child_ctx = nil
+          inst = nil
+          failure = nil
+          # Critical section: validation, id reservation and registration only.
+          # The blocking start-gate wait, journal append and rollback join run
+          # OUTSIDE the monitor (#680) so list/status/sibling spawns never stall.
+          ready = @monitor.synchronize do
             validate_concurrency!
             validate_depth!(parent_id)
 
@@ -59,27 +71,40 @@ module Rubik
 
             subagent_id, generated_id = reserve_subagent_id!(reserved_id)
 
-            child_ctx = nil
-            inst = nil
             begin
               child_ctx = extend_root_context!(:spawn)
               inst = build_subagent_instance(
                 subagent_id: subagent_id, parent_id: parent_id, role_str: role_str, prompt_str: prompt_str,
-                profile_snapshot: profile_snapshot, workspace: workspace, model: model, max_steps: max_steps,
+                profile_snapshot: profile_snapshot, workspace: workspace_str, model: model, max_steps: max_steps,
                 provider: provider, owner: owner, prompt_reconstructible: prompt_reconstructible,
                 child_ctx: child_ctx
               )
               @instances[subagent_id] = inst
-
-              activate_and_release_subagent!(
-                inst: inst, child_ctx: child_ctx, owner: owner, activation_init: activation_init
-              )
-              inst
-            rescue StandardError
-              rollback_spawn!(subagent_id: subagent_id, inst: inst, child_ctx: child_ctx,
-                              init_supervisor: activation_init, generated_id: generated_id)
-              raise
+              # Activation only ARMS the worker (start_async defers the gate);
+              # release_start! below does the ready.wait + journal append.
+              activate_instance!(inst, child_ctx: child_ctx, owner_token: owner,
+                                       init_supervisor: activation_init, defer_start: true)
+              true
+            rescue StandardError => e
+              failure = e
+              rollback_spawn_registry!(subagent_id: subagent_id, inst: inst, generated_id: generated_id)
+              false
             end
+          end
+
+          unless ready
+            rollback_spawn_effects!(inst: inst, child_ctx: child_ctx, init_supervisor: activation_init)
+            raise failure
+          end
+
+          begin
+            raise StartGateReleaseError, "Subagent worker start gate could not be released." unless inst.release_start!
+          rescue StandardError
+            @monitor.synchronize do
+              rollback_spawn_registry!(subagent_id: subagent_id, inst: inst, generated_id: generated_id)
+            end
+            rollback_spawn_effects!(inst: inst, child_ctx: child_ctx, init_supervisor: activation_init)
+            raise
           end
 
           # SS bırakma kancası: yeni başlayan instance, onu bekleyen kuyruk
@@ -89,7 +114,7 @@ module Rubik
           rescue StandardError => e
             Rubik::Log.warn(:orchestrator, "subagent dependency release failed after successful spawn (#{e.class}: #{e.message})")
           end
-          created
+          inst
         end
 
         private
@@ -101,6 +126,16 @@ module Rubik
           raise ArgumentError, "Subagent prompt cannot be empty" if prompt_str.empty?
 
           [role_str, prompt_str]
+        end
+
+        def normalize_workspace!(workspace)
+          value = (workspace || "inherit").to_s.downcase.strip
+          unless VALID_WORKSPACES.include?(value)
+            raise ArgumentError, "Unknown subagent workspace '#{workspace}' " \
+                                 "(expected one of: #{VALID_WORKSPACES.join(', ')})"
+          end
+
+          value
         end
 
         def reserve_subagent_id!(reserved_id)
@@ -124,7 +159,7 @@ module Rubik
           prov = provider if provider
 
           context_limit = Rubik::Storage::Layout.config_get(@config, "context.max_tokens", 32_768)
-          effective_steps = (max_steps || @default_max_steps).to_i
+          effective_steps = Budget.normalize_max_steps(max_steps, default: @default_max_steps)
           child_config = if @config.is_a?(Rubik::Config)
                            @config.extend(
                              "agent.max_steps" => effective_steps,
@@ -145,12 +180,6 @@ module Rubik
             transcript_storage: absorb_storage, owner_task: owner,
             prompt_reconstructible: prompt_reconstructible, profile_snapshot: profile_snapshot
           )
-        end
-
-        def activate_and_release_subagent!(inst:, child_ctx:, owner:, activation_init:)
-          activate_instance!(inst, child_ctx: child_ctx, owner_token: owner,
-                                   init_supervisor: activation_init, defer_start: true)
-          raise StartGateReleaseError, "Subagent worker start gate could not be released." unless inst.release_start!
         end
 
         def resolve_profile_snapshot(type_name:, role:, system_prompt:)
@@ -174,8 +203,10 @@ module Rubik
 
             effective_prompt = type_def.system_prompt
           else
-            type_def = @type_registry.get(type_name) || @type_registry.get("research")
-            raise ReservedProfileError, "No subagent archetype is available for '#{type_name}'." unless type_def
+            requested = type_name.to_s.strip
+            requested = "research" if requested.empty?
+            type_def = @type_registry.get(requested)
+            raise ArgumentError, "Unknown subagent archetype '#{type_name}' (no such type is registered)." unless type_def
 
             effective_prompt = system_prompt.nil? ? type_def.system_prompt : system_prompt
           end
@@ -189,9 +220,15 @@ module Rubik
           snapshot
         end
 
-        def rollback_spawn!(subagent_id:, inst:, child_ctx:, init_supervisor:, generated_id:)
+        # Registry/counter cleanup is monitor-guarded (callers already hold it
+        # on the spawn-failure path); the blocking thread join + context
+        # disposal run outside it (#680).
+        def rollback_spawn_registry!(subagent_id:, inst:, generated_id:)
           @instances.delete(subagent_id) if inst && @instances[subagent_id].equal?(inst)
+          @counter -= 1 if generated_id && subagent_id == "subagent-#{@counter}"
+        end
 
+        def rollback_spawn_effects!(inst:, child_ctx:, init_supervisor:)
           begin
             inst&.abort_start!
           rescue StandardError => e
@@ -209,8 +246,6 @@ module Rubik
           rescue StandardError => e
             Rubik::Log.warn(:orchestrator, "subagent context rollback failed (#{e.class}: #{e.message})")
           end
-
-          @counter -= 1 if generated_id && subagent_id == "subagent-#{@counter}"
         end
       end
     end
