@@ -237,7 +237,7 @@ class TestLspIssue206Regressions < Minitest::Test
     Rubik::LSP::Client.stub(:new, ->(*, **) { replacement_two }) do
       assert_equal({ ok: true, result: { "replacement" => true } }, manager.hover("main.rb", 0, 0))
     end
-    # With symmetric retraction, unregister_client_unlocked retracts the dead client's
+    # With symmetric retraction, unregister_client retracts the dead client's
     # disposable inverse, so replacing a dead client returns the accumulator to baseline
     # (zero-restart reloading invariant, AGENTS.md §4 & §6).
     assert_equal baseline_disposables, ctx.disposable_count
