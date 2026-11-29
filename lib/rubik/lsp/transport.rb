@@ -414,6 +414,9 @@ module Rubik
         deadline = nil
         until line.end_with?("\n")
           remaining = deadline && (deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC))
+          # IO.select rejects a negative timeout; a missed deadline means the
+          # next poll must be immediate (ready nil -> timeout path below).
+          remaining = 0 if remaining&.negative?
           begin
             ready = IO.select([@stdout], nil, nil, remaining) # rubocop:disable Lint/IncompatibleIoSelectWithFiberScheduler
           rescue TypeError

@@ -53,8 +53,8 @@ module Rubik
         @open_documents.clear
         @document_contents.clear
         @version_counter = 0
-        @closed_documents.clear
         @diagnostic_mutex.synchronize do
+          @closed_documents.clear
           @diagnostic_states.clear
           @diagnostics.clear
         end
@@ -88,20 +88,20 @@ module Rubik
       # version of an open document): publish the version/content pair and
       # invalidate the diagnostic snapshot for the new version.
       def stage_version(path, content, version)
-        @closed_documents.delete(path)
         @open_documents[path] = version
         @document_contents[path] = content
         @diagnostic_mutex.synchronize do
+          @closed_documents.delete(path)
           @diagnostic_states[path] = pending_diagnostics(version)
         end
       end
 
       # Forward mutation of didClose: remove every trace of the document.
       def evict(path)
-        @closed_documents[path] = true
         @open_documents.delete(path)
         @document_contents.delete(path)
         @diagnostic_mutex.synchronize do
+          @closed_documents[path] = true
           @diagnostic_states.delete(path)
           @diagnostics.delete(path)
         end

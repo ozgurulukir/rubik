@@ -39,12 +39,11 @@ module Rubik
         lines << "Diagnostic [#{@category.upcase}]: #{@message}"
         lines << "File: #{@file}:#{@line}:#{@col}" if @file && @line
 
-        # An absolute @file must be used as-is; File.join(root, "/abs") would
-        # mangle it into a non-existent nested path (issue #698).
-        source_path = @file && (File.absolute_path?(@file) ? @file : File.join(root_dir, @file))
-        file_content_str = if buffer_manager && @file
+        source_path = confined_source_path(root_dir)
+        file_content_str = if buffer_manager && @file && source_path
                              buffer_manager.read(@file)
-                           elsif source_path && File.file?(source_path) && File.size(source_path) <= MAX_SNIPPET_BYTES
+                           elsif source_path && Rubik::Platform.resolved_path_under?(source_path, root_dir) &&
+                                 File.file?(source_path) && File.size(source_path) <= MAX_SNIPPET_BYTES
                              File.read(source_path)
                            end
 
@@ -62,6 +61,21 @@ module Rubik
         end
 
         lines.join("\n")
+      end
+
+      private
+
+      # Compiler output is untrusted: an absolute path (or a relative path
+      # with "..") must never pull a host file into the prompt. Keep the
+      # candidate only when it is lexically under root_dir; the disk read
+      # additionally re-checks the resolved path so a symlink cannot escape.
+      def confined_source_path(root_dir)
+        return nil unless @file
+
+        root = File.expand_path(root_dir.to_s)
+        candidate = File.expand_path(File.absolute_path?(@file) ? @file : File.join(root, @file))
+        prefix = root.end_with?(File::SEPARATOR) ? root : "#{root}#{File::SEPARATOR}"
+        candidate == root || candidate.start_with?(prefix) ? candidate : nil
       end
     end
   end

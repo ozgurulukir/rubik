@@ -127,8 +127,20 @@ module Rubik
       def extract_code(text)
         return text.strip unless text.include?("```")
 
-        blocks = text.scan(/```[^\n]*\n(.*?)```/m).map { |m| m.first.strip }.reject(&:empty?)
+        blocks = []
+        cursor = 0
+        while (open = text.index("```", cursor))
+          newline = text.index("\n", open + 3)
+          break unless newline
+
+          close = text.index("```", newline + 1)
+          break unless close
+
+          blocks << text[(newline + 1)...close].strip
+          cursor = close + 3
+        end
         # An empty fenced response means "no code", not "use the fences".
+        blocks.reject!(&:empty?)
         blocks.max_by(&:length) || ""
       end
 

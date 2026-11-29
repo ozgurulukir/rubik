@@ -130,12 +130,37 @@ class TestPromptRepair698Hardening < Minitest::Test
     path = File.join(@dir, "abs.rb")
     File.write(path, "#{'x' * 20}\nbad line\n#{'y' * 20}\n")
 
-    snippet = Rubik::Diagnostics::Entry.new(file: path, line: 2, message: "bad").format_prompt_snippet(nil, "/nonexistent")
+    snippet = Rubik::Diagnostics::Entry.new(file: path, line: 2, message: "bad").format_prompt_snippet(nil, @dir)
 
     assert_includes snippet, "<diagnostic_snippet>"
     assert_includes snippet, "</diagnostic_snippet>"
     assert_includes snippet, "bad line"
     assert_includes snippet, "=> 2: bad line"
+  end
+
+  def test_snippet_refuses_absolute_paths_outside_the_workspace
+    outside = Dir.mktmpdir("rubik_698_outside")
+    path = File.join(outside, "secret.rb")
+    File.write(path, "TOP_SECRET\n")
+    snippet = Rubik::Diagnostics::Entry.new(file: path, line: 1, message: "bad").format_prompt_snippet(nil, @dir)
+
+    refute_includes snippet, "<diagnostic_snippet>"
+    refute_includes snippet, "TOP_SECRET"
+  ensure
+    remove_temp_dir(outside) if outside
+  end
+
+  def test_snippet_refuses_relative_traversal_outside_the_workspace
+    outside = Dir.mktmpdir("rubik_698_outside")
+    File.write(File.join(outside, "secret.rb"), "TOP_SECRET\n")
+    relative = File.join("..", File.basename(outside), "secret.rb")
+
+    snippet = Rubik::Diagnostics::Entry.new(file: relative, line: 1, message: "bad").format_prompt_snippet(nil, @dir)
+
+    refute_includes snippet, "<diagnostic_snippet>"
+    refute_includes snippet, "TOP_SECRET"
+  ensure
+    remove_temp_dir(outside) if outside
   end
 
   def test_snippet_skips_oversized_files
