@@ -138,12 +138,12 @@ module Rubik
         DEFINITION.new(
           name: :snapshot_store,
           builder: lambda do |s|
-            # Issue #589: debounced snapshot persistence (undo granularity
-            # stays in memory) + on-disk retention cap.
-            Rubik::Buffer::SnapshotStore.new(
-              storage_dir: File.join(s.home_dir, ".rubik", "snapshots", File.basename(s.root_dir)),
-              min_interval: 1.0, max_snapshots: 200
-            ).tap(&:load_snapshots)
+            # Issue #589/#715: debounced persist; digest-qualified identity, legacy readable.
+            slug = Rubik::Storage::Layout.project_slug(s.root_dir, s[:config])
+            legacy = Rubik::Storage::Layout.legacy_project_slug(s.root_dir, s[:config])
+            Rubik::Buffer::SnapshotStore.new(storage_dir: File.join(s.home_dir, ".rubik", "snapshots", slug),
+                                             legacy_storage_dir: legacy && File.join(s.home_dir, ".rubik", "snapshots", legacy),
+                                             min_interval: 1.0, max_snapshots: 200).tap(&:load_snapshots)
           end,
           provide: Rubik::Coeffects::SNAPSHOT_STORE
         ),

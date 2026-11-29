@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
+require "digest"
 require "fileutils"
+require_relative "../platform"
 require_relative "../uris"
 
 module Rubik
@@ -48,13 +50,78 @@ module Rubik
       end
 
       # storage.project override'u varsa o, yoksa worktree kök dizininin
-      # adı slug'laştırılır (nil/boş root_dir Dir.pwd'e düşer — bazı test
-      # kabukları root_dir'siz kurulur).
+      # adı + kökün mutlak yol karması slug'laştırılır (nil/boş root_dir
+      # Dir.pwd'e düşer — bazı test kabukları root_dir'siz kurulur).
+      #
+      # Bare basename paylaşımı (issue #715): /srv/a/app ile
+      # /home/u/other/app aynı depoyu paylaşıyordu. Karma yalnız OTOMATİK
+      # kimlikte eklenir; açık storage.project override'ı aynen korunur.
       def project_slug(root_dir = Dir.pwd, config = nil)
         source = config_get(config, "storage.project", nil).to_s.strip
+        return slugify(source) unless source.empty?
+
+        expanded = expanded_root(root_dir)
+        slugify("#{File.basename(expanded)}-#{project_digest(expanded)}")
+      end
+
+      # Eski (dar basename) kimlik: yalnız geriye dönük okuma temizliği için.
+      # Açık storage.project override'ı varsa legacy kavramı yoktur — nil.
+      # UYARI: legacy anahtar kaynak kökü kodlamaz; aynı taban adlı YENİ bir
+      # checkout eski veriyi kendisinin sanabilir (bkz. configuration.md).
+      def legacy_project_slug(root_dir = Dir.pwd, config = nil)
+        return nil unless config_get(config, "storage.project", nil).to_s.strip.empty?
+
+        slugify(File.basename(expanded_root(root_dir)))
+      end
+
+      # Belgelendirilmiş opt-in temizlik yolu. Kanonik dizin yoksa legacy
+      # dizini bütün olarak taşır. Kanonik dizin zaten varsa (örneğin ilk
+      # çalıştırmada session recorder `sessions/` oluşturduysa) alt girişleri
+      # özyinelemeli birleştirir ve kanonik dosyaların ÜZERİNE YAZMAZ.
+      # Çakışan girişler legacy dizinde bırakılır (okuma fallback'i çalışır).
+      def migrate_legacy_project(root, root_dir = Dir.pwd, config = nil)
+        legacy = legacy_project_slug(root_dir, config)
+        current = project_slug(root_dir, config)
+        return nil if legacy.nil? || legacy == current
+
+        legacy_dir = project_dir(root, legacy)
+        current_dir = project_dir(root, current)
+        return nil unless File.directory?(legacy_dir)
+
+        if File.exist?(current_dir)
+          merge_legacy_tree(legacy_dir, current_dir)
+        else
+          FileUtils.mv(legacy_dir, current_dir)
+        end
+        current_dir
+      end
+
+      # Canonical-wins merge: move `from` only when `to` is absent; recurse
+      # into shared directories. Never overwrites and never nests the legacy
+      # directory inside the canonical one.
+      def merge_legacy_tree(from, to)
+        unless File.exist?(to)
+          FileUtils.mv(from, to)
+          return
+        end
+        return unless File.directory?(from) && !File.symlink?(from) && File.directory?(to)
+
+        Dir.children(from).each do |child|
+          target = File.join(to, child)
+          next if File.symlink?(target) # never write through a planted symlink
+
+          merge_legacy_tree(File.join(from, child), target)
+        end
+        Dir.rmdir(from) if Dir.empty?(from)
+      end
+
+      def expanded_root(root_dir)
         clean_root = root_dir.to_s.strip.empty? ? Dir.pwd : root_dir
-        source = File.basename(File.expand_path(clean_root)) if source.empty?
-        slugify(source)
+        File.expand_path(clean_root)
+      end
+
+      def project_digest(expanded_root)
+        Digest::SHA256.hexdigest(Rubik::Platform.normalize_path(expanded_root))[0, 12]
       end
 
       # [a-z0-9._-] dışını tireye çevirir; boş kalırsa "default".
@@ -115,6 +182,19 @@ module Rubik
 
       def absorbed_sessions_dir(root, slug)
         File.join(project_dir(root, slug), "sessions")
+      end
+
+      # Read-side compatibility for session files written under the old
+      # bare-basename identity (issue #715). nil when there is no legacy
+      # identity (explicit storage.project) or it equals the canonical slug.
+      def legacy_absorbed_sessions_dir(root, root_dir = Dir.pwd, config = nil)
+        legacy = legacy_project_slug(root_dir, config)
+        return nil if legacy.nil?
+
+        canonical = project_slug(root_dir, config)
+        return nil if legacy == canonical
+
+        absorbed_sessions_dir(root, legacy)
       end
 
       def absorbed_transcript_path(root, slug, id)

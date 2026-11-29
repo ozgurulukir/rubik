@@ -322,7 +322,7 @@ storage:
   # Depo kökü (~ genişletilir). Projeler altında: <root>/<project>/store/
   root: ~/.rubik/rubikstorage
 
-  # Proje slug'ı override'u; null ise worktree kök dizin adından türetilir
+  # Proje slug'ı override'u; null ise <kök taban adı>-<mutlak kökün 12 hex karması> olarak türetilir
   project: null
 
   # true: yeni oturum dosyaları + subagent transcriptları storage köküne
@@ -795,6 +795,51 @@ subagents:
     orientation: true
     orientation_max_topics: 10
 ```
+
+---
+
+## Proje kimliği
+
+Varsayılan olarak bir projenin depo dizini `<basename>-<digest>` biçimindedir;
+`<digest>`, mutlak (normalize edilmiş) worktree kökünün SHA-256 karmasının ilk
+12 onaltılık karakteridir. Böylece `/srv/a/app` ve `/home/u/other/app` gibi aynı
+taban adı paylaşan iki checkout artık tek bir depoyu veya snapshot dizinini
+paylaşmaz.
+
+### Eski taban adıyla yeni checkout'lar
+
+Bu izolasyon, proje digest kimliğini kullanmaya başladığında geçerlidir.
+Taban adı eski (digest öncesi) bir depoyla eşleşen yepyeni bir checkout eski
+düzenden ayırt edilemez: kanonik depo, oturumlar/transcriptler ve snapshotlar
+onun yerini alana kadar eski depoyu fallback üzerinden okur. `app`, `main`,
+`src` gibi yaygın bir taban adıyla yeni checkout oluştururken önce eski
+dizini taşıyın veya kaldırın ya da farklı bir `storage.project` slug'ı
+sabitleyin.
+
+`storage.project` ayarlanırsa okunabilir slug sabitlenir. Açık override karmayı
+devre dışı bırakır (slugify edilmiş override kullanılır) ve legacy fallback'i yoktur.
+
+Eski Rubik sürümlerinin yalın taban adı altında yazdığı depolar okunabilir
+kalır: okumalar `<root>/<basename>` dizinine düşer, yazmalar ise her zaman
+kanonik `<basename>-<digest>` dizinine gider. İlk yazma legacy meta'yı ve
+yazılan tipi taşır; diğer tipler fallback üzerinden okunmaya devam eder.
+Okumalar asla taşıma yapmaz. Eski dizini açıkça temizlemek için ya taşıyın:
+
+```bash
+mv ~/.rubik/rubikstorage/<basename> ~/.rubik/rubikstorage/<basename>-<digest>
+```
+
+ya da konsoldan `Rubik::Storage::Layout.migrate_legacy_project(root, root_dir, config)`
+çağırın. Kanonik proje dizini yoksa yardımcı legacy dizini bütün olarak taşır.
+Dizin zaten varsa (örneğin ilk açılışta session recorder `sessions/`
+oluşturduysa) alt girişleri özyinelemeli birleştirir ve kanonik dosyaların
+üzerine asla yazmaz; çakışan legacy dosyalar okuma fallback'i için geride
+kalır. Birleştirme tamamlandıktan sonra ikinci çağrı etkisizdir. Kanonik
+dizin hâlihazırda var olabileceğinden `mv` yerine yardımcıyı tercih edin.
+
+Fallback eski dosyaları asla silmez. Merkezi `index.json` ikincil ve en iyi
+çaba bir görünümdür; eski yalın taban adı girdisi, proje bir sonraki kez
+yazılana kadar veya elle kaldırılana kadar kalabilir.
 
 ---
 
