@@ -106,7 +106,7 @@ module Rubik
         warmup_state = :ready
         root_d = @buffer_manager&.root_dir || Dir.pwd
         delta = @context_index.incremental_scan
-        indexed_files = @ast_graph.file_symbols.keys
+        indexed_files = @ast_graph.indexed_paths
 
         files_to_index = (delta[:added] + delta[:modified]).dup
 

@@ -158,11 +158,10 @@ module Rubik
         return [] if q.empty?
 
         @mutex.synchronize do
-          entries = @qualified_symbols.sort_by { |key, _symbol| key }
-          entries = @symbols.map { |name, sym| ["#{sym.file}##{name}", sym] }.sort_by(&:first) if entries.empty?
-          entries.select { |_key, sym| sym.name.downcase.include?(q) }
-                 .sort_by { |key, sym| [_search_rank(sym.name.downcase, q), key] }
-                 .map(&:last)
+          entries = @lookup_index.sorted_entries(@qualified_symbols, @symbols)
+          entries.select { |_key, _sym, folded| folded.include?(q) }
+                 .sort_by { |key, _sym, folded| [_search_rank(folded, q), key] }
+                 .map { |_key, sym, _folded| sym }
         end
       end
 
@@ -221,24 +220,27 @@ module Rubik
       # Caller must hold @mutex. outline_for does the (disk-reading) extraction
       # outside the lock and only merges the finished result through here.
       def _merge_extraction_result_unlocked(file_path, result)
-        @extraction_status[file_path] = result.status
-        @extraction_source[file_path] = result.source
+        # The canonical key keeps a file's identity stable when it is later
+        # re-indexed through a relative, absolute, or symlinked spelling.
+        stored_key = @lookup_index.canonical_or_self(file_path)
+        @extraction_status[stored_key] = result.status
+        @extraction_source[stored_key] = result.source
 
         # A failed extraction must not silently DELETE the file's previously
         # indexed symbols (issue #147): stale-but-known beats unknown, and
         # the log line makes the downgrade visible. The best-effort symbols
         # are only indexed when there is nothing to protect.
         if result.status == :failed
-          existing = _get_file_symbols_unlocked(file_path)
+          existing = _get_file_symbols_unlocked(stored_key)
           unless existing.empty?
-            Rubik::Log.warn(:ast, "extraction failed for #{file_path} (#{result.detail}); keeping previously indexed symbols")
+            Rubik::Log.warn(:ast, "extraction failed for #{stored_key} (#{result.detail}); keeping previously indexed symbols")
             return existing
           end
         end
 
-        _remove_file_unlocked(file_path)
+        _remove_file_unlocked(stored_key)
 
-        ext = File.extname(file_path).downcase
+        ext = File.extname(stored_key).downcase
         lang = CacheStore::LANGUAGE_MAP[ext] || "code"
 
         extracted = result.symbols
@@ -246,13 +248,15 @@ module Rubik
           # Truthful accounting: the fallback symbols ARE indexed when
           # nothing pre-existing needed protection — even when there are
           # none, the log must not claim otherwise.
-          Rubik::Log.warn(:ast, "extraction failed for #{file_path} (#{result.detail}); indexing #{extracted.length} best-effort fallback symbols")
+          Rubik::Log.warn(:ast, "extraction failed for #{stored_key} (#{result.detail}); indexing #{extracted.length} best-effort fallback symbols")
         end
+        @lookup_index.register_path(stored_key, stored_key)
         extracted.each do |sym|
           @symbols[sym.name] = sym
-          q_key = "#{lang}:#{file_path}##{sym.name}"
+          q_key = "#{lang}:#{stored_key}##{sym.name}"
           @qualified_symbols[q_key] = sym
-          @file_symbols[file_path] << sym
+          @file_symbols[stored_key] << sym
+          @lookup_index.register_symbol(q_key, sym)
         end
         extracted
       end
@@ -279,16 +283,12 @@ module Rubik
         exact = @qualified_symbols[query]
         return [[query, exact]] if exact
 
-        pairs = @qualified_symbols.to_a
-        pairs = @symbols.map { |name, sym| ["#{sym.file}##{name}", sym] } if pairs.empty?
-        folded = query.downcase
-        matched = pairs.select do |_key, symbol|
-          name = symbol.name.to_s
-          leaf = _symbol_leaf(name)
-          name.downcase == folded || leaf.downcase == folded ||
-            name.downcase.end_with?("##{folded}", ".#{folded}", "::#{folded}")
-        end
-        matched.sort_by(&:first).uniq(&:first)
+        # The leaf bucket is exactly the former full-scan candidate set;
+        # the @symbols fallback only covers the defensive empty-qualified case.
+        return @lookup_index.leaf_candidates(query) unless @qualified_symbols.empty?
+
+        pairs = @symbols.map { |name, sym| ["#{sym.file}##{name}", sym] }
+        @lookup_index.filter_candidates(pairs, query)
       end
 
       def _symbol_leaf(name)
