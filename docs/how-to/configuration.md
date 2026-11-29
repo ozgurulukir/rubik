@@ -341,7 +341,7 @@ storage:
   # Storage root (~ is expanded). Under projects: <root>/<project>/store/
   root: ~/.rubik/rubikstorage
 
-  # Project slug override; if null, derived from the worktree root directory name
+  # Project slug override; if null, derived as <root basename>-<12-hex digest of the absolute root>
   project: null
 
   # true: new session files + subagent transcripts are absorbed into the storage
@@ -942,6 +942,53 @@ subagents:
     model: null
     min_turns_between: 5
 ```
+
+---
+
+## Project identity
+
+By default, a project's storage directory is `<basename>-<digest>`, where
+`<digest>` is the first 12 hex characters of the SHA-256 of the absolute
+(normalized) worktree root. Two checkouts that share a basename, such as
+`/srv/a/app` and `/home/u/other/app`, therefore no longer share one store or
+one snapshot directory.
+
+### New checkouts with a legacy basename
+
+This isolation applies once a project uses the digest identity. A brand-new
+checkout whose basename matches a pre-digest legacy store cannot be told apart
+from the old layout: it reads that legacy store through the fallback until the
+canonical store, sessions/transcripts and snapshots replace it. When creating a
+new checkout with a common basename (`app`, `main`, `src`), migrate or remove
+the legacy directory first, or pin a distinct `storage.project` slug.
+
+Set `storage.project` to pin a human-readable slug. An explicit override
+disables the digest (the store uses the slugified override) and has no legacy
+fallback.
+
+Stores written by older Rubik versions under the bare basename remain
+readable: reads fall back to `<root>/<basename>`, while writes always land in
+the canonical `<basename>-<digest>` directory. The first write carries the
+legacy meta and the written type over; other types keep reading through the
+fallback. Reads never migrate. To clean up the old directory explicitly,
+either move it:
+
+```bash
+mv ~/.rubik/rubikstorage/<basename> ~/.rubik/rubikstorage/<basename>-<digest>
+```
+
+or call `Rubik::Storage::Layout.migrate_legacy_project(root, root_dir, config)`
+from a console. If the canonical project directory does not exist, the helper
+moves the legacy directory wholesale. If it already exists (for example, the
+session recorder created `sessions/` on first launch), the helper merges the
+children recursively and never overwrites canonical files; conflicting legacy
+files stay behind for the read fallback. A second call is a no-op once the
+merge is complete. Prefer the helper over `mv` when the canonical directory
+may already exist.
+
+Legacy files are never deleted by the fallback. The central `index.json` is a
+best-effort secondary view, so its old bare-basename entry can remain until
+that project is next written or you remove it manually.
 
 ---
 

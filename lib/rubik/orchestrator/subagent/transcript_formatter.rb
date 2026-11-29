@@ -28,7 +28,16 @@ module Rubik
           return transcript_path_for(root_dir, id) unless storage
 
           absorbed = Rubik::Storage::Layout.absorbed_transcript_path(storage.root, storage.project, id)
-          File.exist?(absorbed) ? absorbed : transcript_path_for(root_dir, id)
+          return absorbed if File.exist?(absorbed)
+
+          # Pre-digest (issue #715) absorbed transcripts stay readable.
+          legacy = storage.respond_to?(:legacy_project) ? storage.legacy_project : nil
+          if legacy
+            legacy_absorbed = Rubik::Storage::Layout.absorbed_transcript_path(storage.root, legacy, id)
+            return legacy_absorbed if File.exist?(legacy_absorbed)
+          end
+
+          transcript_path_for(root_dir, id)
         end
 
         # Kalıcı serileştirme sözleşmesi (2026-10-10 transcript sağlığı

@@ -584,6 +584,10 @@ Oturum kapandığında veya context dispose edildiğinde, spatiotemporal LIFO te
 Ajan iş dosyaları — hedefler, planlar, bellek notları, wiki bilgisi, incelemeler — worktree'ye dağıtılan dosyalar yerine merkezi sanal FS-DB'de tutulur; maestro ve `coder` subagent'ları `storage` aracıyla yazar, herkes `read_file` üzerinden URI ile okur:
 
 - **Yazma (yalnız `coder` archetype'ı):** `storage` aracı — eylemler `put` (oluştur/güncelle; id + `rubik://storage/...` URI'si döner), `get`, `list`, `search` (başlık/gövde/etiket büyük-küçük harf duyarsız), `set_ref` (okunabilir alias), `delete`.
+  - **Kısmi güncelleme:** mevcut bir `id` ile `put`, vermediğiniz alanları korur.
+    Eski yıkıcı tam-değiştirme davranışı için `replace: true` geçin (verilmeyen
+    gövde/etiket/bağlantı/durum varsayılana sıfırlanır). `title` oluştururken
+    zorunlu, id ile güncellerken isteğe bağlıdır.
 - **Okuma (tüm archetype'lar — research dahil, `read_file` üzerinden):**
   - `rubik://storage/index` — merkezi indeks (projeler, sayılar, zaman damgaları)
   - `rubik://storage/<project>/<type>` — tip listesi · `rubik://storage/<project>/<type>/<id>` — varlık
@@ -593,6 +597,12 @@ Ajan iş dosyaları — hedefler, planlar, bellek notları, wiki bilgisi, incele
 - **Varlık tipleri:** `goal`, `plan`, `memory`, `wiki`, `transcript`, `review`, `note`.
 - **Transcript indeksleme:** subagent tamamlandığında transcriptı otomatik `transcript` varlığı olarak indekslenir (alias `subagent-<storage-id>`; `storage search` ile aranabilir).
 - **Worktree temizliği (absorb):** `storage.absorb_artifacts: true` (varsayılan) iken YENİ oturum dosyaları ve subagent transcriptları `~/.rubik/rubikstorage/<project>/` altına yazılır; eski `.rubik/sessions|subagents` konumları okunmaya devam eder (`!session` listesi ikisini de görür).
+- **Proje kimliği ve eski veri:** varsayılan proje anahtarı
+  `<taban adı>-<mutlak kökün karması>` biçimindedir. Taban adı digest öncesi
+  bir depoyla eşleşen yepyeni bir checkout, eski anahtarlar kaynak kökü
+  kodlayamadığı için taşınana/kaldırılana kadar o eski veriyi okur. Önce eski
+  dizini taşıyın veya kaldırın ya da farklı bir `storage.project` sabitleyin.
+  Bkz. [Proje kimliği](../how-to/configuration.md#project-identity).
 
 ## Eklenti (Drop-in Plugin) Yönetimi
 REPL içerisinden eklentileri (plugins) dinamik olarak yönetmek için `!plugin` alt komutları kullanılır:

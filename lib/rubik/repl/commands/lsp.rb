@@ -251,7 +251,7 @@ module Rubik
             ctx.out.puts USAGE_OUTLINE
           else
             full_path = File.expand_path(target, ctx.buffer_manager&.root_dir || Dir.pwd)
-            ctx.ast_graph.index_file(full_path) if File.exist?(full_path) && !ctx.ast_graph.file_symbols.key?(full_path)
+            ctx.ast_graph.index_file(full_path) if File.exist?(full_path) && !ctx.ast_graph.indexed?(full_path)
             tool = Rubik::Tools::GetOutlineTool.new(ctx.ast_graph)
             ctx.out.puts tool.execute(file_path: target)
           end
@@ -274,7 +274,7 @@ module Rubik
             ctx.out.puts USAGE_AST
           elsif File.exist?(target)
             full_path = File.expand_path(target, ctx.buffer_manager&.root_dir || Dir.pwd)
-            ctx.ast_graph.index_file(full_path) unless ctx.ast_graph.file_symbols.key?(full_path)
+            ctx.ast_graph.index_file(full_path) unless ctx.ast_graph.indexed?(full_path)
             tool = Rubik::Tools::GetOutlineTool.new(ctx.ast_graph)
             ctx.out.puts tool.execute(file_path: target)
           else

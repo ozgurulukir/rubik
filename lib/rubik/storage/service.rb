@@ -24,7 +24,11 @@ module Rubik
       def build(config: nil, root_dir: Dir.pwd)
         return nil unless enabled?(config)
 
-        Store.new(root: Layout.storage_root(config), project: Layout.project_slug(root_dir, config))
+        Store.new(
+          root: Layout.storage_root(config),
+          project: Layout.project_slug(root_dir, config),
+          legacy_project: Layout.legacy_project_slug(root_dir, config)
+        )
       end
 
       def register(context_or_manager, store)
