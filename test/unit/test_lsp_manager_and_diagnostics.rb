@@ -482,7 +482,7 @@ class TestLSPManagerAndDiagnostics < Minitest::Test
     end
   end
 
-  # The two register_client_unlocked send() calls below are justified
+  # The two register_client send() calls below are justified
   # white-box stimulus (kept): there is no public path that registers a
   # pre-built client into the coeffect context without spawning a real
   # language server — start_client only registers after a real handshake —
@@ -496,7 +496,7 @@ class TestLSPManagerAndDiagnostics < Minitest::Test
     client1 = Rubik::LSP::Client.new("ruby", root_dir: @temp_dir, server_cmd: "solargraph")
     client1.define_singleton_method(:running) { true }
     manager.clients["ruby"] = client1
-    manager.send(:register_client_unlocked, "ruby", client1)
+    manager.send(:register_client, "ruby", client1)
 
     assert_equal client1, ctx.get("lsp:ruby"), "lsp:ruby should be provided in context"
     disposable_langs = manager.registered_disposable_langs
@@ -516,7 +516,7 @@ class TestLSPManagerAndDiagnostics < Minitest::Test
     client2.define_singleton_method(:stop) { stopped_on_dispose = true }
 
     manager.clients["ruby"] = client2
-    manager.send(:register_client_unlocked, "ruby", client2)
+    manager.send(:register_client, "ruby", client2)
 
     assert_equal client2, ctx.get("lsp:ruby"), "lsp:ruby should be re-provided after restart"
     assert_equal ctx.object_id, disposable_langs["ruby"], "registered_disposable_langs should be set again"
@@ -536,7 +536,7 @@ class TestLSPManagerAndDiagnostics < Minitest::Test
     dead_client.define_singleton_method(:alive?) { false }
 
     manager.clients["python"] = dead_client
-    manager.send(:register_client_unlocked, "python", dead_client)
+    manager.send(:register_client, "python", dead_client)
 
     assert_equal dead_client, ctx.get("lsp:python")
     disposable_langs = manager.registered_disposable_langs

@@ -61,10 +61,10 @@ class TestLSPZeroRestartInvariants < Minitest::Test
 
     # Cycle registration and unregistration 50 times
     50.times do
-      @manager.send(:register_client_unlocked, "go", client)
+      @manager.send(:register_client, "go", client)
       assert @context.has?("lsp:go")
 
-      @manager.send(:unregister_client_unlocked, "go")
+      @manager.send(:unregister_client, "go")
       refute @context.has?("lsp:go")
     end
 
