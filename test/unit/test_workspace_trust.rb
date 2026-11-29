@@ -2,6 +2,8 @@
 
 require_relative "../test_helper"
 require "minitest/mock"
+require "open3"
+require "rbconfig"
 require "rubik/cli/workspace_trust"
 
 class TestWorkspaceTrust < Minitest::Test
@@ -58,6 +60,25 @@ class TestWorkspaceTrust < Minitest::Test
 
     assert_equal true, authorize(choice: :unexpected)
     assert_empty @output.string
+  end
+
+  def test_declining_workspace_trust_exits_nonzero_for_scripted_callers
+    root = File.expand_path("../..", __dir__)
+
+    Dir.mktmpdir("rubik_trust_exit") do |dir|
+      preload = File.join(dir, "deny_trust.rb")
+      File.write(preload, <<~RUBY)
+        require "rubik/cli/workspace_trust"
+        class Rubik::CLI::WorkspaceTrust
+          def self.authorize!(**) = false
+        end
+      RUBY
+      _out, _err, status = Open3.capture3(
+        RbConfig.ruby, "-I#{File.join(root, 'lib')}", "-r#{preload}", "bin/rubik", chdir: root
+      )
+
+      assert_equal 1, status.exitstatus, "declined trust must differ from a completed run"
+    end
   end
 
   private

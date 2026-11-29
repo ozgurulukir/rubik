@@ -2,6 +2,7 @@
 
 require_relative "../test_helper"
 
+require "minitest/mock"
 require "rubik/benchmark/vakanuvis_adoption"
 
 # Vakanüvis araç-benimseme senaryosu (issue #338): deterministik düzlem —
@@ -11,6 +12,47 @@ require "rubik/benchmark/vakanuvis_adoption"
 # imzası üzerinden dolaylı sabitlenir (tools.schemas/execute enjeksiyonu).
 class TestVakanuvisAdoptionBench < Minitest::Test
   VA = Rubik::Benchmark::VakanuvisAdoption
+
+  class RaisingDriver
+    attr_reader :label
+
+    def initialize(error)
+      @label = "raising"
+      @error = error
+    end
+
+    def live? = false
+
+    def run_task(_task, _tools) = raise(@error)
+  end
+
+  class ShutdownSpy
+    attr_reader :calls
+
+    def initialize
+      @calls = 0
+    end
+
+    def shutdown
+      @calls += 1
+    end
+  end
+
+  def test_harness_shutdown_runs_when_a_task_raises
+    spy = ShutdownSpy.new
+    real_new = Rubik::Storage::Vakanuvis::Harness.method(:new)
+    stub_new = lambda do |*args, **kwargs|
+      kwargs[:session_slug] == "bench-raising" ? spy : real_new.call(*args, **kwargs)
+    end
+
+    assert_raises(RuntimeError) do
+      Rubik::Storage::Vakanuvis::Harness.stub(:new, stub_new) do
+        VA.run([RaisingDriver.new(RuntimeError.new("task exploded"))], io: StringIO.new)
+      end
+    end
+
+    assert_equal 1, spy.calls, "shutdown is an effect inverse even on the failure path"
+  end
 
   def run_profile(profile)
     root = Dir.mktmpdir("rubik_va_bench")
