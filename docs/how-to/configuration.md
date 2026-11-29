@@ -972,6 +972,10 @@ or call `Rubik::Storage::Layout.migrate_legacy_project(root, root_dir, config)`
 from a console. The helper moves the directory only when the canonical one
 does not exist yet; otherwise it is a no-op.
 
+Legacy files are never deleted by the fallback. The central `index.json` is a
+best-effort secondary view, so its old bare-basename entry can remain until
+that project is next written or you remove it manually.
+
 ---
 
 ## Editing a submitted prompt

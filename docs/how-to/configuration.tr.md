@@ -823,6 +823,10 @@ ya da konsoldan `Rubik::Storage::Layout.migrate_legacy_project(root, root_dir, c
 çağırın. Yardımcı, dizini yalnızca kanonik dizin henüz yoksa taşır; aksi halde
 hiçbir şey yapmaz.
 
+Fallback eski dosyaları asla silmez. Merkezi `index.json` ikincil ve en iyi
+çaba bir görünümdür; eski yalın taban adı girdisi, proje bir sonraki kez
+yazılana kadar veya elle kaldırılana kadar kalabilir.
+
 ---
 
 ## 📚 İlgili Dokümantasyonlar
