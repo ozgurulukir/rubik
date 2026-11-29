@@ -156,7 +156,26 @@ class TestFileToolBoundaries < Minitest::Test
     assert_equal [Rubik::Tools::NativeSearch::MAX_RESULTS_CAP], captured
   end
 
+  def test_grep_search_keeps_the_default_for_non_positive_max_results
+    captured = []
+    tool = Rubik::Tools::GrepSearchTool.new(@manager, @index, root_dir: @temp_dir, config: NativeAutoConfig.new)
+    search = lambda do |*_args, **kwargs|
+      captured << kwargs[:max_results]
+      []
+    end
+
+    Rubik::Tools::NativeSearch.stub(:available?, true) do
+      Rubik::Tools::NativeSearch.stub(:search, search) do
+        tool.execute("query" => "needle", "max_results" => 0)
+      end
+    end
+
+    assert_equal [50], captured
+  end
+
   def test_parse_line_prefers_the_longest_existing_file_path
+    skip "colons are not valid in Windows filenames" if File::ALT_SEPARATOR
+
     File.write(File.join(@temp_dir, "x.rb"), "needle\n")
     File.write(File.join(@temp_dir, "x.rb:1:fake"), "needle\n")
 

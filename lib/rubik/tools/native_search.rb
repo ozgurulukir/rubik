@@ -137,12 +137,16 @@ module Rubik
 
           chosen = nil
           if root_dir
-            boundaries.each do |start_pos, line, after|
+            # Longest prefix first: the first boundary that resolves to a real
+            # file is the winner, so the common case costs one stat instead of
+            # one stat per colon-digit boundary in the content.
+            boundaries.reverse_each do |start_pos, line, after|
               path = scrub_utf8(raw[0...start_pos])
               next if path.include?("\0")
               next unless File.file?(File.join(root_dir, path.tr("\\", "/")))
 
               chosen = [path, line, after]
+              break
             end
           end
           chosen ||= begin

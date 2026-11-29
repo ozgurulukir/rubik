@@ -68,6 +68,9 @@ module Rubik
 
         case_sensitive = param(args, :case_sensitive, type: :flag, default: false)
         max_results = param(args, :max_results, type: :integer, default: 50)
+        # Non-positive keeps the historical "use the default" meaning; only a
+        # positive value is clamped to the upper bound.
+        max_results = 50 if max_results <= 0
         max_results = max_results.clamp(1, Rubik::Tools::NativeSearch::MAX_RESULTS_CAP)
 
         regex = regex_for(query, case_sensitive)
