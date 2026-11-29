@@ -10,8 +10,7 @@ require_relative "../../storage/layout"
 module Rubik
   module Tools
     class ApplyBufferTool < BaseTool
-      # maestro_blocked: false is declared policy (TOOLS.md): apply_buffer is
-      # the manual flush of a coder branch's merge.
+      # maestro_blocked: false is declared policy (TOOLS.md): apply_buffer is the manual flush of a coder branch's merge.
       DECLARATION = Declaration.new(
         name: "apply_buffer", aliases: ["save_buffer", "commit_changes", "save"],
         description: "Persist all pending in-memory file buffer modifications to disk immediately (skips files with external conflicts unless force: true)",
@@ -48,8 +47,7 @@ module Rubik
           begin
             applied = @buffer_manager.apply!(policy: policy)
           rescue Rubik::Buffer::ApplyFailedError => e
-            # Partial apply: files in e.applied ARE on disk — sync the model's
-            # view for them and report the remainder honestly (issue #146).
+            # Partial apply: e.applied files ARE on disk — sync the model's view and report the remainder honestly (#146).
             lines = Rubik::Buffer::ApplyContract.failure_lines(e, sync: ->(paths) { @shell&.sync_context_and_ast(paths) })
             return ToolOutput.error(lines.join("\n"))
           end
@@ -150,11 +148,9 @@ module Rubik
 
         return ToolOutput.error("Target and language_or_type must be provided.") if target.empty? || lang.empty?
 
-        # lang is a config-key leaf (test.runners.<lang>) for runner/linter,
-        # where a dot would nest it. A command target names a binary, so a
-        # versioned name such as python3.12 must be accepted.
+        # A command target names a binary (python3.12); runner/linter keys may not contain dots.
         lang_pattern = target == "command" ? /\A[a-z0-9_+.-]+\z/ : /\A[a-z0-9_+-]+\z/
-        return ToolOutput.error("Invalid language_or_type '#{lang}' — use lowercase letters, digits, '.', '_', '+' and '-' only.") unless lang.match?(lang_pattern)
+        return ToolOutput.error("Invalid language_or_type '#{lang}'") unless lang.match?(lang_pattern)
 
         # Phase 1: discovery (automatic probing when no command was provided)
         if !command_provided?(proposed_cmd) && auto_probe
