@@ -194,6 +194,12 @@ class TestSubagentOrchestration < Minitest::Test
     end
   end
 
+  def test_recursion_depth_guard_fails_closed_for_an_unknown_parent
+    assert_raises(Rubik::Orchestrator::Subagent::DepthExceededError) do
+      @supervisor.spawn(role: "Ghost child", prompt: "P", parent_id: "agent-missing")
+    end
+  end
+
   # =========================================================================
   # 8. Concurrency Limit
   # =========================================================================

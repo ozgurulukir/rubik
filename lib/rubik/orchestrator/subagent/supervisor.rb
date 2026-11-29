@@ -263,8 +263,12 @@ module Rubik
           depth = 0
           curr = parent_id.to_s
           while curr != ConversationId::ROOT_ID && !curr.empty?
-            parent_inst = @instances[curr]
-            break unless parent_inst
+            # Finished instances live in the tombstone map; a disposed or
+            # unknown parent has no provable lineage. Fail closed instead of
+            # treating it as root, which would let a stale parent id bypass
+            # the recursion limit after the parent was reaped.
+            parent_inst = @instances[curr] || @finished[curr]
+            return @max_depth unless parent_inst
 
             depth += 1
             curr = parent_inst.parent_id
