@@ -82,6 +82,7 @@ module Rubik
 
         return ToolOutput.error("Name cannot be empty") if name.empty?
         return ToolOutput.error("kind must be 'command' or 'tool'") unless [:command, :tool].include?(kind)
+        return ToolOutput.error("Invalid scope '#{scope}' — must be session, project or global.") unless [:session, :project, :global].include?(scope)
 
         kind == :command ? delete_command(name, scope) : delete_tool(name, scope)
       end
@@ -96,22 +97,22 @@ module Rubik
         # Symmetric with the synthesize twin's refusal to shadow built-ins.
         return ToolOutput.error("Cannot delete built-in command '!#{clean}'") if previous_meta && previous_meta[:custom] == false
 
-        @shell&.unregister_command(clean)
-
+        # Disk first (AGENTS.md §1.A): a failed delete must leave the live
+        # registration intact rather than orphaning it for the whole session.
         if [:project, :global].include?(scope)
           res = @overlay_storage.delete_command(name, scope: scope)
           return ToolOutput.error("Failed to delete command from disk: #{res[:error]}") unless res[:ok]
         end
 
+        @shell&.unregister_command(clean)
+
         # Revertible inverse (AGENTS.md §1.A): restore the previous command on
         # dispose if one existed before deletion.
-        if @runtime_manager&.context.is_a?(Rubik::Runtime::Context)
-          @runtime_manager.context.on_dispose do
-            if previous_meta
-              @shell.register_command(clean, description: previous_meta[:description],
-                                             custom: previous_meta[:custom], audience: previous_meta[:audience],
-                                      &previous_meta[:handler])
-            end
+        with_restore_inverse do
+          if previous_meta
+            @shell.register_command(clean, description: previous_meta[:description],
+                                           custom: previous_meta[:custom], audience: previous_meta[:audience],
+                                    &previous_meta[:handler])
           end
         end
 
@@ -128,21 +129,30 @@ module Rubik
         previous_tool = @tool_registry&.get(clean)
         previous_origin = previous_tool ? @tool_registry.origin(clean) : nil
 
-        @tool_registry&.unregister(clean)
-
+        # Disk first: match delete_command so a failed disk delete never
+        # removes a still-live tool from the registry.
         if [:project, :global].include?(scope)
           res = @overlay_storage.delete_tool(name, scope: scope)
           return ToolOutput.error("Failed to delete tool from disk: #{res[:error]}") unless res[:ok]
         end
 
+        @tool_registry&.unregister(clean)
+
         # Revertible inverse (AGENTS.md §1.A): restore the previous tool on dispose.
-        if @runtime_manager&.context.is_a?(Rubik::Runtime::Context)
-          @runtime_manager.context.on_dispose do
-            @tool_registry.swap(clean, previous_tool, origin: previous_origin || :overlay) if previous_tool
-          end
+        with_restore_inverse do
+          @tool_registry.swap(clean, previous_tool, origin: previous_origin || :overlay) if previous_tool
         end
 
         "Successfully deleted tool '#{clean}' [scope: #{scope}]."
+      end
+
+      # One inverse-registration seam for both kinds; no inverse is needed on
+      # the disk-failure path because no live state was mutated there.
+      def with_restore_inverse(&)
+        ctx = @runtime_manager&.context
+        return unless ctx.is_a?(Rubik::Runtime::Context)
+
+        ctx.on_dispose(&)
       end
     end
   end

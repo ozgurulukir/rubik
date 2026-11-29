@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "monitor"
+require_relative "../platform"
 require_relative "record"
 
 module Rubik
@@ -42,8 +43,8 @@ module Rubik
             uptime: uptime,
             subsystem: norm_sub,
             level: norm_lvl,
-            facility_id: facility_id,
-            message: message.to_s,
+            facility_id: facility_id.nil? ? nil : Rubik::Platform.safe_utf8(facility_id.to_s),
+            message: Rubik::Platform.safe_utf8(message.to_s),
             data: data
           )
 

@@ -50,6 +50,9 @@ module Rubik
         test_args = args["test_args"] || args[:test_args]
 
         return ToolOutput.error("Command name cannot be empty") if name.empty?
+        # Live name is verbatim but disk names are normalized; reject divergence.
+        return ToolOutput.error("Invalid command name '#{name}' — use lowercase letters, digits, '_' and ':' only.") unless name.match?(/\A[a-z0-9_]+(?::[a-z0-9_]+)*\z/)
+        return ToolOutput.error("Invalid scope '#{scope}' — must be session, project or global.") unless [:session, :project, :global].include?(scope)
         return ToolOutput.error("Handler code cannot be empty") if code.empty?
 
         previous_meta = nil
@@ -78,10 +81,8 @@ module Rubik
                                   "(e.g. ->(args, ctx) { ... } or ->(args, out, shell) { ... })")
         end
 
-        # 1b. Optional pre-flight in an isolated child process (AGENTS.md §3.4):
-        # verifies the handler actually runs before persistence/registration,
-        # with a deadline even C extensions and blocking syscalls cannot preempt;
-        # output goes to a throwaway StringIO so the terminal is never touched.
+        # 1b. Optional pre-flight in an isolated child process (§3.4): verifies
+        # the handler before persistence, with a hard deadline and no terminal I/O.
         if test_args
           preflight = PreflightRunner.run(code, test_args, mode: :command, guard: @guard)
           return ToolOutput.error("Pre-flight verification failed for command '!#{name}': #{preflight}") if preflight.is_a?(String)
@@ -112,9 +113,7 @@ module Rubik
               sealed_ctx = Rubik::Runtime::SynthesizedCommandContext.wrap(ctx, shell: @shell, runtime_manager: @runtime_manager)
               proc_handler.call(cmd_args, sealed_ctx)
             else
-              # Trust model (issue #398): this raw else-branch serves EXPLICITLY authored 3-arity handlers only — bare bodies are rejected upstream by the callable check, so default saves never land here.
-              # A 3-arity handler receives the RAW interactive shell (and its dispatch CommandContext via out_ctx) with `guard`, `config`, `buffer_manager`, etc. reachable — the SealedCoeffects deny-list does NOT apply.
-              # That is the operator-trusted bootstrap contract, anchored to the synthesis-gate vocabulary above: the code passed run_synthesis_gate here AND, when persisted, its disk hash is verified against the manifest on load (verify_integrity; RUBIK_TRUST_OVERLAYS=1 is the blanket operator override). Authoring a 3-arity proc is the deliberate escape hatch; 2-arity handlers and bare-body overlay saves are sealed.
+              # Operator-trusted escape hatch (issue #398): only explicitly authored 3-arity handlers land here; the RAW shell bypasses SealedCoeffects. The code passed run_synthesis_gate and, if persisted, its disk hash is verified on load (RUBIK_TRUST_OVERLAYS=1 overrides).
               out_ctx = if ctx
                           ctx
                         elsif @shell.respond_to?(:command_context)
@@ -127,8 +126,7 @@ module Rubik
             end
           end
 
-          # Sound rollback (AGENTS.md §1.A): a hot-updated custom command is
-          # restored to its previous handler on dispose, not left as a hole.
+          # Sound rollback (§1.A): restore the previous handler on dispose.
           ctx = @runtime_manager&.context || (@shell.respond_to?(:runtime_manager) ? @shell.runtime_manager&.context : nil)
           if ctx.respond_to?(:on_dispose) || ctx.respond_to?(:register_disposable)
             hook = ctx.respond_to?(:on_dispose) ? :on_dispose : :register_disposable
@@ -242,6 +240,7 @@ module Rubik
         test_args = args["test_args"] || args[:test_args]
 
         return ToolOutput.error("Tool name cannot be empty") if name.empty?
+        return ToolOutput.error("Invalid scope '#{scope}' — must be session, project or global.") unless [:session, :project, :global].include?(scope)
         return ToolOutput.error("Tool code cannot be empty") if code.empty?
 
         # Guard against shadowing built-in tools. Registry#register silently

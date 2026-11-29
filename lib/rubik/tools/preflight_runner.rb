@@ -86,12 +86,12 @@ module Rubik
             end
           end
           STDOUT.puts "\n" + JSON.dump(ok: true)
-        rescue StandardError, ScriptError, SystemExit => e
-          # SystemExit must be caught too: a handler that prints a fake
-          # {"ok":true} line and then calls exit would otherwise leave the
-          # fake as the last output line with a clean exit status — the
-          # parent's reverse scan would accept it as the verdict. The
-          # genuine failure verdict printed here is the LAST line instead.
+        rescue Exception => e # rubocop:disable Lint/RescueException -- child boundary: any uncaught exception must emit the failure verdict
+          # A handler that prints a fake {"ok":true} and then raises ANYTHING
+          # (SystemExit, ScriptError, or a bare Exception) would otherwise
+          # leave the fake as the last output line with a clean status — the
+          # parent's reverse scan would accept it as the verdict. The genuine
+          # failure verdict printed here is the LAST line instead.
           STDOUT.puts "\n" + JSON.dump(ok: false, error: "#{e.class}: #{e.message}")
         end
       RUBY
