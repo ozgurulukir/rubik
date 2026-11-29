@@ -1,317 +1,128 @@
-# 🌌 Protocol for Spatiotemporal Composability & Self-Evolving Runtimes
+# AGENTS.md — Rubik Engineering & Spatiotemporal Runtime Guide
 
-> **Theoretical Reference:** *"A Programming Paradigm for Spatiotemporal Composability"*
-> **Authors:** Yifan Shi (Peking University, DeepSeek-AI), Wei Zhang (Peking University), Tianyi Cui (DeepSeek-AI)
-> **Reference Architecture:** Cordis / Cordiverse Meta-Framework
+Ruby 3.4+ terminal coding agent, interactive REPL, and embeddable runtime (`lib/rubik.rb`). Edits stage in an in-memory virtual buffer (`Rubik::Buffer::Manager`) and runtime extensions run inside a revertible-effect, coeffect-driven `Rubik::Runtime::Context` (Cordis / Spatiotemporal Composability).
 
----
-
-## 🎯 Executive Overview
-
-Modern software architectures—spanning plugin ecosystems, modular kernels, and self-evolving AI agent harnesses—demand **dynamic composability**: the ability to load, reconfigure, hot-swap, and unload components at runtime without restarting the host process or losing accumulated state.
-
-This specification unifies **Revertible Effects** (Temporal Composability) and **Reactive Coeffects** (Spatial Composability) into a single, cohesive **Context-Driven Programming Paradigm**.
+For human guides see [README](README.md), [documentation index](docs/index.md), and the generated tool catalog [TOOLS.md](TOOLS.md).
 
 ---
 
-## 🏛️ 1. Theoretical Pillars & Invariants
+## Setup & Run Commands
 
-```
-                        ┌──────────────────────────────────────────────┐
-                        │        SPATIOTEMPORAL COMPOSABILITY          │
-                        └──────────────────────┬───────────────────────┘
-                                               │
-                       ┌───────────────────────┴───────────────────────┐
-                       ▼                                               ▼
-     ┌───────────────────────────────────┐           ┌───────────────────────────────────┐
-     │      TEMPORAL COMPOSABILITY       │           │       SPATIAL COMPOSABILITY       │
-     │        (Revertible Effects)       │           │        (Reactive Coeffects)       │
-     ├───────────────────────────────────┤           ├───────────────────────────────────┤
-     │ • Inverses paired by construction │           │ • Explicit dependency contracts   │
-     │ • Monoidal LIFO accumulator (Ω)   │           │ • Dynamic satisfaction tracking   │
-     │ • Atomic failure rollback         │           │ • Reactive state transitions      │
-     └───────────────────────────────────┘           └───────────────────────────────────┘
-```
+- **Install dependencies:** `bundle install` (Windows requires the Rust GNU toolchain with `RUST_TARGET=x86_64-pc-windows-gnu` and `BINDGEN_EXTRA_CLANG_ARGS` to compile `tree_sitter_language_pack` — copy the exact steps from [ci.yml](.github/workflows/ci.yml)).
+- **Start REPL from checkout:** `./bin/rubik` (`.\bin\rubik.ps1` or `ruby bin/rubik` on Windows).
+- **Provider setup wizard:** `ruby bin/rubik connect` (or `!connect` inside the REPL).
+- **Build gem:** `bundle exec rake build` (outputs `pkg/rubik-<version>.gem` from [rubik.gemspec](rubik.gemspec)).
 
-### A. Temporal Composability (Revertible Effects)
-- **Inverse by Construction:** Every effectful operation on the environment (mutations, event listeners, timer registrations, network bindings, UI mounts) must return or register its explicit inverse transformation at the point of application.
-- **Monoidal Accumulator (Ω):** All effects generated within a component's lifecycle are tracked in a scoped accumulator Ω. Upon component removal or reload, accumulated inverses are executed in strict reverse chronological order (LIFO).
-- **Soundness of Rollback (A(σ) ∼ σ₀):** Reverting a component must restore the context to an observational state equivalent to before the component was applied.
-- **Failure Reversibility:** If activation fails midway, the partial inverse accumulator must execute immediately to restore the environment to its exact prior state.
+## Testing & Verification
 
-### B. Spatial Composability (Reactive Coeffects)
-- **Explicit Coeffect Specifications:** Components must never query untyped global registries or ambient singletons. Required capabilities/services must be declared explicitly as typed coeffect dependencies (Σ ⊢ C : τ).
-- **Reactive State Transitions:** When the environment context changes (a service is registered, updated, or unregistered), the runtime classifies the transition for each dependent component:
-  - **`Activating`**: Coeffects newly satisfied ⇒ transition component from `Pending` to `Active`.
-  - **`Deactivating`**: Required coeffects lost ⇒ gracefully unwind and transition component from `Active` to `Pending`.
-  - **`Neutral`**: Irrelevant change ⇒ no lifecycle perturbation.
+Always run Ruby/Rake through `bundle exec` so `test/test_helper.rb` binds locked `minitest ~> 5.20` rather than Ruby 4.0's default Minitest 6.0.
 
-### C. The Unified Context Paradigm
-- **Context-Mediated Operations:** All side effects and service consumptions are strictly mediated through an explicit `Context` object (`ctx`).
-- **Scoping & Sub-Contexts:** Creating sub-features or child plugins creates a derived sub-context `ctx.extend()`. Disposing a parent context automatically disposes all child contexts and their accumulated effects recursively.
+- **Single test file (fastest loop):** `bundle exec ruby -Ilib -Itest test/unit/test_<subject>.rb`
+- **Fast unit suite (excludes 17 `SLOW_UNIT_FILES`):** `bundle exec rake test:fast`
+- **Isolated slow unit files:** `bundle exec rake test:slow`
+- **Integration suite:** `bundle exec rake test:integration`
+- **Default full suite (`test:unit_once` + `test:integration`):** `bundle exec rake`
+- **Serial reference suite (hard perf budgets):** `bundle exec rake test`
+- **Parallel stable gate (excludes `SLOW_UNIT_FILES` + `TIMING_SENSITIVE_FILES`):** `bundle exec rake test:parallel:stable[4]`
+- **Probe a suspected timing flake:** `bundle exec ruby dev/rerun_flaky.rb test/unit/test_<subject>.rb 5`
+- **Repo-wide lint (zero offenses required in CI):** `bundle exec rubocop`
+- **Regenerate `TOOLS.md` summary table (run after changing tool declarations):** `bundle exec rake tools:doc`
+- **Runtime capacity & soak validation:** `bundle exec ruby dev/validate_runtime_capacity.rb` (or `bundle exec rake bench:validation`)
+
+When writing tests, debugging flakes, or updating `SLOW_UNIT_FILES`, read [testing guide](docs/development/testing.md). Use `remove_temp_dir` (Windows `EACCES`-safe) in `teardown` and pass an explicit `root_dir:` (never `Dir.pwd`) to `Supervisor.new` / `Instance.new`.
+
+## Code Style & CI-Enforced Guardrails
+
+- **RuboCop style ([.rubocop.yml](.rubocop.yml)):** `# frozen_string_literal: true`, double-quoted strings, bracket arrays (`["a", "b"]`, `[:a, :b]`), LF line endings, max line length 180.
+- **Architectural boundaries (`test/unit/test_architectural_boundaries.rb`):**
+  - Keep `orchestrator/`, `runtime/`, `tools/`, and `llm/` free of `require`/`require_relative` back into `repl/`.
+  - Read the active shell/runtime via `Rubik::Coeffects::SHELL` rather than `Rubik.current_shell`, `Rubik.runtime_manager`, or `Rubik.runtime` outside the composition root.
+  - Reference `Rubik::Runtime::ComponentFiber` directly (never bare `Fiber`, which collides with `::Fiber`).
+  - Access `Orchestrator::Loop` state through `Orchestrator::ShellDeps`, and REPL command state through `REPL::CommandContext`.
+- **Module line caps (`test/unit/test_module_hygiene.rb`):** Extract cohesive collaborators instead of growing files past CI caps (e.g., `tools/builtins/*.rb` < 400, `orchestrator/*.rb` < 400, `orchestrator/loop.rb` < 500, `config.rb` < 310, `config/defaults.rb` < 290, `repl/shell.rb` < 600).
+- **Unified error taxonomy (`test/unit/test_error_taxonomy_hygiene.rb`):** Subclass `Rubik::Error` or `Rubik::StateError` (with `require_relative "../errors"` for standalone loading) rather than subclassing `StandardError` or `ArgumentError` directly unless allowlisted.
+- **Logging & attribution:** Emit runtime diagnostics through `Rubik::Log` (`lib/rubik/log.rb`) instead of `Kernel#warn`. When adding/removing tests or classifier YAMLs, keep [ATTRIBUTION.md](ATTRIBUTION.md) accurate (`test_attribution_accuracy.rb`).
+
+## Non-Obvious Repo Gotchas
+
+- **Virtual buffer & Maestro gate:** Model edits (`write_file`, `replace_file_content`) stage in `Buffer::Manager` until `apply_buffer` / `!apply` (disk checks before `apply!` see pre-edit files). With `subagents.maestro_gate: true` (default), the root agent (`maestro` / `agent-0`) rejects `write_file`, `replace_file_content`, `run_command`, `run_tests`, and `manage_task(start)` — delegate code edits and commands to `coder` subagents.
+- **Central storage vs worktree:** Store long-horizon artifacts (`goal`, `plan`, `memory`, `wiki`, `review`, `note`) in `rubik://storage` (`~/.rubik/rubikstorage/<project>/`) instead of creating files in the worktree (`storage.absorb_artifacts: true`).
+- **Extension SSOT wiring:**
+  - *New built-in tool:* add `DECLARATION` + class to `Tools::Catalog::BUILTINS` and `Tools::Registry.build_default`, then run `bundle exec rake tools:doc` (`test_tools_catalog_sync.rb`).
+  - *New config key:* add default in `Config::Defaults::DEFAULT_CONFIG`, add a typed spec in `Config::Schema::DEFINITIONS` (so `Config::EnvLoader` coerces `RUBIK_<SECTION>_<KEY>` env strings), and update the first `yaml` fence in [configuration guide](docs/how-to/configuration.md) (`test_config_doc_sync.rb`).
+  - *New service:* add a canonical key in `Rubik::Coeffects` and an entry in `REPL::ServiceCatalog` (derives ivars, readers, `CommandContext`, and `provide` wiring).
+- **Test isolation (`test/test_helper.rb`):** `RUBIK_TEST=1` disables color, confirmations, `ast.async_warm`, `mcp.async_load`, Vakanüvis (`RUBIK_VAKANUIS_FORCE=1`), and Pruner (`RUBIK_PRUNER_FORCE=1`), and routes `SecretStore` to a temp file backend. Use `snapshot_env`/`restore_env` when touching `ENV`, `File.binwrite` for LF fixtures on Windows, `remove_temp_dir` in `teardown`, and `http_factory:` fakes (never hit live `Net::HTTP`).
+- **Cross-platform & Fiber Scheduler:** Terminate child processes with `Rubik::Platform.kill_tree` (not raw `Process.kill`), validate paths with `Buffer::Manager#sanitize_path` or `Platform.resolved_path_under?`, and avoid `IO.select` inside `Rubik::Concurrency.silently` blocks (`Lint/IncompatibleIoSelectWithFiberScheduler`).
+
+## Commits & Pull Requests
+
+Follow [CONTRIBUTING.md](CONTRIBUTING.md): Conventional Commits (`type(scope): imperative summary`, <= 72 chars, lowercase, no trailing period), body explaining *why*, one logical change per commit. CI runs `lint`, `test` (Ubuntu Ruby 3.4/4.0, macOS/Windows Ruby 4.0), `performance` (serial hard budgets), and `runtime-validation`.
 
 ---
 
-## 🔄 2. Fiber Lifecycle State Machine
+## Spatiotemporal Composability Protocol (§1–§7)
 
-Every running component instance (Fiber) obeys the following operational transition calculus:
+> Theoretical reference: *"A Programming Paradigm for Spatiotemporal Composability"* (Y. Shi, W. Zhang, T. Cui). Production context implementation: [lib/rubik/runtime/context.rb](lib/rubik/runtime/context.rb) and [lib/rubik/runtime/manager.rb](lib/rubik/runtime/manager.rb).
 
-```
-                          [ Component Registered ]
-                                     │
-                                     ▼
-                              ┌─────────────┐
-                    ┌─────────┤   PENDING   │◄────────────────────────┐
-                    │         └──────┬──────┘                         │
-                    │                │ Coeffects Satisfied            │
-                    │                │ (Run Factory + Track Inverses) │ Coeffects Lost /
-                    │                ▼                                │ Unload Requested
-     Unload While   │         ┌─────────────┐                         │ (Execute Inverses
-     Pending        │         │   ACTIVE    ├─────────────────────────┘  in LIFO Order)
-                    │         └──────┬──────┘
-                    │                │ Unhandled Error during Load
-                    │                ▼
-                    │         ┌─────────────┐
-                    │         │   FAILED    │ (Execute Partial Inverses ->
-                    │         └──────┬──────┘  Atomic Context Rollback)
-                    │                │
-                    ▼                ▼
-              ┌─────────────────────────────┐
-              │          DISPOSED           │
-              └─────────────────────────────┘
-```
+### 1. Theoretical Pillars & Invariants
+- **A. Temporal Composability (Revertible Effects):** Pair every environmental mutation (listeners, timers, routes, child processes, registrations) with an explicit inverse via `ctx.on_dispose` at the point of application. Execute the scoped LIFO accumulator ($\Omega$) on unload/reload (`A(σ) ∼ σ₀`); if activation fails midway, drain partial inverses immediately to restore prior state.
+- **B. Spatial Composability (Reactive Coeffects):** Declare dependencies explicitly as coeffects (`provide` / `require`, canonical keys in `Rubik::Coeffects`) rather than querying ambient globals. Treat `false` coeffect values as valid (`nil?` checks existence). Context changes drive dependent fibers through `Activating` (`Pending → Active`), `Deactivating` (`Active → Pending`), or `Neutral`.
+- **C. Unified Context Paradigm:** Mediate all side effects and services through an explicit `ctx`. Scope sub-features, experiments, and subagents to `ctx.extend()` so disposing a parent recursively disposes every child.
 
-### Lifecycle Transition Rules
+### 2. Fiber Lifecycle State Machine
+`Rubik::Runtime::ComponentFiber` (`lib/rubik/runtime/fiber.rb`) transitions:
 
 | Initial State | Event / Trigger | Target State | Invariant Action |
 | :--- | :--- | :--- | :--- |
 | **`Unloaded`** | `register(component)` | **`Pending`** | Calculate initial coeffect satisfiability. |
-| **`Pending`** | Coeffects Satisfied | **`Active`** | Instantiate fiber, track effect inverses in accumulator Ω. |
-| **`Active`** | Coeffects Lost | **`Pending`** | Execute Ω in LIFO order; preserve persistent state. |
-| **`Active`** | Error during activation | **`Failed`** | Execute partial Ω; report failure; restore prior state. |
-| **`*`** | Explicit Unload | **`Disposed`** | Full unwind of Ω; remove fiber from registry. |
+| **`Pending`** | Coeffects Satisfied | **`Active`** | Instantiate fiber (`factory.call(sub_ctx, cfg)`), track inverses in $\Omega$. |
+| **`Active`** | Coeffects Lost | **`Pending`** | Drain $\Omega$ in LIFO order; preserve persistent state. |
+| **`Active`** | Activation Error | **`Failed`** | Drain partial $\Omega$; isolate failure; restore prior state. |
+| **`*`** | Explicit Unload | **`Disposed`** | Full $\Omega$ unwind; remove fiber from registry. |
 
----
+### 3. Directives for Tool Synthesis & Self-Evolution
+1. **Zero-Downtime Tool Swapping:** Register and swap dynamic tools/commands without invalidating conversation history, AST caches, or in-flight tasks.
+2. **Deterministic Tool Registration:** Register tool handlers with their unregister inverse on `ctx`; unregister old versions before activating replacements.
+3. **Circular Dependency Avoidance:** Topologically sort the coeffect DAG (`Runtime::Manager#reconcile_all`) and isolate cycles to `:failed` without deadlocking independent fibers.
+4. **Session Isolation:** Run experimental or synthesized code inside a disposable `ctx.extend()` sub-context (and preflight isolation in `Tools::PreflightRunner`). See [self-evolution guide](docs/explanation/self-evolution.md).
 
-## 🤖 3. Directives for AI Agent Tool Harnesses & Self-Evolution
-
-When building autonomous agents capable of runtime tool synthesis, dynamic skill loading, and self-modification:
-
-1. **Zero-Downtime Tool Swapping:** Dynamic tool additions and updates must never invalidate existing conversation session state, memory graphs, or in-flight tasks.
-2. **Deterministic Tool Registration:**
-   - Register tool handler along with its unregister callback into `ctx`.
-   - On skill update/reload, unregister the old tool version before activating the new version.
-3. **Circular Dependency Avoidance:** Statically inspect the declared coeffect dependency DAG to prevent deadlocks before executing lifecycle transitions.
-4. **Session Isolation:** Isolate experimental or self-generated code within a disposable sub-context (`ctx.extend()`). If the synthesized code fails verification, dispose the sub-context to instantly clean up all side effects.
-
----
-
-## 💻 4. Implementation Reference Patterns (Ruby)
-
-### A. Ruby Context Implementation
-
-The following `Context` class captures the essence of revertible effects and coeffects. It uses a `Proc`-based LIFO stack for cleanup and a service registry with parent lookup. Two zero-restart rules (§6) are built in: `provide` keeps exactly **one** inverse per key (re-providing swaps the value instead of stacking inverses), and a child context disposed before its parent prunes itself — plus its now-dead inverse — from the parent, so repeated open/close cycles return the accumulator to its baseline instead of growing forever. The hardened production version is `Rubik::Runtime::Context` (`lib/rubik/runtime/context.rb`): the same rules with monitor-based thread safety, error-isolated inverses and legacy-alias resolution, omitted here for clarity.
+### 4. Implementation Contracts (Ruby)
+- **`Rubik::Runtime::Context` (`lib/rubik/runtime/context.rb`):** Thread-safe (`Monitor`), error-isolated LIFO `dispose` (a failing inverse logs and continues draining; `Interrupt`/`SystemExit` defer until the drain finishes), legacy-alias coeffect resolution, one-inverse-per-key `provide` / symmetric `unprovide` (re-providing swaps value without stacking inverses), and `prune_child` on early child disposal so repeated `extend`/`dispose` cycles stay flat.
+- **D. Dynamic Registry Pattern (`Driver.register` / `UriResolver`):** Pluggable registries (e.g., `Rubik::Sandbox::Driver.register('firejail', FirejailDriver, ctx: ctx)`) attach their unregister inverse to `ctx` for automatic LIFO cleanup on plugin unload/reload. See [plugin guide](docs/how-to/plugins.md).
 
 ```ruby
-class Context
-  def initialize(parent = nil)
-    @parent = parent
-    @services = {}
-    @inverses = {}   # subject (service key or child) -> its ONE registered inverse
-    @cleanups = []   # LIFO stack of procs (inverses)
-    @sealed = false  # true while dispose is draining
-  end
+manager.register_component("analytics", inject: [Rubik::Coeffects::CONFIG]) do |sub_ctx, _cfg|
+  cfg = sub_ctx.require(Rubik::Coeffects::CONFIG) # raises CoeffectMissingError if absent; false is valid
+  worker = start_worker(cfg)
+  sub_ctx.on_dispose { worker.stop }              # inverse paired at point of application (LIFO)
+  Rubik::Sandbox::Driver.register("custom", CustomDriver, ctx: sub_ctx)
 
-  # Register a revertible effect inverse (LIFO order)
-  def on_dispose(&cleanup)
-    @cleanups.push(cleanup)
-    cleanup
-  end
-
-  # Provide a service with exactly ONE delete-inverse per key for the
-  # context's lifetime: re-providing swaps the value but never stacks a
-  # second inverse into the accumulator (§6 zero-restart rule).
-  def provide(name, service)
-    @services[name] = service
-    @inverses[name] ||= on_dispose { @services.delete(name) }
-  end
-
-  # Symmetric retraction: remove a service AND its inverse, so provide/
-  # unprovide cycles return the accumulator to its baseline.
-  def unprovide(name)
-    @services.delete(name)
-    @cleanups.delete(@inverses.delete(name))
-  end
-
-  # Resolve a coeffect dependency, walking up the parent chain
-  def require(name)
-    return @services[name] if @services.key?(name)
-    return @parent.require(name) if @parent
-    raise "Required coeffect '#{name}' is not satisfied in the context."
-  end
-
-  # Create a scoped child context. The parent tracks the child through its
-  # cascade inverse so a child disposed early can retract both itself and
-  # the now-dead inverse from the parent.
-  def extend
-    child = Context.new(self)
-    @inverses[child] ||= on_dispose { child.dispose }
-    child
-  end
-
-  # Called by a disposed child on its parent — after the child has fully
-  # released its own state (production code releases its lock first, so
-  # child disposal never acquires an ancestor lock). Extend/dispose cycles
-  # (per-turn scopes, reconnects, tool epochs) therefore stay flat.
-  def prune_child(child)
-    return if @sealed  # parent is draining; its cleanup covers the child
-    @cleanups.delete(@inverses.delete(child))
-  end
-
-  # Unwind all accumulated effects in strict reverse order. A failing
-  # inverse must never abort the unwind (§5): report it and keep draining —
-  # half-unwound state is worse than a failed cleanup. The seal makes a
-  # cascading child's prune a no-op while we iterate.
-  def dispose
-    @sealed = true
-    while (inverse = @cleanups.pop)
-      begin
-        inverse.call
-      rescue StandardError => e
-        warn "[Context] dispose inverse failed: #{e.class}: #{e.message}"
-      end
-    end
-    @inverses.clear
-    @parent&.prune_child(self)
-  end
+  scoped = sub_ctx.extend                         # isolated sub-context; prunes from parent on dispose
+  scoped.on_dispose { cleanup_temp_state }
+  { worker: worker, scoped: scoped }
 end
 ```
 
-### B. Component Example: Analytics Plugin
+### 5. Forbidden Anti-Patterns
+- **Detached cleanup hooks:** Registering resources in setup and cleanup in a separate remote teardown — register the inverse next to the effect via `ctx.on_dispose`.
+- **Implicit global singletons:** Calling ambient globals instead of injecting declared coeffects through `ctx.require`.
+- **Leaked side effects:** Spawning unmanaged `Thread.new`, timers, or child processes outside `ctx` / `Kernel::Init` / `TaskManager`.
+- **Destructive process restarts:** Restarting the process for plugin or config changes instead of hot-reconciling via `ctx` / `Runtime::Manager`.
+- **Silent failure swallowing:** Rescuing activation or disposal errors without rolling back partial inverses or reporting via `Rubik::Log` / `Dmesg`.
 
-This example demonstrates a component that declares dependencies (`database`, `http_server`), registers a route, and starts a periodic timer—all with automatic cleanup.
+### 6. Code Review & Zero-Restart Checklist
+- [ ] **Locality of disposal:** Every external side effect registers an explicit inverse on `ctx`.
+- [ ] **Explicit dependencies:** External services are injected via declared coeffects (`ctx.require`).
+- [ ] **LIFO unwinding:** Teardown reverses effects in strict reverse chronological order.
+- [ ] **Atomic rollback on error:** Mid-activation exceptions cleanly revert all partial mutations.
+- [ ] **Sub-context scoping:** Child modules, experiments, and subagents use disposable `ctx.extend()`.
+- [ ] **Zero-restart reloading:** Reloading 1,000 epochs leaves $\Omega$ at baseline with zero thread, process, or listener leaks (`dev/soak_lifecycle.rb`).
 
-```ruby
-AnalyticsPlugin = Struct.new(:ctx, :config) do
-  def self.name
-    'analytics-plugin'
-  end
-
-  # Declare required coeffects
-  REQUIRED = ['database', 'http_server']
-
-  def apply
-    # Guaranteed to run ONLY when 'database' and 'http_server' are ACTIVE
-    db = ctx.require('database')
-    interval = config[:heartbeat_interval_ms] || 5000
-
-    # A. Revertible HTTP Route Registration
-    ctx.require('http_server').get('/api/analytics') do
-      db.query('SELECT * FROM metrics ORDER BY timestamp DESC LIMIT 50')
-    end
-    # register inverse: remove the route later
-    ctx.on_dispose do
-      ctx.require('http_server').remove_route('/api/analytics')
-    end
-
-    # B. Revertible Timer (inverse registered immediately)
-    timer = Thread.new do
-      loop do
-        sleep interval / 1000.0
-        puts '[Analytics] Heartbeat check...'
-      end
-    end
-    ctx.on_dispose { timer.kill; puts '[Analytics] Timer cleared cleanly' }
-  end
-end
-```
-
-**Usage with a runtime:**
-
-```ruby
-runtime_ctx = Context.new
-runtime_ctx.provide('database', DatabaseService.new)
-runtime_ctx.provide('http_server', HttpServer.new)
-
-# Register and activate the plugin (lifecycle managed by a runtime)
-plugin = AnalyticsPlugin.new(runtime_ctx, endpoint: 'https://example.com')
-plugin.apply
-
-# Later, when the plugin is unloaded or coeffects change:
-runtime_ctx.dispose  # Executes all registered inverses in LIFO order
-```
-
-### C. Scoped Sub-Context for Isolation
-
-```ruby
-parent_ctx = Context.new
-parent_ctx.provide('database', db_service)
-
-experiment_ctx = parent_ctx.extend   # child context
-
-# Register experimental resources inside the sub-context
-experiment_ctx.on_dispose { puts 'Cleaning up experiment side effects' }
-
-# Simulate failure / cleanup
-experiment_ctx.dispose               # only cleans experiment_ctx, parent_ctx remains intact
-```
-
-### D. Modular Sandbox Driver Registration with Revertible Inverses (Firejail Example)
-
-This example demonstrates how an external plugin dynamically registers a custom sandbox driver (e.g. `FirejailDriver`) into the runtime using `ctx`, ensuring its inverse unregistration is registered in $\Omega$ for automatic cleanup upon plugin unloading or reloading.
-
-```ruby
-FirejailPlugin = Struct.new(:ctx, :config) do
-  def self.name
-    'firejail-plugin'
-  end
-
-  def apply
-    # Register FirejailDriver into Rubik's dynamic Driver registry.
-    # The inverse unregister hook is attached to ctx for automatic LIFO cleanup.
-    Rubik::Sandbox::Driver.register('firejail', FirejailDriver, ctx: ctx)
-    puts '[Firejail] Registered driver into runtime'
-  end
-end
-
-# When the plugin or context is disposed:
-# ctx.dispose cleanly unregisters 'firejail' from Driver.registered_drivers
-```
-
----
-
-## 🚫 5. Forbidden Anti-Patterns
-
-| Anti-Pattern | Description | Why It Fails |
-| :--- | :--- | :--- |
-| ❌ **Detached Cleanup Hooks** | Registering resources in `setup()` and cleanup in a remote `teardown()` function. | Violates locality of concern; teardown is easily skipped or out of sync with setup. |
-| ❌ **Implicit Global Singletons** | Direct calls like `GlobalApp.get_service("db")` without declared dependencies. | Silently breaks when services depart or update at runtime; untyped and unverifiable. |
-| ❌ **Leaked Side Effects** | Starting unmanaged background tasks (`Thread.new`, `set_interval`) outside `ctx`. | Leaves zombie listeners, memory leaks, and port conflicts upon module reload. |
-| ❌ **Destructive Process Restarts** | Restarting the whole process for plugin/config updates. | Discards caches, active connections, and session memory; causes severe downtime for AI agents. |
-| ❌ **Silent Failure Swallowing** | Catching initialization errors without running partial inverses. | Leaves corrupted, half-initialized state in the shared runtime environment. |
-
----
-
-## 📋 6. Code Review & Generation Checklist
-
-Before approving or deploying any dynamically composable component, verify:
-
-- [ ] **Locality of Disposal:** Is every external side effect paired with an explicit inverse registered into `ctx`?
-- [ ] **Explicit Dependencies:** Are all external services declared as coeffects rather than assumed globally?
-- [ ] **LIFO Unwinding:** Will tearing down this module reverse effects in strict reverse chronological order?
-- [ ] **Atomic Rollback on Error:** If the component throws an exception during initialization, does it cleanly revert all partial mutations?
-- [ ] **Sub-Context Scoping:** Are child modules, experiments, or subagents scoped to a disposable sub-context (`ctx.extend()`)?
-- [ ] **Zero-Restart Reloading:** Can this module be reloaded 1,000 times consecutively under load without leaking memory or leaving orphan listeners?
-
----
-
-## 📚 7. Documentation i18n (Drift-Accepting)
-
-Turkish translations live beside their sources as `X.tr.md` and are **allowed to lag** — the English document is the single source of truth:
-
-- Every `X.tr.md` opens with a banner stating the English version is authoritative; keep that banner.
-- `TOOLS.md` (generated by `rake tools:doc`) and `CHANGELOG.md` (append-only) are **not** translated.
-- When a change edits `X.md`, update `X.tr.md` when the edit is cheap (typos, wording); skip it when structural. Divergence is legal — the banner covers it; never delete a translation to "fix" drift.
+### 7. Documentation i18n (Drift-Accepting)
+Turkish translations live beside their sources as `X.tr.md` and may lag behind the authoritative English document:
+- Keep the authoritative-English banner at the top of every `X.tr.md`.
+- Leave `TOOLS.md` (generated by `rake tools:doc`) and `CHANGELOG.md` (append-only) untranslated.
+- Mirror cheap edits (counts, typos, security-default fixes) into `X.tr.md`; skip structural rewrites rather than deleting a lagging translation.
 
 <!-- gitnexus:start -->
 # GitNexus — Code Intelligence
@@ -357,7 +168,3 @@ This project is indexed by GitNexus as **rubik** (10410 symbols, 18009 relations
 | Index, status, clean, wiki CLI commands | `.claude/skills/gitnexus-cli/SKILL.md` |
 
 <!-- gitnexus:end -->
-
----
-
-See the [documentation index](docs/index.md) or return to the [README](README.md).
