@@ -10,6 +10,12 @@ module Rubik
         super("rust", "cargo")
       end
 
+      # cargo check runs in the project directory and ignores the scratch
+      # path, so a repair cannot be verified against the in-memory buffer.
+      def verifies_file_path?
+        false
+      end
+
       def check_syntax(_file_path)
         return unavailable_result unless available?
 

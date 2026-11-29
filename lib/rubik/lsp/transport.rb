@@ -51,6 +51,13 @@ module Rubik
       # healthy server.
       BODY_READ_TIMEOUT = 5.0
 
+      # Same idle deadline for the HEADER phase (issue #697). A server that
+      # wrote "Content-Length: 40\r\nContent-Ty" and then stalled used to park
+      # the reader on @stdout.gets forever while alive? stayed true, so the
+      # Manager never restarted it and every request timed out for the whole
+      # session.
+      HEADER_READ_TIMEOUT = 5.0
+
       # Max bytes pulled from the pipe per readpartial call while draining a
       # frame body. Bounds allocations without penalizing large frames.
       BODY_READ_CHUNK = 64 * 1024
@@ -324,8 +331,12 @@ module Rubik
         end
       end
 
+      # Language servers execute project code (e.g. typescript-language-server
+      # loads a repo's config/plugins), so an untrusted repository must not
+      # inherit host credentials. Shared scrub list with TaskManager, the
+      # sandbox driver and MCP stdio (issue #697).
       def sanitized_spawn_env
-        Rubik::Platform.sanitized_spawn_env
+        Rubik::Platform.credential_free_env
       end
 
       # Starts (or restarts) the framing reader thread. Public because the
@@ -337,7 +348,7 @@ module Rubik
             begin
               content_length = nil
               loop do
-                header_line = @stdout.gets
+                header_line = read_header_line_with_deadline
                 break if header_line.nil?
 
                 stripped = header_line.strip
@@ -346,7 +357,7 @@ module Rubik
                 content_length = stripped.split(":", 2).last.strip.to_i if stripped.downcase.start_with?("content-length:")
               end
 
-              break if content_length.nil?
+              break if content_length.nil? || @reader_failure
 
               # Issue #601: a non-positive or oversized wire-supplied
               # Content-Length means corrupt framing — fail the reader
@@ -387,6 +398,56 @@ module Rubik
       end
 
       private
+
+      # Deadline-bounded header line read. Byte-at-a-time with read_nonblock
+      # (rather than gets) is deliberate: gets blocks forever on a partial
+      # line such as "Content-Ty" with no trailing newline, and a bulk read
+      # would over-consume body bytes belonging to the frame. The deadline
+      # starts with the line's FIRST byte — an idle server between frames is
+      # normal and must not be declared crashed (issue #697).
+      def read_header_line_with_deadline
+        # Scripted IO doubles (StringIO, header-only fakes) cannot take the
+        # select/read_nonblock deadline path; keep their original gets read.
+        return @stdout.gets unless @stdout.respond_to?(:read_nonblock)
+
+        line = String.new(encoding: Encoding::ASCII_8BIT)
+        deadline = nil
+        until line.end_with?("\n")
+          remaining = deadline && (deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC))
+          # IO.select rejects a negative timeout; a missed deadline means the
+          # next poll must be immediate (ready nil -> timeout path below).
+          remaining = 0 if remaining&.negative?
+          begin
+            ready = IO.select([@stdout], nil, nil, remaining) # rubocop:disable Lint/IncompatibleIoSelectWithFiberScheduler
+          rescue TypeError
+            return @stdout.gets
+          end
+          if ready.nil?
+            record_reader_failure("LSP response header read timed out after #{header_read_timeout}s")
+            return nil
+          end
+
+          begin
+            byte = @stdout.read_nonblock(1, exception: false)
+          rescue IOError
+            return nil
+          end
+          case byte
+          when :wait_readable then next
+          when nil then return nil # EOF
+          else
+            deadline ||= Process.clock_gettime(Process::CLOCK_MONOTONIC) + header_read_timeout
+            line << byte
+          end
+        end
+        line
+      end
+
+      # Single source for the header deadline; overridable in tests so a
+      # stalled header can be exercised without waiting the full 5s.
+      def header_read_timeout
+        HEADER_READ_TIMEOUT
+      end
 
       # Deadline-bounded exact read of a frame body. IO.select bounds the wait
       # for readability; readpartial is non-blocking once data is ready. On

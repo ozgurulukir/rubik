@@ -29,6 +29,15 @@ module Rubik
         configured_cmd = Rubik::Storage::Layout.config_get(@config, "lsp.servers.#{lang}", nil) || Client::SERVERS[lang]
         client = existing || Client.new(lang, root_dir: @root_dir, server_cmd: configured_cmd)
 
+        if client.respond_to?(:command_error) && client.command_error
+          failure = Runtime::DiagnosticEngine.diagnose(
+            cmd: ServerCommand.display(client.server_cmd),
+            exit_code: 127,
+            stderr: "Invalid LSP server command: #{client.command_error}"
+          )
+          return { client: client, diagnosis: failure }
+        end
+
         # Fallback probing if the configured command binary is not available
         unless client.available?
           probed_cmd = Runtime::Discovery.probe_lsp(lang, root_dir: @root_dir, custom_cmd: configured_cmd)

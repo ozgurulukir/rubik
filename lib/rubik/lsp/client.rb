@@ -48,7 +48,7 @@ module Rubik
       }.freeze
 
       attr_reader :language, :server_cmd, :root_dir, :server_capabilities,
-                  :sync_capabilities
+                  :sync_capabilities, :command_error
       # The JSON-RPC transport delegate (issue #470). Exposed read-only as a
       # seam for focused Transport unit tests and white-box transport
       # injection; the protocol API above remains the supported surface.
@@ -59,7 +59,15 @@ module Rubik
         @root_dir = Rubik::Platform.expand_path(root_dir)
         cmd = server_cmd || SERVERS[@language]
         @server_cmd = cmd
-        @server_argv = ServerCommand.argv(cmd)
+        @command_error = nil
+        begin
+          @server_argv = ServerCommand.argv(cmd)
+        rescue ArgumentError => e
+          # A config typo must become a diagnosis in the provisioner, not an
+          # ArgumentError escaping hover/ensure_healthy! (issue #697).
+          @command_error = e.message
+          @server_argv = []
+        end
         if ["typeprof", "typescript-language-server"].include?(File.basename(@server_argv.first.to_s)) && !@server_argv.include?("--stdio")
           @server_argv << "--stdio"
         elsif File.basename(@server_argv.first.to_s) == "solargraph" && !@server_argv.include?("stdio")
@@ -450,7 +458,12 @@ module Rubik
             @document_store.record_diagnostics(abs_path, existing, current)
           else
             items = result["items"].is_a?(Array) ? result["items"] : []
-            @document_store.record_diagnostics(abs_path, items, current)
+            # A pull issued at didOpen can land after a richer push for the
+            # same version; an empty pull must not erase that data (issue #697).
+            existing = @document_store.diagnostic_snapshot(abs_path)
+            keep_push = items.empty? && existing[:state] == :fresh &&
+                        existing[:published_version] == current && !existing[:diagnostics].empty?
+            @document_store.record_diagnostics(abs_path, keep_push ? existing[:diagnostics] : items, current)
           end
 
           record_related_documents(result["relatedDocuments"])
@@ -478,9 +491,13 @@ module Rubik
             path = normalized_document_path(raw_path)
             next unless @document_store.open?(path)
 
-            version = @document_store.version_for(path)
-            next unless version
+            current = @document_store.version_for(path)
+            next unless current
 
+            # The report carries its own version; using the current document
+            # version would disguise a stale cross-file report as fresh.
+            reported = report["version"]
+            version = reported.is_a?(Numeric) ? reported : current
             items = report["items"].is_a?(Array) ? report["items"] : []
             @document_store.record_diagnostics(path, items, version)
           rescue StandardError => e
@@ -532,6 +549,11 @@ module Rubik
           published_version = params["version"]
 
           @document_mutex.synchronize do
+            # A publish arriving after didClose must not resurrect the
+            # document's diagnostics (issue #697): a closed file's errors
+            # would otherwise be rendered as current in the system prompt.
+            next if @document_store.closed?(norm_path)
+
             @document_store.record_diagnostics(norm_path, diags, published_version)
           end
         end
@@ -572,18 +594,38 @@ module Rubik
       # and hover differ only in the LSP method string (references adds the
       # includeDeclaration context). Adding typeDefinition/implementation is
       # a one-line public wrapper around this helper.
+      # +line+ and +character+ arrive as ZERO-BASED Ruby character offsets
+      # (the tools subtract 1 from their 1-based UI coordinates). LSP
+      # Positions count UTF-16 code units, so the character offset is
+      # converted when the open document's line text is available.
       def position_request(method, file_path, line, character, extra_params = {})
         return { ok: false, error: "LSP server not running" } unless alive?
 
         params = {
           textDocument: { uri: document_uri(file_path) },
-          position: { line: line, character: character }
+          position: { line: line, character: lsp_character(file_path, line, character) }
         }.merge(extra_params)
         res = send_request(method, params)
 
         { ok: true, result: res }
       rescue StandardError => e
         { ok: false, error: e.message }
+      end
+
+      # Converts a zero-based Ruby character column to the UTF-16 code-unit
+      # offset the LSP wire format requires. Without the open document text
+      # there is nothing to convert, so the caller's value is passed through.
+      def lsp_character(file_path, line, character)
+        offset = character.to_i
+        return offset unless offset.positive?
+
+        content = @document_mutex.synchronize do
+          @document_store.content_for(normalized_document_path(file_path))
+        end
+        return offset if content.nil?
+
+        text = content.to_s.split(/\r\n|\n|\r/, -1)[line.to_i]
+        text ? utf16_length(text[0, offset]) : offset
       end
 
       def resolved_binary(bin)

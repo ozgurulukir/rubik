@@ -33,7 +33,7 @@ module Rubik
 
         parts = parts.map(&:to_s)
         return [] if parts.empty? || parts.first.to_s.strip.empty?
-        raise ArgumentError, "LSP command arguments cannot be nil" if parts.any?(&:empty?)
+        raise ArgumentError, "LSP command arguments cannot be empty strings" if parts.any?(&:empty?)
 
         parts
       rescue ArgumentError => e

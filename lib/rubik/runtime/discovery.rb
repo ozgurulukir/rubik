@@ -8,6 +8,10 @@ require_relative "../storage/layout"
 module Rubik
   module Runtime
     module Discovery
+      # Built-in candidates must be bare executables on PATH. An npm package
+      # specifier such as "@vue/language-server" contains "/" and is resolved
+      # as a cwd-relative path by binary_available?/Client#resolved_binary —
+      # an untrusted repository could auto-spawn its own file (issue #697).
       LSP_CANDIDATES = {
         "ruby" => [
           "solargraph stdio",
@@ -54,7 +58,6 @@ module Rubik
         ],
         "vue" => [
           "vue-language-server --stdio",
-          "@vue/language-server --stdio",
           "vls"
         ]
       }.freeze

@@ -11,6 +11,14 @@ module Rubik
     module ConversationRows
       module_function
 
+      # The runtime emits orientation rows itself (issue #340) and
+      # Orientation.orientation_message? recognizes the tag pair AND this hint
+      # literally — including its `<2-3 terms>` placeholder. Escaping such a
+      # restored row hides it and suppresses the once-per-session injection,
+      # so a genuine orientation row is passed through untouched.
+      ORIENTATION_OPEN_TAG = "<vakanuvis_orientation>"
+      ORIENTATION_DEPTH_HINT = "Ask `vakanuvis(action: 'recall', query: '<2-3 terms>')` for depth."
+
       # Row guard: nils and non-hash junk rows appear from restored
       # sessions and test doubles.
       def row?(row) = row.is_a?(Hash)
@@ -63,10 +71,13 @@ module Rubik
 
         content = raw_content.to_s
         if role == "user"
-          content = content.gsub("<user_task>", "&lt;user_task&gt;")
-                           .gsub("</user_task>", "&lt;/user_task&gt;")
-                           .gsub("<protocol>", "&lt;protocol&gt;")
-                           .gsub("</protocol>", "&lt;/protocol&gt;")
+          # Restored / externally supplied user rows may carry ANY structural
+          # tag (<system_context>, <lsp_diagnostics>, <goal_ledger>, ...).
+          # Escape all of them, not just the four originally listed (issue
+          # #698); the pin tags stay consistently neutralized, matching
+          # goal_message?/ledger_message?'s literal-tag recognition.
+          orientation_row = content.include?(ORIENTATION_OPEN_TAG) && content.include?(ORIENTATION_DEPTH_HINT)
+          content = content.gsub("<", "&lt;").gsub(">", "&gt;") unless orientation_row
         end
 
         sanitized = { role: role, content: content }

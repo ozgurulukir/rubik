@@ -18,6 +18,10 @@ module Rubik
       # appending stale duplicates forever.
       MAX_ENTRIES = 2000
 
+      # A successful test run produces no diagnostics; its summary line is
+      # not an error just because no parser pattern matched it (issue #698).
+      SUCCESSFUL_RUN_PATTERN = /(?:Finished in \d|\b\d+ runs?, \d+ assertions?\b|\b\d+ examples?, \d+ failures?\b)/
+
       attr_reader :root_dir, :lsp_manager
 
       def initialize(lsp_manager: nil, root_dir: Dir.pwd)
@@ -51,6 +55,13 @@ module Rubik
         parsed = Parser.parse(output, lang)
         @mutex.synchronize do
           parsed.each do |e|
+            # Only a successful test-run summary is ignored. The parser's
+            # no-match fallback also carries real compiler errors in formats
+            # it does not recognize yet — dropping those would hide them
+            # (issue #698 must not regress the diagnostic fusion E2E).
+            next if e.category == :unknown && e.message == output.to_s.strip &&
+                    SUCCESSFUL_RUN_PATTERN.match?(output.to_s)
+
             rel_file = normalize_rel_path(e.file)
             @entries << Entry.new(
               file: rel_file,
@@ -72,13 +83,16 @@ module Rubik
       # so repeated collect_lsp! calls stay bounded instead of accreting
       # stale entries.
       def add_lsp_diagnostics(file_path, lsp_diags)
-        return if lsp_diags.nil? || lsp_diags.empty?
-
+        # An empty harvest is meaningful: it clears the file's old errors.
+        # Replacing the slice (even with nothing) must not be skipped (issue #698).
         rel_file = normalize_rel_path(file_path)
         @mutex.synchronize do
           @entries.reject! { |e| e.file == rel_file }
-          lsp_diags.each do |d|
-            start_pos = d.dig("range", "start") || {}
+          Array(lsp_diags).each do |d|
+            next unless d.is_a?(Hash)
+
+            range = d["range"].is_a?(Hash) ? d["range"] : {}
+            start_pos = range["start"].is_a?(Hash) ? range["start"] : {}
             line = (start_pos["line"] || 0) + 1
             col = (start_pos["character"] || 0) + 1
             sev = LSP_SEVERITY_MAP[d["severity"]] || :error
@@ -112,41 +126,26 @@ module Rubik
 
       # Returns deduplicated, priority-sorted list of entries
       def entries(max_limit: 50)
-        @mutex.synchronize do
-          deduped = {}
-          @entries.each do |e|
-            key = [e.file, e.line, e.col, e.message]
-            existing = deduped[key]
-            deduped[key] = e if existing.nil? || SEVERITY_ORDER.fetch(e.severity, 4) < SEVERITY_ORDER.fetch(existing.severity, 4)
-          end
-
-          sorted = deduped.values.sort_by do |e|
-            [
-              SEVERITY_ORDER.fetch(e.severity, 4),
-              e.file.to_s,
-              e.line.to_i,
-              e.col.to_i
-            ]
-          end
-
-          sorted.first(max_limit)
-        end
+        all = all_entries
+        max_limit ? all.first(max_limit) : all
       end
 
+      # Counts must describe ALL collected diagnostics, not just the first
+      # `entries` page (issue #698).
       def errors
-        entries.select { |e| e.severity == :error }
+        all_entries.select { |e| e.severity == :error }
       end
 
       def warnings
-        entries.select { |e| e.severity == :warning }
+        all_entries.select { |e| e.severity == :warning }
       end
 
       def empty?
-        entries.empty?
+        all_entries.empty?
       end
 
       def count
-        entries.size
+        all_entries.size
       end
 
       def error_count
@@ -189,6 +188,26 @@ module Rubik
       end
 
       private
+
+      def all_entries
+        @mutex.synchronize do
+          deduped = {}
+          @entries.each do |e|
+            key = [e.file, e.line, e.col, e.message]
+            existing = deduped[key]
+            deduped[key] = e if existing.nil? || SEVERITY_ORDER.fetch(e.severity, 4) < SEVERITY_ORDER.fetch(existing.severity, 4)
+          end
+
+          deduped.values.sort_by do |e|
+            [
+              SEVERITY_ORDER.fetch(e.severity, 4),
+              e.file.to_s,
+              e.line.to_i,
+              e.col.to_i
+            ]
+          end
+        end
+      end
 
       # Issue #601: keeps @entries bounded — drops the oldest entries once the
       # cap is exceeded. Called with @mutex held.
