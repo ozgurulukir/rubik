@@ -70,6 +70,8 @@ module Rubik
       # file is indexed; avoids building a full snapshot via #file_symbols.
       def indexed?(file_path)
         @mutex.synchronize do
+          next true if @file_symbols.key?(file_path)
+
           key = @lookup_index.key_for_path(file_path)
           !key.nil? && @file_symbols.key?(key)
         end
@@ -310,6 +312,8 @@ module Rubik
       end
 
       def _get_extraction_status_unlocked(file_path)
+        return @extraction_status[file_path] if @extraction_status.key?(file_path)
+
         key = @lookup_index.key_for_path(file_path)
         key ? @extraction_status[key] : nil
       end

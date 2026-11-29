@@ -36,6 +36,15 @@ class TestASTLookupIndexes < Minitest::Test
     assert_empty @graph.symbol_candidates("aliased_fn")
   end
 
+  def test_directly_populated_maps_still_answer_membership_and_status
+    path = File.join(@temp_dir, "legacy.rb")
+    @graph.instance_variable_get(:@file_symbols)[path] = []
+    @graph.instance_variable_get(:@extraction_status)[path] = :error
+
+    assert @graph.indexed?(path), "a directly-populated map must still be visible"
+    assert_equal :error, @graph.extraction_status(path)
+  end
+
   def test_symlinked_spelling_resolves_through_the_real_path
     file = write_file("real.rb", "def real_fn; end\n")
     link = File.join(@temp_dir, "link.rb")
