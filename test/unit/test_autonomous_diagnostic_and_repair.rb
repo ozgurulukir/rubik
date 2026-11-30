@@ -78,6 +78,23 @@ class TestAutonomousDiagnosticAndRepair < Minitest::Test
     assert_empty @lsp_manager.clients
   end
 
+  # Process.kill(0, pid) can still succeed for a just-terminated child whose
+  # handle has not been released yet (or whose pid was recycled under heavy
+  # parallel-suite churn on Windows), so death must be waited for, not
+  # asserted instantaneously.
+  def assert_process_dead(pid, label = "process")
+    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 5
+    loop do
+      begin
+        Process.kill(0, pid)
+      rescue Errno::ESRCH, Errno::EINVAL
+        return
+      end
+      flunk "#{label} #{pid} still alive after 5s wait" if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+      sleep 0.01
+    end
+  end
+
   def test_probe_timeout_reaps_process_and_child_context
     script = File.join(@temp_dir, "slow.rb")
     pid_file = File.join(@temp_dir, "probe.pid")
@@ -87,7 +104,7 @@ class TestAutonomousDiagnosticAndRepair < Minitest::Test
                            proposed_command: "ruby #{script}", probe_args: ["--help"])
     assert_includes result, "TIMEOUT"
     assert_equal baseline, @runtime_manager.context.disposable_count
-    assert_raises(Errno::ESRCH) { Process.kill(0, Integer(File.read(pid_file))) }
+    assert_process_dead(Integer(File.read(pid_file)), "probe")
     refute @runtime_manager.context.has?("command:slow")
   end
 
@@ -154,10 +171,10 @@ class TestAutonomousDiagnosticAndRepair < Minitest::Test
     assert_includes result, "Successfully verified"
     probe_pid, live_pid = File.readlines(pids).map(&:to_i)
     refute_equal probe_pid, live_pid
-    assert_raises(Errno::ESRCH) { Process.kill(0, probe_pid) }
+    assert_process_dead(probe_pid, "probe")
     assert @lsp_manager.clients["ruby"].alive?
     @runtime_manager.context.dispose
-    assert_raises(Errno::ESRCH) { Process.kill(0, live_pid) }
+    assert_process_dead(live_pid, "live server")
   end
 
   def test_structured_lsp_command_is_verified_started_and_persisted
@@ -174,7 +191,7 @@ class TestAutonomousDiagnosticAndRepair < Minitest::Test
     assert @lsp_manager.clients["ruby"].alive?
     @runtime_manager.context.dispose
     File.readlines(pids).map(&:to_i).each do |pid|
-      assert_raises(Errno::ESRCH) { Process.kill(0, pid) }
+      assert_process_dead(pid)
     end
   end
 
@@ -200,7 +217,7 @@ class TestAutonomousDiagnosticAndRepair < Minitest::Test
     assert_same @lsp_manager.clients["ruby"], @runtime_manager.context.require("lsp:ruby")
     @runtime_manager.context.dispose
     File.readlines(pids).map(&:to_i).each do |pid|
-      assert_raises(Errno::ESRCH) { Process.kill(0, pid) }
+      assert_process_dead(pid)
     end
   end
 
