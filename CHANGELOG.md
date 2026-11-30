@@ -6,6 +6,53 @@ commits, 2026-08-23 → 2026-10-09, see `git log`).
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.15.5] - 2026-11-30
+
+The security-and-stability sweep: command classification and write-target
+gating learned to resist bypasses, LLM endpoint credentials and streaming
+redaction stopped leaking, and a nine-branch issue fix wave hardened
+storage legacy migrations, AST lookups, LSP server startup, config
+persistence, REPL policy enforcement, orchestrator JSON fallbacks and the
+subagent/orchestrator edges.
+
+### Fixed
+
+- **Security (PR #703/#704):** command classification, critical paths,
+  sandbox and secret persistence hardened; positional write targets stay
+  limited to write commands; LLM endpoint credentials no longer leak into
+  logs and userinfo redaction is non-backtracking (dependabot bumps for
+  `tree_sitter_language_pack` and rubocop in PR #668/#669).
+- **Storage (PR #718):** string replace honored, legacy basename
+  migrations merged when the canonical dir exists, project identity
+  disambiguated, and partial updates preserved.
+- **AST (PR #719):** direct-map membership and status lookups kept
+  working, canonical path and leaf-name indexes added for faster warm-ups,
+  duplicate symbols removed and extraction/cache invalidation hardened.
+- **LSP (PR #720):** servers start outside the global state lock
+  (two-phase start) and concurrency-test joins widened for loaded CI.
+- **Config + session (PR #712):** the default model spec and its alias
+  persist atomically, and boot/replay stay resilient to malformed input.
+
+### Changed
+
+- **Issue fix wave (PR #705-#713):** subagents fail closed when a parent
+  cannot prove its depth and spawn input validation tightened
+  (PR #705), goal-ledger re-verifies after a status reset and prunes in
+  linear time (PR #708), store writes and vakanuvis digest retries
+  hardened (PR #707), self-evolution inputs and consent lifecycle
+  hardened (PR #706), buffer/tool content boundaries and tool input
+  validation hardened (PR #709), AST extraction and graph indexing
+  hardened (PR #710), and diagnostics snippet reads confined with regex
+  backtracking removed while compiler fusion keeps unrecognized errors
+  visible (PR #711).
+- **REPL (PR #702):** operator-only policy enforced, mistyped model forms
+  rejected instead of silently switching the default, paste/teardown/notice
+  lifecycle gaps closed, and command outcomes reported honestly.
+- **CI (PR #713):** perf gate failures now propagate and workflows are
+  hardened; docs refreshed to match the current runtime.
+- **Hygiene:** redundant freezes on frozen literals dropped; suite-count
+  windows refreshed after new regression tests.
+
 ## [0.15.4] - 2026-11-25
 
 The taxonomy-and-tidiness patch: the unified `Rubik::Error` taxonomy finished
@@ -2062,7 +2109,8 @@ installation section.
 - Context: serialized index mutations, snapshot-outside-lock reconcile,
   streaming-first truncation.
 
-[Unreleased]: https://github.com/ozgurulukir/rubik/compare/v0.15.4...HEAD
+[Unreleased]: https://github.com/ozgurulukir/rubik/compare/v0.15.5...HEAD
+[0.15.5]: https://github.com/ozgurulukir/rubik/compare/v0.15.4...v0.15.5
 [0.15.4]: https://github.com/ozgurulukir/rubik/compare/v0.15.3...v0.15.4
 [0.15.3]: https://github.com/ozgurulukir/rubik/compare/v0.15.2...v0.15.3
 [0.15.2]: https://github.com/ozgurulukir/rubik/compare/v0.15.1...v0.15.2
