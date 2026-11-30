@@ -548,8 +548,23 @@ class TestSubagentOrchestration < Minitest::Test
   end
 
   def test_orphan_reaping_and_reparenting_to_init0
-    inst1 = @supervisor.spawn(role: "Parent Worker", prompt: "P")
-    inst2 = @supervisor.spawn(role: "Child Worker", prompt: "C", parent_id: inst1.id)
+    # Both workers must stay active until this test drives the kill. The
+    # default (nil) provider completes synchronously, so the parent's
+    # completion choreography would reap and reparent the child before the
+    # parent link could be asserted — a load-dependent race in parallel CI.
+    gates = Array.new(2) { Queue.new }
+    blocking_provider = lambda do |gate|
+      done = Struct.new(:content, :tool_calls).new("Working", [])
+      Object.new.tap do |provider|
+        provider.define_singleton_method(:complete) do |_history, _opts = {}|
+          gate.pop
+          done
+        end
+      end
+    end
+
+    inst1 = @supervisor.spawn(role: "Parent Worker", prompt: "P", provider: blocking_provider.call(gates[0]))
+    inst2 = @supervisor.spawn(role: "Child Worker", prompt: "C", parent_id: inst1.id, provider: blocking_provider.call(gates[1]))
 
     assert_equal inst1.id, inst2.parent_id
 
@@ -557,6 +572,8 @@ class TestSubagentOrchestration < Minitest::Test
     @supervisor.reap_orphans
 
     assert_equal "agent-0", inst2.parent_id, "Active child must be reparented to root agent-0 when parent dies"
+  ensure
+    gates&.each { |gate| gate << :release }
   end
 
   # =========================================================================
