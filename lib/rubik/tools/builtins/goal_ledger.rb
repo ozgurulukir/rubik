@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "json"
 require_relative "../base"
 require_relative "../output"
 require_relative "../../coeffects"
@@ -87,12 +88,27 @@ module Rubik
           ToolOutput.error("patch budget exhausted (consecutive rejections); the ledger is unchanged at rev " \
                            "#{result.rev}. #{GRAMMAR} Goal work may continue — read rubik://goal/ledger when you next " \
                            "update state, and issue a valid patch against that rev.")
+        when :partial
+          # Valid ops landed; the skipped ones are reported without throwing
+          # the applied work away (issue #723).
+          ToolOutput.ok("ledger patch partially applied (rev #{result.rev}); " \
+                        "#{result.reasons.size} op(s) skipped:\n#{reason_lines(result.reasons).join("\n")}")
         else
-          lines = result.reasons.map do |reason|
-            at = reason[:op_index].nil? ? "" : " (op #{reason[:op_index]})"
-            "[#{reason[:class]}]#{at} #{reason[:path]}: #{reason[:message]} — #{reason[:hint]}"
+          lines = reason_lines(result.reasons)
+          conflict = result.reasons.find { |reason| reason[:class] == :conflict && reason[:current_doc] }
+          if conflict
+            lines << ""
+            lines << "Current ledger (rev #{result.rev}) — re-emit a valid patch against this document:"
+            lines << JSON.generate(conflict[:current_doc])
           end
           ToolOutput.error("ledger patch rejected (rev still #{result.rev}):\n#{lines.join("\n")}")
+        end
+      end
+
+      def reason_lines(reasons)
+        reasons.map do |reason|
+          at = reason[:op_index].nil? ? "" : " (op #{reason[:op_index]})"
+          "[#{reason[:class]}]#{at} #{reason[:path]}: #{reason[:message]} — #{reason[:hint]}"
         end
       end
     end

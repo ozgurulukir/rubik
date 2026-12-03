@@ -152,17 +152,18 @@ module Rubik
         # döner ve ESKİ Σ korunur (goal loop asla brick olmaz).
         def update(patch_or_text)
           @monitor.synchronize do
-            # Validation reads @doc; keep it inside the monitor so a
-            # concurrent reader/writer cannot slip between validate and
-            # apply! (validation is pure — no IO — so holding the lock is
-            # free of deadlock risk).
+            # Validation is pure; keeping validate+apply under the monitor
+            # prevents a concurrent writer from slipping between them.
             verdict = Validator.validate(patch_or_text, schema: PRODUCTION_SCHEMA, current_doc: @doc)
             if verdict[0] == :ok
               apply!(verdict[1])
+            elsif verdict[0] == :partial
+              # Valid ops landed; invalid ones are reported, not discarded.
+              applied = apply!(verdict[1])
+              log(:patch_partially_applied, "rev #{applied.rev} applied with #{verdict[3].size} skipped op(s)")
+              Result.new(status: :partial, reasons: verdict[3], rev: applied.rev, uri: applied.uri)
             elsif @rejections >= @max_retries
-              # C sözleşmesi: ardışık ret bütçesi dolu — ESKİ Σ korunur ve
-              # dürüst tükenme döner; geçerli bir patch geldiğinde kabul
-              # yolu yeniden açılır (goal loop asla brick olmaz).
+              # Budget full: old Σ kept, honest exhaustion; a valid patch re-opens it.
               exhausted_result
             else
               @rejections += 1

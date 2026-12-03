@@ -90,6 +90,29 @@ class TestGoalLedger < Minitest::Test
     assert_equal 0, led.snapshot[:rev], "the ledger is untouched"
   end
 
+  def test_a_stale_rev_conflict_carries_the_current_document
+    led = ledger
+    result = led.update(JSON.generate({ "rev" => 5, "ops" => [add_task_op] }))
+
+    reason = result.reasons.first
+    assert_equal :conflict, reason[:class]
+    assert_equal 0, reason[:current_rev]
+    assert_equal led.snapshot_doc, reason[:current_doc]
+  end
+
+  def test_a_partial_patch_applies_valid_ops_and_reports_the_invalid_one
+    led = ledger
+    result = led.update(JSON.generate({ "rev" => 0, "ops" => [
+                                        add_task_op(id: "t1"),
+                                        { "op" => "replace", "path" => "/tasks/0/status", "value" => "archived" }
+                                      ] }))
+
+    assert_equal :partial, result.status
+    assert_equal 1, result.rev
+    assert_equal 1, result.reasons.size
+    assert_equal 1, led.snapshot[:tasks], "the valid add landed"
+  end
+
   def test_a_schema_violating_patch_returns_op_level_model_readable_reasons_without_mutating_state
     led = ledger
     led.update(JSON.generate({ "rev" => 0, "ops" => [add_task_op] }))

@@ -324,6 +324,41 @@ class TestGoalLedgerValidator < Minitest::Test
 
   # ---- multi-error + atomiklik ----
 
+  def test_a_stale_rev_rejection_carries_the_current_document
+    doc = base_doc
+    verdict = validate([{ "op" => "replace", "path" => "/objective", "value" => "x" }], rev: 5, doc: doc)
+
+    reason = verdict[1].first
+    assert_equal :conflict, reason[:class]
+    assert_equal 7, reason[:current_rev]
+    assert_equal doc, reason[:current_doc], "the caller can re-emit against the current document in one trip"
+  end
+
+  def test_valid_ops_apply_while_an_invalid_op_is_reported
+    verdict = validate([
+                         { "op" => "replace", "path" => "/objective", "value" => "v2" },
+                         { "op" => "replace", "path" => "/tasks/0/status", "value" => "archived" }
+                       ])
+
+    assert_equal :partial, verdict[0]
+    assert_equal "v2", verdict[1]["objective"]
+    assert_equal 8, verdict[2]
+    assert_equal 1, verdict[3].size
+    assert_equal :schema, verdict[3].first[:class]
+  end
+
+  def test_a_failing_op_is_rolled_back_without_discarding_its_siblings
+    verdict = validate([
+                         { "op" => "remove", "path" => "/tasks/3" },
+                         { "op" => "add", "path" => "/tasks/-",
+                           "value" => { "id" => "t1", "title" => "Duplicate", "status" => "todo" } }
+                       ])
+
+    assert_equal :partial, verdict[0]
+    assert_equal 3, verdict[1]["tasks"].size, "the valid remove landed"
+    refute(verdict[1]["tasks"].any? { |task| task["title"] == "Duplicate" }, "the failing add was rolled back")
+  end
+
   def test_a_multi_error_patch_reports_every_offending_op_in_one_verdict
     verdict = validate([
                          { "op" => "replace", "path" => "/tasks/2/status", "value" => "archived" },

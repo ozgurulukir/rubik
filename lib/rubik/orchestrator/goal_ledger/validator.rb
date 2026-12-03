@@ -5,26 +5,15 @@ require_relative "deep_ops"
 module Rubik
   module Orchestrator
     module GoalLedger
-      # Atomic validate-then-apply. Op'lar sırayla, ÖNCEKİ op'ların
-      # uygulanmış olduğu working copy üzerinde valide edilir (RFC 6902
-      # semantiği); fail-fast YOK — tüm op'lar teşhis edilir ki tek retry
-      # her şeyi düzeltsin (bounded-retry bütçesi: DEFAULT_MAX_RETRIES;
-      # retry loop'unu feature katmanı yazar). Herhangi bir reason düşerse
-      # working copy ÇÖPE gider ve current_doc HİÇ dokunulmadan döner —
-      # §1.A "atomic failure rollback"in veri-düzlemi ikizi. Kabul edilirse
-      # rev tam olarak bir artar ve sonuç deep-frozen döner (doküman
-      # cap'lidir; validator'u dökümanı sınırsız büyütecek şekilde çağırmak
-      # sözleşme dışıdır).
+      # Atomic validate-then-apply: ops run sequentially on a working copy;
+      # a rejected op is rolled back (issue #723), and a patch with no valid
+      # op leaves current_doc untouched. Accepted revs increment by one.
       module Validator
-        # Derin kopya/donma disiplini tek sahibi DeepOps'tan gelir; private
-        # kalır ve validate içinde implicit self ile erişilir.
+        # Deep copy/freeze discipline comes from DeepOps (private, implicit self).
         extend DeepOps
 
-        # Σ belgesi cap'lidir (üstteki sözleşme): alan uzunlukları ve patch
-        # boyutu zaten sınırlıydı; koleksiyon başına öğe sayısı da sınırlanır.
-        # Yoksa pinli tek Σ satırı (refresh_in_history!) her adımda sınırsız
-        # büyür ve hiçbir compaction tier'ı onu küçültemez. SSOT burasıdır —
-        # Ledger.load da aynı tavanı okur.
+        # Per-collection cap keeps the pinned Σ row bounded; Ledger.load reads
+        # the same source of truth.
         MAX_ITEMS_PER_COLLECTION = 200
 
         module_function
@@ -54,33 +43,46 @@ module Rubik
           patch = verdict[1]
           current_rev = current_doc.is_a?(Hash) ? current_doc["rev"] : nil
           unless current_rev.is_a?(Integer)
-            return [:rejected, [rejection(:conflict, nil, "", "the current ledger has no integer rev",
-                                          "re-read the ledger — it may not be initialized yet")]]
+            return [:rejected, [conflict_rejection(current_doc,
+                                                   "the current ledger has no integer rev",
+                                                   "re-read the ledger — it may not be initialized yet")]]
           end
 
-          # :conflict — küçük-model taksonomisinin %68'i (premature state
-          # overwrite) burada deterministik olarak durur; ESKİ doküman
-          # korunur, model güncel rev'e karşı yeniden yazmak zorundadır.
+          # :conflict — a stale view is refused; the current doc rides along.
           if patch.rev != current_rev
-            return [:rejected, [rejection(:conflict, nil, "",
-                                          "patch rev #{patch.rev} does not match ledger rev #{current_rev}",
-                                          "re-read the ledger (rev #{current_rev}) and re-emit the patch " \
-                                          "against it — your view is stale")]]
+            return [:rejected, [conflict_rejection(
+              current_doc,
+              "patch rev #{patch.rev} does not match ledger rev #{current_rev}",
+              "re-emit the patch against rev #{current_rev} using the current document in this rejection " \
+              "— your view is stale"
+            )]]
           end
 
           working = deep_dup(current_doc)
           reasons = []
+          applied_any = false
           patch.ops.each do |op|
             # Patch.parse op değerlerini deep-frozen taşır (VO sözleşmesi);
             # working copy'ye SICAK kopyası yerleşir — yoksa sonraki op'lar
             # frozen Hash'lere yazmaya çalışır (sequential-op semantiği).
             op = { **op, value: deep_dup(op[:value]) } if op[:value]
-            reasons.concat(apply_op(op, schema, working))
+            # Per-op rollback: a bad op is skipped, its mutation undone.
+            snapshot = deep_dup(working)
+            op_reasons = apply_op(op, schema, working)
+            if op_reasons.empty?
+              applied_any = true
+            else
+              working = snapshot
+              reasons.concat(op_reasons)
+            end
           end
-          return [:rejected, reasons] unless reasons.empty?
+          # No valid op: plain rejection, current document untouched.
+          return [:rejected, reasons] unless applied_any
 
           working["rev"] = current_rev + 1
-          [:ok, deep_freeze(working), working["rev"]]
+          return [:ok, deep_freeze(working), working["rev"]] if reasons.empty?
+
+          [:partial, deep_freeze(working), working["rev"], reasons]
         end
 
         # ---- op dispatch ----
@@ -377,8 +379,15 @@ module Rubik
                      "pick a fresh id (e.g. a letter prefix plus the step number)")]
         end
 
-        def rejection(kind, op_index, path, message, hint)
-          GoalLedger.reason(kind, op_index: op_index, path: path, message: message, hint: hint)
+        def rejection(kind, op_index, path, message, hint, **extra)
+          GoalLedger.reason(kind, op_index: op_index, path: path, message: message, hint: hint, **extra)
+        end
+
+        # A stale-rev rejection carries the current document (one-trip retry).
+        def conflict_rejection(current_doc, message, hint)
+          rejection(:conflict, nil, "", message, hint,
+                    current_rev: current_doc.is_a?(Hash) ? current_doc["rev"] : nil,
+                    current_doc: deep_dup(current_doc))
         end
       end
     end

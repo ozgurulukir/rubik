@@ -16,10 +16,12 @@ module Rubik
     module GoalLedger
       # Ret reason'ının sözleşme şekli (beş anahtar HER ZAMAN mevcuttur —
       # tüketici nil-dalı yazmaz); message/hint model-okunur İngilizce'dir ve
-      # retry feedback'inde birebir yankılanır. Hash bilinçli tercihtir:
-      # `class` üye adı Struct/Data'da yasaklıdır.
-      def reason(kind, op_index:, path:, message:, hint:)
-        { class: kind, op_index: op_index, path: path, message: message, hint: hint }.freeze
+      # retry feedback'inde birebir yankılanır. `extra` carries structured
+      # attachments for specific classes (issue #723: a rev conflict includes
+      # the current document so the caller can re-emit in one round trip).
+      # Hash bilinçli tercihtir: `class` üye adı Struct/Data'da yasaklıdır.
+      def reason(kind, op_index:, path:, message:, hint:, **extra)
+        { class: kind, op_index: op_index, path: path, message: message, hint: hint, **extra }.freeze
       end
 
       # JSON tip adları (reason mesajları modelin gösterdiği değeri JSON
