@@ -68,6 +68,26 @@ class TestGoalLedgerTool < Minitest::Test
     assert_includes syntax.to_s, "[syntax]"
   end
 
+  def test_a_stale_rev_conflict_includes_the_current_document_for_one_round_trip
+    conflict = tool(ledger).execute("patch" => patch([add_task], rev: 9))
+
+    assert_includes conflict.to_s, "Current ledger (rev 0)"
+    assert_includes conflict.to_s, "\"objective\""
+    assert_includes conflict.to_s, "\"tasks\""
+  end
+
+  def test_a_partial_patch_applies_valid_ops_and_names_the_skipped_one
+    out = tool(ledger).execute(
+      "patch" => patch([add_task, { "op" => "replace", "path" => "/tasks/0/status", "value" => "archived" }])
+    )
+
+    refute_predicate out, :error?, "valid ops must not be discarded because a sibling op is invalid"
+    assert_includes out.to_s, "partially applied"
+    assert_includes out.to_s, "rev 1"
+    assert_includes out.to_s, "[schema]"
+    assert_includes out.to_s, "Re-read rubik://goal/ledger before re-emitting skipped ops"
+  end
+
   def test_rejection_budget_exhaustion_is_honest_state_unchanged_goal_work_may_continue
     t = tool(ledger)
     t.execute("patch" => "{nope")

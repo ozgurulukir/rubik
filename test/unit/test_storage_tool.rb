@@ -168,6 +168,22 @@ class TestStorageTool < Minitest::Test
     assert_equal "Goal 1", parsed.first["title"]
   end
 
+  def test_search_accepts_require_all_false_for_relaxed_recall
+    @store.put(type: "note", title: "alpha gateway")
+    @store.put(type: "note", title: "beta handshake")
+
+    strict = tool.execute({ "action" => "search", "query" => "alpha handshake" })
+    assert_includes strict, "No storage entities match", "token-AND stays the default"
+
+    relaxed = tool.execute({ "action" => "search", "query" => "alpha handshake", "require_all" => false })
+    assert_equal 2, relaxed.lines.length, "token-OR recall returns both partial matches"
+    ["false", "0"].each do |value|
+      assert_equal 2, tool.execute({ "action" => "search", "query" => "alpha handshake", "require_all" => value }).lines.length,
+                   "string #{value.inspect} must relax the token-AND default too"
+    end
+    assert_includes Rubik::Tools::StorageTool::DECLARATION.params_schema[:properties].keys, :require_all
+  end
+
   def test_search_validation_and_json_format
     err = tool.execute({ "action" => "search", "query" => "   " })
     assert_includes err, "query' is required"

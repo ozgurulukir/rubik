@@ -317,6 +317,7 @@ Her araç açık bir risk seviyesine (`:read`, `:write`, `:execute`) ve Elm-tarz
   - `id` *(string, optional)*: Güncelleme/get/delete için varlık kimliği (çözüm formlarından biri).
   - `ref` *(string, optional)*: Varlığa bağlanan okunabilir alias (upsert semantiği).
   - `query` *(string, `search` için gerekli)*: Başlık/gövde/etiket üzerinde büyük-küçük harf duyarsız arama.
+  - `require_all` *(boolean, optional)*: Arama gevşetme (varsayılan `true`). `true` tüm terimleri ister (token-AND); `false` herhangi bir terimle eşleşen kayıtları sıralı geri çağrı olarak döndürür.
   - `format` *(string, optional)*: `markdown` (varsayılan) veya `json`.
 - **Örnek Çağrı:**
   ```json

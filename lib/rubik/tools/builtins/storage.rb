@@ -65,7 +65,13 @@ module Rubik
               type: "boolean",
               description: "On update-by-id, omitted fields are preserved unless replace:true resets them to defaults."
             },
-            query: { type: "string", description: "Search query; every space-separated term must appear (case-insensitive over title/body/tags)." },
+            query: { type: "string", description: "Search query over title/body/tags (case-insensitive)." },
+            require_all: {
+              type: "boolean",
+              description: "Search relaxation (default: true). true requires every space-separated term (token-AND); " \
+                           "false accepts records matching ANY term (ranked recall fallback), so callers need not " \
+                           "guess fewer keywords."
+            },
             format: { type: "string", enum: ["markdown", "json"], description: "Output format (default markdown)." }
           }
         }
@@ -176,7 +182,15 @@ module Rubik
         query = arg(args, "query").to_s
         return ToolOutput.error "storage search: 'query' is required." if query.strip.empty?
 
-        hits = store.search(query: query, type: arg(args, "type"))
+        # require_all:false relaxes token-AND to token-OR via the existing
+        # ranked path (issue #723) — the caller gets the recall fallback the
+        # vakanuvis layer already used instead of guessing fewer keywords.
+        relaxed = [false, "false", "0"].include?(field(args, "require_all"))
+        hits = if relaxed
+                 store.search_ranked(query: query, type: arg(args, "type"), require_all: false)
+               else
+                 store.search(query: query, type: arg(args, "type"))
+               end
         return "No storage entities match '#{query}'." if hits.empty?
 
         return JSON.pretty_generate(hits) if json
