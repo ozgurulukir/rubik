@@ -1,0 +1,127 @@
+# frozen_string_literal: true
+
+require_relative "../test_helper"
+
+# Issue #721: one containment contract governs model-facing writes and
+# diagnostic ingestion. A directory granted with --rw must be writable through
+# write_file/replace_file_content, and diagnostics from outside the primary
+# root and every authorized root must never reach the prompt.
+class TestWorkspaceContainmentContract < Minitest::Test
+  def setup
+    @root = Dir.mktmpdir("rubik_ws_root")
+    @allowed = Dir.mktmpdir("rubik_ws_allowed")
+    @outside = Dir.mktmpdir("rubik_ws_outside")
+    File.binwrite(File.join(@allowed, "scratch.rb"), "class Scratch\nend\n")
+    File.binwrite(File.join(@outside, "stranger.rb"), "class Stranger\nend\n")
+  end
+
+  def teardown
+    [@root, @allowed, @outside].each { |dir| remove_temp_dir(dir) }
+  end
+
+  def rw_manager
+    manager = Rubik::Buffer::Manager.new(root_dir: @root, allowed_external_dirs: [@allowed])
+    manager.add_allowed_dir(@allowed, rw: true)
+    manager
+  end
+
+  # ---- write tools use the manager's authorization ----------------------
+
+  def test_write_file_edits_a_rw_granted_external_file
+    manager = rw_manager
+    tool = Rubik::Tools::WriteFileTool.new(manager)
+    target = File.join(@allowed, "scratch.rb")
+
+    result = tool.execute("path" => target, "content" => "class Scratch\n  # edited\nend\n")
+
+    refute_includes result.to_s, "Error", "a --rw granted path must be writable through write_file: #{result}"
+    assert_equal "class Scratch\n  # edited\nend\n", manager.read(target)
+
+    manager.apply!
+    assert_includes File.read(target), "# edited"
+  end
+
+  def test_replace_file_content_edits_a_rw_granted_external_file
+    manager = rw_manager
+    tool = Rubik::Tools::ReplaceFileContentTool.new(manager)
+    target = File.join(@allowed, "scratch.rb")
+
+    result = tool.execute("path" => target, "target_content" => "class Scratch",
+                          "replacement_content" => "class RenamedScratch")
+
+    refute_includes result.to_s, "Error", "a --rw granted path must be editable through replace_file_content: #{result}"
+    assert_includes manager.read(target), "class RenamedScratch"
+  end
+
+  def test_unauthorized_absolute_path_is_refused_with_the_shared_remedy
+    tool = Rubik::Tools::WriteFileTool.new(Rubik::Buffer::Manager.new(root_dir: @root))
+    target = File.join(@outside, "stranger.rb")
+
+    result = tool.execute("path" => target, "content" => "corrupted")
+
+    refute_includes result.to_s, "Successfully"
+    assert_includes result.to_s, "workspace.allow_external_writes: true"
+    assert_includes result.to_s, "--rw"
+  end
+
+  def test_read_only_allowed_dir_still_blocks_writes_with_the_shared_remedy
+    manager = Rubik::Buffer::Manager.new(root_dir: @root)
+    manager.add_allowed_dir(@allowed, rw: false)
+    tool = Rubik::Tools::WriteFileTool.new(manager)
+    target = File.join(@allowed, "scratch.rb")
+
+    result = tool.execute("path" => target, "content" => "corrupted")
+
+    refute_includes result.to_s, "Successfully"
+    assert_includes result.to_s, "workspace.allow_external_writes: true"
+    assert_includes result.to_s, "!allow-dir"
+  end
+
+  # ---- the shared predicate ---------------------------------------------
+
+  def test_contained_under_roots_accepts_primary_and_authorized_roots_only
+    assert Rubik::Buffer::PathValidator.contained_under_roots?(File.join(@root, "a.rb"), [@root])
+    assert Rubik::Buffer::PathValidator.contained_under_roots?(File.join(@allowed, "a.rb"), [@root, @allowed])
+    refute Rubik::Buffer::PathValidator.contained_under_roots?(File.join(@outside, "a.rb"), [@root, @allowed])
+    refute Rubik::Buffer::PathValidator.contained_under_roots?(File.join(@root, "a.rb"), []),
+           "an empty root list must fail closed"
+  end
+
+  # ---- diagnostic ingestion uses the same contract ----------------------
+
+  def lsp_payload
+    [{ "severity" => 1, "message" => "boom",
+       "range" => { "start" => { "line" => 0, "character" => 0 } } }]
+  end
+
+  def test_collector_discards_paths_outside_every_authorized_root
+    collector = Rubik::Diagnostics::Collector.new(root_dir: @root, allowed_external_dirs: [@allowed])
+
+    collector.add_lsp_diagnostics(File.join(@outside, "stranger.rb"), lsp_payload)
+    assert_empty collector.entries, "outside-root diagnostics must be discarded"
+
+    collector.add_lsp_diagnostics(File.join(@allowed, "scratch.rb"), lsp_payload)
+    assert_equal 1, collector.entries.size, "authorized external dirs still contribute diagnostics"
+  end
+
+  def fake_lsp_manager(diagnostics)
+    fake = Object.new
+    root = @root
+    fake.define_singleton_method(:enabled?) { true }
+    fake.define_singleton_method(:status_summary) { { servers: { "fake" => { running: true } } } }
+    fake.define_singleton_method(:root_dir) { root }
+    fake.define_singleton_method(:all_diagnostics) { diagnostics }
+    fake
+  end
+
+  def test_context_builder_filters_outside_root_diagnostics_before_the_prompt
+    inside = File.join(@root, "inside.rb")
+    outside = File.join(@outside, "stranger.rb")
+    manager = fake_lsp_manager(inside => lsp_payload, outside => lsp_payload)
+
+    xml = Rubik::Prompt::ContextBuilder.build_lsp_xml(manager, allowed_roots: [@root])
+
+    assert_includes xml, "inside.rb"
+    refute_includes xml, "stranger.rb", "a scratch copy outside the workspace must not look like source"
+  end
+end

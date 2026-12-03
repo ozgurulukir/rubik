@@ -8,6 +8,7 @@ require_relative "../context/repo_context_reader"
 require_relative "doctrine"
 require_relative "services"
 require_relative "../tools/builtins/lsp"
+require_relative "../buffer/path_validator"
 
 module Rubik
   module Prompt
@@ -243,17 +244,23 @@ module Rubik
       end
       private_class_method :prompt_visible_subagent_types
 
-      def self.build_lsp_xml(lsp_manager = nil, max_diagnostics: 50)
+      def self.build_lsp_xml(lsp_manager = nil, max_diagnostics: 50, allowed_roots: nil)
         return "" unless lsp_manager&.enabled?
 
         summary = lsp_manager.status_summary
         active_servers = summary[:servers].select { |_k, v| v[:running] }.keys
 
+        # Diagnostics from a scratch copy outside every authorized root must
+        # not be presented as workspace source (issue #721). Default to the
+        # LSP manager's primary root when the caller has no richer root list.
+        roots = allowed_roots || default_lsp_roots(lsp_manager)
         all_diags = lsp_manager.all_diagnostics
         total_errors = 0
         parsed_diags = []
 
         all_diags.each do |fpath, diags|
+          next unless lsp_diagnostic_path_allowed?(fpath, roots)
+
           Array(diags).each do |d|
             next unless d.is_a?(Hash)
 
@@ -304,6 +311,37 @@ module Rubik
         end
       end
 
+      def self.default_lsp_roots(lsp_manager)
+        root = lsp_manager.respond_to?(:root_dir) ? lsp_manager.root_dir : nil
+        root ? [root] : nil
+      end
+      private_class_method :default_lsp_roots
+
+      def self.lsp_diagnostic_path_allowed?(fpath, roots)
+        return true if roots.nil? || roots.empty?
+
+        norm = fpath.to_s.tr("\\", "/")
+        # Relative paths are workspace-relative; only absolute paths can lie
+        # outside the workspace.
+        return true unless norm.start_with?("/") || norm.match?(%r{\A[a-zA-Z]:/})
+
+        Rubik::Buffer::PathValidator.contained_under_roots?(norm, roots)
+      end
+      private_class_method :lsp_diagnostic_path_allowed?
+
+      # Root list for prompt-side diagnostic filtering: primary + additional
+      # workspace roots + allowed external dirs, mirroring the write contract.
+      def self.prompt_allowed_roots(buffer_manager)
+        return nil unless buffer_manager
+
+        roots = []
+        roots << buffer_manager.root_dir if buffer_manager.respond_to?(:root_dir)
+        roots.concat(Array(buffer_manager.additional_roots)) if buffer_manager.respond_to?(:additional_roots)
+        roots.concat(Array(buffer_manager.allowed_external_dirs)) if buffer_manager.respond_to?(:allowed_external_dirs)
+        roots.compact.uniq
+      end
+      private_class_method :prompt_allowed_roots
+
       def self.truncate_diagnostic_message(message)
         text = message.to_s
         return text if text.length <= MAX_DIAGNOSTIC_MESSAGE_CHARS
@@ -338,7 +376,7 @@ module Rubik
         buffer_xml = build_buffer_xml(svc.buffer_manager, svc.snapshot_store, auto_apply: auto_apply_mode)
         sections << buffer_xml unless buffer_xml.empty?
 
-        lsp_xml = build_lsp_xml(svc.lsp_manager)
+        lsp_xml = build_lsp_xml(svc.lsp_manager, allowed_roots: prompt_allowed_roots(svc.buffer_manager))
         sections << lsp_xml unless lsp_xml.empty?
 
         sections << "<context_budget limit=\"#{svc.context_limit.to_i}\" unit=\"tokens\" />" if svc.context_limit&.to_i&.positive?

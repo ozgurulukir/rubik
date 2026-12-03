@@ -169,13 +169,14 @@ module Rubik
           if matched_root && !Rubik::Platform.path_equal?(matched_root, @root_dir)
             if !@allow_external_writes && @rw_roots.none? { |r| Rubik::Platform.path_equal?(r, matched_root) }
               raise InvalidPathError,
-                    "Write blocked on external workspace root: '#{path}'. Configure 'workspace.allow_external_writes: true' or add with --rw to enable writes."
+                    "Write blocked on external workspace root: '#{path}'. To fix, add it with `!workspace add #{path} --rw` " \
+                    "(or `!allow-dir #{path} --rw`), or set 'workspace.allow_external_writes: true'."
             end
           elsif matched_ext
             if !@allow_external_writes && @rw_allowed_dirs.none? { |d| Rubik::Platform.path_equal?(d, matched_ext) }
               raise InvalidPathError,
-                    "Write blocked on external allowed directory: '#{path}'. " \
-                    "Configure 'workspace.allow_external_writes: true' or add with --rw to enable writes."
+                    "Write blocked on external allowed directory: '#{path}'. To fix, re-grant it with `!allow-dir #{path} --rw` " \
+                    "or set 'workspace.allow_external_writes: true'."
             end
           end
         end

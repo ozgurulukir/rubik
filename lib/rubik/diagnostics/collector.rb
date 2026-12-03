@@ -2,6 +2,7 @@
 
 require_relative "entry"
 require_relative "parser"
+require_relative "../buffer/path_validator"
 
 module Rubik
   module Diagnostics
@@ -24,13 +25,19 @@ module Rubik
 
       attr_reader :root_dir, :lsp_manager
 
-      def initialize(lsp_manager: nil, root_dir: Dir.pwd)
+      def initialize(lsp_manager: nil, root_dir: Dir.pwd, additional_roots: [], allowed_external_dirs: [])
         @lsp_manager = lsp_manager
         @root_dir = if root_dir.to_s.match?(%r{\A[a-zA-Z]:[\\/]})
                       root_dir.to_s.tr("\\", "/")
                     else
                       File.expand_path(root_dir)
                     end
+        # Diagnostic ingestion honours the SAME containment contract as write
+        # authorization (issue #721): paths outside the primary root and every
+        # authorized root are discarded instead of being presented as source
+        # files in the prompt.
+        @allowed_roots = ([@root_dir] + Array(additional_roots) + Array(allowed_external_dirs))
+                         .compact.map { |r| Rubik::Platform.expand_path(r.to_s, @root_dir) }.uniq
         @entries = []
         @mutex = Mutex.new
       end
@@ -63,6 +70,8 @@ module Rubik
                     SUCCESSFUL_RUN_PATTERN.match?(output.to_s)
 
             rel_file = normalize_rel_path(e.file)
+            next if rel_file.nil? # outside every authorized root — not this workspace's source
+
             @entries << Entry.new(
               file: rel_file,
               line: e.line,
@@ -86,6 +95,8 @@ module Rubik
         # An empty harvest is meaningful: it clears the file's old errors.
         # Replacing the slice (even with nothing) must not be skipped (issue #698).
         rel_file = normalize_rel_path(file_path)
+        return [] if rel_file.nil? # outside every authorized root — discard harvest
+
         @mutex.synchronize do
           @entries.reject! { |e| e.file == rel_file }
           Array(lsp_diags).each do |d|
@@ -229,10 +240,21 @@ module Rubik
         return nil if path.nil? || path.to_s.empty?
 
         norm_path = path.to_s.tr("\\", "/")
+        return nil unless within_allowed_root?(norm_path)
+
         norm_root = @root_dir.to_s.tr("\\", "/")
         pattern = %r{^#{Regexp.escape(norm_root)}/}
         pattern = Regexp.new(pattern.source, Regexp::IGNORECASE) if Rubik::Platform.windows? || norm_root.match?(%r{\A[a-zA-Z]:/})
         norm_path.sub(pattern, "")
+      end
+
+      # Relative compiler paths are workspace-relative by construction;
+      # absolute paths must resolve under one of the authorized roots (the
+      # same PathValidator predicate Buffer::Manager#sanitize_path uses).
+      def within_allowed_root?(norm_path)
+        return true unless norm_path.start_with?("/") || norm_path.match?(%r{\A[a-zA-Z]:/})
+
+        Rubik::Buffer::PathValidator.contained_under_roots?(norm_path, @allowed_roots)
       end
     end
   end
