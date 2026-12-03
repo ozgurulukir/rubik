@@ -241,6 +241,11 @@ module Rubik
           end
         end
 
+        # Provider-gate occupancy for status surfaces (issue #722).
+        def provider_status
+          @provider_gate.status
+        end
+
         private
 
         def validate_concurrency!

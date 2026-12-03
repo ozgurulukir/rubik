@@ -62,6 +62,10 @@ class TestSubagentTools < Minitest::Test
       @state == :running
     end
 
+    def transcript_ref
+      "rubik://subagent/#{@id}/transcript"
+    end
+
     def to_h
       {
         id: @id,
@@ -79,10 +83,11 @@ class TestSubagentTools < Minitest::Test
     attr_accessor :default_max_steps, :spawn_batch_result, :instances, :wait_for_result,
                   :extend_budget_result, :resume_result, :resume_all_result,
                   :redeploy_result, :reap_result, :kill_result, :kill_all_result, :root_dir
-    attr_reader :type_registry, :spawned_specs, :killed_ids
+    attr_reader :type_registry, :spawned_specs, :killed_ids, :provider_status
 
     def initialize(root_dir: "/tmp/fake_ws")
       @default_max_steps = 15
+      @provider_status = { capacity: 2, active: 1, available: 1 }
       @type_registry = DummyTypeRegistry.new
       @spawned_specs = []
       @spawn_batch_result = nil
@@ -284,6 +289,50 @@ class TestSubagentTools < Minitest::Test
     assert_includes res.to_s, "[subagent-2] 'Stalled' — BUDGET_EXHAUSTED"
   end
 
+  def test_manage_subagents_list_reports_provider_gate_occupancy
+    sup = DummySupervisor.new(root_dir: "/tmp/fake_ws")
+    inst = DummySubagentInstance.new(id: "subagent-1", state: :running, root_dir: "/tmp/fake_ws")
+    sup.instances = { "subagent-1" => inst }
+
+    res = Rubik::Tools::ManageSubagentsTool.new(supervisor: sup).execute(action: "list")
+    assert_includes res.to_s, "Provider gate: 1/2 active, 1 available"
+    assert_includes res.to_s, "1 instance(s) tracked"
+  end
+
+  def test_manage_subagents_list_surfaces_redeploy_for_finished_instances
+    sup = DummySupervisor.new(root_dir: "/tmp/fake_ws")
+    inst = DummySubagentInstance.new(id: "subagent-1", state: :completed, root_dir: "/tmp/fake_ws")
+    def inst.redeployable? = true
+    sup.instances = { "subagent-1" => inst }
+
+    res = Rubik::Tools::ManageSubagentsTool.new(supervisor: sup).execute(action: "list")
+    assert_includes res.to_s, "redeploy"
+    assert_includes res.to_s, "context preserved"
+  end
+
+  def test_manage_subagents_status_includes_provider_gate
+    sup = DummySupervisor.new(root_dir: "/tmp/fake_ws")
+    inst = DummySubagentInstance.new(id: "subagent-1", state: :running, root_dir: "/tmp/fake_ws")
+    sup.instances = { "subagent-1" => inst }
+
+    tool = Rubik::Tools::ManageSubagentsTool.new(supervisor: sup)
+    res = tool.execute(action: "status", conversation_id: "subagent-1")
+    data = JSON.parse(res.to_s)
+    assert_equal({ "capacity" => 2, "active" => 1, "available" => 1 }, data["provider_gate"])
+  end
+
+  def test_invoke_subagent_reports_an_inferred_type_tier
+    sup = DummySupervisor.new(root_dir: "/tmp/fake_ws")
+    tool = Rubik::Tools::InvokeSubagentTool.new(supervisor: sup)
+
+    inferred = tool.execute(role: "Researcher", prompt: "Explore the project tree")
+    assert_includes inferred.to_s, "Type tier inferred"
+    assert_includes inferred.to_s, "research×1"
+
+    explicit = tool.execute(role: "Fixer", prompt: "Fix the bug", type_name: "coder")
+    refute_includes explicit.to_s, "Type tier inferred"
+  end
+
   def test_manage_subagents_status_requires_a_known_id
     sup = DummySupervisor.new(root_dir: "/tmp/fake_ws")
     tool = Rubik::Tools::ManageSubagentsTool.new(supervisor: sup)
@@ -332,5 +381,19 @@ class TestSubagentTools < Minitest::Test
     payload = JSON.parse(res.to_s)
     assert_equal "invalid_subagent_profile", payload.fetch("error")
     assert_includes payload.fetch("errors").map { |item| item.fetch("code") }, "required"
+  end
+
+  # =========================================================================
+  # 5. Provider gate snapshot
+  # =========================================================================
+
+  def test_provider_gate_status_is_one_consistent_snapshot
+    gate = Rubik::Orchestrator::Subagent::ConcurrencyGate.new(3)
+
+    assert_equal({ capacity: 3, active: 0, available: 3 }, gate.status)
+    gate.synchronize do
+      assert_equal({ capacity: 3, active: 1, available: 2 }, gate.status)
+    end
+    assert_equal({ capacity: 3, active: 0, available: 3 }, gate.status)
   end
 end

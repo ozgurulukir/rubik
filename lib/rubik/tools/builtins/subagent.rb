@@ -9,6 +9,7 @@ require_relative "../../orchestrator/subagent/budget"
 require_relative "../../orchestrator/subagent/notices"
 require_relative "../../orchestrator/subagent/narration"
 require_relative "../../orchestrator/subagent/conversation_id"
+require_relative "../../orchestrator/subagent/spec_normalizer"
 
 module Rubik
   module Tools
@@ -26,6 +27,7 @@ module Rubik
     # Tool for asynchronously spawning one or more isolated subagents (Plan 94).
     class InvokeSubagentTool < BaseTool
       include SubagentToolHelpers
+      include Rubik::Orchestrator::Subagent::SpecNormalizer
 
       # Schema truth: document the EFFECTIVE spawn default — the bound
       # supervisor's config-derived value, the Budget invariant otherwise.
@@ -69,7 +71,10 @@ module Rubik
 
       DECLARATION = Declaration.new(
         name: "invoke_subagent", aliases: ["spawn_subagent", "start_subagent"],
-        description: "Invokes one or more subagents asynchronously in disposable sub-contexts.",
+        description: "Invokes one or more subagents asynchronously in disposable sub-contexts. " \
+                     "For a FOLLOW-UP task on an existing subagent, prefer manage_subagents(action: 'redeploy', " \
+                     "conversation_id: ..., prompt: ...) to reuse its context instead of spawning and re-explaining. " \
+                     "When type_name is omitted the tier is inferred (coder/research) and the result says so.",
         risk: :execute, subagent_spawn: true, maestro_blocked: false, # the delegation verb itself — the gate's whole point
         params_schema: params_schema_for(Rubik::Orchestrator::Subagent::Budget::DEFAULT_MAX_STEPS)
       )
@@ -138,43 +143,10 @@ module Rubik
           lines << "\nSubagents run asynchronously in the background. Conclude your turn to yield the prompt to the user, or call " \
                    "#{Rubik::Orchestrator::Subagent::Notices.wait_hint(all_ids)} only if you strictly need results in this turn (queued ids block until the chain settles)."
         end
+        inferred_note = inferred_tier_note(specs)
+        lines << inferred_note if inferred_note
         result = lines.join("\n")
         failed.empty? ? result : ToolOutput.error(result)
-      end
-
-      private
-
-      def extract_subagent_specs(args)
-        list = args["subagents"] || args[:subagents]
-        return list.map { |item| normalize_spec(symbolize_keys(item)) } if list.is_a?(Array) && !list.empty?
-
-        role = args["role"] || args[:role]
-        prompt = args["prompt"] || args[:prompt]
-        return [] unless role && prompt
-
-        [normalize_spec(
-          type_name: args["type_name"] || args[:type_name], role: role, prompt: prompt,
-          system_prompt: args["system_prompt"] || args[:system_prompt], workspace: args["workspace"] || args[:workspace] || "inherit",
-          model: args["model"] || args[:model] || "inherit", max_steps: args["max_steps"] || args[:max_steps],
-          detach: args["detach"] || args[:detach],
-          depends_on: args["depends_on"] || args[:depends_on]
-        )]
-      end
-
-      def normalize_spec(spec)
-        spec[:type_name] = spec[:type_name].to_s.strip
-        spec[:type_name] = code_modification_prompt?(spec[:role], spec[:prompt]) ? "coder" : "research" if spec[:type_name].empty?
-        # Leave max_steps raw: Budget.normalize_max_steps is the single gate
-        # and reports non-integers as a tool error (#681).
-        spec
-      end
-
-      def code_modification_prompt?(role, prompt)
-        "#{role} #{prompt}".match?(/\b(fix|patch|implement|refactor|write|create|modify|edit|debug)\b/i)
-      end
-
-      def symbolize_keys(hash)
-        hash.is_a?(Hash) ? hash.transform_keys(&:to_sym) : {}
       end
     end
 
@@ -186,6 +158,8 @@ module Rubik
       DECLARATION = Declaration.new(
         name: "manage_subagents", aliases: ["subagents_status", "subagent_list"],
         description: "Manage existing subagents (actions: #{Rubik::Orchestrator::Subagent::Narration.quoted_canonical_list}). " \
+                     "'redeploy' is the default way to give a finished subagent a follow-up task with its context preserved. " \
+                     "Status reports provider-gate occupancy so a queued task is distinguishable from an idle one. " \
                      "Subagents run in background; avoid 'wait' unless strictly blocking.",
         risk: :read,
         params_schema: {
@@ -250,6 +224,7 @@ module Rubik
           end
 
           data = inst.to_h
+          data[:provider_gate] = sup.provider_status if sup.respond_to?(:provider_status)
           data[:wait_reason] = wait_reason if wait_reason
           guidance = Rubik::Orchestrator::Subagent::Narration.guidance(inst.state, id: inst.id, max_steps: inst.max_steps)
           if guidance

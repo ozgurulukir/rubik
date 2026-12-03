@@ -28,6 +28,12 @@ class TestSubagentBudgetScale < Minitest::Test
     assert_equal 180, cfg["budget_wait_timeout"]
   end
 
+  def test_provider_concurrency_is_declared_in_the_typed_schema
+    spec = Rubik::Config::Schema::DEFINITIONS["subagents.provider_concurrency"]
+    assert_equal :integer, spec[:type]
+    assert_equal 1, spec[:min]
+  end
+
   def test_supervisor_scale_fallbacks
     supervisor = Rubik::Orchestrator::Subagent::Supervisor.new(root_context: @root_context, root_dir: @ws_root)
     assert_equal Rubik::Orchestrator::Subagent::Budget::DEFAULT_MAX_STEPS, supervisor.default_max_steps

@@ -31,6 +31,14 @@ module Rubik
         def available_count
           @queue.size
         end
+
+        # One snapshot: active and available are derived from the same queue
+        # reading, so status can never report a total other than capacity
+        # while tokens move between acquire and release.
+        def status
+          available = @queue.size
+          { capacity: @capacity, active: @capacity - available, available: available }
+        end
       end
     end
   end
