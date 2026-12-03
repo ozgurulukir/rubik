@@ -103,9 +103,26 @@ module Rubik
         end
 
         def lexical_path_under?(child, parent)
-          norm_child = child.to_s.tr("\\", "/").downcase
-          norm_parent = parent.to_s.tr("\\", "/").chomp("/").downcase
+          norm_child = normalize_lexical_segments(child)
+          norm_parent = normalize_lexical_segments(parent)
           norm_child == norm_parent || norm_child.start_with?("#{norm_parent}/")
+        end
+
+        # Collapse "." and ".." before comparing: Platform.expand_path is a
+        # no-op for drive-shaped paths on POSIX, so "C:/root/../secret.rb"
+        # would otherwise pass as a child of "C:/root" (issue #721).
+        def normalize_lexical_segments(path)
+          normalized = path.to_s.tr("\\", "/")
+          prefix = normalized[/\A[a-zA-Z]:/]&.downcase
+          segments = []
+          normalized.split("/").each do |segment|
+            case segment
+            when "", "." then next
+            when ".." then segments.pop
+            else segments << segment.downcase
+            end
+          end
+          [prefix, *segments].compact.join("/")
         end
       end
     end

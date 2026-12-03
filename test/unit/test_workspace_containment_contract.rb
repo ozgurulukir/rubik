@@ -19,8 +19,19 @@ class TestWorkspaceContainmentContract < Minitest::Test
     [@root, @allowed, @outside].each { |dir| remove_temp_dir(dir) }
   end
 
+  # A persisted empty rw list is what a reload of a read-only grant sees;
+  # without it the legacy default makes every allowed dir writable, which
+  # would hide whether the explicit grant below is doing the work.
+  def manager_with_read_only_allowed_dir
+    Rubik::Buffer::Manager.new(
+      root_dir: @root,
+      allowed_external_dirs: [@allowed],
+      config: { "workspace" => { "rw_allowed_dirs" => [] } }
+    )
+  end
+
   def rw_manager
-    manager = Rubik::Buffer::Manager.new(root_dir: @root, allowed_external_dirs: [@allowed])
+    manager = manager_with_read_only_allowed_dir
     manager.add_allowed_dir(@allowed, rw: true)
     manager
   end
@@ -51,6 +62,19 @@ class TestWorkspaceContainmentContract < Minitest::Test
 
     refute_includes result.to_s, "Error", "a --rw granted path must be editable through replace_file_content: #{result}"
     assert_includes manager.read(target), "class RenamedScratch"
+  end
+
+  def test_explicit_rw_grant_is_what_authorizes_the_external_write
+    manager = manager_with_read_only_allowed_dir
+    target = File.join(@allowed, "scratch.rb")
+    tool = Rubik::Tools::WriteFileTool.new(manager)
+
+    blocked = tool.execute("path" => target, "content" => "corrupted")
+    refute_includes blocked.to_s, "Successfully", "a read-only grant must block writes before --rw is given"
+
+    manager.add_allowed_dir(@allowed, rw: true)
+    allowed = tool.execute("path" => target, "content" => "class Scratch\n")
+    assert_includes allowed.to_s, "Successfully", "the explicit --rw grant must authorize the same path"
   end
 
   def test_unauthorized_absolute_path_is_refused_with_the_shared_remedy
@@ -85,6 +109,14 @@ class TestWorkspaceContainmentContract < Minitest::Test
     refute Rubik::Buffer::PathValidator.contained_under_roots?(File.join(@outside, "a.rb"), [@root, @allowed])
     refute Rubik::Buffer::PathValidator.contained_under_roots?(File.join(@root, "a.rb"), []),
            "an empty root list must fail closed"
+  end
+
+  def test_contained_under_roots_collapses_dotdot_in_drive_shaped_paths
+    root = "C:/Projects/Rubik"
+
+    assert Rubik::Buffer::PathValidator.contained_under_roots?("C:/Projects/Rubik/lib/a.rb", [root])
+    refute Rubik::Buffer::PathValidator.contained_under_roots?("C:/Projects/Rubik/../secret.rb", [root]),
+           "a drive-shaped .. escape must not be treated as contained"
   end
 
   # ---- diagnostic ingestion uses the same contract ----------------------
@@ -123,5 +155,13 @@ class TestWorkspaceContainmentContract < Minitest::Test
 
     assert_includes xml, "inside.rb"
     refute_includes xml, "stranger.rb", "a scratch copy outside the workspace must not look like source"
+  end
+
+  def test_context_builder_drops_absolute_diagnostics_without_any_root_list
+    outside = File.join(@outside, "stranger.rb")
+
+    xml = Rubik::Prompt::ContextBuilder.build_lsp_xml(fake_lsp_manager(outside => lsp_payload))
+
+    refute_includes xml, "stranger.rb", "without a root list, absolute paths must fail closed"
   end
 end

@@ -318,12 +318,12 @@ module Rubik
       private_class_method :default_lsp_roots
 
       def self.lsp_diagnostic_path_allowed?(fpath, roots)
-        return true if roots.nil? || roots.empty?
-
         norm = fpath.to_s.tr("\\", "/")
         # Relative paths are workspace-relative; only absolute paths can lie
-        # outside the workspace.
+        # outside the workspace. Without an explicit root list, absolute paths
+        # are dropped rather than shown as source (fail closed, issue #721).
         return true unless norm.start_with?("/") || norm.match?(%r{\A[a-zA-Z]:/})
+        return false if roots.nil? || roots.empty?
 
         Rubik::Buffer::PathValidator.contained_under_roots?(norm, roots)
       end

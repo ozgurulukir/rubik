@@ -96,7 +96,7 @@ module Rubik
         params_schema: {
           type: "object",
           properties: {
-            path: { type: "string", description: "File path relative to the project root (e.g. 'lib/app.rb', 'Gemfile')" },
+            path: { type: "string", description: "File path relative to the project root (e.g. 'lib/app.rb', 'Gemfile'), or an authorized absolute path" },
             content: { type: "string", description: "Full file content to write (overwrites entire file)" }
           },
           required: ["path", "content"]
@@ -117,7 +117,8 @@ module Rubik
         return ToolOutput.error("Error: `content` exceeds the #{MAX_CONTENT_BYTES}-byte limit.") if content.bytesize > MAX_CONTENT_BYTES
         unless Rubik::Buffer::PathValidator.valid?(path)
           return ToolOutput.error("Error: Invalid file path '#{path}'. Path must be a valid file path " \
-                                  "relative to the project root (e.g. 'lib/app.rb', 'src/main.go', 'Gemfile').")
+                                  "relative to the project root (e.g. 'lib/app.rb', 'src/main.go', 'Gemfile'), " \
+                                  "or an authorized absolute path.")
         end
         # Containment is delegated to Buffer::Manager#sanitize_path — the single
         # write contract (additional roots, --rw grants, symlinks; issue #721).
@@ -270,7 +271,8 @@ module Rubik
         return ToolOutput.error("Error: `path` parameter is required.") if path.empty?
         unless Rubik::Buffer::PathValidator.valid?(path)
           return ToolOutput.error("Error: Invalid file path '#{path}'. Path must be a valid file path " \
-                                  "relative to the project root (e.g. 'lib/app.rb', 'src/main.go', 'Gemfile').")
+                                  "relative to the project root (e.g. 'lib/app.rb', 'src/main.go', 'Gemfile'), " \
+                                  "or an authorized absolute path.")
         end
         # Containment is delegated to Buffer::Manager (single write contract).
         return ToolOutput.error("Error: `target_content` parameter is required.") if target.nil?
