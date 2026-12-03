@@ -9,6 +9,7 @@ require_relative "../../orchestrator/subagent/budget"
 require_relative "../../orchestrator/subagent/notices"
 require_relative "../../orchestrator/subagent/narration"
 require_relative "../../orchestrator/subagent/conversation_id"
+require_relative "../../orchestrator/subagent/spec_normalizer"
 
 module Rubik
   module Tools
@@ -26,6 +27,7 @@ module Rubik
     # Tool for asynchronously spawning one or more isolated subagents (Plan 94).
     class InvokeSubagentTool < BaseTool
       include SubagentToolHelpers
+      include Rubik::Orchestrator::Subagent::SpecNormalizer
 
       # Schema truth: document the EFFECTIVE spawn default — the bound
       # supervisor's config-derived value, the Budget invariant otherwise.
@@ -145,58 +147,6 @@ module Rubik
         lines << inferred_note if inferred_note
         result = lines.join("\n")
         failed.empty? ? result : ToolOutput.error(result)
-      end
-
-      private
-
-      def extract_subagent_specs(args)
-        list = args["subagents"] || args[:subagents]
-        return list.map { |item| normalize_spec(symbolize_keys(item)) } if list.is_a?(Array) && !list.empty?
-
-        role = args["role"] || args[:role]
-        prompt = args["prompt"] || args[:prompt]
-        return [] unless role && prompt
-
-        [normalize_spec(
-          type_name: args["type_name"] || args[:type_name], role: role, prompt: prompt,
-          system_prompt: args["system_prompt"] || args[:system_prompt], workspace: args["workspace"] || args[:workspace] || "inherit",
-          model: args["model"] || args[:model] || "inherit", max_steps: args["max_steps"] || args[:max_steps],
-          detach: args["detach"] || args[:detach],
-          depends_on: args["depends_on"] || args[:depends_on]
-        )]
-      end
-
-      def normalize_spec(spec)
-        spec[:type_name] = spec[:type_name].to_s.strip
-        if spec[:type_name].empty?
-          spec[:type_name] = code_modification_prompt?(spec[:role], spec[:prompt]) ? "coder" : "research"
-          # Explicit signal, not a silent default (issue #722): the caller is
-          # told the tier was inferred so a write-needing prompt routed to
-          # research is visible rather than mysterious.
-          spec[:type_inferred] = true
-        end
-        # Leave max_steps raw: Budget.normalize_max_steps is the single gate
-        # and reports non-integers as a tool error (#681).
-        spec
-      end
-
-      def code_modification_prompt?(role, prompt)
-        "#{role} #{prompt}".match?(/\b(fix|patch|implement|refactor|write|create|modify|edit|debug)\b/i)
-      end
-
-      # Calls out every spec whose tier was inferred (no type_name) so a
-      # research default on a write-needing task is visible to the caller.
-      def inferred_tier_note(specs)
-        tiers = specs.select { |s| s[:type_inferred] }.map { |s| s[:type_name] }.tally
-        return nil if tiers.empty?
-
-        detail = tiers.map { |tier, count| "#{tier}×#{count}" }.join(", ")
-        "Type tier inferred for #{tiers.values.sum} subagent(s) with no type_name (#{detail}); " \
-          "pass type_name explicitly to control the tool surface."
-      end
-
-      def symbolize_keys(hash)
-        hash.is_a?(Hash) ? hash.transform_keys(&:to_sym) : {}
       end
     end
 

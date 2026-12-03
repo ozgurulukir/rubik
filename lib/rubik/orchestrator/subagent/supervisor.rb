@@ -241,15 +241,10 @@ module Rubik
           end
         end
 
-        # Provider-gate occupancy for status surfaces (issue #722): with ten
-        # live instances and a capacity of two, instance count alone cannot
-        # explain why a settled task has not started.
+        # Provider-gate occupancy for status surfaces (issue #722).
         def provider_status
-          {
-            capacity: @provider_gate.capacity,
-            active: @provider_gate.active_count,
-            available: @provider_gate.available_count
-          }
+          { capacity: @provider_gate.capacity, active: @provider_gate.active_count,
+            available: @provider_gate.available_count }
         end
 
         private

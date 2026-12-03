@@ -9,12 +9,10 @@ require_relative "../../orchestrator/subagent/transcript_reader"
 
 module Rubik
   module Tools
-    # Lifecycle actions + guidance renderings for ManageSubagentsTool.
-    # Instance-method module on purpose (never a tool class): the builtin
-    # registry stays at 31 — redeploy/reap are ACTIONS of manage_subagents.
+    # Lifecycle actions + guidance renderings for ManageSubagentsTool
+    # (instance-method module: redeploy/reap are ACTIONS, not tools).
     module SubagentLifecycle
-      # Context-preserving reuse: hand a NEW task to a finished subagent
-      # instead of re-spawning and re-explaining (maestro persona workflow).
+      # Context-preserving reuse: give a finished subagent a NEW task.
       def redeploy_action(sup, args)
         id = resolve_id(args)
         return ToolOutput.error("Missing required parameter 'conversation_id' for action 'redeploy'.") if id.empty?
@@ -29,8 +27,7 @@ module Rubik
         ToolOutput.error(e.message)
       end
 
-      # Diligent cleanup: tombstone every finished subagent NOW (in-memory
-      # history reclaimed; durable transcripts and storage index survive).
+      # Tombstone finished subagents now; transcripts/storage survive.
       def reap_action(sup)
         reaped = sup.reap_finished!(force: true)
         return "No finished subagents to reap." if reaped.empty?
@@ -39,11 +36,8 @@ module Rubik
           "transcripts remain readable via their transcript URIs and rubik://storage search."
       end
 
-      # The wait surface (issue #126): rows keep the per-execution story
-      # (state, truncated result + canonical reference, guidance) and the
-      # header now names WHY the wait returned, with an actionable hint for
-      # every non-settled reason (deadline / pause / dependency queue / unknown
-      # ids) — a timeout no longer reads as a mystery.
+      # Wait surface (issue #126): rows carry state/result/guidance; the
+      # header names WHY it returned (deadline/pause/queue/unknown ids).
       def wait_action(sup, args)
         timeout = [(args["timeout"] || args[:timeout] || Rubik::Orchestrator::Subagent::Notices::DEFAULT_WAIT_TIMEOUT).to_i, 1].max
         ids = resolve_ids(args) # empty = wait for ALL (wait_any_hint contract)
@@ -66,11 +60,8 @@ module Rubik
         lines.join("\n")
       end
 
-      # Canonical transcript read (issue #123): the supervisor seam serves the
-      # live memory snapshot while the execution is active and the persisted
-      # snapshot once available — one address, snapshot-stable pages. Accepts
-      # the display id or the raw storage id (after reaping/eviction); unknown,
-      # pending and expired executions answer distinctly.
+      # Canonical transcript read (issue #123): live or persisted snapshot
+      # behind one address; unknown/pending/expired answer distinctly.
       def transcript_action(sup, args)
         id = resolve_id(args)
         return ToolOutput.error("Missing required parameter 'conversation_id' for action 'transcript'.") if id.empty?
@@ -89,12 +80,8 @@ module Rubik
         page.ok? ? Rubik::Orchestrator::Subagent::TranscriptReader.render_page(page, id: id) : ToolOutput.error(page.message)
       end
 
-      # Paginated retained-result read (issue #122): the archive serves a
-      # settled run's full result in bounded pages without a redeploy, a model
-      # call, or any execution-state change. Accepts the display id (roster or
-      # tombstone lookup) or the raw unique storage id (post-reap), plus an
-      # optional run/cursor/limit; unknown and expired references answer
-      # explicitly instead of guessing another run.
+      # Retained-result read (issue #122): bounded pages, no redeploy, no
+      # model call, no state change; accepts display or storage id.
       def result_action(sup, args)
         id = resolve_id(args)
         return ToolOutput.error("Missing required parameter 'conversation_id' for action 'result'.") if id.empty?
@@ -111,16 +98,10 @@ module Rubik
         page.ok? ? Rubik::Orchestrator::Subagent::ResultArchive.render_page(page) : ToolOutput.error(page.message)
       end
 
-      # Blocked states that need maestro action before their chain proceeds
-      # (bug-llm-timeout-observability ④): a bare JSON list made a stalled
-      # subagent indistinguishable from a healthy one at a glance. The set
-      # itself is owned by Lifecycle (ATTENTION_STATES beside TRANSITIONS) —
-      # this file used to hand-copy it.
+      # Blocked states needing maestro action; the set is owned by Lifecycle.
       def attention_states = Rubik::Orchestrator::Subagent::Lifecycle::ATTENTION_STATES
 
-      # List with a prominent attention block: any blocked subagent is called
-      # out ABOVE the JSON with its state, last error, and the exact recovery
-      # action, so a silent stall can't hide inside the pretty-printed rows.
+      # List with an attention block ABOVE the JSON (silent stalls cannot hide).
       def list_action(sup)
         instances = sup.list
         return "No active or tracked subagents." if instances.empty?
@@ -137,8 +118,7 @@ module Rubik
           lines << "⚠ #{attention.size} subagent(s) need attention:"
           attention.each do |i|
             err = i.last_error.to_s
-            # Tail-preserving slice (AutoApply.capped_reason doctrine): OS and
-            # provider errors carry the actionable part at the end.
+            # Tail-preserving slice: OS/provider errors keep the actionable end.
             detail = err.empty? ? "" : " — #{err[-120, 120]}"
             guidance = Rubik::Orchestrator::Subagent::Narration.guidance(i.state, id: i.id, max_steps: i.max_steps) ||
                        "Run manage_subagents(action: 'status', conversation_id: '#{i.id}') for details."
