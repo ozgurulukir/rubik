@@ -346,6 +346,6 @@ class TestExpandedTools < Minitest::Test
     end
     refute_nil registry.get("update_goal_ledger"), "Registry should include update_goal_ledger (vakanuvis missing too — list below is non-exhaustive)"
     refute_nil registry.get("vakanuvis"), "Registry should include vakanuvis"
-    assert_equal 36, registry.list.size
+    assert_equal 37, registry.list.size
   end
 end

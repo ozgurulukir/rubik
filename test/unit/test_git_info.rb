@@ -79,6 +79,179 @@ class TestGitInfo < Minitest::Test
     assert status[:dirty]
   end
 
+  def test_status_parses_porcelain_v2_branch_upstream_and_ahead_behind
+    runner = lambda do |cmd|
+      if cmd.include?("status")
+        ["# branch.oid abc\n# branch.head feature\n# branch.upstream origin/feature\n# branch.ab +2 -1\n", 0]
+      else
+        ["", 1]
+      end
+    end
+
+    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir, process_runner: runner)
+    FileUtils.mkdir_p(File.join(@temp_dir, ".git"))
+
+    status = git_info.status
+    assert_equal "feature", status[:branch]
+    assert_equal "origin/feature", status[:upstream]
+    assert_equal 2, status[:ahead]
+    assert_equal 1, status[:behind]
+    refute status[:dirty]
+  end
+
+  def test_merge_readiness_probes_local_merge_tree_and_skips_remote
+    runner = lambda do |cmd|
+      case Array(cmd).first
+      when "status" then ["# branch.head feature\n# branch.ab +1 -0\n", 0]
+      when "rev-parse" then ["", 0]
+      when "merge-tree" then ["tree\nCONFLICT (content): Merge conflict in app.rb\n", 1]
+      else ["", 1]
+      end
+    end
+
+    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir, process_runner: runner)
+    FileUtils.mkdir_p(File.join(@temp_dir, ".git"))
+
+    result = git_info.merge_readiness(base_ref: "origin/main", include_remote: false)
+    assert result[:local_merge][:checked]
+    assert result[:local_merge][:conflict]
+    assert_includes result[:local_merge][:detail], "CONFLICT"
+    assert_equal({ skipped: true }, result[:remote])
+  end
+
+  def test_invalid_explicit_base_is_not_reported_as_a_merge_conflict
+    runner = lambda do |cmd|
+      case Array(cmd).first
+      when "rev-parse" then ["", 1]
+      when "merge-tree" then ["merge-tree: no-such-ref - not something we can merge\n", 1]
+      else ["", 99]
+      end
+    end
+    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir, process_runner: runner)
+
+    result = git_info.local_merge_conflict(base_ref: "no-such-ref")
+
+    refute result[:checked]
+    refute result[:conflict]
+    assert_includes result[:reason], "no-such-ref"
+  end
+
+  def test_option_shaped_base_ref_is_rejected_before_git_sees_it
+    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir)
+
+    result = git_info.local_merge_conflict(base_ref: "--help")
+
+    refute result[:checked]
+    refute result[:conflict]
+  end
+
+  def test_clean_local_merge_reports_no_conflict
+    runner = lambda do |cmd|
+      case Array(cmd).first
+      when "rev-parse" then ["", 0]
+      when "merge-tree" then ["tree\n", 0]
+      else ["", 1]
+      end
+    end
+    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir, process_runner: runner)
+
+    result = git_info.local_merge_conflict(base_ref: "origin/main")
+
+    assert result[:checked]
+    refute result[:conflict]
+  end
+
+  def test_remote_pr_status_retries_while_mergeable_is_unknown
+    responses = [
+      [JSON.generate({ "number" => 7, "state" => "OPEN", "mergeable" => "UNKNOWN", "mergeStateStatus" => "UNKNOWN", "url" => "u" }), 0],
+      [JSON.generate({ "number" => 7, "state" => "OPEN", "mergeable" => "UNKNOWN", "mergeStateStatus" => "UNKNOWN", "url" => "u" }), 0],
+      [JSON.generate({ "number" => 7, "state" => "OPEN", "mergeable" => "MERGEABLE", "mergeStateStatus" => "CLEAN", "url" => "u" }), 0]
+    ]
+    gh = ->(_args) { responses.shift }
+    runner = ->(cmd) { cmd.include?("status") ? ["# branch.head feature\n", 0] : ["", 1] }
+
+    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir, process_runner: runner, gh_runner: gh)
+    FileUtils.mkdir_p(File.join(@temp_dir, ".git"))
+
+    slept = []
+    result = git_info.remote_pr_status(branch: "feature", retries: 3, backoff: 0.5, sleeper: ->(seconds) { slept << seconds })
+
+    assert result[:available]
+    assert_equal "MERGEABLE", result[:mergeable]
+    assert_equal 3, result[:attempts]
+    assert_equal [0.5, 1.0], slept
+    refute result[:unknown]
+  end
+
+  def test_remote_pr_status_reports_unknown_after_the_bounded_retry
+    gh = lambda do |_args|
+      [JSON.generate({ "number" => 7, "state" => "OPEN", "mergeable" => "UNKNOWN",
+                       "mergeStateStatus" => "UNKNOWN", "url" => "u" }), 0]
+    end
+    runner = ->(cmd) { cmd.include?("status") ? ["# branch.head feature\n", 0] : ["", 1] }
+
+    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir, process_runner: runner, gh_runner: gh)
+    FileUtils.mkdir_p(File.join(@temp_dir, ".git"))
+
+    result = git_info.remote_pr_status(branch: "feature", retries: 2, sleeper: ->(_seconds) {})
+    assert result[:available]
+    assert result[:unknown], "after the retry budget the caller still gets the honest UNKNOWN state"
+    assert_equal 3, result[:attempts]
+  end
+
+  def test_remote_pr_status_degrades_when_gh_is_unavailable
+    gh = ->(_args) { ["gh: command not found", 127] }
+    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
+    FileUtils.mkdir_p(File.join(@temp_dir, ".git"))
+
+    result = git_info.remote_pr_status(branch: "feature")
+    refute result[:available]
+    assert_includes result[:reason], "gh pr view failed"
+  end
+
+  def test_remote_pr_status_rejects_detached_head_from_the_v1_fallback
+    calls = []
+    gh = lambda do |args|
+      calls << args
+      [JSON.generate({ "mergeable" => "MERGEABLE" }), 0]
+    end
+    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
+    FileUtils.mkdir_p(File.join(@temp_dir, ".git"))
+    File.write(File.join(@temp_dir, ".git", "HEAD"), "1234567890abcdef\n")
+
+    result = git_info.remote_pr_status(branch: "1234567")
+
+    refute result[:available]
+    assert_empty calls, "a detached HEAD must never be sent to gh pr view"
+  end
+
+  def test_remote_pr_status_caps_an_unbounded_retry_budget
+    gh = ->(_args) { [JSON.generate({ "mergeable" => "UNKNOWN" }), 0] }
+    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
+    FileUtils.mkdir_p(File.join(@temp_dir, ".git"))
+
+    result = git_info.remote_pr_status(branch: "feature", retries: 100_000, sleeper: ->(_seconds) {})
+
+    assert_equal Rubik::Context::GitInfo::MAX_REMOTE_RETRIES + 1, result[:attempts]
+  end
+
+  def test_default_runners_exclude_stderr_from_parsed_output
+    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir)
+    status = Struct.new(:exitstatus).new(0)
+    json = JSON.generate({ "mergeable" => "MERGEABLE" })
+
+    Open3.stub(:capture3, [json, "warning: ignored\n", status]) do
+      out, code = git_info.send(:default_gh_runner, ["pr", "view", "feature"])
+      assert_equal json, out
+      assert_equal 0, code
+    end
+    Open3.stub(:capture3, ["# branch.head feature\n", "warning: ignored\n", status]) do
+      out, code = git_info.send(:default_runner, ["status", "--porcelain=v2", "--branch"])
+      assert_equal "# branch.head feature\n", out
+      assert_equal 0, code
+    end
+  end
+
   def test_default_runner_prevents_command_injection
     canary_file = File.join(@temp_dir, "canary_injected.txt")
     refute File.exist?(canary_file)
