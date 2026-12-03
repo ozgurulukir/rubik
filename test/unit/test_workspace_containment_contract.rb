@@ -143,6 +143,17 @@ class TestWorkspaceContainmentContract < Minitest::Test
     assert_nil manager.containment_root(File.join(@outside, "a.rb"))
   end
 
+  def test_containing_root_fails_closed_on_a_symlink_escape
+    outside = Dir.mktmpdir("rubik_ws_link_outside")
+    link = File.join(@root, "escape")
+    try_symlink(outside, link)
+
+    assert_nil Rubik::Buffer::PathValidator.containing_root(File.join(link, "a.rb"), [@root]),
+               "a link inside the root must not authorize a path outside it"
+  ensure
+    remove_temp_dir(outside) if outside
+  end
+
   # ---- diagnostic ingestion uses the same contract ----------------------
 
   def lsp_payload

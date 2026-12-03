@@ -80,12 +80,15 @@ module Rubik
           expanded = Rubik::Platform.expand_path(path.to_s)
           Array(roots).compact.each do |root|
             expanded_root = Rubik::Platform.expand_path(root.to_s)
-            contained = if windows_shaped_path?(expanded) || windows_shaped_path?(expanded_root)
+            drive_shaped = windows_shaped_path?(expanded) || windows_shaped_path?(expanded_root)
+            contained = if drive_shaped && !Rubik::Platform.windows?
                           # A drive-rooted path can reach a POSIX host (LSP
                           # payloads, fixtures, mounted drives). Its
                           # containment is lexical and case-insensitive —
                           # resolving it against the POSIX cwd would inspect
                           # the wrong tree (same rule as Platform#normalize_path).
+                          # On Windows the drive path is native, so it must
+                          # still take the symlink-aware branch.
                           lexical_path_under?(expanded, expanded_root)
                         else
                           Rubik::Platform.resolved_path_under?(expanded, expanded_root)
