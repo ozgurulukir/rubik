@@ -119,11 +119,8 @@ module Rubik
           return ToolOutput.error("Error: Invalid file path '#{path}'. Path must be a valid file path " \
                                   "relative to the project root (e.g. 'lib/app.rb', 'src/main.go', 'Gemfile').")
         end
-        # Containment is NOT re-implemented here: Buffer::Manager#sanitize_path
-        # is the single write-authorization contract, and it knows the
-        # configured additional roots, allowed external dirs, --rw grants and
-        # symlink resolution (issue #721). The model may therefore edit a file
-        # in a directory authorized via `!allow-dir <dir> --rw`.
+        # Containment is delegated to Buffer::Manager#sanitize_path — the single
+        # write contract (additional roots, --rw grants, symlinks; issue #721).
 
         # NB: reset_baseline defaults to false on purpose. The buffer only
         # replaces the tracked baseline for files that have no baseline yet
@@ -275,8 +272,7 @@ module Rubik
           return ToolOutput.error("Error: Invalid file path '#{path}'. Path must be a valid file path " \
                                   "relative to the project root (e.g. 'lib/app.rb', 'src/main.go', 'Gemfile').")
         end
-        # Containment is delegated to Buffer::Manager (single write contract,
-        # authorized external dirs included — issue #721).
+        # Containment is delegated to Buffer::Manager (single write contract).
         return ToolOutput.error("Error: `target_content` parameter is required.") if target.nil?
         return ToolOutput.error("Error: `target_content` cannot be empty.") if target.to_s.empty?
         return ToolOutput.error("Error: `replacement_content` parameter is required.") if replacement.nil?
