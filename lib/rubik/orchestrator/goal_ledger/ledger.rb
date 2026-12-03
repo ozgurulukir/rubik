@@ -159,8 +159,8 @@ module Rubik
               apply!(verdict[1])
             elsif verdict[0] == :partial
               # Valid ops landed; invalid ones are reported, not discarded.
-              applied = apply!(verdict[1])
-              log(:patch_partially_applied, "rev #{applied.rev} applied with #{verdict[3].size} skipped op(s)")
+              applied = apply!(verdict[1], log_event: :patch_partially_applied,
+                                           note: "#{verdict[3].size} skipped op(s)")
               Result.new(status: :partial, reasons: verdict[3], rev: applied.rev, uri: applied.uri)
             elsif @rejections >= @max_retries
               # Budget full: old Σ kept, honest exhaustion; a valid patch re-opens it.
@@ -288,7 +288,7 @@ module Rubik
           doc
         end
 
-        def apply!(new_doc)
+        def apply!(new_doc, log_event: :patch_accepted, note: nil)
           # Validator deep-frozen çıkarır (VO sözleşmesi); durum sahibi
           # ledger'ın ÇALIŞMA kopyası mutable kalmalıdır (apply_internal_drift!
           # ve render_xml iç mutasyonu).
@@ -303,7 +303,7 @@ module Rubik
             @last_links = links
             prune_superseded_rows!
           end
-          log(:patch_accepted, "goal ledger rev #{@doc['rev']} applied (#{row ? "stored #{@storage_id}" : 'memory-only'})")
+          log(log_event, ["goal ledger rev #{@doc['rev']} applied (#{row ? "stored #{@storage_id}" : 'memory-only'})", note].compact.join(" — "))
           Result.new(status: :applied, rev: @doc["rev"], uri: ledger_uri)
         rescue StandardError => e
           # Storage yazım başarısızlığı araç yolunu BOGMAMALI: Σ zaten

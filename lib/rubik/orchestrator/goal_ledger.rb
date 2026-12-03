@@ -14,8 +14,9 @@ module Rubik
     # paylaşılan mutable durum yoktur; Validator atomic'tir (working-copy-
     # then-discard) ve kabul edilen doküman deep-frozen çıkar.
     module GoalLedger
-      # Ret reason'ının sözleşme şekli (beş anahtar HER ZAMAN mevcuttur —
-      # tüketici nil-dalı yazmaz); message/hint model-okunur İngilizce'dir ve
+      # Ret reason'ının sözleşme şekli (beş anahtar HER ZAMAN mevcuttur;
+      # `extra` ek anahtarlar taşıyabilir — tüketici nil-dalı yazmaz);
+      # message/hint model-okunur İngilizce'dir ve
       # retry feedback'inde birebir yankılanır. `extra` carries structured
       # attachments for specific classes (issue #723: a rev conflict includes
       # the current document so the caller can re-emit in one round trip).

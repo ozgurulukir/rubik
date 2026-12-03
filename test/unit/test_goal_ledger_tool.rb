@@ -85,6 +85,7 @@ class TestGoalLedgerTool < Minitest::Test
     assert_includes out.to_s, "partially applied"
     assert_includes out.to_s, "rev 1"
     assert_includes out.to_s, "[schema]"
+    assert_includes out.to_s, "Re-read rubik://goal/ledger before re-emitting skipped ops"
   end
 
   def test_rejection_budget_exhaustion_is_honest_state_unchanged_goal_work_may_continue

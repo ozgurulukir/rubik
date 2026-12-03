@@ -31,7 +31,7 @@ module Rubik
         end
 
         # patch_or_text: String (önce parse edilir) | GoalLedger::Patch
-        # -> [:ok, new_doc, new_rev] | [:rejected, [reason, ...]]
+        # -> [:ok, new_doc, new_rev] | [:partial, new_doc, new_rev, [reason, ...]] | [:rejected, [reason, ...]]
         # Model girdisinde ASLA raise etmez (her başarısızlık veridir);
         # yalnız programcı hatası ArgumentError'a düşer.
         def validate(patch_or_text, schema:, current_doc:)

@@ -92,14 +92,15 @@ module Rubik
           # Valid ops landed; the skipped ones are reported without throwing
           # the applied work away (issue #723).
           ToolOutput.ok("ledger patch partially applied (rev #{result.rev}); " \
-                        "#{result.reasons.size} op(s) skipped:\n#{reason_lines(result.reasons).join("\n")}")
+                        "#{result.reasons.size} op(s) skipped:\n#{reason_lines(result.reasons).join("\n")}\n" \
+                        "Re-read rubik://goal/ledger before re-emitting skipped ops — the valid ops already changed the document.")
         else
           lines = reason_lines(result.reasons)
           conflict = result.reasons.find { |reason| reason[:class] == :conflict && reason[:current_doc] }
           if conflict
             lines << ""
             lines << "Current ledger (rev #{result.rev}) — re-emit a valid patch against this document:"
-            lines << JSON.generate(conflict[:current_doc])
+            lines << Rubik::Platform.safe_json_generate(conflict[:current_doc])
           end
           ToolOutput.error("ledger patch rejected (rev still #{result.rev}):\n#{lines.join("\n")}")
         end

@@ -177,6 +177,10 @@ class TestStorageTool < Minitest::Test
 
     relaxed = tool.execute({ "action" => "search", "query" => "alpha handshake", "require_all" => false })
     assert_equal 2, relaxed.lines.length, "token-OR recall returns both partial matches"
+    ["false", "0"].each do |value|
+      assert_equal 2, tool.execute({ "action" => "search", "query" => "alpha handshake", "require_all" => value }).lines.length,
+                   "string #{value.inspect} must relax the token-AND default too"
+    end
     assert_includes Rubik::Tools::StorageTool::DECLARATION.params_schema[:properties].keys, :require_all
   end
 
