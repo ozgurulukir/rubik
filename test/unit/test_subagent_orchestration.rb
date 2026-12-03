@@ -953,7 +953,9 @@ class TestSubagentOrchestration < Minitest::Test
       { "role" => "Engineer", "prompt" => "Implement budget negotiation protocol" },
       { "role" => "Refactorer", "prompt" => "Refactor context manager methods" },
       { "role" => "Writer", "prompt" => "Write new test cases for subagent" },
-      { "role" => "Editor", "prompt" => "Edit prompt builder templates" }
+      { "role" => "Editor", "prompt" => "Edit prompt builder templates" },
+      { "role" => "Engineer", "prompt" => "Please implement retry support" },
+      { "role" => "Developer", "prompt" => "Can you fix the parser?" }
     ]
 
     coder_specs.each do |args|
@@ -963,7 +965,11 @@ class TestSubagentOrchestration < Minitest::Test
 
     research_specs = [
       { "role" => "Researcher", "prompt" => "Explore the project file tree and architecture" },
-      { "role" => "Analyst", "prompt" => "Check status of open background tasks" }
+      { "role" => "Analyst", "prompt" => "Check status of open background tasks" },
+      { "role" => "Researcher", "prompt" => "Research how to create a plugin" },
+      { "role" => "Researcher", "prompt" => "Research how to fix the auth bug" },
+      { "role" => "Analyst", "prompt" => "Explain how to implement retries" },
+      { "role" => "Reviewer", "prompt" => "Review the patch that fixes the crash" }
     ]
 
     research_specs.each do |args|
