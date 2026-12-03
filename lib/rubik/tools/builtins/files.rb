@@ -96,7 +96,7 @@ module Rubik
         params_schema: {
           type: "object",
           properties: {
-            path: { type: "string", description: "File path relative to the project root (e.g. 'lib/app.rb', 'Gemfile')" },
+            path: { type: "string", description: "File path relative to the project root (e.g. 'lib/app.rb', 'Gemfile'), or an authorized absolute path" },
             content: { type: "string", description: "Full file content to write (overwrites entire file)" }
           },
           required: ["path", "content"]
@@ -116,11 +116,11 @@ module Rubik
         return ToolOutput.error("Error: `content` parameter must be a string, got #{content.class}.") unless content.is_a?(String)
         return ToolOutput.error("Error: `content` exceeds the #{MAX_CONTENT_BYTES}-byte limit.") if content.bytesize > MAX_CONTENT_BYTES
         unless Rubik::Buffer::PathValidator.valid?(path)
-          return ToolOutput.error("Error: Invalid file path '#{path}'. Path must be a valid file path " \
-                                  "relative to the project root (e.g. 'lib/app.rb', 'src/main.go', 'Gemfile').")
+          return ToolOutput.error("Error: Invalid file path '#{path}'. Path must be a valid file path relative to the " \
+                                  "project root (e.g. 'lib/app.rb', 'Gemfile') or an authorized absolute path.")
         end
-        shape_ok = Rubik::Buffer::PathValidator.contained_relative?(path)
-        return ToolOutput.error(DiagnosticReporter.render_traversal_blocked(path)) unless shape_ok
+        # Containment is delegated to Buffer::Manager#sanitize_path — the single
+        # write contract (additional roots, --rw grants, symlinks; issue #721).
 
         # NB: reset_baseline defaults to false on purpose. The buffer only
         # replaces the tracked baseline for files that have no baseline yet
@@ -269,10 +269,10 @@ module Rubik
 
         return ToolOutput.error("Error: `path` parameter is required.") if path.empty?
         unless Rubik::Buffer::PathValidator.valid?(path)
-          return ToolOutput.error("Error: Invalid file path '#{path}'. Path must be a valid file path " \
-                                  "relative to the project root (e.g. 'lib/app.rb', 'src/main.go', 'Gemfile').")
+          return ToolOutput.error("Error: Invalid file path '#{path}'. Path must be a valid file path relative to the " \
+                                  "project root (e.g. 'lib/app.rb', 'Gemfile') or an authorized absolute path.")
         end
-        return ToolOutput.error(DiagnosticReporter.render_traversal_blocked(path)) unless Rubik::Buffer::PathValidator.contained_relative?(path)
+        # Containment is delegated to Buffer::Manager (single write contract).
         return ToolOutput.error("Error: `target_content` parameter is required.") if target.nil?
         return ToolOutput.error("Error: `target_content` cannot be empty.") if target.to_s.empty?
         return ToolOutput.error("Error: `replacement_content` parameter is required.") if replacement.nil?

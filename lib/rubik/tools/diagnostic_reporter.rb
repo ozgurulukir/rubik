@@ -219,10 +219,11 @@ module Rubik
 
         lines << "Actionable Next Steps:"
         lines << "  1. Use a path relative to the project root (e.g. 'lib', 'src') or explore with `list_files`."
-        lines << "  2. To allow transient I/O and sandbox access to this folder without AST bloat, run:"
+        lines << "  2. To allow transient read/sandbox access without AST bloat (read-only), run:"
         lines << "     `!allow #{path}`"
-        lines << "  3. To add it as a full workspace root with AST indexing, run:"
-        lines << "     `!workspace add #{path} [--rw]`"
+        lines << "  3. To grant write access, add it with --rw, or enable external writes globally:"
+        lines << "     `!workspace add #{path} [--rw]` or `!allow-dir #{path} --rw`, " \
+                 "or set `workspace.allow_external_writes: true`."
 
         # Canonical-route hint (incident #1): a blocked path inside the
         # central Rubik storage can be read through its rubik:// route —
