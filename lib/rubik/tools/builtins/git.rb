@@ -25,7 +25,8 @@ module Rubik
             base: { type: "string",
                     description: "Base ref for the local merge-tree probe (default: origin/HEAD, origin/main, main, master)" },
             remote: { type: "boolean", description: "Include remote PR mergeability via gh (default: true)" },
-            retries: { type: "integer", description: "Re-check count while mergeable is UNKNOWN (default: 4)" }
+            retries: { type: "integer", maximum: 8,
+                       description: "Re-check count while mergeable is UNKNOWN (default: 4, max: 8)" }
           }
         }
       )

@@ -9,6 +9,7 @@ module Rubik
     class GitInfo
       # Base refs probed (in order) when the caller does not name one.
       BASE_REF_CANDIDATES = ["origin/HEAD", "origin/main", "origin/master", "main", "master"].freeze
+      MAX_REMOTE_RETRIES = 8
 
       attr_reader :root_dir
 
@@ -75,10 +76,15 @@ module Rubik
       # unreferenced, GC-able objects). Exit 1 means conflicts.
       def local_merge_conflict(base_ref: nil)
         base = base_ref.to_s.strip
+        explicit = !base.empty?
         base = default_base_ref if base.empty?
         return { checked: false, reason: "no base ref (pass base: or create origin/main)" } if base.nil?
+        # A bad explicit ref exits 1 from merge-tree — the same code as a real
+        # conflict. Validate it first so we never fabricate a conflict.
+        return { checked: false, reason: "invalid base ref: #{base}", base: base } if base.start_with?("-")
+        return { checked: false, reason: "base ref not found: #{base}", base: base } if explicit && !ref_exists?(base)
 
-        out, code = run_git(["merge-tree", "--write-tree", base, "HEAD"])
+        out, code = run_git(["merge-tree", "--write-tree", "--", base, "HEAD"])
         case code
         when 0 then { checked: true, conflict: false, base: base }
         when 1 then { checked: true, conflict: true, base: base, detail: out.to_s.lines.first(20).join.strip }
@@ -93,8 +99,11 @@ module Rubik
         return { available: false, reason: "not a git repository" } unless git_repo?
 
         branch_name = branch.to_s.strip
-        return { available: false, reason: "detached HEAD (no branch to look up)" } if branch_name.empty? || branch_name.start_with?("(")
+        return { available: false, reason: "detached HEAD (no branch to look up)" } if branch_name.empty? || branch_name.start_with?("(") || detached_head?
 
+        # Cap the budget here as well as in the tool: a direct caller can pass
+        # an arbitrary retries value and otherwise spawn unbounded gh calls.
+        retries = retries.to_i.clamp(0, MAX_REMOTE_RETRIES)
         wait = sleeper || ->(seconds) { sleep(seconds) }
         attempt = 0
         loop do
@@ -164,6 +173,21 @@ module Rubik
         nil
       end
 
+      # Porcelain v2 reports detached HEAD as "(detached)", but the v1 fallback
+      # exposes a raw OID in active_branch. Read HEAD directly so both shapes
+      # are rejected before being passed to `gh pr view`.
+      def detached_head?
+        dir = git_dir
+        return false unless dir
+
+        head_file = File.join(dir, "HEAD")
+        return false unless File.exist?(head_file)
+
+        !Rubik::Platform.read_text(head_file).strip.start_with?("ref:")
+      rescue SystemCallError, ArgumentError
+        false
+      end
+
       # The .git entry can be a directory (normal clone) or a FILE holding
       # "gitdir: <path>" (linked worktree / submodule). Returns the directory
       # that owns HEAD either way, or nil when the root is not a checkout.
@@ -181,14 +205,14 @@ module Rubik
 
       def default_runner(cmd)
         args = cmd.is_a?(Array) ? cmd : Shellwords.split(cmd.to_s)
-        out, status = Open3.capture2e("git", "-C", @root_dir, *args)
+        out, _err, status = Open3.capture3("git", "-C", @root_dir, *args)
         [out, status.exitstatus || 1]
       rescue StandardError
         ["", 1]
       end
 
       def default_gh_runner(args)
-        out, status = Open3.capture2e("gh", *args, chdir: @root_dir)
+        out, _err, status = Open3.capture3("gh", *args, chdir: @root_dir)
         [out, status.exitstatus || 1]
       rescue StandardError
         ["", 127]
