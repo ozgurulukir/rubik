@@ -7,7 +7,7 @@
 
 ## 📖 Genel Bakış
 
-Rubik, otonom kodlama ajanının ihtiyaç duyduğu dosya yönetimi, semantik kod analizi, derleyici/LSP teşhisleri, test/kabuk yürütümü, arka plan süreçleri, alt ajan orkestrasyonu ve çalışma zamanı öz-evrimi için **36 yerleşik + 1 dinamik (`skill`) araç** sağlar.
+Rubik, otonom kodlama ajanının ihtiyaç duyduğu dosya yönetimi, semantik kod analizi, derleyici/LSP teşhisleri, test/kabuk yürütümü, arka plan süreçleri, alt ajan orkestrasyonu ve çalışma zamanı öz-evrimi için **37 yerleşik + 1 dinamik (`skill`) araç** sağlar.
 
 Her araç açık bir risk seviyesine (`:read`, `:write`, `:execute`) ve Elm-tarzı yapılandırılmış hata bildirim formatına sahiptir.
 
@@ -15,7 +15,7 @@ Her araç açık bir risk seviyesine (`:read`, `:write`, `:execute`) ve Elm-tarz
 
 ---
 
-## 📊 Araç Özet Tablosu (36 yerleşik + dinamik `skill`)
+## 📊 Araç Özet Tablosu (37 yerleşik + dinamik `skill`)
 
 | Araç Adı (`name`) | Takma Adlar (`aliases`) | Risk | Açıklama |
 | :--- | :--- | :---: | :--- |
@@ -55,6 +55,7 @@ Her araç açık bir risk seviyesine (`:read`, `:write`, `:execute`) ve Elm-tarz
 | **`update_goal_ledger`** | `ledger` | `:write` | Çalışan `!goal` döngüsünün yapılandırılmış ΔΣ defterini JSON patch ile günceller — YALNIZ maestro düzleminde (subagent kayıtlarına kopyalanmaz; yalnız çalışan !goal koşusunda görünür). `read_file(path: 'rubik://goal/ledger')` ile güncel Σ'yü okuyun, bildirdiği rev'e karşı `{"rev": N, "ops": [...]}` (RFC 6902 alt kümesi) gönderin; retler op-bazlı düzeltme ipuçları taşır, retry bütçesi tükenince defter değişmeden dürüst hata döner. |
 | **`show_file`** | `show` | `:read` | Kalıcı depo varlığını okur (yalnız `rubik://storage` URI'leri). Kök ajanda tam içerik DOĞRUDAN kullanıcının terminaline basılır — model yalnız tek satırlık stub alır; subagent düzleminde içerik ajanın kendi bağlamına yüklenir (`read_file` gibi). |
 | **`finish`** | `complete`, `done`, `task_complete`, `exit` | `:execute` | Görevin başarıyla tamamlandığını bildirir ve özet sunar. |
+| **`git_status`** | `git_info`, `merge_readiness` | `:read` | Birleştirme hazırlığını TEK çağrıda raporlar: dal/kirli durum, upstream'e göre ahead/behind, taban ref'e karşı yerel `git merge-tree` çakışma sondası ve uzak PR'ın birleştirilebilirliği (GitHub `UNKNOWN` dönerken sınırlı sayıda yeniden dener). `gh` yoksa veya taban ref bulunamazsa her alanı dürüstçe `available: false` / `checked: false` olarak işaretler. |
 | **`skill`** | — | `:read` | [Dinamik] Bir ajan becerisinin tam SKILL.md talimatını adıyla yükler. Yerleşik `build_default` dışında: kayıt `Skills::Manager` epoch'unda kendi ctx ters-inverse'i ile yapılır; REQUIRES memnuniyetsizken reklam edilmez. |
 
 ---

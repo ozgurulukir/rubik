@@ -11,14 +11,14 @@ class TestToolDeclarationCatalog < Minitest::Test
   # type_registry.rb READ_ONLY_TOOLS (research allowlist), 2026-10-01.
   # Projections are SORTED sets — membership parity, not list order.
   RESEARCH_PARITY = [
-    "ask_question", "find_references", "get_outline", "get_symbol", "grep_search",
+    "ask_question", "find_references", "get_outline", "get_symbol", "git_status", "grep_search",
     "list_files", "lsp_definition", "lsp_diagnostics", "lsp_hover", "lsp_references", "read_file", "search_symbols"
   ].freeze
 
   # type_registry.rb CODER_TOOLS; coder gained the execution toolbelt
   # (run_command, manage_task) with the maestro-consistency plan 2026-10-02.
   CODER_PARITY = [
-    "apply_buffer", "ask_question", "grep_search", "list_files", "lsp_diagnostics",
+    "apply_buffer", "ask_question", "git_status", "grep_search", "list_files", "lsp_diagnostics",
     "manage_task", "read_file", "replace_file_content", "run_command", "run_tests",
     "storage", "write_file"
   ].freeze
@@ -149,7 +149,7 @@ class TestToolDeclarationCatalog < Minitest::Test
 
   def test_tool_schema_payload_stays_policy_free
     schemas = @registry.schemas
-    assert_equal 36, schemas.size
+    assert_equal 37, schemas.size
     schemas.each do |schema|
       assert_equal [:name, :description, :risk, :parameters], schema.keys,
                    "to_h must never leak policy fields (#{schema[:name]} emits #{schema.keys})"

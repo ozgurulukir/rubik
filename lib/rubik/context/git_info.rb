@@ -2,15 +2,20 @@
 
 require "open3"
 require "shellwords"
+require "json"
 
 module Rubik
   module Context
     class GitInfo
+      # Base refs probed (in order) when the caller does not name one.
+      BASE_REF_CANDIDATES = ["origin/HEAD", "origin/main", "origin/master", "main", "master"].freeze
+
       attr_reader :root_dir
 
-      def initialize(root_dir: Dir.pwd, process_runner: nil)
+      def initialize(root_dir: Dir.pwd, process_runner: nil, gh_runner: nil)
         @root_dir = File.expand_path(root_dir)
         @process_runner = process_runner || method(:default_runner)
+        @gh_runner = gh_runner || method(:default_gh_runner)
       end
 
       def git_repo?
@@ -37,21 +42,127 @@ module Rubik
         nil
       end
 
+      # Branch/dirty/ahead-behind surface. Porcelain v2 supplies upstream and
+      # ahead/behind in the same call; older git falls back to v1 with the
+      # counts reported as unknown.
       def status
         return { git: false } unless git_repo?
 
-        out, code = run_git("status --porcelain")
-        return { git: false } unless code.zero?
+        out, code = run_git(["status", "--porcelain=v2", "--branch"])
+        return legacy_status unless code.zero?
 
-        dirty = !out.strip.empty?
-        {
-          git: true,
-          branch: active_branch,
-          dirty: dirty
-        }
+        parse_status_v2(out)
+      end
+
+      # One-call merge-readiness surface (issue #724): status + local
+      # merge-tree probe + remote PR mergeability.
+      def merge_readiness(base_ref: nil, include_remote: true, remote_retries: 4, remote_backoff: 0.5, sleeper: nil)
+        base = status
+        return base unless base[:git]
+
+        base.merge(
+          local_merge: local_merge_conflict(base_ref: base_ref),
+          remote: if include_remote
+                    remote_pr_status(branch: base[:branch], retries: remote_retries,
+                                     backoff: remote_backoff, sleeper: sleeper)
+                  else
+                    { skipped: true }
+                  end
+        )
+      end
+
+      # Non-mutating conflict probe (merge-tree --write-tree only writes
+      # unreferenced, GC-able objects). Exit 1 means conflicts.
+      def local_merge_conflict(base_ref: nil)
+        base = base_ref.to_s.strip
+        base = default_base_ref if base.empty?
+        return { checked: false, reason: "no base ref (pass base: or create origin/main)" } if base.nil?
+
+        out, code = run_git(["merge-tree", "--write-tree", base, "HEAD"])
+        case code
+        when 0 then { checked: true, conflict: false, base: base }
+        when 1 then { checked: true, conflict: true, base: base, detail: out.to_s.lines.first(20).join.strip }
+        else { checked: false, reason: "merge-tree failed (exit #{code})", base: base }
+        end
+      end
+
+      # Remote PR mergeability via gh. GitHub may report UNKNOWN while it
+      # recomputes after a push; re-check a bounded number of times rather
+      # than asking the caller to reproduce the wait in prose.
+      def remote_pr_status(branch: active_branch, retries: 4, backoff: 0.5, sleeper: nil)
+        return { available: false, reason: "not a git repository" } unless git_repo?
+
+        branch_name = branch.to_s.strip
+        return { available: false, reason: "detached HEAD (no branch to look up)" } if branch_name.empty? || branch_name.start_with?("(")
+
+        wait = sleeper || ->(seconds) { sleep(seconds) }
+        attempt = 0
+        loop do
+          out, code = run_gh(["pr", "view", branch_name, "--json", "number,state,mergeable,mergeStateStatus,url"])
+          return { available: false, reason: "gh pr view failed (exit #{code})", detail: out.to_s.strip[0, 200] } unless code.zero?
+
+          data = parse_json_object(out)
+          return { available: false, reason: "gh returned unparseable JSON" } unless data
+
+          mergeable = data["mergeable"].to_s
+          if mergeable.casecmp?("UNKNOWN") && attempt < retries.to_i
+            attempt += 1
+            wait.call(backoff.to_f * attempt)
+            next
+          end
+
+          return {
+            available: true, number: data["number"], state: data["state"], mergeable: mergeable,
+            merge_state_status: data["mergeStateStatus"], url: data["url"],
+            attempts: attempt + 1, unknown: mergeable.casecmp?("UNKNOWN")
+          }
+        end
       end
 
       private
+
+      def parse_status_v2(out)
+        branch = upstream = nil
+        ahead = behind = nil
+        dirty = false
+
+        out.each_line do |line|
+          case line
+          when /\A# branch\.head (.+?)\s*\z/ then branch = Regexp.last_match(1)
+          when /\A# branch\.upstream (.+?)\s*\z/ then upstream = Regexp.last_match(1)
+          when /\A# branch\.ab \+(\d+) -(\d+)\s*\z/
+            ahead = Regexp.last_match(1).to_i
+            behind = Regexp.last_match(2).to_i
+          when /\A# / then next
+          else dirty = true unless line.strip.empty?
+          end
+        end
+
+        { git: true, branch: branch || active_branch, dirty: dirty, upstream: upstream, ahead: ahead, behind: behind }
+      end
+
+      def legacy_status
+        out, code = run_git(["status", "--porcelain"])
+        return { git: false } unless code.zero?
+
+        { git: true, branch: active_branch, dirty: !out.strip.empty?, upstream: nil, ahead: nil, behind: nil }
+      end
+
+      def default_base_ref
+        BASE_REF_CANDIDATES.find { |ref| ref_exists?(ref) }
+      end
+
+      def ref_exists?(ref)
+        _out, code = run_git(["rev-parse", "--verify", "--quiet", "#{ref}^{commit}"])
+        code.zero?
+      end
+
+      def parse_json_object(text)
+        parsed = JSON.parse(text.to_s)
+        parsed.is_a?(Hash) ? parsed : nil
+      rescue JSON::ParserError
+        nil
+      end
 
       # The .git entry can be a directory (normal clone) or a FILE holding
       # "gitdir: <path>" (linked worktree / submodule). Returns the directory
@@ -76,8 +187,19 @@ module Rubik
         ["", 1]
       end
 
+      def default_gh_runner(args)
+        out, status = Open3.capture2e("gh", *args, chdir: @root_dir)
+        [out, status.exitstatus || 1]
+      rescue StandardError
+        ["", 127]
+      end
+
       def run_git(cmd)
         @process_runner.call(cmd)
+      end
+
+      def run_gh(args)
+        @gh_runner.call(args)
       end
     end
   end

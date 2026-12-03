@@ -25,7 +25,7 @@ module Rubik
         UnsynthesizeTool, InspectRuntimeTool, ProvideServiceTool, RepairRuntimeTool,
         ApplyBufferTool, AskQuestionTool, InvokeSubagentTool, ManageSubagentsTool,
         SendMessageTool, DefineSubagentTool, DmesgTool, StorageTool, VakanuvisTool, PruneContextTool,
-        UpdateGoalLedgerTool, ShowFileTool, FinishTool
+        UpdateGoalLedgerTool, ShowFileTool, FinishTool, GitStatusTool
       ].freeze
 
       # Tools registered outside build_default (dynamically, each with its own

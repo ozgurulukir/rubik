@@ -224,6 +224,7 @@ module Rubik
         registry.register(UpdateGoalLedgerTool.new(runtime_context: ctx))
         registry.register(ShowFileTool.new(runtime_context: ctx))
         registry.register(FinishTool.new)
+        registry.register(GitStatusTool.new(root_dir: root_dir))
       end
 
       private_class_method :register_file_and_search_tools,
