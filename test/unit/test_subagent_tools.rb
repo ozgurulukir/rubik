@@ -382,4 +382,18 @@ class TestSubagentTools < Minitest::Test
     assert_equal "invalid_subagent_profile", payload.fetch("error")
     assert_includes payload.fetch("errors").map { |item| item.fetch("code") }, "required"
   end
+
+  # =========================================================================
+  # 5. Provider gate snapshot
+  # =========================================================================
+
+  def test_provider_gate_status_is_one_consistent_snapshot
+    gate = Rubik::Orchestrator::Subagent::ConcurrencyGate.new(3)
+
+    assert_equal({ capacity: 3, active: 0, available: 3 }, gate.status)
+    gate.synchronize do
+      assert_equal({ capacity: 3, active: 1, available: 2 }, gate.status)
+    end
+    assert_equal({ capacity: 3, active: 0, available: 3 }, gate.status)
+  end
 end

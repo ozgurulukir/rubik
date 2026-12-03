@@ -243,8 +243,7 @@ module Rubik
 
         # Provider-gate occupancy for status surfaces (issue #722).
         def provider_status
-          { capacity: @provider_gate.capacity, active: @provider_gate.active_count,
-            available: @provider_gate.available_count }
+          @provider_gate.status
         end
 
         private
