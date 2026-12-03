@@ -71,25 +71,37 @@ module Rubik
           !cleaned.split(%r{[/\\]}, -1).include?("..")
         end
 
+        # Root-returning form of the shared containment predicate (issue
+        # #730). Returns the first root that contains +path+ — expanded, so
+        # callers can key off it — or nil when the path escapes every root.
+        # Buffer::Manager uses this to classify a path as :root / :external
+        # without carrying a second copy of the boundary logic.
+        def containing_root(path, roots)
+          expanded = Rubik::Platform.expand_path(path.to_s)
+          Array(roots).compact.each do |root|
+            expanded_root = Rubik::Platform.expand_path(root.to_s)
+            contained = if windows_shaped_path?(expanded) || windows_shaped_path?(expanded_root)
+                          # A drive-rooted path can reach a POSIX host (LSP
+                          # payloads, fixtures, mounted drives). Its
+                          # containment is lexical and case-insensitive —
+                          # resolving it against the POSIX cwd would inspect
+                          # the wrong tree (same rule as Platform#normalize_path).
+                          lexical_path_under?(expanded, expanded_root)
+                        else
+                          Rubik::Platform.resolved_path_under?(expanded, expanded_root)
+                        end
+            return expanded_root if contained
+          end
+          nil
+        end
+
         # THE containment predicate shared by write authorization (via
         # Buffer::Manager) and diagnostic ingestion (issue #721). Resolves
         # symlinks on both sides through Platform.resolved_path_under?, so a
         # link cannot redirect a path outside every authorized root. An empty
         # root list authorizes nothing (fail closed).
         def contained_under_roots?(path, roots)
-          expanded = Rubik::Platform.expand_path(path.to_s)
-          Array(roots).compact.any? do |root|
-            expanded_root = Rubik::Platform.expand_path(root.to_s)
-            if windows_shaped_path?(expanded) || windows_shaped_path?(expanded_root)
-              # A drive-rooted path can reach a POSIX host (LSP payloads,
-              # fixtures, mounted drives). Its containment is lexical and
-              # case-insensitive — resolving it against the POSIX cwd would
-              # inspect the wrong tree (same rule as Platform#normalize_path).
-              lexical_path_under?(expanded, expanded_root)
-            else
-              Rubik::Platform.resolved_path_under?(expanded, expanded_root)
-            end
-          end
+          !containing_root(path, roots).nil?
         end
 
         private

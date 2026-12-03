@@ -6,6 +6,7 @@ require "digest"
 require "pathname"
 require "monitor"
 require_relative "apply_transaction"
+require_relative "path_validator"
 require_relative "../storage/layout"
 require_relative "diff"
 require_relative "../errors"
@@ -425,14 +426,14 @@ module Rubik
       # entry check and the apply! re-verification. Returns [kind, dir] with
       # kind :root / :external (dir is the LEXICAL matched root/external
       # dir — downstream keying stays lexical), or nil when the path,
-      # symlink-resolved on both sides, escapes every allowed root.
+      # symlink-resolved on both sides, escapes every allowed root. The
+      # predicate itself lives in PathValidator so the write and diagnostic
+      # paths cannot drift (issue #730).
       def containment_root(path)
-        allowed_roots = [@root_dir] + @additional_roots.map { |r| File.expand_path(r.to_s, @root_dir) }
-        root = allowed_roots.find { |r| Rubik::Platform.resolved_path_under?(path, r) }
+        root = Rubik::Buffer::PathValidator.containing_root(path, [@root_dir] + @additional_roots)
         return [:root, root] if root
 
-        ext = @allowed_external_dirs.map { |d| File.expand_path(d.to_s, @root_dir) }
-                                    .find { |d| Rubik::Platform.resolved_path_under?(path, d) }
+        ext = Rubik::Buffer::PathValidator.containing_root(path, @allowed_external_dirs)
         ext && [:external, ext]
       end
 
