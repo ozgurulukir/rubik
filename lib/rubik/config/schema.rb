@@ -73,6 +73,7 @@ module Rubik
         "workspace.allow_external_writes" => { type: :boolean },
         "workspace.auto_index_additional" => { type: :boolean },
         "subagents.max_concurrency" => { type: :integer, min: 1 },
+        "subagents.provider_concurrency" => { type: :integer, min: 1 },
         "subagents.max_depth" => { type: :integer, min: 1 },
         "subagents.default_max_steps" => { type: :integer, min: 1 },
         "subagents.max_total_steps" => { type: :integer, min: 1 },

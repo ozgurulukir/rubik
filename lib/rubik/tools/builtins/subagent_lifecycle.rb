@@ -126,6 +126,12 @@ module Rubik
         return "No active or tracked subagents." if instances.empty?
 
         lines = []
+        if sup.respond_to?(:provider_status)
+          status = sup.provider_status
+          lines << "Provider gate: #{status[:active]}/#{status[:capacity]} active, #{status[:available]} available " \
+                   "· #{instances.size} instance(s) tracked."
+          lines << ""
+        end
         attention = instances.select { |i| attention_states.include?(i.state.to_sym) }
         if attention.any?
           lines << "⚠ #{attention.size} subagent(s) need attention:"
@@ -138,6 +144,14 @@ module Rubik
                        "Run manage_subagents(action: 'status', conversation_id: '#{i.id}') for details."
             lines << "  • [#{i.id}] '#{i.role}' — #{i.state.to_s.upcase}#{detail}: #{guidance}"
           end
+          lines << ""
+        end
+        redeployable = instances.select { |i| i.respond_to?(:redeployable?) && i.redeployable? }
+        unless redeployable.empty?
+          ids = redeployable.first(5).map(&:id).join(", ")
+          lines << "↺ #{redeployable.size} finished subagent(s) can take a follow-up task via " \
+                   "manage_subagents(action: 'redeploy', conversation_id: '<id>', prompt: '...') — " \
+                   "context preserved (e.g. #{ids})."
           lines << ""
         end
         lines << JSON.pretty_generate(instances.map(&:to_h))

@@ -69,7 +69,10 @@ module Rubik
 
       DECLARATION = Declaration.new(
         name: "invoke_subagent", aliases: ["spawn_subagent", "start_subagent"],
-        description: "Invokes one or more subagents asynchronously in disposable sub-contexts.",
+        description: "Invokes one or more subagents asynchronously in disposable sub-contexts. " \
+                     "For a FOLLOW-UP task on an existing subagent, prefer manage_subagents(action: 'redeploy', " \
+                     "conversation_id: ..., prompt: ...) to reuse its context instead of spawning and re-explaining. " \
+                     "When type_name is omitted the tier is inferred (coder/research) and the result says so.",
         risk: :execute, subagent_spawn: true, maestro_blocked: false, # the delegation verb itself — the gate's whole point
         params_schema: params_schema_for(Rubik::Orchestrator::Subagent::Budget::DEFAULT_MAX_STEPS)
       )
@@ -138,6 +141,8 @@ module Rubik
           lines << "\nSubagents run asynchronously in the background. Conclude your turn to yield the prompt to the user, or call " \
                    "#{Rubik::Orchestrator::Subagent::Notices.wait_hint(all_ids)} only if you strictly need results in this turn (queued ids block until the chain settles)."
         end
+        inferred_note = inferred_tier_note(specs)
+        lines << inferred_note if inferred_note
         result = lines.join("\n")
         failed.empty? ? result : ToolOutput.error(result)
       end
@@ -163,7 +168,13 @@ module Rubik
 
       def normalize_spec(spec)
         spec[:type_name] = spec[:type_name].to_s.strip
-        spec[:type_name] = code_modification_prompt?(spec[:role], spec[:prompt]) ? "coder" : "research" if spec[:type_name].empty?
+        if spec[:type_name].empty?
+          spec[:type_name] = code_modification_prompt?(spec[:role], spec[:prompt]) ? "coder" : "research"
+          # Explicit signal, not a silent default (issue #722): the caller is
+          # told the tier was inferred so a write-needing prompt routed to
+          # research is visible rather than mysterious.
+          spec[:type_inferred] = true
+        end
         # Leave max_steps raw: Budget.normalize_max_steps is the single gate
         # and reports non-integers as a tool error (#681).
         spec
@@ -171,6 +182,17 @@ module Rubik
 
       def code_modification_prompt?(role, prompt)
         "#{role} #{prompt}".match?(/\b(fix|patch|implement|refactor|write|create|modify|edit|debug)\b/i)
+      end
+
+      # Calls out every spec whose tier was inferred (no type_name) so a
+      # research default on a write-needing task is visible to the caller.
+      def inferred_tier_note(specs)
+        tiers = specs.select { |s| s[:type_inferred] }.map { |s| s[:type_name] }.tally
+        return nil if tiers.empty?
+
+        detail = tiers.map { |tier, count| "#{tier}×#{count}" }.join(", ")
+        "Type tier inferred for #{tiers.values.sum} subagent(s) with no type_name (#{detail}); " \
+          "pass type_name explicitly to control the tool surface."
       end
 
       def symbolize_keys(hash)
@@ -186,6 +208,8 @@ module Rubik
       DECLARATION = Declaration.new(
         name: "manage_subagents", aliases: ["subagents_status", "subagent_list"],
         description: "Manage existing subagents (actions: #{Rubik::Orchestrator::Subagent::Narration.quoted_canonical_list}). " \
+                     "'redeploy' is the default way to give a finished subagent a follow-up task with its context preserved. " \
+                     "Status reports provider-gate occupancy so a queued task is distinguishable from an idle one. " \
                      "Subagents run in background; avoid 'wait' unless strictly blocking.",
         risk: :read,
         params_schema: {
@@ -250,6 +274,7 @@ module Rubik
           end
 
           data = inst.to_h
+          data[:provider_gate] = sup.provider_status if sup.respond_to?(:provider_status)
           data[:wait_reason] = wait_reason if wait_reason
           guidance = Rubik::Orchestrator::Subagent::Narration.guidance(inst.state, id: inst.id, max_steps: inst.max_steps)
           if guidance
