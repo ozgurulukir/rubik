@@ -71,10 +71,12 @@ class TestConfigUniversalEnv < Minitest::Test
 
     warnings = []
     loaded = Rubik::Config::EnvLoader.load_env(simulated_env, Rubik::Config::DEFAULT_CONFIG, warnings)
+    config = Rubik::Config.new(root_dir: @temp_root, home_dir: @temp_home)
+    validated = config.send(:validate_env_layer!, loaded, warnings)
 
-    refute loaded.dig("context", "max_tokens"), "a non-integer for an Integer-default key must be dropped"
-    refute loaded.dig("lsp", "feedback_timeout"), "a non-float for a Float-default key must be dropped"
-    assert_equal(-5, loaded.dig("agent", "goal_auto_continue_limit"), "a valid integer of the default's type is coerced")
+    refute validated.dig("context", "max_tokens"), "a non-integer for an Integer-default key must be dropped"
+    refute validated.dig("lsp", "feedback_timeout"), "a non-float for a Float-default key must be dropped"
+    assert_equal(-5, validated.dig("agent", "goal_auto_continue_limit"), "a valid integer of the default's type is coerced")
     assert(warnings.any? { |w| w.include?("Ignoring invalid environment value 'context.max_tokens=\"abc\"'") })
     assert(warnings.any? { |w| w.include?("Ignoring invalid environment value 'lsp.feedback_timeout=\"nan\"'") })
   end

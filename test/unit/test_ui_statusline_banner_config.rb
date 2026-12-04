@@ -47,15 +47,16 @@ class TestUIStatuslineBannerAndConfig < Minitest::Test
     assert_includes line, "V:normal"
   end
 
-  def test_statusline_template_coerces_yaml_hash_back_to_default
-    # "{a} {b}" values round-trip through YAML parsing as a flow-mapping
-    # Hash; the renderer must fall back to the default template.
+  def test_statusline_template_stays_a_string_and_renders
+    # Issue #774: "{a} {b}"-shaped templates used to round-trip through YAML
+    # parsing as a flow-mapping Hash and were silently replaced by the default
+    # template; the string-typed key keeps its raw String now.
     @config.set("ui.statusline_template", "{project} [{branch}] {verbosity}")
     template_value = @config.fetch("ui.statusline_template")
     line = Rubik::UI::Statusline.render(@shell, @theme)
     refute_nil line
-    assert_includes line, "ctx "
-    assert_match(/Hash|String/, template_value.class.to_s)
+    assert_instance_of String, template_value
+    assert_includes line, "normal", "the custom template's own placeholders must render"
   end
 
   def test_statusline_disabled_via_config
