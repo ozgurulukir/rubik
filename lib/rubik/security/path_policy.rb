@@ -39,6 +39,7 @@ module Rubik
         "tar" => ["-C", "--directory", "-f", "--file"],
         "curl" => ["-o", "--output"],
         "wget" => ["-O", "--output-document"],
+        "sort" => ["-o", "--output"],
         "git" => ["--separate-git-dir", "--file"]
       }.freeze
 

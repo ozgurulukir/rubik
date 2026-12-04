@@ -395,6 +395,7 @@ module Rubik
           return result if Classification.severity(result.classification) < Classification.severity(Classification::LOCAL_EFFECTS)
 
           sys_paths = inv.argv.select { |t| system_path?(t) || dangerous_path_token?(t) }
+          sys_paths.concat(option_value_tokens(inv.argv).select { |t| system_path?(t) || dangerous_path_token?(t) })
           sys_paths.concat(inv.redirects.map(&:target).select { |t| system_path?(t) || dangerous_path_token?(t) })
 
           if sys_paths.any? && result.classification != Classification::DANGEROUS
@@ -420,6 +421,7 @@ module Rubik
           return inner if Classification.severity(inner.classification) < Classification.severity(Classification::LOCAL_EFFECTS)
 
           sys_path = inner.argv.find { |t| system_path?(t) || dangerous_path_token?(t) }
+          sys_path ||= option_value_tokens(inner.argv).find { |t| system_path?(t) || dangerous_path_token?(t) }
           if !sys_path && (inner.classification != Classification::DANGEROUS)
             # Redirect targets are attack surface too — the parser moved them
             # out of argv. Skipped when already DANGEROUS so a /dev/tcp
@@ -590,6 +592,22 @@ module Rubik
           false
         end
         public :system_path?
+
+        # Option values travel joined to their flag (`--output=/etc/x`,
+        # `-o/etc/x`) and system_path? rightly rejects flag-shaped tokens,
+        # so a write target attached to its option skipped the system-path
+        # elevation while the separate-token spelling was blocked. Split the
+        # value out so every joined spelling gets the same elevation as
+        # `curl -o /etc/x` (issue #740).
+        def option_value_tokens(argv)
+          argv.filter_map do |t|
+            if t.start_with?("--") && t.include?("=")
+              t.split("=", 2)[1]
+            elsif t.length > 2 && t.start_with?("-") && !t.start_with?("--")
+              t[2..]
+            end
+          end
+        end
 
         # Bash removes backslashes and decodes $'...' before the kernel sees
         # a path. Compare the DECODED token so `/et\c/passwd` and
