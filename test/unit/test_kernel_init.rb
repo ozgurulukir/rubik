@@ -181,8 +181,29 @@ class TestKernelInit < Minitest::Test
     assert sub_ctx1.disposed?
     assert sub_ctx2.disposed?
 
+    # Issue #763: reaped units are evicted from the registry once reaped.
+    assert_empty @init.units, "no reaped unit may linger in @units/@order"
+    assert_nil @init.get("unit-z1")
+
     # Second reaping run reaps nothing
     assert_empty @init.reap_dead_units!
+  end
+
+  def test_reaped_units_are_evicted_and_stay_within_the_retention_cap
+    150.times do |i|
+      unit = Rubik::Kernel::Unit.new(id: "unit-#{i}", type: :process, context: @parent_ctx.extend)
+      unit.transition_to!(:active)
+      unit.transition_to!(:completed)
+      @init.register(unit)
+    end
+    assert_equal 150, @init.size
+
+    reaped = @init.reap_dead_units!
+    assert_equal 150, reaped.size
+    assert_operator @init.size, :<=, Rubik::Runtime::TaskRetention::LIMIT,
+                    "the Init registry must never hold more dead units than the task retention cap (issue #763)"
+    assert_equal 0, @init.size
+    assert_nil @init.get("unit-0")
   end
 
   def test_init_resume_all_recovers_paused_units

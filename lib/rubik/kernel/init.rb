@@ -103,6 +103,7 @@ module Rubik
           safely_dispose_context(unit)
           unit.transition_to!(:reaped, reason: "reaped")
         end
+        evict_reaped_units(units_to_reap)
 
         @dmesg&.log(:kernel, :info, "reaped #{units_to_reap.size} dead units", facility_id: "init") unless units_to_reap.empty?
         units_to_reap
@@ -184,6 +185,25 @@ module Rubik
         unit.context&.dispose if unit.context.respond_to?(:dispose)
       rescue StandardError => e
         @dmesg&.log(:kernel, :warn, "error disposing context for unit:#{unit.id}: #{e.message}", facility_id: "init")
+      end
+
+      # Issue #763: a reaped unit must not linger in @units/@order — the
+      # registry would grow without bound (one dead unit, context and task
+      # handle per background unit) and defeat TaskRetention's cap on the
+      # TaskManager path. Identity-checked like unregister, so a newer
+      # same-id registration is never erased by an older reap.
+      def evict_reaped_units(units)
+        return if units.empty?
+
+        @monitor.synchronize do
+          units.each do |unit|
+            id = unit.id.to_s
+            next unless @units[id].equal?(unit)
+
+            @units.delete(id)
+            @order.delete(id)
+          end
+        end
       end
 
       def bind_context(ctx)
