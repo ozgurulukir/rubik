@@ -6,6 +6,7 @@ require "time"
 require_relative "../log"
 require_relative "../platform"
 require_relative "task_retention"
+require_relative "task_watchers"
 require_relative "../security/guard" unless defined?(Rubik::Security::Guard)
 require_relative "../security/redactor" unless defined?(Rubik::Security::Redactor)
 
@@ -83,6 +84,8 @@ module Rubik
 
     # Manages async background processes with deadlock-immune streaming.
     class TaskManager
+      include TaskWatchers
+
       attr_reader :guard, :context, :root_dir, :max_buffer_lines
       attr_accessor :init
 
@@ -300,43 +303,10 @@ module Rubik
         end
       end
 
-      # Watch to completion, finalize status, sync state, dispose the
-      # manager-owned scope when no Init unit owns it, and close stdin.
-      def spawn_completion_watcher(task, stdin, wait_thr, target_ctx, owned_scope: false)
-        Thread.new do
-          status = wait_thr.value
-          @monitor.synchronize do
-            if task.status == :running
-              task.exit_code = status.exitstatus
-              task.status = status.success? ? :completed : :failed
-              task.ended_at = Time.now
-            end
-            TaskRetention.prune!(@tasks)
-          end
-          resolve_init(target_ctx)&.get(task.id)&.sync_state!
-          # Issue #763: with no Init configured (the bare-construction path)
-          # nothing ever reaps the per-task scope — every completed task used
-          # to leave one undisposed child context and its dead kill inverse
-          # on the parent for the session's lifetime. When an Init unit owns
-          # the task, Kernel::Init#reap_dead_units! disposes the scope by
-          # contract and the watcher stays hands-off.
-          dispose_completed_scope(task, target_ctx) if owned_scope && resolve_init(target_ctx).nil?
-        rescue StandardError => e
-          Rubik::Log.warn(:runtime, "Task #{task.id} completion watcher failed: #{e.class}: #{e.message}")
-        ensure
-          begin; stdin.close unless stdin.closed?; rescue IOError; nil; end
-        end
-      end
-
-      # Terminal task, manager-created scope: run the LIFO inverses (the kill
-      # inverse is a no-op by then) and prune the child from its parent.
-      def dispose_completed_scope(task, target_ctx)
-        return unless target_ctx.respond_to?(:dispose) && !target_ctx.disposed?
-
-        target_ctx.dispose
-      rescue StandardError => e
-        Rubik::Log.warn(:runtime, "task #{task.id} scope dispose failed: #{e.class}: #{e.message}")
-      end
+      # Completion watching and per-task scope close-out live in TaskWatchers
+      # (issue #763 extraction): finalize status, prune the retention ring,
+      # sync the Init unit, and dispose the manager-created scope when no
+      # Init unit owns it.
 
       def resolve_init(target_ctx)
         @init || (target_ctx.respond_to?(:get) && Rubik::Coeffects.get(target_ctx, Rubik::Coeffects::INIT))

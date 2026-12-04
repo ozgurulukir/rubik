@@ -5,10 +5,13 @@ require_relative "context"
 require_relative "fiber"
 require_relative "fiber_ordering"
 require_relative "fiber_retry_gate"
+require_relative "manager_disposal"
 
 module Rubik
   module Runtime
     class Manager
+      include ManagerDisposal
+
       attr_reader :context, :retry_gate
 
       def initialize(context = nil)
@@ -211,57 +214,7 @@ module Rubik
         @monitor.synchronize { @fibers.values.select { |f| f.state == :failed } }
       end
 
-      # Complete-drain policy (issue #756, mirrors Context#drain_inverses):
-      # an Interrupt/SystemExit raised by a fiber's teardown is deferred, the
-      # remaining fibers and the root context STILL drain, and the FIRST
-      # signal re-raises after @disposed seals. @disposed therefore stays
-      # false until the drain completes — a manager is never left sealed
-      # with half its registry (or an undisposed root context) behind it.
-      def dispose!
-        fibers_to_dispose = nil
-        @monitor.synchronize do
-          return if @disposed
-
-          fibers_to_dispose = @fibers.values.reverse
-          @retry_gate.clear_all # fresh-eye R2: no bookkeeping outlives the manager
-        end
-
-        # Execute fiber teardown and context disposal OUTSIDE the monitor lock
-        # so arbitrary user teardown inverses never serialize manager operations (Finding F4).
-        deferred_signal = dispose_fibers(fibers_to_dispose)
-
-        begin
-          @context.dispose
-        rescue Interrupt, SystemExit => e
-          deferred_signal ||= e
-        end
-
-        @monitor.synchronize { @disposed = true }
-        raise deferred_signal if deferred_signal
-      end
-
       private
-
-      # Tear down each fiber and detach it as it is disposed (issue #756): a
-      # deferred signal mid-drain still leaves the remaining fibers in the
-      # registry, and each disposed fiber is removed under the monitor (never
-      # a wholesale clear before teardown). StandardError failures are logged;
-      # Interrupt/SystemExit are deferred to the caller, which finishes the
-      # drain and re-raises the first one.
-      def dispose_fibers(fibers_to_dispose)
-        deferred = nil
-        fibers_to_dispose.each do |fiber|
-          fiber.dispose!
-        rescue StandardError => e
-          Rubik::Log.warn(:runtime, "fiber '#{fiber.name}' dispose failed: #{e.class}: #{e.message}")
-        rescue Interrupt, SystemExit => e
-          deferred ||= e
-          Rubik::Log.warn(:runtime, "fiber '#{fiber.name}' dispose raised #{e.class} (deferred until drain completes): #{e.message}")
-        ensure
-          @monitor.synchronize { @fibers.delete(fiber.name) if @fibers[fiber.name].equal?(fiber) }
-        end
-        deferred
-      end
 
       # Detach a fiber + bookkeeping under the monitor; teardown is deferred.
       def detach_fiber(name_str)

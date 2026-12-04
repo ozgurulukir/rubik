@@ -2,12 +2,15 @@
 
 require "monitor"
 require_relative "unit"
+require_relative "init_reaper"
 
 module Rubik
   module Kernel
     # Root lifecycle supervisor (PID 1) governing all kernel execution units (Plan 104).
     # Single source of truth for background execution, zombie reaping, and LIFO shutdown.
     class Init
+      include InitReaper
+
       attr_reader :context, :dmesg, :dispatcher
 
       def initialize(context: nil, dmesg: nil, dispatcher: nil)
@@ -87,27 +90,9 @@ module Rubik
         @monitor.synchronize { @units.empty? }
       end
 
-      def reap_dead_units!
-        units_to_reap = @monitor.synchronize do
-          reaped = []
-          @units.each_value do |unit|
-            unit.sync_state! if unit.respond_to?(:sync_state!)
-            next unless unit.dead? && unit.state != :reaped
-
-            reaped << unit
-          end
-          reaped
-        end
-
-        units_to_reap.each do |unit|
-          safely_dispose_context(unit)
-          unit.transition_to!(:reaped, reason: "reaped")
-        end
-        evict_reaped_units(units_to_reap)
-
-        @dmesg&.log(:kernel, :info, "reaped #{units_to_reap.size} dead units", facility_id: "init") unless units_to_reap.empty?
-        units_to_reap
-      end
+      # Zombie reaping lives in InitReaper (issue #763 extraction): dead-unit
+      # sync, per-unit scope disposal, the :reaped transition, and eviction
+      # of the reaped units from this registry.
 
       def kill(id, reason = "killed")
         unit = @monitor.synchronize { @units[id.to_s] }
@@ -179,31 +164,6 @@ module Rubik
         end
       rescue StandardError => e
         @dmesg&.log(:kernel, :warn, "error killing unit:#{unit.id}: #{e.message}", facility_id: "init")
-      end
-
-      def safely_dispose_context(unit)
-        unit.context&.dispose if unit.context.respond_to?(:dispose)
-      rescue StandardError => e
-        @dmesg&.log(:kernel, :warn, "error disposing context for unit:#{unit.id}: #{e.message}", facility_id: "init")
-      end
-
-      # Issue #763: a reaped unit must not linger in @units/@order — the
-      # registry would grow without bound (one dead unit, context and task
-      # handle per background unit) and defeat TaskRetention's cap on the
-      # TaskManager path. Identity-checked like unregister, so a newer
-      # same-id registration is never erased by an older reap.
-      def evict_reaped_units(units)
-        return if units.empty?
-
-        @monitor.synchronize do
-          units.each do |unit|
-            id = unit.id.to_s
-            next unless @units[id].equal?(unit)
-
-            @units.delete(id)
-            @order.delete(id)
-          end
-        end
       end
 
       def bind_context(ctx)
