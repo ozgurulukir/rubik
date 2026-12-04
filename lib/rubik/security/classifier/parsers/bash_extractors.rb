@@ -7,7 +7,11 @@ module Rubik
     module Classifier
       module Parsers
         module BashExtractors
-          OPERATORS = [">", ">>", "<", ">&", "&>", "&>>", "<&", "<<", "<<<"].freeze
+          OPERATORS = [">", ">>", "<", ">&", "&>", "&>>", "<&", "<<", "<<<", ">|", "<>"].freeze
+          # Operators that open a file for writing. `>|` (noclobber override)
+          # truncates exactly like `>` and `<>` opens read-write; both must
+          # classify as writes (issue #738).
+          WRITE_REDIRECT_OPERATORS = [">", ">>", "&>", "&>>", "*>", "<>"].freeze
 
           def self.node_children(node)
             (0...node.child_count).map { |i| node.child(i) }
@@ -39,13 +43,36 @@ module Rubik
             end
           end
 
+          # Single source of truth for "does this redirect write a file" —
+          # the parser's affects_classification flag and the Engine's
+          # write_paths list must consult the same predicate so the two
+          # lists never diverge (issue #738).
           def self.redirect_affects_classification(operator, target)
             return false if target == File::NULL
-            return false if operator.include?(">&") && target =~ /\A\d+\z/
 
-            return true if [">", ">>", "&>", "&>>"].include?(operator) || (operator.end_with?(">") && !operator.include?("<"))
+            t = target.to_s
+            if operator.include?(">&")
+              # `2>&1` duplicates stderr into stdout and `>&-` closes the
+              # stream — neither names a file. `2>&log` duplicates BOTH
+              # streams into a file.
+              return false if t =~ /\A\d+\z/ || t == "-" || t.empty?
 
-            operator.length >= 2 && operator[0] =~ /\d/ && operator.include?(">")
+              return true
+            end
+
+            normalized = normalize_redirect_operator(operator)
+            WRITE_REDIRECT_OPERATORS.include?(normalized) ||
+              (normalized.end_with?(">") && !normalized.include?("<"))
+          end
+
+          # `1>`/`2>>` prefix the stream and a trailing `|` only overrides
+          # noclobber (`set -C; echo hi >| f` truncates like `>`), so both
+          # spellings normalize onto the plain operator before any write
+          # lookup (issue #738).
+          def self.normalize_redirect_operator(operator)
+            op = operator.to_s
+            op = op.sub(/\A\d+/, "")
+            op.delete_suffix("|")
           end
 
           def self.extract_redirects_from_node(node, expression)

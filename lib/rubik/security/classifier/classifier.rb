@@ -20,7 +20,10 @@ module Rubik
           "/tmp", "/var/tmp", "/dev/null", "/dev/stdin", "/dev/stdout", "/dev/stderr", "/dev/fd", "/dev/tcp", "/dev/udp"
         ].freeze
         DEV_PATHS = ["/dev/null", "/dev/stdin", "/dev/stdout", "/dev/stderr", "/dev/fd/"].freeze
-        WRITE_OPERATORS = [">", ">>", "2>", "&>", ">&", "2>>", "*>"].freeze
+        # Write/read classification comes from the shared redirect predicate
+        # (Parsers::BashExtractors#redirect_affects_classification), so `1>`,
+        # `2>>`, `>|` and `1>|` classify exactly like their plain spellings
+        # (issue #738).
         READ_OPERATORS = ["<"].freeze
         # PERF: Hoist home token array to avoid per-path array allocations in system_path? check.
         HOME_TOKENS = ["~", "~/", "$HOME", "${HOME}"].freeze
@@ -350,10 +353,17 @@ module Rubik
           all_temp = true
 
           redirects.each do |red|
-            if WRITE_OPERATORS.include?(red.operator) && real_file_path?(red.target)
+            next unless real_file_path?(red.target)
+
+            # The write predicate is shared with the parser's
+            # affects_classification flag so the two lists cannot diverge;
+            # it normalizes fd prefixes and the noclobber `|` suffix, making
+            # `1>`, `2>>`, `>|` and `1>|` land on the same list as their
+            # plain spellings (issue #738).
+            if Parsers::BashExtractors.redirect_affects_classification(red.operator, red.target)
               write_paths << red.target
               all_temp = false unless temp_path?(red.target)
-            elsif READ_OPERATORS.include?(red.operator) && real_file_path?(red.target)
+            elsif READ_OPERATORS.include?(Parsers::BashExtractors.normalize_redirect_operator(red.operator))
               read_paths << red.target
             end
           end
@@ -720,7 +730,7 @@ module Rubik
         end
 
         # Inner redirects were invisible to the top-level aggregation; their
-        # write targets bucket with the same WRITE_OPERATORS semantics as
+        # write targets bucket with the same redirect-write semantics as
         # top-level ones.
         def collect_inner_write_paths(results)
           results.flat_map do |r|
