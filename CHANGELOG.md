@@ -6,6 +6,37 @@ commits, 2026-08-23 → 2026-10-09, see `git log`).
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.16.0] - 2026-12-04
+
+The workspace-integrity minor: git merge readiness became a first-class
+tool surface, subagents learned explicit tier inference and provider-gate
+occupancy reporting, and the wave closed the drive-shaped workspace
+containment escapes, hardened the subagent reap sweep and provider-gate
+counters, and taught the goal ledger to return the current document on
+conflict instead of losing valid operations.
+
+### Added
+
+- **Git merge readiness (PR #728, issue #724):** a new `git_status`
+  merge-readiness surface reports whether a merge can proceed, with
+  merge-base validation keeping stderr out of parsed output.
+- **Provider-gate occupancy (PR #732):** subagents expose provider-gate
+  occupancy and explicit tier inference from the prompt's leading intent.
+
+### Fixed
+
+- **Workspace containment (PR #725/#733):** buffer writes and diagnostics
+  share a single containment authority, the drive-shaped path escape is
+  closed and diagnostics fail closed, and Windows drive paths stay
+  symlink-aware (issue #721).
+- **Subagent lifecycle (PR #732/#726):** the reap sweep keeps a completed
+  child's parent and stays within the supervisor cap, provider-gate
+  counters are snapshotted atomically, and status additions respect
+  module caps.
+- **Goal ledger (PR #727, issue #723):** a conflict returns the current
+  document while valid operations still apply, and partial patches plus
+  search docs are clarified.
+
 ## [0.15.5] - 2026-11-30
 
 The security-and-stability sweep: command classification and write-target
@@ -2109,7 +2140,8 @@ installation section.
 - Context: serialized index mutations, snapshot-outside-lock reconcile,
   streaming-first truncation.
 
-[Unreleased]: https://github.com/ozgurulukir/rubik/compare/v0.15.5...HEAD
+[Unreleased]: https://github.com/ozgurulukir/rubik/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/ozgurulukir/rubik/compare/v0.15.5...v0.16.0
 [0.15.5]: https://github.com/ozgurulukir/rubik/compare/v0.15.4...v0.15.5
 [0.15.4]: https://github.com/ozgurulukir/rubik/compare/v0.15.3...v0.15.4
 [0.15.3]: https://github.com/ozgurulukir/rubik/compare/v0.15.2...v0.15.3
