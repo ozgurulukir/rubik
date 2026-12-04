@@ -27,20 +27,10 @@ module Rubik
         READ_OPERATORS = ["<"].freeze
         # PERF: Hoist home token array to avoid per-path array allocations in system_path? check.
         HOME_TOKENS = ["~", "~/", "$HOME", "${HOME}"].freeze
-        # Variables whose VALUE the host command executes as a shell command
-        # (git ssh/editor/pager hooks, shell startup files, askpass helpers).
-        # An unclassifiable payload here must fail closed instead of hiding
-        # behind a clean outer allowlist entry (issue #540).
-        EXECUTED_ENV_VARS = [
-          "GIT_SSH_COMMAND", "GIT_EDITOR", "GIT_SEQUENCE_EDITOR", "GIT_EXTERNAL_DIFF",
-          "GIT_PAGER", "GIT_ASKPASS", "EDITOR", "VISUAL", "PAGER", "SHELL", "BASH_ENV", "ENV",
-          "SSH_ASKPASS", "SSH_COMMAND", "LESSOPEN",
-          # Code-loading variables (issue #670): their VALUES are loaded as
-          # code by the host binary, so an unclassifiable payload must fail
-          # closed instead of hiding behind a clean outer allowlist entry.
-          "NODE_OPTIONS", "NODE_PATH", "PERL5OPT", "RUBYLIB", "PYTHONPATH", "PYTHONINSPECT"
-        ].freeze
-        EXECUTED_ENV_PREFIXES = ["GIT_CONFIG_"].freeze
+        # Host-executed env variables live on Matcher::Delegation
+        # (EXECUTED_ENV_VARS) so the `env`-wrapper delegation path
+        # classifies stripped assignments through the same list as these
+        # prefix assignments (issue #739).
         # Pre-subcommand git config assignments that redirect execution
         # (editors, hooks, pagers, ssh, aliases). Global-option stripping
         # removes these before subcommand options are evaluated, so the
@@ -158,7 +148,7 @@ module Rubik
             value = Matcher::Delegation.strip_quotes(value.to_s)
             next [] if value.strip.empty?
 
-            executed = executed_env_var?(name)
+            executed = Matcher::Delegation.executed_env_var?(name)
             inner_invs, warnings = Parser.parse(value, shell: @shell)
             Matcher::Delegation.record_warnings(parse_warnings, warnings)
             if inner_invs.empty? && executed
@@ -175,7 +165,7 @@ module Rubik
             end
             next [] if inner_invs.empty?
 
-            shaped = command_shaped?(inner_invs)
+            shaped = Matcher::Delegation.command_shaped?(inner_invs, @database, shell: @shell)
             # A host-executed variable whose payload we cannot classify is
             # the #540 bypass: `GIT_SSH_COMMAND='nc ...' git push` used to
             # read as a clean `git push`. Floor it to UNKNOWN so the gate
@@ -209,27 +199,6 @@ module Rubik
           end
           result.with(inner_commands: result.inner_commands + inners,
                       classification: classification, risk: risk, classification_reason: reason)
-        end
-
-        # False-positive firewall for ORDINARY env values: they are usually
-        # scalars (LANG=C) or config blobs (CFLAGS="-O2 -Wall", PS1="\u@\h").
-        # A value counts as a command payload only when it parses into an
-        # invocation whose binary the database KNOWS or that is invoked by
-        # path — the same trust boundary the matcher applies to any argv[0].
-        # Host-executed variables (EXECUTED_ENV_VARS / EXECUTED_ENV_PREFIXES)
-        # bypass this firewall in apply_assignment_payloads and fail closed
-        # with an UNKNOWN floor when their payload cannot be classified.
-        def command_shaped?(inner_invs)
-          inner_invs.any? do |inv|
-            binary = inv.argv.first.to_s
-            !binary.empty? && !binary.start_with?("-") &&
-              (@database.get(binary, shell: @shell) || binary.include?("/") || binary.include?("\\"))
-          end
-        end
-
-        def executed_env_var?(name)
-          n = name.to_s
-          EXECUTED_ENV_VARS.include?(n) || EXECUTED_ENV_PREFIXES.any? { |prefix| n.start_with?(prefix) }
         end
 
         def dangerous_git_config_key?(key)

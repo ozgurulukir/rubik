@@ -226,7 +226,7 @@ module Rubik
             delegation_pos.shift if matched_def.delegates_to.mode == :rest_are_argv && delegation_pos.first == "--"
             res = Delegation.handle_delegation(
               delegation_pos, matched_def.delegates_to, database, argv,
-              matched_def, parse_warnings
+              matched_def, parse_warnings, shell: shell
             ) { |inv, db, w| match_command(inv, db, w, shell: shell) }
             cmd_inners = res.size
             inners.concat(res)
