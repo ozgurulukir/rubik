@@ -186,40 +186,61 @@ module Rubik
 
         @stopped = true
 
-        isolate_stop_step("dirty-buffer warning") do
+        # Every step runs unconditionally — a deferred signal must never skip
+        # the steps after it (issue #756) — and the FIRST signal wins.
+        signals = []
+        run_step = ->(label, &block) { signals << isolate_stop_step(label, &block) }
+
+        run_step.call("dirty-buffer warning") do
           if @buffer_manager&.dirty? && (@config.nil? || Rubik::Storage::Layout.config_get(@config, "buffer.exit_guard", true) != false)
             count = @buffer_manager.dirty_files.size
             @output.puts "⚠️ Warning: You have #{count} unapplied dirty buffer change(s)! Run '!apply' to persist or '!diff' to review."
           end
         end
-        isolate_stop_step("spinner kill") { @ui_renderer&.spinner&.kill }
-        isolate_stop_step("background indexer teardown") { stop_background_indexer }
+        run_step.call("spinner kill") { @ui_renderer&.spinner&.kill }
+        run_step.call("background indexer teardown") { stop_background_indexer }
         cleanups = @config_cleanups || []
         @config_cleanups = []
-        cleanups.reverse_each { |cleanup| isolate_stop_step("config cleanup") { cleanup.call } }
+        cleanups.reverse_each { |cleanup| run_step.call("config cleanup") { cleanup.call } }
         # Ordering is load-bearing: disposing the runtime manager drains the
         # ctx.on_dispose inverses (including LSP and MCP stop_all, and the
         # subagent-notice unsubscribe) BEFORE shutdown_all kills subagents,
         # so kill-time completion events find no listener and never spam the
         # terminal on exit. Subsequent stop_all calls are idempotent no-ops.
-        isolate_stop_step("runtime disposal") { @runtime_manager&.dispose! }
-        isolate_stop_step("subagent shutdown") { @subagent_supervisor&.shutdown_all }
-        isolate_stop_step("LSP shutdown") { @lsp_manager&.stop_all }
-        isolate_stop_step("MCP shutdown") { @mcp_manager&.stop_all }
+        run_step.call("runtime disposal") { @runtime_manager&.dispose! }
+        run_step.call("subagent shutdown") { @subagent_supervisor&.shutdown_all }
+        run_step.call("LSP shutdown") { @lsp_manager&.stop_all }
+        run_step.call("MCP shutdown") { @mcp_manager&.stop_all }
+        deferred_signal = signals.compact.first
         Rubik.current_shell = nil if Rubik.current_shell == self
         Rubik.runtime_manager = nil if Rubik.runtime_manager == @runtime_manager
         @running = false
+        # Issue #756: a Ctrl+C landing mid-teardown (the SIGINT trap is still
+        # live on the exit path) is deferred above, so every remaining step
+        # and the ambient-handle reset still run. The FIRST signal re-raises
+        # here — but never over an in-flight exception: when stop runs from
+        # an ensure block, that exception owns the unwind (isolate_stop_step
+        # contract below), and the in-flight signal already reaches callers.
+        raise deferred_signal if deferred_signal && $!.nil?
       end
       alias close stop
       alias dispose stop
 
       # #685/#684: teardown steps are independent. One raising cleanup must
       # neither skip the remaining steps nor replace an in-flight exception
-      # when stop runs from an ensure block.
+      # when stop runs from an ensure block. StandardError failures are
+      # logged and dropped; Interrupt/SystemExit follow the complete-drain
+      # policy (issue #756, mirrors Context#drain_inverses): the signal is
+      # returned so stop can defer it until every step ran.
       def isolate_stop_step(label)
         yield
+        nil
       rescue StandardError => e
         Rubik::Log.warn(:repl, "[rubik] stop: #{label} failed: #{e.class}: #{e.message}")
+        nil
+      rescue Interrupt, SystemExit => e
+        Rubik::Log.warn(:repl, "[rubik] stop: #{label} raised #{e.class} (deferred until teardown completes): #{e.message}")
+        e
       end
 
       # Parses and dispatches a single line of REPL input to the appropriate handler.

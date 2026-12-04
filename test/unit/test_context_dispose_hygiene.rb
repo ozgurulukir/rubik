@@ -240,12 +240,16 @@ class TestContextDisposeHygiene < Minitest::Test
     dispose_thread = Thread.new { manager.dispose! }
     dispose_started.pop # wait until teardown begins
 
-    # Verify that another thread can inspect manager state (it is disposed)
-    # and does not hang waiting on the monitor held by teardown
-    assert manager.disposed?
-    assert_empty manager.active_fibers
+    # Verify that another thread can inspect manager state and does not hang
+    # waiting on the monitor held by teardown. Issue #756: the drain runs
+    # unlocked, @disposed seals only after it completes, and the fiber being
+    # drained is still registry-visible until it is detached.
+    refute manager.disposed?
+    assert_equal ["slow_teardown"], manager.fibers.keys
 
     can_proceed.push(true)
     dispose_thread.join(2)
+    assert manager.disposed?
+    assert_empty manager.fibers
   end
 end
