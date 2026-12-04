@@ -1,10 +1,12 @@
 # frozen_string_literal: true
 
+require "fileutils"
 require "shellwords"
 require_relative "base"
 require_relative "../../storage/layout"
 require_relative "../../runtime"
 require_relative "../../sandbox"
+require_relative "../../tools/diagnostic_reporter"
 require_relative "../../orchestrator/auto_apply"
 require_relative "../../orchestrator/goal_session"
 
@@ -154,21 +156,98 @@ module Rubik
         private_class_method def self.register_format_command(shell)
           shell.register_command("format", description: "Format target file", audience: :both) do |args, ctx|
             target = args.first
-            if target
-              if ctx.agent_caller
-                begin
-                  ctx.guard.verify_path_write!(target)
-                rescue Rubik::Security::BlockedWriteError => e
-                  ctx.out.puts "Security Error: formatting critical path blocked: #{e.message}"
-                  next
-                end
-              end
+            next unless target
+
+            if ctx.agent_caller
+              resolved = resolve_agent_format_target!(target, ctx)
+              format_agent_target!(resolved, ctx) if resolved
+            else
               adapter = Base.adapter_for(ctx)
               res = adapter.format_code(target)
               ctx.out.puts res[:output]
               Base.render_diagnostic(ctx, res)
             end
           end
+        end
+
+        # Issue #760: for an agent caller the only check used to be the
+        # critical-path policy (verify_path_write! — critical paths ONLY) and
+        # format_code then rewrote the target straight to disk: a path
+        # outside the root but inside a sandbox dir sailed through, and an
+        # in-workspace target bypassed the buffer (no dirty flag, no !diff
+        # entry) — the review flow the maestro gate exists for. Agent targets
+        # are now resolved through Buffer::Manager#sanitize_path (the single
+        # containment authority: primary root + additional roots + allowed
+        # external dirs, symlinks resolved on both sides), directories and
+        # missing files are refused, and the write grants are pre-flighted
+        # BEFORE the formatter runs. Returns the sanitized path or nil after
+        # printing the refusal.
+        private_class_method def self.resolve_agent_format_target!(target, ctx)
+          return refuse("Security Error: no buffer manager bound — agent formatting is refused.", ctx) unless ctx.buffer_manager
+
+          ctx.guard.verify_path_write!(target)
+          rel = ctx.buffer_manager.sanitize_path(target)
+          full = File.expand_path(rel, ctx.buffer_manager.root_dir)
+          if File.directory?(full)
+            refuse("Security Error: formatting a directory is refused: #{target}", ctx)
+          elsif !File.file?(full)
+            refuse("File not found: #{target} (nothing formatted).", ctx)
+          elsif ctx.buffer_manager.dirty_files.key?(rel)
+            refuse("Format declined: the buffer already holds unapplied changes for '#{rel}' — review with !diff, " \
+                   "then !apply or !discard first.", ctx)
+          else
+            # Write-grant pre-flight: an external root/dir without --rw must
+            # be refused before the formatter touches anything (write() would
+            # only raise after it).
+            ctx.buffer_manager.sanitize_path(rel, for_write: true)
+            rel
+          end
+        rescue Rubik::Security::BlockedWriteError => e
+          refuse("Security Error: formatting critical path blocked: #{e.message}", ctx)
+        rescue Rubik::Buffer::InvalidPathError => e
+          refuse("Security Error: formatting '#{target}' refused: #{e.message}", ctx)
+        end
+
+        private_class_method def self.refuse(message, ctx)
+          ctx.out.puts message
+          nil
+        end
+
+        # Issue #760: the agent format run. The formatter executes on a
+        # scratch COPY of the target (same directory — formatter config
+        # discovery is unchanged), so the live file is never touched; the
+        # formatted result is staged into the buffer (dirty flag, baseline =
+        # the original disk content) and the human reviews it through
+        # !diff / !apply / !discard like every other agent edit. A format
+        # that changes nothing stages nothing.
+        private_class_method def self.format_agent_target!(rel, ctx)
+          buffer = ctx.buffer_manager
+          full = File.expand_path(rel, buffer.root_dir)
+          original = buffer.read(rel, from_disk: true)
+          scratch = File.join(File.dirname(full), ".#{File.basename(full)}.rubik-format-#{Process.pid}-#{rand(1_000_000)}")
+          begin
+            File.binwrite(scratch, original)
+            adapter = Base.adapter_for(ctx)
+            res = adapter.format_code(scratch)
+            ctx.out.puts res[:output]
+            Base.render_diagnostic(ctx, res)
+            return unless res[:ok]
+
+            formatted = File.binread(scratch)
+            if formatted.nil? || formatted == original
+              ctx.out.puts "[Rubik] Formatter left '#{rel}' unchanged; nothing staged."
+              return
+            end
+            buffer.write(rel, formatted)
+            ctx.out.puts "[Rubik] Formatted content staged in the buffer for '#{rel}' (disk untouched): " \
+                         "review with !diff, save with !apply."
+          ensure
+            FileUtils.rm_f(scratch)
+          end
+        rescue Errno::EACCES => e
+          ctx.out.puts Rubik::Tools::DiagnosticReporter.render_permission_denied(rel, operation: "format", reason: e.message)
+        rescue StandardError => e
+          ctx.out.puts "[Rubik] Format staging failed (target untouched, nothing staged): #{e.class}: #{e.message}"
         end
 
         private_class_method def self.register_sh_command(shell)
