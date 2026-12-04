@@ -50,6 +50,26 @@ class TestPrunerHarness < Minitest::Test
     def subscribe(_name, _context = nil, &) = yield
   end
 
+  # Records subscription blocks instead of running them at wire time, so a
+  # test can drive a bus event through the harness's REAL subscription path.
+  class RecordingBus
+    attr_reader :handlers
+
+    def initialize
+      @handlers = Hash.new { |h, k| h[k] = [] }
+    end
+
+    def subscribe(event_name, context: nil, &block)
+      _context = context # signature parity with the real bus; unused here
+      @handlers[event_name] << block
+      :token
+    end
+
+    def emit(event_name, payload)
+      @handlers[event_name].each { |block| block.call(payload) }
+    end
+  end
+
   # Gerçek tavan yolunu exercise eder: Harness#resolve_ceiling shell'in
   # current_model_spec + llm_registry yüzeyini okur (trim_conversation_window!
   # düzeni) — FakeShell o yüzeyi sağlar.
@@ -84,10 +104,10 @@ class TestPrunerHarness < Minitest::Test
   end
 
   def harness(window: nil, ceiling: 4_000, result: nil, config: nil, types_present: true, raise_on_spawn: false,
-              supervisor: nil)
+              supervisor: nil, event_bus: nil)
     shell = FakeShell.new(window || big_window, ceiling)
     Rubik::REPL::Pruner::Harness.new(
-      shell: shell, config: config, event_bus: BusSpy.new,
+      shell: shell, config: config, event_bus: event_bus || BusSpy.new,
       supervisor: supervisor || FakeSup.new(result: result, types_present: types_present, raise_on_spawn: raise_on_spawn),
       dmesg: nil
     )
@@ -174,6 +194,38 @@ class TestPrunerHarness < Minitest::Test
     second, skip = stage!(h)
     assert_nil second
     assert_equal :busy, skip
+  end
+
+  # Issue #758: a pruner run that hits an LLM error emits
+  # :subagent_error_paused and parks for up to error_wait_timeout (300 s)
+  # — no :subagent_completed fires until the pause times out. The ledger
+  # entry kept the gate "in flight" the whole time: manual !prune was
+  # declined busy, the automatic turn gate skipped :busy, and the silent
+  # role never told the root agent. The harness must treat the pause as an
+  # incomplete completion: drop the ledger entry and back off, so neither
+  # gate reports busy for a parked run.
+  def test_error_paused_run_does_not_leave_the_gate_busy
+    window = big_window
+    bus = RecordingBus.new
+    h = harness(window: window, result: valid_plan_json(window), event_bus: bus)
+    h.start!
+    envelope, = stage!(h)
+    h.send(:enqueue_job, envelope)
+    assert h.wait_idle(timeout: 2), "the job must reach the spawn path"
+    spawned_id = "pruner-#{h.supervisor.spawn_calls.size}"
+    refute_nil h.supervisor.get(spawned_id), "anchor: the pruner subagent exists"
+    assert h.gate.status_bits[:in_flight], "anchor: the spawned run holds the ledger"
+
+    bus.emit(Rubik::Events::SUBAGENT_ERROR_PAUSED,
+             { id: spawned_id, role: PRUNER_ROLE, state: :paused_error, error: "Rubik::LLM::ClientError: boom" })
+    assert h.wait_idle(timeout: 2) { !h.busy? }, "the pause event must be consumed by the worker"
+
+    refute h.gate.status_bits[:in_flight], "an error-paused run must not leave the gate busy"
+    again, skip = stage!(h)
+    assert again, "manual !prune while the run is parked must not be declined busy"
+    assert_nil skip
+  ensure
+    h&.shutdown unless h&.stopped?
   end
 
   def test_staged_plan_suppresses_new_triggers

@@ -29,6 +29,11 @@ module Rubik
         # yayıncı ve abonede aynı kaynaktan düşer.
         TURN_EVENT = Rubik::Events::TURN_FINISHED
         COMPLETED_EVENT = Rubik::Events::SUBAGENT_COMPLETED
+        # Issue #758: an error-paused run parks up to error_wait_timeout
+        # (300 s) without a completion — the subscription reconciles the
+        # gate when the pause lands instead of reporting busy the whole
+        # time.
+        ERROR_PAUSED_EVENT = Rubik::Events::SUBAGENT_ERROR_PAUSED
         TYPE_NAME = "pruner"
         PRUNER_ROLE = "Context Pruner"
 
@@ -125,6 +130,10 @@ module Rubik
           # terminal by design: the session is ending, nothing reads the
           # gate afterwards.
           @event_bus.subscribe(COMPLETED_EVENT, context: @context) { |p| enqueue_event(:completed, p) }
+          # Issue #758: the error-paused run parks without a completion —
+          # the same net as :completed, so the gate never reports busy for
+          # a parked run.
+          @event_bus.subscribe(ERROR_PAUSED_EVENT, context: @context) { |p| enqueue_event(:error_paused, p) }
         end
 
         def enqueue_job(envelope)
@@ -141,10 +150,13 @@ module Rubik
         # temizlenir, :completed sicil girdisi silinir (kapı asla "uçuşta"
         # takılı kalamaz) ve taşan tamamlanmanın id'si loglanır.
         def worker_drop_accounted(item)
-          if item[0] == :job
+          case item[0]
+          when :job
             @gate.drop_job(item[1][:envelope], why: "queue overflow")
-          elsif item[0] == :completed
+          when :completed
             @gate.discard_completion(item[1])
+          when :error_paused
+            @gate.discard_completion(item[1], label: "error-paused run")
           end
           Pruner.log_via(@dmesg, :warn, "event queue overflow — dropped oldest #{item[0]} event")
         end
@@ -158,6 +170,8 @@ module Rubik
             @gate.drop_job(payload[:envelope], why: "dispatch failed") if payload.is_a?(Hash)
           when :completed
             @gate.discard_completion(payload) if payload.is_a?(Hash)
+          when :error_paused
+            @gate.discard_completion(payload, label: "error-paused run") if payload.is_a?(Hash)
           end
           Pruner.log_via(@dmesg, :warn, "pruner worker event dispatch failed (#{error.class}: #{error.message}) — worker continues")
         end
@@ -168,6 +182,7 @@ module Rubik
           case kind
           when :job then handle_job(payload[:envelope])
           when :completed then @gate.completion_event(payload)
+          when :error_paused then @gate.error_paused_event(payload)
           end
         rescue StandardError => e
           # #686: handle_event owns StandardError, so the worker's
