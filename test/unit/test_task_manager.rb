@@ -453,7 +453,7 @@ class TestTaskManager < Minitest::Test
         begin; ro.close; rescue IOError; nil; end
         begin; re.close; rescue IOError; nil; end
       end
-      wait_thr.define_singleton_method(:pid) { 4_000_000 + rand(100_000) }
+      wait_thr.define_singleton_method(:pid) { rand(4_000_000..4_099_999) }
       [rs, ro, re, wait_thr]
     end
     yield

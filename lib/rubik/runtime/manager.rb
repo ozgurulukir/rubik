@@ -240,18 +240,17 @@ module Rubik
         raise deferred_signal if deferred_signal
       end
 
-    private
+      private
 
-    # Tear down each fiber and detach it as it is disposed (issue #756): a
-    # deferred signal mid-drain still leaves the remaining fibers in the
-    # registry, and each disposed fiber is removed under the monitor (never
-    # a wholesale clear before teardown). StandardError failures are logged;
-    # Interrupt/SystemExit are deferred to the caller, which finishes the
-    # drain and re-raises the first one.
-    def dispose_fibers(fibers_to_dispose)
-      deferred = nil
-      fibers_to_dispose.each do |fiber|
-        begin
+      # Tear down each fiber and detach it as it is disposed (issue #756): a
+      # deferred signal mid-drain still leaves the remaining fibers in the
+      # registry, and each disposed fiber is removed under the monitor (never
+      # a wholesale clear before teardown). StandardError failures are logged;
+      # Interrupt/SystemExit are deferred to the caller, which finishes the
+      # drain and re-raises the first one.
+      def dispose_fibers(fibers_to_dispose)
+        deferred = nil
+        fibers_to_dispose.each do |fiber|
           fiber.dispose!
         rescue StandardError => e
           Rubik::Log.warn(:runtime, "fiber '#{fiber.name}' dispose failed: #{e.class}: #{e.message}")
@@ -261,12 +260,11 @@ module Rubik
         ensure
           @monitor.synchronize { @fibers.delete(fiber.name) if @fibers[fiber.name].equal?(fiber) }
         end
+        deferred
       end
-      deferred
-    end
 
-    # Detach a fiber + bookkeeping under the monitor; teardown is deferred.
-    def detach_fiber(name_str)
+      # Detach a fiber + bookkeeping under the monitor; teardown is deferred.
+      def detach_fiber(name_str)
         @monitor.synchronize do
           @fiber_deps.delete(name_str)
           @retry_gate.clear(name_str)

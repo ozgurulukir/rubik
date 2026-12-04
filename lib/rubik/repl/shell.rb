@@ -2,6 +2,7 @@
 
 require "reline"
 require "stringio"
+require "English"
 require_relative "command_parser"
 require_relative "command_context"
 require_relative "composition"
@@ -221,7 +222,7 @@ module Rubik
         # here — but never over an in-flight exception: when stop runs from
         # an ensure block, that exception owns the unwind (isolate_stop_step
         # contract below), and the in-flight signal already reaches callers.
-        raise deferred_signal if deferred_signal && $!.nil?
+        raise deferred_signal if deferred_signal && $ERROR_INFO.nil?
       end
       alias close stop
       alias dispose stop

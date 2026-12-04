@@ -64,7 +64,7 @@ class TestShellStop < Minitest::Test
     in_flight = nil
     begin
       begin
-        raise RuntimeError, "original failure"
+        raise "original failure"
       ensure
         shell.stop
       end
@@ -91,7 +91,7 @@ class TestShellStop < Minitest::Test
     in_flight = nil
     begin
       begin
-        raise RuntimeError, "original failure"
+        raise "original failure"
       ensure
         shell.stop
       end
