@@ -24,9 +24,19 @@ module Rubik
         # #684: route even the plain-terminal fallback through the guard so a
         # background notice arriving mid-prompt clears the line and redisplays
         # it instead of landing before the cursor.
+        # Issue #754: reading + empty buffer is exactly what safe_wakeup!
+        # treats as idle — a wake landing on the y/n prompt injected an Enter
+        # and auto-answered the spurious default (the !plan approval,
+        # !plugin delete and the boot wizard ask all default "n": a spurious
+        # decline). The confirmation is a collecting state (paste-collection
+        # semantics): the wake waits for the next regular prompt.
         reader = -> { @reline.readline("#{prompt} #{hint}: ", false) }
         answer = if @terminal_guard.respond_to?(:with_reading)
-                   @terminal_guard.with_reading(&reader)
+                   if @terminal_guard.respond_to?(:with_collecting)
+                     @terminal_guard.with_collecting { @terminal_guard.with_reading(&reader) }
+                   else
+                     @terminal_guard.with_reading(&reader)
+                   end
                  else
                    reader.call
                  end

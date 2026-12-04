@@ -97,7 +97,14 @@ module Rubik
         @terminal_guard&.flush_notices!
         current_prompt, boxed = prepare_prompt_line(!heredoc_delimiter.nil?)
         restored_submission = !@prompt_restore.nil?
-        line = safe_readline(current_prompt, add_history: false)
+        # Issue #754: the end-of-turn kick (request_reactive_wakeup! at
+        # teardown) can only inject while a readline is already active — at
+        # teardown nothing reads, so the kick was refused and the autonomous
+        # notice turn waited for a manual empty Enter. The fresh prompt
+        # retries the kick itself; heredoc/multiline collection is content,
+        # so a pending buffer keeps the wake deferred.
+        retry_wake = heredoc_delimiter.nil? && multiline_buffer.empty?
+        line = safe_readline(current_prompt, add_history: false, retry_wake: retry_wake)
         @output.puts box_bottom_border if boxed
         return handle_eof(multiline_buffer, heredoc_delimiter) if line.nil? || line == "\x04" || line == "\x1a"
 
@@ -210,14 +217,31 @@ module Rubik
         { stop: false, buffer: [], delimiter: nil, last_line_at: last_at }
       end
 
-      def safe_readline(prompt, add_history: false)
+      def safe_readline(prompt, add_history: false, retry_wake: false)
         return read_restored_prompt(prompt) if @prompt_restore
 
         if @terminal_guard
-          @terminal_guard.with_reading { @reline.readline(prompt, add_history) }
+          @terminal_guard.with_reading do
+            retry_pending_wake_kick! if retry_wake
+            @reline.readline(prompt, add_history)
+          end
         else
           @reline.readline(prompt, add_history)
         end
+      end
+
+      # Issue #754: the prompt-side wake retry. Runs INSIDE the guard's
+      # reading state so idle_and_empty? can pass, and BEFORE readline
+      # starts — Reline's gate buffers the injected Enter and consumes it
+      # at the first poll, so the blocked prompt returns the empty line
+      # that becomes the autonomous notice turn. safe_wakeup! re-verifies
+      # emptiness under its monitor (a typing user is never disturbed) and
+      # stands down while collecting (paste blocks, confirmations), so a
+      # refused kick here still waits for the next regular prompt.
+      def retry_pending_wake_kick!
+        return unless respond_to?(:pending_wake_notices?) && pending_wake_notices?
+
+        @terminal_guard.safe_wakeup!
       end
 
       def handle_eof(multiline_buffer, heredoc_delimiter)
