@@ -217,9 +217,10 @@ module Rubik
           # cleanup must run with the supervisor monitor RELEASED (#680 / #595-5).
           reap_finished!
           @monitor.synchronize do
-            surviving = @instances.values.select(&:active?).to_set(&:id)
+            # Reparent only when the parent is unknown; inactivity is not death (#729).
+            known = (@instances.keys + @finished.keys + @deferred.keys).to_set
             @instances.each_value do |inst|
-              inst.parent_id = ConversationId::ROOT_ID if inst.parent_id != ConversationId::ROOT_ID && !surviving.include?(inst.parent_id)
+              inst.parent_id = ConversationId::ROOT_ID if inst.parent_id != ConversationId::ROOT_ID && !known.include?(inst.parent_id)
             end
           end
         end

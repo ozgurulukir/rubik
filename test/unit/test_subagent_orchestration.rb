@@ -576,6 +576,30 @@ class TestSubagentOrchestration < Minitest::Test
     gates&.each { |gate| gate << :release }
   end
 
+  def test_reap_orphans_preserves_the_true_parent_of_a_completed_child
+    gate = Queue.new
+    provider = Object.new
+    provider.define_singleton_method(:complete) do |_history, _opts = {}|
+      gate.pop
+      Struct.new(:content, :tool_calls).new("Done", [])
+    end
+
+    parent = @supervisor.spawn(role: "Parent Worker", prompt: "P", provider: provider)
+    child = @supervisor.spawn(role: "Child Worker", prompt: "C", parent_id: parent.id)
+    assert wait_until { child.terminal_and_settled? }, "the child must settle before the parent"
+
+    @supervisor.reap_orphans
+    assert_equal parent.id, child.parent_id,
+                 "a completed child keeps its parent while that parent is still known"
+
+    gate << :release
+    assert wait_until { parent.terminal_and_settled? }, "the parent must settle after release"
+    @supervisor.reap_orphans
+    assert_equal parent.id, child.parent_id, "reparenting must not rewrite a settled chain"
+  ensure
+    gate << :release if gate
+  end
+
   # =========================================================================
   # 15. Subagent Step Budget Negotiation & Archetype Inference
   # =========================================================================
@@ -929,7 +953,9 @@ class TestSubagentOrchestration < Minitest::Test
       { "role" => "Engineer", "prompt" => "Implement budget negotiation protocol" },
       { "role" => "Refactorer", "prompt" => "Refactor context manager methods" },
       { "role" => "Writer", "prompt" => "Write new test cases for subagent" },
-      { "role" => "Editor", "prompt" => "Edit prompt builder templates" }
+      { "role" => "Editor", "prompt" => "Edit prompt builder templates" },
+      { "role" => "Engineer", "prompt" => "Please implement retry support" },
+      { "role" => "Developer", "prompt" => "Can you fix the parser?" }
     ]
 
     coder_specs.each do |args|
@@ -939,7 +965,11 @@ class TestSubagentOrchestration < Minitest::Test
 
     research_specs = [
       { "role" => "Researcher", "prompt" => "Explore the project file tree and architecture" },
-      { "role" => "Analyst", "prompt" => "Check status of open background tasks" }
+      { "role" => "Analyst", "prompt" => "Check status of open background tasks" },
+      { "role" => "Researcher", "prompt" => "Research how to create a plugin" },
+      { "role" => "Researcher", "prompt" => "Research how to fix the auth bug" },
+      { "role" => "Analyst", "prompt" => "Explain how to implement retries" },
+      { "role" => "Reviewer", "prompt" => "Review the patch that fixes the crash" }
     ]
 
     research_specs.each do |args|
