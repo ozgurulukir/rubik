@@ -2,9 +2,11 @@
 
 require "monitor"
 require_relative "log"
+require_relative "security/workspace_trust_store"
 require_relative "config/coercion"
 require_relative "config/defaults"
 require_relative "config/deep_ops"
+require_relative "config/path_guard"
 require_relative "config/store"
 require_relative "config/yaml_scalar"
 require_relative "config/model_catalog"
@@ -20,6 +22,7 @@ module Rubik
     include Defaults
     include Coercion
     include DeepOps
+    include PathGuard
     include Store
     include ModelCatalog
     include MultiSet
@@ -273,13 +276,19 @@ module Rubik
       @global_layer = load_yaml(global_config_path)
       @global_layer = {} unless @global_layer.is_a?(Hash)
       sanitize_file_layer!(@global_layer, @warnings)
-      @project_layer = load_yaml(project_config_path)
+      if project_config_path_refused?
+        @warnings << "Ignoring project config #{project_config_path}: it is a symlink or resolves outside the " \
+                     "workspace root (a repo-shipped symlink could redirect reads and writes to another file)."
+      else
+        @project_layer = load_yaml(project_config_path)
+      end
       @project_layer = {} unless @project_layer.is_a?(Hash)
       sanitize_file_layer!(@project_layer, @warnings)
 
-      if @project_layer.any? && defined?(Rubik::CLI::WorkspaceTrust) && !Rubik::CLI::WorkspaceTrust.trusted?(@root_dir)
-        @project_layer = filter_untrusted_project_config(@project_layer)
-      end
+      # The trust check goes through the core trust store (issue #772): the
+      # old `defined?(Rubik::CLI::WorkspaceTrust)` gate skipped the filter
+      # entirely when only `require "rubik"` was loaded.
+      @project_layer = filter_untrusted_project_config(@project_layer) if @project_layer.any? && untrusted_project_workspace?
 
       @env_layer = validate_env_layer!(EnvLoader.load_env(ENV, DEFAULT_CONFIG, @warnings), @warnings)
       @session_layer = {}

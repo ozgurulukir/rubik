@@ -13,16 +13,6 @@ module Rubik
         File.join(@home_dir, ".rubik", "config.yml")
       end
 
-      def project_config_path
-        dot_rubik_config = File.join(@root_dir, ".rubik", "config.yml")
-        return dot_rubik_config if File.exist?(dot_rubik_config)
-
-        root_rubik_yml = File.join(@root_dir, "rubik.yml")
-        return root_rubik_yml if File.exist?(root_rubik_yml)
-
-        dot_rubik_config
-      end
-
       def store_for(scope = :project)
         scope_sym = scope.to_s.downcase.to_sym
         path = case scope_sym
@@ -57,72 +47,81 @@ module Rubik
       # `deletions` are dot-paths removed from the merged snapshot after the merge —
       # deep_merge deliberately keeps disk-only keys, so a nested delete must be
       # replayed here or the disk copy would resurrect it.
+      #
+      # The final content write goes through Platform.atomic_write (issue #772):
+      # PStore's fast save strategy opens the target path directly, so a
+      # symlinked config file would be written through. The temp+rename in
+      # atomic_write replaces a swapped-in symlink instead of following it.
       def save!(scope = :global, deletions: [])
         return self if scope.nil? || scope == false || scope.to_s.downcase == "session" || scope.to_s.downcase == "none"
 
         scope_sym = scope.to_s.downcase.to_sym == :project ? :project : :global
+        if scope_sym == :project && project_config_path_refused?
+          return { ok: false, error: "refusing to save the project config: every candidate under #{@root_dir} " \
+                                     "is a symlink or resolves outside the workspace root" }
+        end
+
         target_path = scope_sym == :project ? project_config_path : global_config_path
         begin
           FileUtils.mkdir_p(File.dirname(target_path))
         rescue SystemCallError
           nil
         end
-        store = store_for(scope_sym)
+        return { ok: false, error: "refusing to save: #{target_path} is a symlink" } if scope_sym == :project && File.symlink?(target_path)
+
         ensure_owner_only!(target_path)
 
-        validation_error = nil
-        store.transaction do
-          # Read existing data on disk
-          existing = store.roots.to_h { |k| [k, store[k]] }
-          scope_data = (scope_sym == :project ? @project_layer : @global_layer) || {}
-          merged = deep_merge(existing, deep_stringify_keys(scope_data))
+        # Read existing data on disk (read-only) instead of opening a write
+        # transaction, so the merge and validation happen before any bytes move.
+        existing = load_yaml(target_path)
+        scope_data = (scope_sym == :project ? @project_layer : @global_layer) || {}
+        merged = deep_merge(existing, deep_stringify_keys(scope_data))
 
-          # Explicitly overwrite model and role specs so stale keys from prior providers are not retained
-          if scope_data["models"].is_a?(Hash)
-            merged["models"] ||= {}
-            scope_data["models"].each do |r_name, r_spec|
-              merged["models"][r_name.to_s] = deep_dup(r_spec)
-            end
+        # Explicitly overwrite model and role specs so stale keys from prior providers are not retained
+        if scope_data["models"].is_a?(Hash)
+          merged["models"] ||= {}
+          scope_data["models"].each do |r_name, r_spec|
+            merged["models"][r_name.to_s] = deep_dup(r_spec)
           end
-          merged["model"] = deep_dup(scope_data["model"]) if scope_data["model"].is_a?(Hash)
+        end
+        merged["model"] = deep_dup(scope_data["model"]) if scope_data["model"].is_a?(Hash)
 
-          # Replay nested deletions so validate_schema sees what will be written.
-          # A blocked path means the deletion cannot reach disk and would
-          # silently resurrect on the next load — fail the save like a
-          # schema violation.
-          unapplied = Array(deletions).select { |path| deep_delete(merged, path) == :blocked }
-          validation_error = "could not apply deletion(s): #{unapplied.join(', ')}" if unapplied.any?
+        # Issue #772: the untrusted filter runs at boot, but the disk file
+        # still holds the stripped keys. A project-scope save merges them back
+        # into @project_layer and the next delete resurrects them. Strip here
+        # so both the on-disk file and the rebuilt layer stay clean.
+        merged = filter_untrusted_project_config(merged) if scope_sym == :project && untrusted_project_workspace?
 
-          # Prune redundant defaults against DEFAULT_CONFIG on save
-          pruned = Pruner.prune(merged, DEFAULT_CONFIG)
+        # Replay nested deletions so validate_schema sees what will be written.
+        # A blocked path means the deletion cannot reach disk and would
+        # silently resurrect on the next load — fail the save like a
+        # schema violation.
+        unapplied = Array(deletions).select { |path| deep_delete(merged, path) == :blocked }
+        validation_error = "could not apply deletion(s): #{unapplied.join(', ')}" if unapplied.any?
 
-          # Schema validation
-          unless validation_error
-            begin
-              validate_schema(@data)
-              validate_schema(pruned)
-            rescue ArgumentError => e
-              validation_error = e.message
-            end
-          end
-          store.abort if validation_error
+        # Prune redundant defaults against DEFAULT_CONFIG on save
+        pruned = Pruner.prune(merged, DEFAULT_CONFIG)
 
-          # Remove deleted roots
-          (store.roots - pruned.keys).each { |r| store.delete(r) }
-
-          # Save pruned entries
-          pruned.each { |k, v| store[k] = v }
-
-          if scope_sym == :project
-            @project_layer = deep_dup(pruned)
-          else
-            @global_layer = deep_dup(pruned)
+        # Schema validation
+        unless validation_error
+          begin
+            validate_schema(@data)
+            validate_schema(pruned)
+          rescue ArgumentError => e
+            validation_error = e.message
           end
         end
 
         if validation_error
           { ok: false, error: validation_error }
         else
+          Rubik::Platform.atomic_write(target_path, YAML.dump(pruned))
+          if scope_sym == :project
+            @project_layer = deep_dup(pruned)
+          else
+            @global_layer = deep_dup(pruned)
+          end
+
           if File.exist?(target_path)
             begin
               File.chmod(0o600, target_path)
@@ -140,6 +139,13 @@ module Rubik
       end
 
       private
+
+      # Issue #772: trust is resolved through the core trust store, not the
+      # interactive CLI module, so the boot filter and project-save strip work
+      # identically whether or not Rubik::CLI::WorkspaceTrust was loaded.
+      def untrusted_project_workspace?
+        !Rubik::Security::WorkspaceTrustStore.trusted?(@root_dir)
+      end
 
       # Provider api_key values persist in these stores, so the file must be
       # owner-only from the first byte on disk. YAML::Store creates a missing
