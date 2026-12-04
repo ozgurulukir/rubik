@@ -119,6 +119,41 @@ class TestWorkspaceContainmentContract < Minitest::Test
            "a drive-shaped .. escape must not be treated as contained"
   end
 
+  def test_containing_root_returns_the_matching_root_or_nil
+    assert_equal @root, Rubik::Buffer::PathValidator.containing_root(File.join(@root, "a.rb"), [@root])
+    assert_equal @allowed, Rubik::Buffer::PathValidator.containing_root(File.join(@allowed, "a.rb"), [@root, @allowed])
+    assert_nil Rubik::Buffer::PathValidator.containing_root(File.join(@outside, "a.rb"), [@root, @allowed])
+    assert_nil Rubik::Buffer::PathValidator.containing_root(File.join(@root, "a.rb"), []),
+               "an empty root list must fail closed"
+  end
+
+  def test_containing_root_collapses_dotdot_in_drive_shaped_paths
+    root = "C:/Projects/Rubik"
+
+    assert_equal root, Rubik::Buffer::PathValidator.containing_root("C:/Projects/Rubik/lib/a.rb", [root])
+    assert_nil Rubik::Buffer::PathValidator.containing_root("C:/Projects/Rubik/../secret.rb", [root]),
+               "a drive-shaped .. escape must not resolve to the root"
+  end
+
+  def test_manager_containment_root_delegates_to_the_shared_predicate
+    manager = Rubik::Buffer::Manager.new(root_dir: @root, allowed_external_dirs: [@allowed])
+
+    assert_equal [:root, @root], manager.containment_root(File.join(@root, "a.rb"))
+    assert_equal [:external, @allowed], manager.containment_root(File.join(@allowed, "a.rb"))
+    assert_nil manager.containment_root(File.join(@outside, "a.rb"))
+  end
+
+  def test_containing_root_fails_closed_on_a_symlink_escape
+    outside = Dir.mktmpdir("rubik_ws_link_outside")
+    link = File.join(@root, "escape")
+    try_symlink(outside, link)
+
+    assert_nil Rubik::Buffer::PathValidator.containing_root(File.join(link, "a.rb"), [@root]),
+               "a link inside the root must not authorize a path outside it"
+  ensure
+    remove_temp_dir(outside) if outside
+  end
+
   # ---- diagnostic ingestion uses the same contract ----------------------
 
   def lsp_payload
