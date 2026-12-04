@@ -130,7 +130,16 @@ module Rubik
       end
 
       def topological_sort_fibers(fibers)
-        sorted, cycled = FiberOrdering.sort(fibers)
+        # Issue #762: cycle detection reads only the declared provides/inject
+        # names, never the context — a mutual pair whose keys are supplied
+        # from outside (already provided at the root) activated fine at
+        # registration but then reported a false cycle on the next
+        # reconcile_all and was torn down. The satisfaction predicate drops
+        # those edges before the cycle check; the same lookup as
+        # ComponentFiber#ready_to_activate? (root-level has?) keeps the two
+        # consistent — a fiber with a dropped edge can activate without the
+        # provider, so the ordering constraint is genuinely unnecessary.
+        sorted, cycled = FiberOrdering.sort(fibers, satisfied: ->(key) { @context.has?(key) })
         handle_fiber_cycle(cycled) unless cycled.empty?
         sorted
       end

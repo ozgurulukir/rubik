@@ -108,9 +108,17 @@ class TestSpatiotemporalTeardownAndTopology < Minitest::Test
       manager.provide(:c, "service_c")
     end
 
-    # Manager#topological_sort_fibers directly tested
-    fibers = manager.fibers.values
-    sorted = manager.topological_sort_fibers(fibers)
+    # Declared-DAG ordering pinned on plain fibers against a fresh context
+    # (issue #762): the registered factories already provided their keys
+    # during the registration cascade, so the manager's own sort legitimately
+    # drops those context-satisfied edges. FiberOrdering.sort with no
+    # satisfaction predicate still orders the pure declared chain.
+    plain = [
+      Rubik::Runtime::ComponentFiber.new(name: "a", inject: [:b]) { nil },
+      Rubik::Runtime::ComponentFiber.new(name: "b", inject: [:c]) { nil },
+      Rubik::Runtime::ComponentFiber.new(name: "c") { nil }
+    ]
+    sorted, = Rubik::Runtime::FiberOrdering.sort(plain)
     assert_equal ["c", "b", "a"], sorted.map(&:name), "Topological sort must order C -> B -> A"
 
     # Trigger reconcile_all
