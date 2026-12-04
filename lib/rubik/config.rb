@@ -6,6 +6,7 @@ require_relative "security/workspace_trust_store"
 require_relative "config/coercion"
 require_relative "config/defaults"
 require_relative "config/deep_ops"
+require_relative "config/key_path"
 require_relative "config/path_guard"
 require_relative "config/store"
 require_relative "config/yaml_scalar"
@@ -91,6 +92,7 @@ module Rubik
     # so callers report honestly instead of assuming success.
     def set(key, value, persist: nil)
       res, old_val, new_val = @monitor.synchronize do
+        KeyPath.valid_config_key_path!(key, @data)
         old_val = fetch(key)
         typed_val = normalize_value(key, value)
 

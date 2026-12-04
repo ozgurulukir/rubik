@@ -58,6 +58,7 @@ module Rubik
       def set(key, value, persist: nil)
         raise ArgumentError, "Scoped child configurations cannot persist to disk (scope: #{persist.inspect})" if persisting?(persist)
 
+        KeyPath.valid_config_key_path!(key, data)
         should_notify = false
         new_val = nil
         old_val = nil

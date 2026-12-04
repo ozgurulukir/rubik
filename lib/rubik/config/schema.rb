@@ -42,6 +42,11 @@ module Rubik
         "router.mode" => { type: :enum, allowed: ["auto", "manual", "fast", "advanced"] },
         "router.sticky" => { type: :boolean },
         "connect.first_run_offer" => { type: :boolean },
+        # String-typed keys the scalar parser must not touch (issue #774):
+        # "0.5" is a shell command and "{a} {b}" is a template, not a Float /
+        # a Hash. nullable so an explicit nil clears the key back to default.
+        "project.test_command" => { type: :string, nullable: true },
+        "ui.statusline_template" => { type: :string, nullable: true },
         "repair.max_attempts" => { type: :integer, min: 0 },
         "sandbox.enabled" => { type: :boolean },
         # Free-form: the driver registry is dynamically extensible (plugins
@@ -116,8 +121,11 @@ module Rubik
 
       module_function
 
-      def validate_value!(key, val, strict: false)
-        spec = DEFINITIONS[key.to_s]
+      # `spec` may be passed explicitly (the env layer validates inferred
+      # specs against keys with no DEFINITIONS entry, issue #774); otherwise
+      # the schema definition for the key is used.
+      def validate_value!(key, val, strict: false, spec: nil)
+        spec ||= DEFINITIONS[key.to_s]
         return true unless spec
 
         return true if val.nil? && spec[:nullable]
