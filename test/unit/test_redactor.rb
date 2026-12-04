@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../test_helper"
+require "json"
 require "timeout"
 require_relative "../../lib/rubik/security/redactor"
 require_relative "../../lib/rubik/security/guard"
@@ -56,8 +57,8 @@ class TestRedactor < Minitest::Test
 
   def test_redacts_assignments
     assert_equal "password=***MASKED***", Rubik::Security::Redactor.redact("password=super_secret")
-    assert_equal "passwd: ***MASKED***", Rubik::Security::Redactor.redact("passwd: 'super_secret'")
-    assert_equal "api_key=***MASKED***", Rubik::Security::Redactor.redact("api_key=\"secret_key\"")
+    assert_equal "passwd: '***MASKED***'", Rubik::Security::Redactor.redact("passwd: 'super_secret'")
+    assert_equal "api_key=\"***MASKED***\"", Rubik::Security::Redactor.redact("api_key=\"secret_key\"")
     assert_equal "secret=***MASKED***", Rubik::Security::Redactor.redact("secret=my_secret")
     assert_equal "token=***MASKED***", Rubik::Security::Redactor.redact("token=secret_token_val")
   end
@@ -77,6 +78,69 @@ class TestRedactor < Minitest::Test
                  Rubik::Security::Redactor.redact("!provider add p http://x --api-key=#{secret}")
     assert_equal "!provider set p key ***MASKED***",
                  Rubik::Security::Redactor.redact("!provider set p key #{secret}")
+  end
+
+  def test_redacts_credential_flags_with_space_separated_values
+    assert_equal "deploy --password ***MASKED***", Rubik::Security::Redactor.redact("deploy --password hunter2")
+    assert_equal "--token ***MASKED***", Rubik::Security::Redactor.redact("--token gsk_abc1234567890")
+    assert_equal "--api-key ***MASKED***", Rubik::Security::Redactor.redact("--api-key gsk_abc1234567890")
+    assert_equal "--secret ***MASKED***", Rubik::Security::Redactor.redact("--secret hunter2")
+  end
+
+  def test_redacts_quoted_credential_flag_values_and_keeps_quotes
+    assert_equal "deploy --password \"***MASKED***\"", Rubik::Security::Redactor.redact("deploy --password \"hunter 2\"")
+    assert_equal "--secret '***MASKED***'", Rubik::Security::Redactor.redact("--secret 'hunter 2'")
+  end
+
+  def test_credential_flag_chain_masks_only_the_value_not_the_next_flag
+    assert_equal "run --token --secret ***MASKED***", Rubik::Security::Redactor.redact("run --token --secret abc")
+    assert_equal "run --password", Rubik::Security::Redactor.redact("run --password")
+    assert_equal "run --passwordish thing", Rubik::Security::Redactor.redact("run --passwordish thing")
+  end
+
+  def test_redacts_dashed_token_key_forms
+    assert_equal "access-token=***MASKED***", Rubik::Security::Redactor.redact("access-token=abc")
+    assert_equal "PRIVATE-TOKEN: ***MASKED***", Rubik::Security::Redactor.redact("PRIVATE-TOKEN: abcdef123456")
+    assert_equal "X-Gitlab-Token: ***MASKED***", Rubik::Security::Redactor.redact("X-Gitlab-Token: abcdef123456")
+    assert_equal "token-value=***MASKED***", Rubik::Security::Redactor.redact("token-value=abc")
+  end
+
+  def test_redacts_authorization_token_apikey_and_oauth_schemes
+    assert_equal "***MASKED***", Rubik::Security::Redactor.redact("Authorization: Token abcdef123456")
+    assert_equal "***MASKED***", Rubik::Security::Redactor.redact("Authorization: APIKey abcdef123456")
+    assert_equal "***MASKED***", Rubik::Security::Redactor.redact("Authorization: OAuth abcdef123456")
+    assert_equal "***MASKED***", Rubik::Security::Redactor.redact('Authorization: Digest username="admin", response="deadbeef"')
+  end
+
+  def test_redacts_cookie_headers_with_credential_cookie_names
+    assert_equal "Cookie: ***MASKED***", Rubik::Security::Redactor.redact("Cookie: access_token=abc; session=xyz")
+    assert_equal "Cookie: ***MASKED***", Rubik::Security::Redactor.redact("Cookie: session=eyJhbGciOiJIUzI1NiJ9.sig")
+    assert_equal "Cookie: ***MASKED***", Rubik::Security::Redactor.redact("Cookie: auth=abc; theme=dark")
+    assert_equal "Cookie: theme=dark; ui=light", Rubik::Security::Redactor.redact("Cookie: theme=dark; ui=light")
+  end
+
+  def test_redacts_common_token_shapes
+    assert_equal "x=***MASKED***", Rubik::Security::Redactor.redact("x=glpat-abcdefghijklmnopqrst")
+    assert_equal "***MASKED***", Rubik::Security::Redactor.redact("hf_abcdefghijklmnopqrstuvwxyz12")
+    assert_equal "***MASKED***", Rubik::Security::Redactor.redact("npm_abcdefghijklmnopqrstuvwxyz12")
+    assert_equal "***MASKED***", Rubik::Security::Redactor.redact("ya29.abcdefghijklmnopqrst")
+    assert_equal "redis://:***MASKED***@host", Rubik::Security::Redactor.redact("redis://:pw@host")
+    assert_equal "https://***MASKED***",
+                 Rubik::Security::Redactor.redact("https://hooks.slack.com/services/T0000000/B0000000/abcdefghijklmnop")
+  end
+
+  def test_redacted_json_line_still_parses
+    redacted = Rubik::Security::Redactor.redact('{"apiKey":"abc123","x":1}')
+
+    assert_equal '{"apiKey":"***MASKED***","x":1}', redacted
+    parsed = JSON.parse(redacted)
+    assert_equal "***MASKED***", parsed["apiKey"]
+    assert_equal 1, parsed["x"]
+  end
+
+  def test_assignment_replacement_keeps_surrounding_quotes_balanced
+    assert_equal "'password=***MASKED***'", Rubik::Security::Redactor.redact("'password=hunter2'")
+    assert_equal '"password=***MASKED***"', Rubik::Security::Redactor.redact('"password=hunter2"')
   end
 
   def test_redacts_env_style_and_camelcase_assignments
@@ -129,7 +193,18 @@ class TestRedactor < Minitest::Test
       "passwd: 'super_secret'",
       "api_key=\"secret_key\"",
       "secret=my_secret",
-      "token=secret_token_val"
+      "token=secret_token_val",
+      "--password hunter2",
+      "access-token=abc",
+      "Authorization: Token abcdef123456",
+      "Authorization: Digest username=\"admin\"",
+      "Cookie: session=abc123",
+      "glpat-abcdefghijklmnopqrst",
+      "hf_abcdefghijklmnopqrstuvwxyz12",
+      "npm_abcdefghijklmnopqrstuvwxyz12",
+      "ya29.abcdefghijklmnopqrst",
+      "redis://:pw@host",
+      "https://hooks.slack.com/services/T0000000/B0000000/abcdefghijklmnop"
     ]
 
     sample_secrets.each do |sec|
