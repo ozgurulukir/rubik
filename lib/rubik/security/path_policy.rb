@@ -18,7 +18,11 @@ module Rubik
         "secrets.*",
         "*.pem",
         "*.key",
-        "id_rsa*"
+        "id_rsa*",
+        "id_ed25519*",
+        "id_ecdsa*",
+        ".aws/**",
+        ".netrc"
       ].freeze
 
       # Commands whose positional arguments name write targets (issue #671).
@@ -40,6 +44,7 @@ module Rubik
         "curl" => ["-o", "--output"],
         "wget" => ["-O", "--output-document"],
         "sort" => ["-o", "--output"],
+        "unzip" => ["-d"],
         "git" => ["--separate-git-dir", "--file"]
       }.freeze
 
@@ -109,10 +114,12 @@ module Rubik
       # segments, and every pattern matches at any depth (the old `**/`
       # prefix behaviour). A de-globbed candidate closes `.en?v`-style
       # metacharacter evasions without trying to predict shell expansion.
+      # Matching is case-insensitive (FNM_CASEFOLD): on case-insensitive
+      # filesystems `.GIT/config` IS `.git/config` (issue #741).
       def critical_path?(path)
         # Linear strip (no regex on attacker-controlled input): CodeQL flagged
         # `/+\z` as a polynomial-time match on strings with many slashes.
-        norm = path.to_s.tr("\\", "/").delete_prefix("./")
+        norm = decode_path_escapes(path.to_s).delete_prefix("./")
         norm = norm[0...-1] while norm.end_with?("/")
         norm = norm.strip
         return false if norm.empty?
@@ -121,6 +128,54 @@ module Rubik
           segments = candidate.split("/").reject(&:empty?)
           @critical_patterns.any? { |pattern| pattern_matches?(pattern.to_s.tr("\\", "/"), segments) }
         end
+      end
+
+      # Bash strips unquoted backslashes before the kernel sees the path, so
+      # `echo x > .g\it/config` creates .git/config while the raw token the
+      # classifier recorded still carries the escape — decoding BEFORE
+      # matching is the only way the lexical candidates see the real target
+      # (issue #741). Windows keeps `\` as a real separator, both when a
+      # drive letter anchors the path and platform-wide.
+      def decode_path_escapes(path)
+        s = path.to_s
+        s = decode_ansi_c(s[2..-2]) if s.start_with?("$'") && s.end_with?("'")
+        s = decode_ansi_c(s) if s.match?(/\\[xXuU0-7]/)
+        return s.tr("\\", "/") if Rubik::Platform.windows? || s.match?(%r{\A[a-zA-Z]:[\\/]})
+
+        s.delete("\\")
+      end
+
+      # Mirror of Classifier::Engine#decode_ansi_c (private there; the path
+      # policy must not depend on the classifier engine): bash $'...' tokens
+      # reach this policy with the wrapper stripped but \xNN / \nnn escapes
+      # still in place.
+      def decode_ansi_c(inner)
+        inner.gsub(/\\x([0-9a-fA-F]{1,2})/) { [Regexp.last_match(1).to_i(16)].pack("C") }
+             .gsub(/\\u([0-9a-fA-F]{4})/) { ansi_unicode_char(Regexp.last_match(1)) }
+             .gsub(/\\U([0-9a-fA-F]{8})/) { ansi_unicode_char(Regexp.last_match(1)) }
+             .gsub(/\\([0-7]{1,3})/) { [Regexp.last_match(1).to_i(8)].pack("C") }
+             .gsub(/\\([\\'"abfnrtv])/) do
+          case Regexp.last_match(1)
+          when "a" then "\a"
+          when "b" then "\b"
+          when "f" then "\f"
+          when "n" then "\n"
+          when "r" then "\r"
+          when "t" then "\t"
+          when "v" then "\v"
+          else Regexp.last_match(1)
+          end
+        end
+      end
+
+      # Bash expands \uHHHH / \UHHHHHHHH to a Unicode codepoint (UTF-8).
+      # Invalid codepoints collapse to U+FFFD so they never decode to a
+      # path character the kernel would accept.
+      def ansi_unicode_char(hex)
+        codepoint = hex.to_i(16)
+        return "\uFFFD" if codepoint > 0x10FFFF || (0xD800..0xDFFF).cover?(codepoint)
+
+        [codepoint].pack("U")
       end
 
       def pattern_matches?(pattern, segments)
@@ -150,7 +205,7 @@ module Rubik
                  (!path_segments.empty? && match_segments?(pattern_segments, path_segments[1..], memo))
         end
         return false if path_segments.empty?
-        return false unless File.fnmatch?(head, path_segments.first, File::FNM_DOTMATCH)
+        return false unless File.fnmatch?(head, path_segments.first, File::FNM_DOTMATCH | File::FNM_CASEFOLD)
 
         match_segments?(tail, path_segments[1..], memo)
       end
@@ -162,6 +217,12 @@ module Rubik
         # `-f` means "force" for most git subcommands but "--file" for config;
         # add the short form only there to avoid blocking `git log -f .git`.
         names += ["-f"] if cmd_name == "git" && argv[1].to_s == "config"
+        # `git apply --directory=X` extracts a patch into X and
+        # `git checkout-index --prefix=X` synthesizes files under X — both
+        # plant executable content into a chosen tree, so gate the value
+        # like every other write-target option (issue #741).
+        names += ["--directory"] if cmd_name == "git" && argv[1].to_s == "apply"
+        names += ["--prefix"] if cmd_name == "git" && argv[1].to_s == "checkout-index"
         return [] if names.empty?
 
         targets = []
