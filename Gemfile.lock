@@ -22,7 +22,7 @@ GEM
   specs:
     ast (2.4.3)
     benchmark (0.5.0)
-    diff-lcs (2.0.0)
+    diff-lcs (2.1.0)
     fiddle (1.1.8)
     io-console (0.9.2)
     json (3.2.0)
