@@ -83,4 +83,14 @@ class TestConfigWriteValidation < Minitest::Test
 
     assert_equal 40, @config.fetch("agent.max_steps")
   end
+
+  def test_a_hash_section_must_stay_a_hash
+    # Issue #759: set("buffer", 5) reset every protected leaf under buffer to
+    # its permissive default.
+    error = assert_raises(ArgumentError) { @config.set("buffer", 5) }
+
+    assert_includes error.message, "configuration section"
+    assert_equal true, @config.fetch("buffer.model_can_apply")
+    assert_equal true, @config.fetch("buffer.exit_guard")
+  end
 end

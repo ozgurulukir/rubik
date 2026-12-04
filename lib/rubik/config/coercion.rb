@@ -13,6 +13,15 @@ module Rubik
         typed = deep_stringify_keys(Schema.coerce(key_str, parse_scalar_for_key(key_str, value)))
         Schema.validate_value!(key_str, typed, strict: true)
         section = DEFAULT_CONFIG[key_str]
+        if section.is_a?(Hash) && !section.empty? && !typed.is_a?(Hash)
+          # Issue #759: a scalar replacing a whole section (set("buffer", 5))
+          # silently reset every protected leaf under it to its permissive
+          # default. A Hash section must stay a Hash.
+          raise ArgumentError,
+                "#{key_str} is a configuration section and must be written as a Hash " \
+                "(set '#{key_str}.<key>' instead), got #{typed.inspect}"
+        end
+
         return typed unless typed.is_a?(Hash)
 
         typed = deep_dup(typed)

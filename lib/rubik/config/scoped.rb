@@ -33,6 +33,10 @@ module Rubik
       def fetch(key, default = nil)
         @monitor.synchronize do
           keys = key.to_s.split(".")
+          # "" / "." address no segment; without this guard they would return
+          # the whole overrides hash (issue #759).
+          return default if keys.empty? || keys.any?(&:empty?)
+
           # "Key present with nil" is distinct from "key absent" (issue #599):
           # an explicit nil override shadows the parent instead of falling
           # through to it.

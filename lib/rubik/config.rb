@@ -34,6 +34,7 @@ module Rubik
     OPERATOR_ONLY_CONFIG_PREFIXES = DeepOps::OPERATOR_ONLY_CONFIG_PREFIXES
 
     def self.operator_only_config_key?(key) = DeepOps.operator_only_config_key?(key)
+    def self.operator_only_config_ancestor?(key) = DeepOps.operator_only_config_ancestor?(key)
 
     attr_reader :data, :warnings, :root_dir, :home_dir,
                 :defaults_layer, :global_layer, :project_layer, :env_layer, :session_layer
@@ -72,6 +73,9 @@ module Rubik
     def fetch(key, default = nil)
       @monitor.synchronize do
         keys = key.to_s.split(".")
+        # "" / "." address no segment; without the guard they would dump the whole merged config (issue #759).
+        return default if keys.empty? || keys.any?(&:empty?)
+
         value = keys.reduce(@data) do |acc, k|
           return default unless acc.is_a?(Hash) && acc.key?(k)
 
