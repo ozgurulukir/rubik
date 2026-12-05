@@ -135,6 +135,8 @@ class TestAgentFormatContainment < Minitest::Test
     refute_equal target, scratch, "the formatter must work on a scratch copy, not the live target"
     assert_equal File.dirname(target), File.dirname(scratch),
                  "the scratch copy keeps the target's directory (formatter config discovery)"
+    assert_equal File.extname(target), File.extname(scratch),
+                 "the scratch copy keeps the target's extension so formatters can infer the parser"
     assert_equal ORIGINAL, File.binread(target), "the disk target stays untouched until !apply"
     rel = "lib/x.rb"
     assert ctx.buffer_manager.dirty_files.key?(rel), "the staged edit sets the dirty flag"

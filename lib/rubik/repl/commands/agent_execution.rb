@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "fileutils"
+require "securerandom"
 require "shellwords"
 require_relative "base"
 require_relative "../../storage/layout"
@@ -224,9 +225,8 @@ module Rubik
           buffer = ctx.buffer_manager
           full = File.expand_path(rel, buffer.root_dir)
           original = buffer.read(rel, from_disk: true)
-          scratch = File.join(File.dirname(full), ".#{File.basename(full)}.rubik-format-#{Process.pid}-#{rand(1_000_000)}")
+          scratch = create_format_scratch!(full, original)
           begin
-            File.binwrite(scratch, original)
             adapter = Base.adapter_for(ctx)
             res = adapter.format_code(scratch)
             ctx.out.puts res[:output]
@@ -248,6 +248,26 @@ module Rubik
           ctx.out.puts Rubik::Tools::DiagnosticReporter.render_permission_denied(rel, operation: "format", reason: e.message)
         rescue StandardError => e
           ctx.out.puts "[Rubik] Format staging failed (target untouched, nothing staged): #{e.class}: #{e.message}"
+        end
+
+        # The scratch keeps the target's extension so extension-driven
+        # formatters (prettier/biome) can infer the parser — with the old
+        # trailing `.rubik-format-*` extension prettier refused the file with
+        # "No parser could be inferred". O_EXCL also means a symlink planted
+        # in the (repo-controlled) target directory fails the create instead
+        # of receiving the write.
+        private_class_method def self.create_format_scratch!(full, content)
+          dir = File.dirname(full)
+          ext = File.extname(full)
+          base = File.basename(full, ext)
+          scratch = File.join(dir, ".#{base}.rubik-format-#{Process.pid}-#{SecureRandom.hex(8)}#{ext}")
+          begin
+            File.open(scratch, File::WRONLY | File::CREAT | File::EXCL | File::BINARY) { |file| file.write(content) }
+          rescue StandardError
+            FileUtils.rm_f(scratch)
+            raise
+          end
+          scratch
         end
 
         private_class_method def self.register_sh_command(shell)
