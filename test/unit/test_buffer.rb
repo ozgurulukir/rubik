@@ -33,6 +33,18 @@ class TestBuffer < Minitest::Test
     end
   end
 
+  def test_read_and_disk_hash_treat_directories_as_missing
+    FileUtils.mkdir_p(File.join(@temp_dir, "adir"))
+
+    assert_nil @manager.read("adir"), "a directory is not readable content"
+    assert_nil @manager.disk_hash("adir"), "a directory has no content hash"
+  end
+
+  def test_nul_byte_paths_are_rejected_as_invalid_paths
+    assert_raises(Rubik::Buffer::InvalidPathError) { @manager.read("bad\u0000name") }
+    assert_raises(Rubik::Buffer::InvalidPathError) { @manager.write("bad\u0000name", "x") }
+  end
+
   def test_atomic_apply_flushes_dirty_files_to_disk
     file_path = "lib/code.rb"
     @manager.write(file_path, "def hello; end")

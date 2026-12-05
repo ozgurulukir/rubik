@@ -124,7 +124,13 @@ module Rubik
       end
 
       def sanitize_path(path, for_write: false)
-        expanded = File.expand_path(path.to_s, @root_dir)
+        expanded = begin
+          File.expand_path(path.to_s, @root_dir)
+        rescue ArgumentError => e
+          # A NUL byte (or another malformed name) is a path-policy
+          # rejection, not an internal ArgumentError (issue #766).
+          raise InvalidPathError, "Invalid path '#{path}': #{e.message}"
+        end
 
         # Boundary containment (symlink escape): lexical prefix matching is
         # the floor; containment_root additionally resolves symlinks on BOTH
@@ -207,7 +213,9 @@ module Rubik
 
           if from_disk
             full_path = File.expand_path(rel_path, @root_dir)
-            return nil unless File.exist?(full_path)
+            # A directory is not readable content — answer nil like a missing
+            # file instead of raising Errno::EISDIR (issue #766).
+            return nil unless File.file?(full_path)
 
             return read_file_content(full_path)
           elsif @buffer.key?(rel_path)
@@ -215,7 +223,7 @@ module Rubik
           end
 
           full_path = File.expand_path(rel_path, @root_dir)
-          return nil unless File.exist?(full_path)
+          return nil unless File.file?(full_path)
 
           content = read_file_content(full_path)
           @original_hashes[rel_path] = Digest::SHA256.hexdigest(content)
@@ -242,7 +250,7 @@ module Rubik
           rel_path = sanitize_path(path, for_write: true)
           if reset_baseline || !@original_hashes.key?(rel_path)
             full_path = File.expand_path(rel_path, @root_dir)
-            @original_hashes[rel_path] = (Digest::SHA256.hexdigest(read_file_content(full_path)) if File.exist?(full_path))
+            @original_hashes[rel_path] = (Digest::SHA256.hexdigest(read_file_content(full_path)) if File.file?(full_path))
           end
 
           @buffer[rel_path] = content.dup
@@ -437,6 +445,16 @@ module Rubik
         ext && [:external, ext]
       end
 
+      # Apply-time write authorization (issue #766): a workspace grant
+      # revoked after content was buffered must still block the write.
+      # Re-runs the for_write branch of sanitize_path (critical-path guard
+      # plus external-root/external-dir grants) immediately before the
+      # atomic write, so apply time no longer checks containment alone.
+      def verify_write_authorization!(rel_path)
+        sanitize_path(rel_path, for_write: true)
+        true
+      end
+
       def external_modification_policy
         raw = if @config.is_a?(Rubik::Config)
                 Rubik::Storage::Layout.config_get(@config, "buffer.on_external_modification", "skip")
@@ -452,10 +470,10 @@ module Rubik
 
       def disk_hash(rel_path)
         full_path = File.expand_path(rel_path, @root_dir)
-        return nil unless File.exist?(full_path)
+        return nil unless File.file?(full_path)
 
         Digest::SHA256.hexdigest(read_file_content(full_path))
-      rescue Errno::ENOENT, Errno::EACCES
+      rescue Errno::ENOENT, Errno::EACCES, Errno::EISDIR
         nil
       end
 

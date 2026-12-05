@@ -39,6 +39,10 @@ module Rubik
       ID_PATTERN = /\A([a-z]+)\.(\d+)\.([0-9a-f]{16})\z/
       HASH_PREFIX_MIN = 8
       REF_PATTERN = /\A[a-zA-Z0-9._-]+\z/
+      # resolve_record answers the tip.satır form BEFORE it consults aliases,
+      # so an alias minted in that shape is permanently unreachable — reject
+      # it at the ref write boundary (issue #764).
+      TYPE_ROW_REF_PATTERN = /\A[a-z]+\.\d+\z/
       # File::NOFOLLOW is POSIX-only; on Windows the advisory-flock guard
       # remains and only the symlink refusal is unavailable.
       LOCK_NOFOLLOW = defined?(File::NOFOLLOW) ? File::NOFOLLOW : 0
@@ -134,7 +138,11 @@ module Rubik
 
             records = records.reject { |r| r["row"] == record["row"] } << record
             ensure_project_dirs
-            meta_bump_counts(meta, type) unless existing
+            # Counts are re-derived from the record set on every write (SSOT),
+            # so a stale counter left by a crash between save_meta and
+            # write_records heals on the next put instead of compounding
+            # (issue #764). Delete already derives the same way.
+            meta["counts"] = (meta["counts"] || {}).merge(type => records.size)
             meta_set_ref(meta, ref, record["id"]) if ref
             # Journal order (issue #562): commit the allocator state BEFORE the
             # entity row. A crash between the two writes then costs a row number
@@ -261,10 +269,19 @@ module Rubik
             target = resolve_record(records, id.to_s, meta)
             return nil unless target
 
-            write_records(type, records.reject { |r| r["row"] == target["row"] })
-            meta["counts"] = (meta["counts"] || {}).then { |c| c.merge(type => [c[type].to_i - 1, 0].max) }
+            remaining = records.reject { |r| r["row"] == target["row"] }
+            # Derive the count from the records that will remain on disk: a
+            # previously drifted counter heals here instead of compounding a
+            # -1 on top of stale state (issue #764).
+            meta["counts"] = (meta["counts"] || {}).then { |c| c.merge(type => remaining.size) }
             meta["refs"] = meta.fetch("refs", {}).reject { |_k, v| v == target["id"] }
+            # Journal order mirrors put (issue #562): commit the meta state
+            # BEFORE the entity row disappears. A crash in between then costs
+            # a stale count on a still-readable row — the next write of the
+            # type re-derives it — instead of a dangling ref and an
+            # over-count that never self-heal (issue #764).
             save_meta(meta)
+            write_records(type, remaining)
             touch_index(meta)
             target
           end
@@ -410,11 +427,6 @@ module Rubik
         row
       end
 
-      def meta_bump_counts(meta, type)
-        counts = (meta["counts"] ||= {})
-        counts[type] = counts[type].to_i + 1
-      end
-
       def meta_set_ref(meta, name, id)
         # One ref-name guard for BOTH alias-creation paths (issue #602):
         # put(ref:) previously skipped the validation set_ref enforces, so
@@ -422,6 +434,10 @@ module Rubik
         # permanently unreadable refs route.
         name = name.to_s
         raise ArgumentError, "invalid ref name '#{name}'" unless name.match?(REF_PATTERN)
+        # "memory.7" resolves as tip.satır before aliases are tried, so the
+        # alias would be unreachable and Vakanuvis.upsert would mint a
+        # duplicate row — refuse it at the write boundary (issue #764).
+        raise ArgumentError, "ref name '#{name}' shadows the type.row lookup form and would never resolve as an alias" if name.match?(TYPE_ROW_REF_PATTERN)
 
         refs = (meta["refs"] ||= {})
         refs[name] = id
@@ -436,16 +452,28 @@ module Rubik
         path = readable_meta_path
         return {} unless path
 
-        JSON.parse(File.read(path, encoding: "UTF-8").scrub)
+        parsed = JSON.parse(File.read(path, encoding: "UTF-8").scrub)
+        return parsed if parsed.is_a?(Hash)
+
+        # Valid JSON that is not an object (hand edit: "[]", "42", null)
+        # wedges every meta consumer exactly like a parse error — allocate_row,
+        # refs, summary and alias resolution all index into it. Degrade the
+        # same way: warn, quarantine on write paths, return {} (issue #764;
+        # the index_snapshot non-Hash hardening precedent).
+        degrade_meta(path, quarantine, "non-object meta.json (#{parsed.class})")
       rescue JSON::ParserError
-        # Degrade to {} on read (pinned), but preserve the corrupt bytes so a
-        # later save cannot silently erase every ref/count (issue #692). Only
-        # write paths quarantine: a read must not mutate the filesystem.
-        suffix = quarantine ? "; original quarantined" : ""
-        Rubik::Log.warn(:storage, "#{path}: corrupt meta.json — refs and counts reset#{suffix}")
-        quarantine_corrupt_meta(path) if quarantine
-        {}
+        degrade_meta(path, quarantine, "corrupt meta.json")
       rescue Errno::ENOENT
+        {}
+      end
+
+      # Degrade to {} on read (pinned), but preserve the unreadable bytes so a
+      # later save cannot silently erase every ref/count (issue #692). Only
+      # write paths quarantine: a read must not mutate the filesystem.
+      def degrade_meta(path, quarantine, detail)
+        suffix = quarantine ? "; original quarantined" : ""
+        Rubik::Log.warn(:storage, "#{path}: #{detail} — refs and counts reset#{suffix}")
+        quarantine_corrupt_meta(path) if quarantine
         {}
       end
 

@@ -49,6 +49,7 @@ module Rubik
             # damıtıcı doğmaz. Turn satırları ayak izini değiştirmez: saf
             # turn akışında derleme boşa yakılmaz.
             @compile_footprint = nil
+            @retry_pending = false # a requeued digest awaits a tick even when clean (#767)
           end
 
           # ---- Seam 1: maestro tool thread'i (Harness#digest delege eder) --
@@ -141,10 +142,13 @@ module Rubik
 
           # ---- Seam 3: worker thread'inin flush noktası (Harness#maintain) --
 
-          # Toplu doğum kararı, kirli işarete bağlıdır (v2 §4-V5): kalıcı
-          # içerik değişmediyse damıtıcı yakılmaz.
+          # Toplu doğum kararı kirli işarete bağlıdır (v2 §4-V5): kalıcı içerik
+          # değişmediyse yakılmaz; requeue'lu hedefli işler temizken bile yeniden doğar (#767).
           def flush_tick
-            spawn_job!(batch: true) if dirty?
+            retry_pending = @lock.synchronize { @retry_pending }
+            spawned = spawn_job!(batch: true) if dirty? || retry_pending
+            @lock.synchronize { @retry_pending = @pending_digests.any?(&:target) } if retry_pending
+            spawned
           end
 
           # Salt-okunuma peeki (test/kurcalama yüzeyi): kuyruğun başını
@@ -213,13 +217,15 @@ module Rubik
           end
 
           # Requeue while attempts remain; after the cap release the slot and
-          # leave a durable trace. Without the cap an uncompilable target
-          # respawns an LLM on every flush forever (issue #694).
+          # leave a durable trace (an uncompilable target must not respawn forever, #694).
           def retry_or_drop(job, detail)
             attempts = job[:attempts].to_i + 1
             if attempts < MAX_DISTILLER_ATTEMPTS
               job[:attempts] = attempts
-              @lock.synchronize { @pending_digests << job }
+              @lock.synchronize do
+                @pending_digests << job
+                @retry_pending = true
+              end
               Vakanuvis.log_via(@dmesg, :warn,
                                 "#{detail} — digest requeued (attempt #{attempts}/#{MAX_DISTILLER_ATTEMPTS})")
             else
@@ -276,8 +282,8 @@ module Rubik
           end
 
           # Kalıcı içerik ayak izi: sabit id + içerik hash'i + durum.
-          # Annal'ın yalnız turn satırları ayıklanır; diğer not değişiklikleri
-          # ve mevcut kart/sayfa güncellemeleri derleyiciyi yeniden kirletir.
+          # Annal'ın turn satırları ve tavan kesme işareti ayıklanır; diğer
+          # not değişiklikleri ve kart/sayfa güncellemeleri kirletir.
           def footprint
             ["memory", "wiki", "note"].flat_map do |type|
               @store.list(type: type).sort_by(&:id).map do |summary|
@@ -286,7 +292,7 @@ module Rubik
 
                 hash = record["hash"]
                 if type == "note" && (Vocabulary::ANNAL_TAGS - Array(record["tags"])).empty?
-                  body = record["body"].to_s.lines.grep_v(/\A- \[\d+\] turn .*\(event=turn\.\d+\.[^)]*\)\s*\z/).join.rstrip
+                  body = record["body"].to_s.lines.grep_v(/\A- \[\d+\] turn .*\(event=turn\.\d+\.[^)]*\)\s*\z/).reject { |l| l.strip == AnnalWriter::TRIM_MARKER }.join.rstrip
                   hash = Digest::SHA256.hexdigest([record["title"], body, record["tags"], record["links"]].to_json)
                 end
                 [type, summary.id, hash, record["status"]]

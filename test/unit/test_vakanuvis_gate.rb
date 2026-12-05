@@ -179,6 +179,24 @@ class TestVakanuvisGate < Minitest::Test
                  "a failed run must return the digest job to the queue — the receipt's promise survives"
   end
 
+  def test_flush_tick_respawns_a_requeued_targeted_digest_on_a_clean_footprint
+    sup = FakeSup.new(result: nil)
+    g = gate(supervisor: sup)
+    g.mark_compiled! # clean footprint: a durable-content flush would stay idle
+    assert_nil g.flush_tick, "a clean footprint spawns nothing"
+
+    g.submit("stalled topic")
+    assert_equal 1, sup.spawn_calls.size, "submit spawns the first run"
+    g.completion_event(completion("subagent-distill-1", state: "failed"))
+    assert_equal "wiki.stalled-topic", g.peek_job(batch: false)[:target],
+                 "the incomplete run requeues the targeted digest"
+
+    inst = g.flush_tick
+    refute_nil inst, "a requeued targeted digest must respawn even when the footprint is clean (issue #767)"
+    assert_equal 2, sup.spawn_calls.size
+    assert_equal({ queued: [], in_flight: ["wiki.stalled-topic"] }, g.job_targets)
+  end
+
   def test_completion_event_requeues_the_job_when_harvest_crashes_mid_write
     crashing = FakeSup.new(result: "wiki.x\n# Page\nbody that is long enough to pass the length gate.\n")
     def crashing.get(_id) = raise("store IO exploded during harvest")

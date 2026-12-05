@@ -78,8 +78,8 @@ module Rubik
         ToolOutput.error(DiagnosticReporter.render_permission_denied(path, operation: "read", reason: e.message))
       rescue SystemCallError, ArgumentError => e
         ToolOutput.error(DiagnosticReporter.render_io_error(path, e, operation: "read"))
-      rescue Rubik::Buffer::InvalidPathError
-        ToolOutput.error(DiagnosticReporter.render_traversal_blocked(path))
+      rescue Rubik::Buffer::InvalidPathError => e
+        ToolOutput.error(e.message.include?("null byte") ? DiagnosticReporter.render_io_error(path, e, operation: "read") : DiagnosticReporter.render_traversal_blocked(path))
       end
     end
 
