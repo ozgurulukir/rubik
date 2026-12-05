@@ -9,14 +9,15 @@ Unit dosya sayısı hızla büyüyor (2026-09-16'da 180, 2026-10-06'da 297, 2026
 artık tarihlenmiş anlık ölçümlerdir — karşılaştırma yapmadan önce taze profil alın.
 Son taze ölçüm (2026-10-06): `test:unit_once` 1445.7s / 2836 runs / 18366 assertions
 (0'e inen bilinen timing flake'leri için aşağıdaki flake notuna bakın); `SLOW_UNIT_FILES`
->15s eşiğiyle 16 dosyada sabit (Rakefile; taze profille yeniden senkronlanmalı).
+>15s eşiğiyle `dev/slow_unit_files.rb` içinde sabittir (güncel sayı için:
+`ruby -r./dev/slow_unit_files -e 'puts SLOW_UNIT_FILES.size'`; taze profille yeniden senkronlanmalı).
 
 | Komut | Ne yapar |
 |---|---|
 | `bundle exec rake` | default = `test:unit_once` + `test:integration` — süreler süit büyüklüğüyle değişir; güncel sayılar için taze profil alın |
 | `bundle exec rake test` | tam serial referans koşumu (değişmedi; karşılaştırma/kas belleği) |
-| `bundle exec rake test:fast` | unit eksi 16 yavaş dosya — hızlı geri bildirim (184s @ 2026-09-16, 180 dosya) |
-| `bundle exec rake test:slow` | yalnız 16 yavaş dosya (ayrık koşum, 248s @ 2026-09-16) |
+| `bundle exec rake test:fast` | unit eksi `SLOW_UNIT_FILES` (`dev/slow_unit_files.rb`) — hızlı geri bildirim (184s @ 2026-09-16, 180 dosya) |
+| `bundle exec rake test:slow` | yalnız `SLOW_UNIT_FILES` (`dev/slow_unit_files.rb`; ayrık koşum, 248s @ 2026-09-16) |
 | `bundle exec rake test:unit_once` | tüm unit tek proses (boot 1×) — 1445.7s / 2836 runs (2026-10-06, 297 dosya) |
 | `bundle exec rake test:parallel[4]` | proses-bazlı pilot, 4 worker — 195.9s, %64.5 kazanç (2026-09-16 ölçümü; opt-in; N=6/8 timing-fragil) |
 | `bundle exec rake test:profile` | per-file CSV profili |
@@ -33,7 +34,9 @@ makine yükü altında yanlış kırmızı verebilir — izole koşumda geçerle
 
 Bu dizin, performans/davranış incelemeleri sırasında yazılan ve **ileride
 tekrar ihtiyaç duyulabilecek** bağımsız script'leri içerir. Üretim kodu
-değildir; `rake test` ve gem yüklemesi bu dosyaları kullanmaz.
+değildir; `rake test` bu script'leri çalıştırmaz, ancak Rakefile test
+seçimini `dev/slow_unit_files.rb` sabitinden okur. Gem yüklemesi bu dizini
+kullanmaz.
 
 Tüm script'ler depo kökünden çalışır ve mutlak yol gerektirmez:
 

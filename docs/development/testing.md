@@ -11,13 +11,13 @@ range.
 | --- | --- |
 | `bundle exec rake test` | Full suite (unit + integration), serial loader — the reference run |
 | `bundle exec rake` | Same full suite via single-process loaders (`test:unit_once` + `test:integration`) |
-| `bundle exec rake test:fast` | Unit tests minus the 17 measured slow files (excluded via `SLOW_UNIT_FILES`) |
+| `bundle exec rake test:fast` | Unit tests minus the measured slow files (`SLOW_UNIT_FILES` in `dev/slow_unit_files.rb`) |
 | `bundle exec rake test:slow` | Only the isolated slow unit files |
 | `bundle exec rake test:unit` / `test:integration` | One directory tree only |
 | `bundle exec rake test:parallel[4]` | N parallel worker processes; **N=4 is the only measured 0-failure config** on the dev machine (6/8 trip timing-fragile tests) |
 | `bundle exec rake test:parallel:stable[4]` | The parallel-stable gate (issue #384): N workers over unit files minus `SLOW_UNIT_FILES` **and** `TIMING_SENSITIVE_FILES`; also exports `RUBIK_TEST_PERF_RELAX=1` so remaining perf budgets degrade to report-only warns |
 | `bundle exec rake test:stable` | Serial one-process run of the stable selection (same exclusions, **hard** budgets — no `PERF_RELAX`) |
-| `bundle exec rake test:profile` | Per-file wall-time profile → `_report/unit_profile.csv`; refresh after touching sleep/thread-heavy tests, then update `SLOW_UNIT_FILES` in the `Rakefile` |
+| `bundle exec rake test:profile` | Per-file wall-time profile → `_report/unit_profile.csv`; refresh after touching sleep/thread-heavy tests, then update `SLOW_UNIT_FILES` in `dev/slow_unit_files.rb` |
 | `bundle exec rake test:badge` | Runs the full suite and rewrites the README test badges with the verified test count and date, linking directly to CI runs; refuses a red suite (`dev/update_test_badge.rb`) |
 | `bundle exec ruby -Ilib -Itest test/unit/test_x.rb` | Single file, fastest feedback loop |
 
@@ -119,7 +119,7 @@ tests fail on their assertions, not on a nil deref.
   `remove_temp_dir` (retry helper in `test/test_helper.rb`), never raw
   `FileUtils.remove_entry`, in teardown.
 - **Timing-fragile tests** (sleep/thread-heavy) are quarantined in
-  `SLOW_UNIT_FILES` rather than deleted; they still run in `rake test`,
+  `SLOW_UNIT_FILES` (`dev/slow_unit_files.rb`) rather than deleted; they still run in `rake test`,
   `test:slow`, and CI-parity full runs.
 - **Loopback capacity & p50 scaling on Windows** (`test/unit/test_concurrency_capacity.rb`):
   intermittent loopback socket timeouts / p50 jitter under local machine load;

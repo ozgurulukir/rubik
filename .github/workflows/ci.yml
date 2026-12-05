@@ -118,9 +118,10 @@ jobs:
           ruby "$GEM_HOME/bin/rubik" --version 2>&1 | tee ci-results/cli-smoke.log
           ruby -e 'require "rubik"; puts Rubik::VERSION' 2>&1 | tee ci-results/require-smoke.log
       # Full suite in two loaders: fast first (fails in ~2 min on the common
-      # case), then the 17 measured-slow files that test:fast excludes. Each
-      # step reports coverage under its own simplecov command name so the
-      # final artifact merges all three suites instead of only the last.
+      # case), then the measured-slow files in dev/slow_unit_files.rb that
+      # test:fast excludes. Each step reports coverage under its own
+      # simplecov command name so the final artifact merges all three suites
+      # instead of only the last.
       - name: Fast unit suite
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         run: bundle exec rake test:parallel:fast[2] 2>&1 | tee ci-results/fast.log
