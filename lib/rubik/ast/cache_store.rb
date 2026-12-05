@@ -345,11 +345,10 @@ module Rubik
         cached_digest = cached_info["digest"] || cached_info[:digest]
         return false unless cached_digest
 
-        current_digest = begin
-          Digest::SHA256.file(full_path).hexdigest
-        rescue Errno::ENOENT, Errno::EACCES
-          nil
-        end
+        # Same text-mode view the writer hashed (see hash_file): hashing raw
+        # bytes here would invalidate every entry under Windows newline
+        # translation.
+        current_digest = hash_file(full_path)
         return false unless current_digest == cached_digest
 
         true
