@@ -44,6 +44,7 @@ module Rubik
       def popen_capture(*, timeout: 15, chdir: Dir.pwd, timeout_message: nil, error_message: nil, on_io_error: nil)
         on_io_error ||= DEFAULT_ON_IO_ERROR
         start_time = Time.now
+        deadline = monotonic_now + timeout.to_f
         stdout_str = ""
         stderr_str = ""
         exit_code = 127
@@ -53,7 +54,13 @@ module Rubik
         timed_out = false
 
         begin
-          Open3.popen3(*, chdir: chdir) do |stdin, stdout, stderr, wait_thr|
+          # pgroup: true puts the child (and every descendant that does not
+          # detach) in its own process group, so a descendant that outlives
+          # the direct child can still be killed at the deadline. Windows has
+          # no process groups; there the deadline path only closes the pipes.
+          spawn_opts = { chdir: chdir }
+          spawn_opts[:pgroup] = true unless windows?
+          Open3.popen3(*, **spawn_opts) do |stdin, stdout, stderr, wait_thr|
             pid = wait_thr.pid if wait_thr.respond_to?(:pid)
             # Snapshot identity on the spawning thread, before either kill
             # path can run. The watchdog used to snapshot it itself, but the
@@ -63,8 +70,14 @@ module Rubik
             child_identity = process_identity(pid)
             watchdog = spawn_deadline_watchdog(pid, timeout, child_identity, deadline_hit)
             t_out, t_err = start_drain_threads(stdin, stdout, stderr, on_io_error)
-            stdout_str, stderr_str, exit_code =
-              collect_drained_output(t_out, t_err, wait_thr, watchdog, on_io_error)
+            stdout_str, stderr_str, exit_code, drain_truncated =
+              collect_drained_output(t_out, t_err, wait_thr, watchdog, on_io_error,
+                                     stdout: stdout, stderr: stderr, deadline: deadline, pid: pid)
+            # A drain that outlived the deadline means an orphan held the
+            # write end after the child exited (issue #773): treat the run as
+            # a timeout so the caller gets a bounded result, not the orphan's
+            # lifetime.
+            deadline_hit[0] ||= drain_truncated
           end
           raise Timeout::Error, "execution expired" if deadline_hit[0]
         rescue Timeout::Error
@@ -141,6 +154,11 @@ module Rubik
       end
 
       KILL_TREE_GRACE_SECONDS = 0.2
+
+      # Grace window after closing a truncated pipe's read end; the blocked
+      # reader normally dies immediately on the IOError, this bounds the wait
+      # before the reader thread is force-killed (issue #773).
+      DRAIN_REAP_SECONDS = 0.2
 
       # PATH-resolved process helpers are a trust boundary: a poisoned PATH
       # could make `pgrep`/`ps` print attacker-chosen PIDs into the kill list.
@@ -266,21 +284,70 @@ module Rubik
         [t_out, t_err]
       end
 
-      # Wait for the drain threads and the child, map the exit status to a
-      # code, then tear the threads down in the ensure: the watchdog first
-      # (so it cannot fire into a recycled pid), then the readers.
-      def collect_drained_output(t_out, t_err, wait_thr, watchdog, on_io_error)
+      # Wait for the child, then drain each pipe with the deadline as an
+      # upper bound (issue #773): a descendant that outlives the direct child
+      # can hold the write end forever, so joining the reader unconditionally
+      # would hang past the timeout. When a drain is truncated its read end is
+      # closed and the child's process group is killed. The watchdog and the
+      # readers are torn down last in the ensure (watchdog first, so it cannot
+      # fire into a recycled pid).
+      def collect_drained_output(t_out, t_err, wait_thr, watchdog, on_io_error,
+                                 stdout: nil, stderr: nil, deadline: nil, pid: nil)
+        truncated = false
         begin
-          out = t_out.value.to_s
-          err = t_err.value.to_s
           status = wait_thr.value
           code = status.exitstatus || (status.signaled? ? (128 + (status.termsig || 1)) : 1)
+          out, out_truncated = drain_value(t_out, stdout, deadline)
+          err, err_truncated = drain_value(t_err, stderr, deadline)
+          truncated = out_truncated || err_truncated
+          kill_process_group(pid) if truncated
         ensure
           cancel_watchdog(watchdog)
           stop_drain_thread(t_out, :stdout_kill, on_io_error)
           stop_drain_thread(t_err, :stderr_kill, on_io_error)
         end
-        [out, err, code]
+        [out, err, code, truncated]
+      end
+
+      # Join a reader thread until `deadline`, then hand back its output. A
+      # join timeout means an orphan still holds the write end after the
+      # direct child exited: close the read end to make the blocked `read`
+      # raise, so this call returns at the deadline rather than the orphan's
+      # lifetime. Output captured before the close is discarded, matching the
+      # killed-child timeout path where the caller reports a timeout instead.
+      def drain_value(thread, io, deadline)
+        return [thread.value.to_s, false] if deadline.nil?
+
+        return [thread.value.to_s, false] if thread.join([deadline - monotonic_now, 0.0].max)
+
+        close_quietly(io)
+        thread.join(DRAIN_REAP_SECONDS)
+        thread.kill if thread.alive?
+        [String.new, true]
+      end
+
+      def close_quietly(io)
+        io&.close
+      rescue StandardError
+        nil
+      end
+
+      # Kill the child's dedicated process group (spawned with pgroup: true).
+      # Only called when a drain was truncated, which proves at least one
+      # descendant in the group is alive holding our pipe — so the group id
+      # cannot have been recycled. Never signal our own group.
+      def kill_process_group(pid)
+        return unless pid&.positive?
+        return if windows?
+        return if pid == ::Process.getpgrp
+
+        ::Process.kill("KILL", -pid)
+      rescue StandardError
+        nil
+      end
+
+      def monotonic_now
+        ::Process.clock_gettime(::Process::CLOCK_MONOTONIC)
       end
 
       def cancel_watchdog(watchdog)
