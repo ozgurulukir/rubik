@@ -144,6 +144,12 @@ module Rubik
 
         idx = context_index
         return nil if idx && !idx.additional_roots.empty?
+        # The scanner lists symlinked FILES while `rg` skips them unless
+        # --follow is used — and --follow would also follow symlinked
+        # DIRECTORIES, escaping the root or looping. Prefer the pure-Ruby
+        # path, which reads exactly the indexed universe, whenever an
+        # in-scope indexed file is a symlink.
+        return nil if symlinked_in_scope?(idx, path_filter, ext_filter)
 
         glob = nil
         unless ext_filter.empty?
@@ -169,6 +175,18 @@ module Rubik
         scoped_dirty = dirty.select { |f| pass_path?(f, path_filter) && pass_extension?(f, ext_filter) }
 
         merge_native_results(native, scoped_dirty, regex, max_results)
+      end
+
+      # The scanner marks symlinked FILES in the index so the rg fast path
+      # can defer to the Ruby path instead of silently missing them (rg
+      # ignores symlinks without --follow, which would also escape the root).
+      def symlinked_in_scope?(idx, path_filter, ext_filter)
+        return false unless idx.respond_to?(:files)
+
+        idx.files.any? do |file_key, info|
+          info.is_a?(Hash) && info[:symlink] &&
+            pass_path?(file_key, path_filter) && pass_extension?(file_key, ext_filter)
+        end
       end
 
       # Memory-scans the dirty buffer files and merges them with the disk
