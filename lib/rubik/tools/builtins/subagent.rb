@@ -263,8 +263,18 @@ module Rubik
         when "resume"
           id = resolve_id(args)
           if id.empty?
-            resumed = sup.resume_all
-            return resumed.empty? ? "No paused subagents to resume." : "Resumed subagent(s): #{resumed.join(', ')}."
+            report = sup.resume_all
+            return "No paused subagents to resume." if report[:resumed].empty? && report[:expired].empty?
+
+            lines = []
+            lines << "Resumed subagent(s): #{report[:resumed].join(', ')}." unless report[:resumed].empty?
+            # Honest resume report (#810 item 3 / #800): a park that expired
+            # to :failed mid-report is disclosed, never counted as resumed.
+            unless report[:expired].empty?
+              lines << "#{report[:expired].size} paused subagent(s) had already expired to :failed and were not " \
+                       "resumed (#{report[:expired].join(', ')})."
+            end
+            return lines.join(" ")
           end
 
           if sup.resume(id, additional_steps: args["steps"] || args[:steps])

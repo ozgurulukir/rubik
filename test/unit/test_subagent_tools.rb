@@ -96,7 +96,7 @@ class TestSubagentTools < Minitest::Test
       @wait_timeouts = []
       @extend_budget_result = true
       @resume_result = true
-      @resume_all_result = ["subagent-1"]
+      @resume_all_result = { resumed: ["subagent-1"], expired: [] }
       @redeploy_result = nil
       @reap_result = ["subagent-1"]
       @kill_result = true
