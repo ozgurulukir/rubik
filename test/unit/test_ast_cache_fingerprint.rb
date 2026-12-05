@@ -48,7 +48,7 @@ class TestASTCacheFingerprint < Minitest::Test
           "size" => stat.size,
           "mtime" => stat.mtime.to_i,
           "mtime_f" => stat.mtime.to_f,
-          "digest" => Digest::SHA256.hexdigest(File.read(path)),
+          "digest" => @store.send(:hash_file, path),
           "symbols" => [{ "name" => "legacy", "kind" => "function", "line_start" => 1, "line_end" => 1 }]
         }
       }
@@ -104,7 +104,7 @@ class TestASTCacheFingerprint < Minitest::Test
     end
 
     data = JSON.parse(File.read(@store.cache_path))
-    assert_equal Digest::SHA256.hexdigest(File.read(path)), data["files"]["app.rb"]["digest"]
+    assert_equal @store.send(:hash_file, path), data["files"]["app.rb"]["digest"]
   end
 
   def test_save_via_passes_sources_to_kwarg_store

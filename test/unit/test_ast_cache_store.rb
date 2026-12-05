@@ -218,7 +218,7 @@ class TestASTCacheStore < Minitest::Test
     File.write(file_path, "def legacy_fn; end\n")
 
     stat = File.stat(file_path)
-    digest = Digest::SHA256.hexdigest(File.read(file_path))
+    digest = @store.send(:hash_file, file_path)
 
     payload = {
       "version" => Rubik::AST::CacheStore::SCHEMA_VERSION,
@@ -254,7 +254,7 @@ class TestASTCacheStore < Minitest::Test
     File.write(file_path, "def foo; end\n")
 
     stat = File.stat(file_path)
-    digest = Digest::SHA256.hexdigest(File.read(file_path))
+    digest = @store.send(:hash_file, file_path)
 
     valid_info = {
       "size" => stat.size,
@@ -305,7 +305,7 @@ class TestASTCacheStore < Minitest::Test
     outside_file = File.join(outside_dir, "secret.rb")
     File.write(outside_file, "def secret; end\n")
     stat = File.stat(outside_file)
-    digest = Digest::SHA256.hexdigest(File.read(outside_file))
+    digest = @store.send(:hash_file, outside_file)
 
     entry = {
       "size" => stat.size, "mtime" => stat.mtime.to_i, "mtime_f" => stat.mtime.to_f,
@@ -388,7 +388,7 @@ class TestASTCacheStore < Minitest::Test
 
     # The extraction digest follows the text-mode source the extractor parsed
     # (Extractor#read_content), not the raw bytes (Windows newline translation).
-    assert @store.save({ file_path => [symbol] }, digests: { file_path => Digest::SHA256.hexdigest(File.read(file_path)) })
+    assert @store.save({ file_path => [symbol] }, digests: { file_path => @store.send(:hash_file, file_path) })
 
     data = JSON.parse(File.read(@store.cache_path))
     assert_equal(["current_name"], data["files"]["current.rb"]["symbols"].map { |s| s["name"] })
