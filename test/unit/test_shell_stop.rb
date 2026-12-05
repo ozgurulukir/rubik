@@ -66,7 +66,7 @@ class TestShellStop < Minitest::Test
       begin
         raise "original failure"
       ensure
-        shell.stop
+        shell.stop(unwinding: true)
       end
     rescue RuntimeError => e
       in_flight = e
@@ -93,7 +93,7 @@ class TestShellStop < Minitest::Test
       begin
         raise "original failure"
       ensure
-        shell.stop
+        shell.stop(unwinding: true)
       end
     rescue RuntimeError => e
       in_flight = e
@@ -101,6 +101,31 @@ class TestShellStop < Minitest::Test
 
     assert_equal "original failure", in_flight.message
     assert_equal [:runtime_disposal, :lsp], steps
+    refute shell.running?
+  end
+
+  # Issue #785: `$!` is non-nil for the whole dynamic extent of a rescue, so
+  # answering "in flight?" with it swallowed a deferred signal whenever stop
+  # was called from a rescue body that would then return normally.
+  def test_deferred_signal_is_raised_when_stop_runs_from_a_rescue_body
+    shell = build_shell
+    steps = []
+    shell.runtime_manager.define_singleton_method(:dispose!) do
+      steps << :runtime_disposal
+      raise Interrupt, "second ctrl-c"
+    end
+    shell.lsp_manager.define_singleton_method(:stop_all) { steps << :lsp }
+
+    begin
+      raise "handled elsewhere"
+    rescue RuntimeError
+      error = assert_raises(Interrupt) { shell.stop }
+      assert_equal "second ctrl-c", error.message,
+                   "a handled rescue must not suppress the deferred signal"
+    end
+
+    assert_equal [:runtime_disposal, :lsp], steps,
+                 "the deferred signal must be raised only after every teardown step ran"
     refute shell.running?
   end
 end

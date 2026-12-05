@@ -68,6 +68,24 @@ class TestConfigWriteValidation < Minitest::Test
     assert_equal "never", reloaded.fetch("ui.color")
   end
 
+  # Issue #785: delete and fetch must agree with set on dotted paths — a
+  # trailing empty segment addresses nothing instead of the whole section.
+  def test_delete_rejects_trailing_dot_and_leaves_the_section_intact
+    assert_raises(ArgumentError) { @config.delete("ui.") }
+
+    assert_equal true, @config.fetch("ui.banner"), "the ui section must survive a malformed delete"
+    assert_nil @config.fetch("ui.")
+    assert_equal :fallback, @config.fetch("ui.", :fallback)
+  end
+
+  def test_scoped_delete_and_fetch_reject_trailing_dot
+    scoped = @config.extend
+
+    assert_raises(ArgumentError) { scoped.delete("ui.") }
+    assert_nil scoped.fetch("ui.")
+    assert_equal true, scoped.fetch("ui.banner")
+  end
+
   def test_traversal_through_an_existing_scalar_node_is_rejected
     error = assert_raises(ArgumentError) { @config.set("mcp.timeout.x", 1) }
 

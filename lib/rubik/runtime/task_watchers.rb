@@ -20,6 +20,9 @@ module Rubik
       def spawn_completion_watcher(task, stdin, wait_thr, target_ctx, owned_scope: false)
         Thread.new do
           status = wait_thr.value
+          # Issue #785: resolve the owning Init once; the second lookup could
+          # disagree with the first and disposed a scope Init still owns.
+          init = resolve_init(target_ctx)
           @monitor.synchronize do
             if task.status == :running
               task.exit_code = status.exitstatus
@@ -28,14 +31,14 @@ module Rubik
             end
             TaskRetention.prune!(@tasks)
           end
-          resolve_init(target_ctx)&.get(task.id)&.sync_state!
+          init&.get(task.id)&.sync_state!
           # Issue #763: with no Init configured (the bare-construction path)
           # nothing ever reaps the per-task scope — every completed task used
           # to leave one undisposed child context and its dead kill inverse
           # on the parent for the session's lifetime. When an Init unit owns
           # the task, Kernel::Init#reap_dead_units! disposes the scope by
           # contract and the watcher stays hands-off.
-          dispose_completed_scope(task, target_ctx) if owned_scope && resolve_init(target_ctx).nil?
+          dispose_completed_scope(task, target_ctx) if owned_scope && init.nil?
         rescue StandardError => e
           Rubik::Log.warn(:runtime, "Task #{task.id} completion watcher failed: #{e.class}: #{e.message}")
         ensure

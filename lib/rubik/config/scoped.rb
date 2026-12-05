@@ -32,7 +32,7 @@ module Rubik
 
       def fetch(key, default = nil)
         @monitor.synchronize do
-          keys = key.to_s.split(".")
+          keys = key.to_s.split(".", -1)
           # "" / "." address no segment; without this guard they would return
           # the whole overrides hash (issue #759).
           return default if keys.empty? || keys.any?(&:empty?)
@@ -55,9 +55,7 @@ module Rubik
         end
       end
 
-      def [](key)
-        fetch(key)
-      end
+      def [](key) = fetch(key)
 
       def set(key, value, persist: nil)
         raise ArgumentError, "Scoped child configurations cannot persist to disk (scope: #{persist.inspect})" if persisting?(persist)
@@ -85,6 +83,7 @@ module Rubik
         new_val = nil
         old_val = nil
         res = @monitor.synchronize do
+          KeyPath.valid_config_key_path!(key)
           old_val = fetch(key)
           deep_delete(@overrides, key)
           new_val = fetch(key)

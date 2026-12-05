@@ -72,7 +72,7 @@ module Rubik
     # Retrieves a configuration value by dot-separated key path.
     def fetch(key, default = nil)
       @monitor.synchronize do
-        keys = key.to_s.split(".")
+        keys = key.to_s.split(".", -1)
         # "" / "." address no segment; without the guard they would dump the whole merged config (issue #759).
         return default if keys.empty? || keys.any?(&:empty?)
 
@@ -85,9 +85,7 @@ module Rubik
       end
     end
 
-    def [](key)
-      fetch(key)
-    end
+    def [](key) = fetch(key)
 
     # Sets a configuration value at a dot-separated key path, optionally
     # persisting to disk. Returns the persist outcome — {ok: true, path:,
@@ -97,6 +95,7 @@ module Rubik
     def set(key, value, persist: nil)
       res, old_val, new_val = @monitor.synchronize do
         KeyPath.valid_config_key_path!(key, @data)
+        return untrusted_project_write_rejection(key) if untrusted_project_write_blocked?(key, persist) # rubocop:disable Layout/EmptyLineAfterGuardClause
         old_val = fetch(key)
         typed_val = normalize_value(key, value)
 
@@ -147,6 +146,7 @@ module Rubik
     # outcome (see set); notifies listeners on change.
     def delete(key, persist: nil)
       res, old_val, new_val = @monitor.synchronize do
+        KeyPath.valid_config_key_path!(key)
         old_val = fetch(key)
         blocked = deep_delete(@data, key) == :blocked
         return { ok: false, error: "cannot delete '#{key}': path traverses a non-hash value" } if blocked

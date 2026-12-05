@@ -200,9 +200,10 @@ class TestKernelInit < Minitest::Test
 
     reaped = @init.reap_dead_units!
     assert_equal 150, reaped.size
-    assert_operator @init.size, :<=, Rubik::Runtime::TaskRetention::LIMIT,
-                    "the Init registry must never hold more dead units than the task retention cap (issue #763)"
-    assert_equal 0, @init.size
+    # Issue #785: `size <= LIMIT` was vacuous after reaping to zero. Assert
+    # the eviction invariant: no reaped unit or ordering id may linger.
+    assert_empty @init.units, "reaped units must be evicted from @units (issue #763)"
+    assert_empty @init.instance_variable_get(:@order), "reaped ids must be evicted from @order (issue #763)"
     assert_nil @init.get("unit-0")
   end
 

@@ -29,11 +29,15 @@ module Rubik
 
         dependents = Hash.new { |h, k| h[k] = Set.new }
         in_degree = Hash.new(0)
+        # Issue #785: one context lookup per distinct dependency key per sort,
+        # not one per consumer that declares it.
+        satisfied_cache = {}
+        satisfaction = ->(key) { satisfied_cache.fetch(key) { satisfied_cache[key] = satisfied.call(key) } } if satisfied
         fibers.each do |consumer|
           needed = (Array(consumer.inject) + Array(consumer.requires)).map { |d| d.to_s.downcase }
           prereqs = Set.new
           needed.each do |k|
-            next if satisfied&.call(k)
+            next if satisfaction&.call(k)
 
             providers = (provider_map[k] || []) + (provider_map[Rubik::Coeffects.canonical(k)] || [])
             providers.each { |p| prereqs << p if p != consumer && fibers.include?(p) }

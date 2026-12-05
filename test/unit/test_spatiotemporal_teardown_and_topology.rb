@@ -130,6 +130,24 @@ class TestSpatiotemporalTeardownAndTopology < Minitest::Test
     manager&.dispose!
   end
 
+  # Issue #785: the satisfaction predicate is a context lookup; sort must
+  # consult it once per distinct dependency key, not once per declaration.
+  def test_fiber_ordering_caches_satisfaction_lookups_per_key
+    fibers = [
+      Rubik::Runtime::ComponentFiber.new(name: "a", inject: [:shared, :shared]) { nil },
+      Rubik::Runtime::ComponentFiber.new(name: "b", inject: [:shared]) { nil },
+      Rubik::Runtime::ComponentFiber.new(name: "c", provides: [:shared]) { nil }
+    ]
+    calls = Hash.new(0)
+
+    Rubik::Runtime::FiberOrdering.sort(fibers, satisfied: lambda { |key|
+      calls[key] += 1
+      false
+    })
+
+    assert_equal({ "shared" => 1 }, calls, "satisfaction must be cached per key inside one sort")
+  end
+
   def test_topological_sort_with_explicit_provides_and_requires
     manager = Rubik::Runtime::Manager.new
     events = []

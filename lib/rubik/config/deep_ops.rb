@@ -131,6 +131,23 @@ module Rubik
         target[last_key] = value
       end
 
+      # Issue #784: an untrusted project-scope write to a key the boot/save
+      # filter strips would report success and stay in memory while persisting
+      # nothing. Fail closed before either state is mutated.
+      def untrusted_project_write_blocked?(key, persist)
+        return false unless persist.to_s.downcase.to_sym == :project && untrusted_project_workspace?
+
+        top = key.to_s.split(".", 2).first.to_s
+        SENSITIVE_PROJECT_CONFIG_KEYS.include?(top) || Rubik::Config.operator_only_config_key?(key) ||
+          Rubik::Config.operator_only_config_ancestor?(key)
+      end
+
+      def untrusted_project_write_rejection(key)
+        { ok: false, reason: :untrusted_project,
+          error: "Cannot persist '#{key}' to the project config because this workspace is not trusted. " \
+                 "To fix, trust the workspace (RUBIK_TRUST_WORKSPACE=1) or write to the global config." }
+      end
+
       # Drop every operator-only key from a repo-shipped config, at any
       # depth. A workspace that has not been trusted must not be able to
       # redirect providers, auto-apply edits, spawn subagents or open

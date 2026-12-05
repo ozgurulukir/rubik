@@ -470,6 +470,10 @@ class TestTaskManager < Minitest::Test
       150.times { |i| manager.start("ruby -e 'exit 0' # #{i}") }
     end
     assert wait_until(5.0, step: 0.01) { manager.list.none?(&:running?) }
+    # Issue #785: task status flips terminal BEFORE the watcher disposes the
+    # scope, so wait on the disposal invariant itself instead of the status.
+    assert wait_until(5.0, step: 0.01) { @context.disposable_count == baseline_inverses },
+           "the completion watcher must dispose every manager-owned per-task scope"
 
     assert_operator manager.list.size, :<=, Rubik::Runtime::TaskRetention::LIMIT,
                     "the task registry stays within its retention cap"

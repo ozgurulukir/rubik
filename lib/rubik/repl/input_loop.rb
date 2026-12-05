@@ -44,6 +44,7 @@ module Rubik
         multiline_buffer = []
         heredoc_delimiter = nil
         last_line_at = nil
+        completed = false
         print_banner
         maybe_offer_connect_wizard! if respond_to?(:maybe_offer_connect_wizard!)
         Rubik::REPL::InterruptHandler.with_handler do
@@ -56,9 +57,10 @@ module Rubik
             last_line_at = result[:last_line_at]
           end
         end
+        completed = true
       ensure
         @interactive_prompt_loop = false
-        stop
+        stop(unwinding: !completed)
       end
 
       # Plan 91 — Explicit paste mode: `!paste` starts a line-collector
