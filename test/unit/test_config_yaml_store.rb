@@ -219,4 +219,50 @@ class TestConfigYamlStore < Minitest::Test
     saver&.join(5)
     saver&.kill
   end
+
+  # Issue #772 lock-in (raised again by #807): save! ends in
+  # Platform.atomic_write, so a failure during the write must surface as an
+  # ok:false result while the previous on-disk bytes stay byte-identical —
+  # never a truncated half-document that would fail to boot.
+  def test_save_failure_mid_write_preserves_original_bytes
+    config = Rubik::Config.new(root_dir: @temp_root, home_dir: @temp_home)
+    assert config.set("model.provider", "ollama", persist: :global)[:ok]
+    path = config.global_config_path
+    original = File.binread(path)
+
+    real_open = File.method(:open)
+    result = nil
+    File.stub(:open, lambda { |open_path, *args, &blk|
+      if open_path.to_s.include?(".tmp.")
+        blk.call(MidWriteBoomIO.new)
+      else
+        real_open.call(open_path, *args, &blk)
+      end
+    }) do
+      result = config.set("model.provider", "mistral", persist: :global)
+    end
+
+    refute result[:ok], "a torn save must surface its failure instead of reporting ok"
+    assert_includes result[:error], "power cut mid-write"
+    assert_equal original, File.binread(path),
+                 "a failed save must leave the original config bytes untouched"
+    assert_empty Dir.glob("#{path}.tmp.*"), "the in-flight temp file must be cleaned up"
+
+    reloaded = Rubik::Config.new(root_dir: @temp_root, home_dir: @temp_home)
+    assert_equal "ollama", reloaded.fetch("model.provider")
+  end
+
+  # Fake target for File.open whose write explodes mid-atomic-write, mirroring
+  # test_platform.rb's FsyncBoomIO seam fake.
+  class MidWriteBoomIO
+    def write(*)
+      raise IOError, "power cut mid-write"
+    end
+
+    def flush = true
+
+    def fsync = true
+
+    def close = true
+  end
 end
