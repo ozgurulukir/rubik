@@ -35,6 +35,20 @@ module Rubik
         nil
       end
 
+      # Extract the provider's message from an in-band error payload. Some
+      # gateways report failures inside an HTTP 200 body as
+      # {"error": "<string>"} or {"error": {"message": "..."}}; both the
+      # streaming formatters and the batch providers share this extraction
+      # so the two paths surface the same text (issue #744).
+      def self.in_band_error_message(error, fallback:)
+        message = if error.is_a?(Hash)
+                    error["message"] || error[:message] || error.to_s
+                  else
+                    error.to_s
+                  end
+        message.to_s.empty? ? fallback : message.to_s
+      end
+
       protected
 
       def extract_role(message)
@@ -160,12 +174,7 @@ module Rubik
         # check the event is silently dropped and the turn ends as a partial
         # success (issue #674 finding 2).
         if (error = parsed["error"])
-          message = if error.is_a?(Hash)
-                      error["message"] || error[:message] || error.to_s
-                    else
-                      error.to_s
-                    end
-          raise ClientError, message.to_s.empty? ? "OpenAI streaming error" : message.to_s
+          raise ClientError, BaseFormatter.in_band_error_message(error, fallback: "OpenAI streaming error")
         end
 
         choices = parsed["choices"] || []
@@ -437,12 +446,7 @@ module Rubik
         # degrades into a bare chunk with no text/done/error, so the turn ends
         # empty with nothing to report (issue #556).
         if (error = parsed["error"])
-          message = if error.is_a?(Hash)
-                      error["message"] || error[:message] || error.to_s
-                    else
-                      error.to_s
-                    end
-          raise ClientError, message.to_s.empty? ? "Ollama streaming error" : message.to_s
+          raise ClientError, BaseFormatter.in_band_error_message(error, fallback: "Ollama streaming error")
         end
 
         chat_msg = parsed["message"].is_a?(Hash) ? parsed["message"] : {}

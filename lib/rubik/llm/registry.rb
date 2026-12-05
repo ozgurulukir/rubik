@@ -363,18 +363,21 @@ module Rubik
         models.each do |m_entry|
           if m_entry.is_a?(Hash)
             m_name = m_entry["name"]
-            c_limit = m_entry["context_limit"] || m_entry["context_window"] || 32_768
+            # Keep missing limits nil so context_limit_for can fall through
+            # to the provider-level limit instead of pinning the generic
+            # 32,768 default (issue #745).
+            c_limit = m_entry["context_limit"] || m_entry["context_window"]
             @models_catalog["#{p_name}/#{m_name}"] = {
               provider: p_name,
               name: m_name,
-              context_limit: c_limit.to_i,
+              context_limit: c_limit&.to_i,
               endpoint: endpoint
             }
           elsif m_entry.is_a?(String)
             @models_catalog["#{p_name}/#{m_entry}"] = {
               provider: p_name,
               name: m_entry,
-              context_limit: 32_768,
+              context_limit: nil,
               endpoint: endpoint
             }
           end

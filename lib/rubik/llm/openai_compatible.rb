@@ -3,6 +3,7 @@
 require_relative "provider"
 require_relative "client"
 require_relative "formatter"
+require_relative "message_sanitizer"
 require "json"
 
 module Rubik
@@ -101,6 +102,10 @@ module Rubik
           **HTTPClient.retry_opts_from(opts)
         )
 
+        if (error = in_band_error(res_json))
+          raise ClientError, BaseFormatter.in_band_error_message(error, fallback: "OpenAI response error")
+        end
+
         build_response(res_json, messages)
       end
 
@@ -151,6 +156,19 @@ module Rubik
         end
         req_headers.merge!(opts[:headers]) if opts[:headers].is_a?(Hash)
         req_headers
+      end
+
+      # Some gateways return an HTTP 200 with an in-band error object instead
+      # of failing the request. The stream path raises for that shape; the
+      # batch path must not degrade it into an empty response (issue #744).
+      def in_band_error(res_json)
+        return nil unless res_json.is_a?(Hash)
+
+        error = res_json["error"] || (res_json["data"].is_a?(Hash) ? res_json["data"]["error"] : nil)
+        # An empty body (""/{}/[]) is not an error signal; only raise when
+        # the provider actually attached a message (#744).
+        error = nil if error.respond_to?(:empty?) && error.empty?
+        error
       end
 
       def build_response(res_json, messages)

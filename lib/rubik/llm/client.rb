@@ -398,9 +398,8 @@ module Rubik
         uri = parse_and_validate_uri(url_str)
 
         effective_timeout = idle_timeout || timeout
-        state = { surfaced: false, events: 0 }
+        state = { surfaced: false, events: 0, transport_retries: 0 }
         req = build_post_request(uri, headers, payload, accept: "text/event-stream")
-        attempts = 0
         retries = 0
         rate_limit_retries = 0
         start_time = Process.clock_gettime(Process::CLOCK_MONOTONIC)
@@ -410,7 +409,6 @@ module Rubik
         end
 
         begin
-          attempts += 1
           if http_factory
             http = http_factory.call(uri)
             http.read_timeout = effective_timeout if http.respond_to?(:read_timeout=)
@@ -446,15 +444,23 @@ module Rubik
 
             retries = new_retries
           end
+          # The failed attempt reached response headers, but no event was
+          # delivered. Clear the flag so a transport reset on the retry is
+          # still eligible for its one clean fresh-socket retry (issue #744).
+          state[:surfaced] = false
           retry
         rescue ClientError
           raise
         rescue *RETRYABLE_ERRORS, IOError => e
           # Transparent fresh-socket retry ONLY while literally nothing has
           # reached the caller: no headers, no events. A stale pooled idle
-          # socket manifests exactly like this.
-          clean_retry = !state[:surfaced] && attempts < 2
-          retry if clean_retry
+          # socket manifests exactly like this. The budget is one clean
+          # retry per call, tracked separately from the HTTP-status retry
+          # counters so an earlier 429/5xx does not spend it (issue #744).
+          if !state[:surfaced] && state[:transport_retries].zero?
+            state[:transport_retries] += 1
+            retry
+          end
           raise ClientError.new("Network error during stream from #{uri.host}: #{e.message}", transient: true)
         rescue StandardError => e
           # Everything else is wrapped once without retrying. That includes

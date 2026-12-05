@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../test_helper"
+require "json"
 require "rubik/connect/models_dev"
 require "rubik/llm/openai_compatible"
 
@@ -92,6 +93,58 @@ class TestConnectModelsDev < Minitest::Test
 
     assert_equal :stale, res[:source]
     assert_equal "Groq", res[:catalog]["groq"]["name"]
+  end
+
+  # Issue #745: the catalog is multi-MB JSON, so it must not inherit the
+  # probe-grade 1 MiB body cap. This double goes through the real
+  # Response/bounded_response path instead of returning a pre-parsed hash.
+  class BodyAwareResponse
+    attr_reader :code, :body
+
+    def initialize(body, code: "200")
+      @body = body
+      @code = code
+    end
+
+    def read_body
+      yield body
+    end
+
+    def [](_name) = nil
+  end
+
+  def oversized_catalog_body
+    body = JSON.generate(
+      "providers" => {
+        "big" => { "api" => "https://big.example/v1", "name" => "Big", "models" => {} },
+        "padding" => { "name" => "x" * 1_200_000 }
+      }
+    )
+    assert_operator body.bytesize, :>, Rubik::Connect::Http::MAX_BODY_BYTES
+    body
+  end
+
+  def test_load_accepts_catalog_body_larger_than_the_probe_cap
+    res = ModelsDev.load(
+      home_dir: @home, now: -> { @now },
+      fetcher: ->(_uri) { BodyAwareResponse.new(oversized_catalog_body) }
+    )
+
+    assert_equal :fresh, res[:source]
+    assert res[:catalog].key?("big")
+    assert File.exist?(ModelsDev.cache_path(@home))
+  end
+
+  def test_load_uses_oversized_fetch_even_when_stale_cache_exists
+    ModelsDev.load(home_dir: @home, now: -> { @now }, fetcher: fetcher_returning(catalog_fixture))
+
+    res = ModelsDev.load(
+      home_dir: @home, now: -> { @now + (10 * ModelsDev::TTL_SECONDS) },
+      fetcher: ->(_uri) { BodyAwareResponse.new(oversized_catalog_body) }
+    )
+
+    assert_equal :fresh, res[:source]
+    assert res[:catalog].key?("big")
   end
 
   def test_load_no_cache_no_network_yields_none
