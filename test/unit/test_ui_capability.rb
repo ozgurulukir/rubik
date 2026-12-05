@@ -58,6 +58,29 @@ class TestUICapability < Minitest::Test
     assert_equal "hello", Rubik::UI::Capability.strip_ansi("hello")
   end
 
+  def test_strip_ansi_removes_osc_sequences
+    assert_equal "", Rubik::UI::Capability.strip_ansi("\e]52;c;abc\e")
+    assert_equal "", Rubik::UI::Capability.strip_ansi("\e]52;c;abc\e\\")
+    assert_equal "", Rubik::UI::Capability.strip_ansi("\e]52;c;abc\a")
+    assert_equal "hello", Rubik::UI::Capability.strip_ansi("\e]0;title\ahello")
+  end
+
+  def test_strip_ansi_removes_osc_before_a_following_escape
+    assert_equal "red", Rubik::UI::Capability.strip_ansi("\e]52;c;abc\e[31mred\e[0m")
+  end
+
+  def test_strip_ansi_removes_backspaces_and_control_bytes
+    cleaned = Rubik::UI::Capability.strip_ansi("safe\b\b\brm -rf")
+
+    refute_includes cleaned, "\b"
+    assert_equal "saferm -rf", cleaned
+    assert_equal "ab", Rubik::UI::Capability.strip_ansi("a\x00\ab")
+  end
+
+  def test_strip_ansi_preserves_layout_whitespace
+    assert_equal "a\tb\nc\r", Rubik::UI::Capability.strip_ansi("a\tb\nc\r")
+  end
+
   def test_color_disabled_for_non_tty
     refute Rubik::UI::Capability.color?(StringIO.new)
   end

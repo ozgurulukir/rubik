@@ -107,11 +107,24 @@ module Rubik
           return text.to_s
         end
 
-        pastel.decorate(text.to_s, *style)
+        pastel.decorate(utf8_safe(text.to_s), *style)
       end
 
       def glyph(name)
         glyphs.fetch(name, "")
+      end
+
+      private
+
+      # Pastel decorates through String#gsub, which raises ArgumentError on
+      # invalid UTF-8 (project basenames, branch names and legacy formatter
+      # text are outside the validated model path). Plain output is passed
+      # through untouched; decorated output is scrubbed to valid UTF-8.
+      def utf8_safe(text)
+        encoded = text.encoding == Encoding::UTF_8 ? text : text.encode(Encoding::UTF_8)
+        encoded.valid_encoding? ? encoded : encoded.dup.force_encoding(Encoding::UTF_8).scrub
+      rescue Encoding::UndefinedConversionError, Encoding::InvalidByteSequenceError, Encoding::ConverterNotFoundError
+        text.dup.force_encoding(Encoding::UTF_8).scrub
       end
     end
   end
