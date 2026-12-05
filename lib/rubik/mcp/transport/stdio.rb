@@ -28,6 +28,7 @@ module Rubik
         # limit on a newline-free flood (issue #676).
         MAX_STDOUT_LINE_BYTES = 1_048_576
         SERVER_REQUEST_ERROR_CODE = -32_601
+        OVERSIZED_LINE_ERROR_CODE = -32_600
         TOOLS_LIST_CHANGED = "notifications/tools/list_changed"
 
         attr_reader :command, :args, :env, :inherit_env, :root_dir, :running, :wait_thr
@@ -62,6 +63,7 @@ module Rubik
           @cv = ConditionVariable.new
           @responses = {}
           @closed = false
+          @close_complete = false
           @generation = 0
           @child_identity = nil
           @pending_requests = Set.new
@@ -129,6 +131,7 @@ module Rubik
             @mutex.synchronize do
               @running = true
               @closed = false
+              @close_complete = false
               @generation += 1
               @req_id = 0
               @responses.clear
@@ -192,29 +195,25 @@ module Rubik
             # Never take @write_mutex here: a writer may be stalled in
             # write_until, and killing the child (below) is precisely what
             # unblocks it. Waiting for the write lock would deadlock teardown.
+            return if @close_complete
+
             child_died = false
             # Capture before @wait_thr is nil'd below: the child-died diagnostic
             # must still report WHICH server process failed to start.
             exited_pid = @wait_thr&.pid
             @mutex.synchronize do
-              return if @closed
-
               child_died = !@running
               @closed = true
               @running = false
             end
 
-            begin
-              @reader_thr&.kill
-            rescue StandardError
-              nil
-            end
-
-            begin
-              @stderr_thr&.kill
-            rescue StandardError
-              nil
-            end
+            current = Thread.current
+            # Server-request replies are written from the reader thread. If the
+            # child already exited that write raises EPIPE and calls close from
+            # the reader itself; killing/joining self would skip the rest of the
+            # teardown (issue #746), so defer those steps to the next close.
+            kill_thread(@reader_thr) unless @reader_thr.nil? || @reader_thr.equal?(current)
+            kill_thread(@stderr_thr) unless @stderr_thr.nil? || @stderr_thr.equal?(current)
 
             if @wait_thr&.alive?
               pid_to_kill = @wait_thr.pid
@@ -245,19 +244,13 @@ module Rubik
               nil
             end
 
-            begin
-              @reader_thr&.join(0.5)
-            rescue StandardError
-              nil
-            ensure
+            unless @reader_thr.nil? || @reader_thr.equal?(current)
+              join_thread(@reader_thr)
               @reader_thr = nil
             end
 
-            begin
-              @stderr_thr&.join(0.5)
-            rescue StandardError
-              nil
-            ensure
+            unless @stderr_thr.nil? || @stderr_thr.equal?(current)
+              join_thread(@stderr_thr)
               @stderr_thr = nil
             end
 
@@ -271,6 +264,11 @@ module Rubik
               @pending_requests.clear
               @cv.broadcast
             end
+
+            # A close running ON the reader/stderr thread could not kill or
+            # join itself above; leaving the terminal flag clear makes the
+            # next stop/open pick up that remaining join (issue #746).
+            @close_complete = true unless @reader_thr.equal?(current) || @stderr_thr.equal?(current)
           end
         end
         alias stop close
@@ -333,6 +331,20 @@ module Rubik
           base.merge(
             @env.transform_keys(&:to_s).transform_values(&:to_s)
           )
+        end
+
+        # Thread#kill/join can raise (dead thread, current thread). Teardown
+        # must survive those so one bad thread never aborts a close midway.
+        def kill_thread(thread)
+          thread&.kill
+        rescue StandardError
+          nil
+        end
+
+        def join_thread(thread)
+          thread&.join(0.5)
+        rescue StandardError
+          nil
         end
 
         def write_message(msg_hash)
@@ -525,8 +537,7 @@ module Rubik
             return nil if @eof_stdout && @stdout_buffer.empty?
 
             if @stdout_buffer.bytesize > MAX_STDOUT_LINE_BYTES
-              Rubik::Log.warn(:mcp, "dropping oversized MCP stdout line (> #{MAX_STDOUT_LINE_BYTES} bytes)")
-              discard_oversized_stdout_line
+              fail_oversized_stdout_line
               next
             end
 
@@ -541,6 +552,38 @@ module Rubik
               return line.strip
             end
           end
+        end
+
+        # An oversized line is dropped rather than buffered without bound. If
+        # its leading "id" names a pending request, fail that request NOW with
+        # a protocol error naming the cap instead of leaving the caller to hit
+        # an opaque timeout (issue #746).
+        def fail_oversized_stdout_line
+          id = extract_leading_response_id(@stdout_buffer)
+          Rubik::Log.warn(:mcp, "dropping oversized MCP stdout line (> #{MAX_STDOUT_LINE_BYTES} bytes)")
+          discard_oversized_stdout_line
+          return if id.nil?
+
+          handle_incoming_message({
+                                    "jsonrpc" => "2.0",
+                                    "id" => id,
+                                    "error" => {
+                                      "code" => OVERSIZED_LINE_ERROR_CODE,
+                                      "message" => "MCP response exceeded the #{MAX_STDOUT_LINE_BYTES}-byte stdout line cap and was dropped"
+                                    }
+                                  })
+        end
+
+        # The id sits near the start of a JSON-RPC response; scan only a small
+        # prefix so a runaway line is never duplicated just to find it.
+        def extract_leading_response_id(buffer)
+          prefix = buffer.byteslice(0, 512) || buffer
+          match = prefix.match(/"id"\s*:\s*("(?:\\.|[^"\\])*"|-?\d+)/)
+          return nil unless match
+
+          JSON.parse(match[1])
+        rescue JSON::ParserError, ArgumentError
+          nil
         end
 
         def discard_oversized_stdout_line

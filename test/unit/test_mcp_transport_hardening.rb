@@ -3,6 +3,7 @@
 require_relative "../test_helper"
 require "json"
 require "tmpdir"
+require "stringio"
 
 # Issue #676: the stdio transport must answer id-bearing server requests,
 # surface tools/list_changed, and bound the stdout line it buffers.
@@ -124,5 +125,123 @@ class TestMcpTransportHardening < Minitest::Test
     end
 
     assert_equal [{ "ok" => true }], handled
+  end
+
+  # Issue #746: a valid reply over the cap must fail the pending request with
+  # an explicit protocol error naming the cap, not surface as an opaque timeout.
+  def test_oversized_response_fails_pending_request_immediately
+    max = Rubik::MCP::Transport::Stdio::MAX_STDOUT_LINE_BYTES
+    oversized = "#{JSON.dump({ 'jsonrpc' => '2.0', 'id' => 1, 'result' => { 'data' => 'x' * (max + 10_000) } })}\n"
+    @transport.instance_variable_set(:@stdout, StringIO.new(oversized))
+
+    error = nil
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    requester = Thread.new do
+      @transport.send_request("big/response", {}, timeout: 3)
+    rescue StandardError => e
+      error = e
+    end
+    wait_until(2.0) { @transport.instance_variable_get(:@pending_requests).include?(1) }
+    @transport.send(:start_reader_thread)
+    requester.join(4)
+    elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+
+    assert_instance_of Rubik::MCP::ProtocolError, error
+    assert_includes error.message, max.to_s, "the error must name the stdout line cap"
+    assert_operator elapsed, :<, 2.0, "an oversized reply must fail immediately, not time out"
+  end
+
+  class EpipeStdin
+    attr_reader :closed
+
+    def initialize
+      @closed = false
+    end
+
+    def closed? = @closed
+
+    def close = (@closed = true)
+
+    def write_nonblock(*) = raise(Errno::EPIPE, "child already exited")
+
+    def flush; end
+  end
+
+  class PingThenEofStdout
+    attr_reader :closed
+
+    def initialize
+      @closed = false
+      @sent = false
+    end
+
+    def closed? = @closed
+
+    def close = (@closed = true)
+
+    def readpartial(_size)
+      raise EOFError, "server exited" if @sent
+
+      @sent = true
+      "#{JSON.dump({ 'jsonrpc' => '2.0', 'id' => 1, 'method' => 'ping' })}\n"
+    end
+  end
+
+  class WatchedWaiter
+    attr_reader :joined
+
+    def initialize
+      @alive = true
+      @joined = false
+    end
+
+    def pid = 999_999
+
+    def alive? = @alive
+
+    def join(_timeout = nil)
+      @alive = false
+      @joined = true
+      self
+    end
+  end
+
+  # Issue #746: the server sends a request then exits. The reader answers it,
+  # hits EPIPE, and calls close from inside the reader thread; a later stop
+  # must still finish the teardown (pipes closed, waiter reaped) instead of
+  # returning early at the closed guard.
+  def test_stop_finishes_teardown_after_reader_hits_epipe
+    stdin = EpipeStdin.new
+    stdout = PingThenEofStdout.new
+    waiter = WatchedWaiter.new
+    @transport.instance_variable_set(:@stdin, stdin)
+    @transport.instance_variable_set(:@stdout, stdout)
+    @transport.instance_variable_set(:@wait_thr, waiter)
+
+    Rubik::Platform.stub(:kill_tree, nil) do
+      @transport.send(:start_reader_thread)
+      assert wait_until(5.0) { @transport.instance_variable_get(:@closed) },
+             "the reader must have invoked close after the child exited"
+
+      @transport.stop
+    end
+
+    assert stdin.closed?, "stdin must be closed after stop"
+    assert stdout.closed?, "stdout must be closed after stop"
+    assert waiter.joined, "the waiter must be joined"
+    assert_nil @transport.instance_variable_get(:@wait_thr), "the waiter must be cleared"
+    assert_nil @transport.instance_variable_get(:@reader_thr), "the reader must be joined and cleared"
+  end
+
+  private
+
+  def wait_until(timeout)
+    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
+    until yield
+      return false if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+
+      sleep 0.01
+    end
+    true
   end
 end
