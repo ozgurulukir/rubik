@@ -50,6 +50,16 @@ class TestUIFrame < Minitest::Test
     assert_equal 3, Rubik::UI::Frame.display_width("a\ab\b\x00c")
   end
 
+  def test_display_width_measures_tabs_from_the_given_column
+    assert_equal 7, Rubik::UI::Frame.display_width("a\tb", start_column: 2)
+  end
+
+  def test_draw_keeps_uniform_width_with_tabbed_content
+    frame = Rubik::UI::Frame.draw(["a\tb"], theme: theme, width: 40)
+    widths = frame.lines.map { |l| Rubik::UI::Frame.display_width(l.chomp) }
+    assert widths.uniq.one?, "tab content must not drift the right rail, got #{widths.inspect}"
+  end
+
   def test_draw_keeps_uniform_width_with_emoji_content
     frame = Rubik::UI::Frame.draw(["🎲 Rubik v0.1.0", "plain"], theme: theme, width: 40, title: "rubik")
     widths = frame.lines.map { |l| Rubik::UI::Frame.display_width(l.chomp) }

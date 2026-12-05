@@ -39,7 +39,9 @@ module Rubik
         # the border (issue #700).
         safe_title = title ? truncate_plain(theme, title.to_s, [inner - 2, 0].max) : nil
         title_part = safe_title ? "#{g[:dash]} #{safe_title} " : ""
-        title_pad = [inner + 1 - display_width(title_part), 0].max
+        # title_part begins after the two-cell corner+dash prefix; measure it
+        # from that column so a tab inside the title lands on the real stop.
+        title_pad = [inner + 1 - display_width(title_part, start_column: 2), 0].max
         "#{g[:corner_tl]}#{g[:dash]}#{title_part}#{g[:dash] * title_pad}#{g[:corner_tr]}"
       end
 
@@ -62,7 +64,9 @@ module Rubik
 
         out = +""
         out << "#{top_border(theme, width: width, title: title)}\n"
-        content.each { |l| out << "#{theme.glyph(:rail)} #{l}#{' ' * [inner - display_width(l), 0].max} #{theme.glyph(:rail)}\n" }
+        # Content starts after the two-cell rail+space prefix; measuring from
+        # that column keeps tab stops (and the right rail) aligned.
+        content.each { |l| out << "#{theme.glyph(:rail)} #{l}#{' ' * [inner - display_width(l, start_column: 2), 0].max} #{theme.glyph(:rail)}\n" }
         out << "#{bottom_border(theme, width: width)}\n"
         out
       end
@@ -128,8 +132,8 @@ module Rubik
       # Grapheme-aware width: an emoji ZWJ sequence is ONE visible glyph, not
       # the sum of its code points; a variation selector adds no cell. Tabs
       # advance to the next tab stop and C0 controls occupy no cell.
-      def self.display_width(str)
-        column = 0
+      def self.display_width(str, start_column: 0)
+        column = start_column
         Capability.strip_ansi(str.to_s).each_grapheme_cluster do |cluster|
           points = cluster.codepoints
           if points == [0x09] # tab: advance to the next tab stop
@@ -140,7 +144,7 @@ module Rubik
             column += points.any? { |cp| wide?(cp) } ? 2 : 1
           end
         end
-        column
+        column - start_column
       end
 
       def self.control?(codepoint)
