@@ -178,7 +178,7 @@ module Rubik
         idx = context_index
         return ToolOutput.error(IndexMessages::INDEX_UNAVAILABLE_MESSAGE) unless idx
 
-        filter, error = BaseTool.normalize_path_filter(path_filter, @root_dir)
+        filter, error = BaseTool.normalize_path_filter(path_filter, @root_dir, additional_roots: BaseTool.additional_traversal_roots(idx))
         return ToolOutput.error(BaseTool.traversal_blocked_message(path_filter, @root_dir, idx)) if error
 
         # Tools never scan: an empty index answers honestly instead of

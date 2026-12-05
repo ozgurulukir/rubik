@@ -122,7 +122,7 @@ class TestCommandContext < Minitest::Test
       "plugin_manager", "plugin_storage",
       "theme",
       "conversation_history", "conversation_history=", "active_loop", "active_loop=",
-      "conversation_route_stamp=", "agent_caller", "current_model_spec",
+      "conversation_route_stamp=", "agent_caller", "pending_path_requests", "current_model_spec",
       "stop", "execute_free_text", "resume_session", "refresh_ui!", "render_step_event",
       "detect_git_branch", "sync_context_and_ast", "sync_workspace_index!",
       "resync_llm_route!", "refresh_llm_registry!", "trim_conversation_window!", "apply_staged_prune_plan!", "ask_yes_no", "orchestrator_loop",
