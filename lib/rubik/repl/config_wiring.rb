@@ -50,6 +50,17 @@ module Rubik
             shell.guard.allow_safe_probes = ([true, "true"].include?(val))
           end
 
+          # Issue #809: the selectable permission gate is live-reconfigurable
+          # too — a mid-session !config set must not need a restart. Unknown
+          # mode values fail closed to deny inside the broker.
+          cleanups << config.on_change("security.approval_mode") do |_key, val, _old|
+            shell.guard.approval_mode = val if shell.guard.respond_to?(:approval_mode=)
+          end
+
+          cleanups << config.on_change("security.auto_approve") do |_key, val, _old|
+            shell.guard.auto_approve = val if shell.guard.respond_to?(:auto_approve=)
+          end
+
           # Audit destination is live-reconfigurable too (nil/blank disables,
           # Guard#audit_log_path= normalizes) — otherwise a mid-session
           # !config set security.audit_log_path would confirm silently while
