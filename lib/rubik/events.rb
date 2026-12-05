@@ -9,6 +9,7 @@ module Rubik
   # shared names without dragging another layer's logic in.
   module Events
     SUBAGENT_COMPLETED = :subagent_completed
+    SUBAGENT_ERROR_PAUSED = :subagent_error_paused
     SUBAGENT_MESSAGE_TO_PARENT = :subagent_message_to_parent
     TURN_FINISHED = :turn_finished
     GOAL_FINISHED = :goal_finished

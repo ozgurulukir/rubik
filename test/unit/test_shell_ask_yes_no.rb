@@ -117,6 +117,64 @@ class TestShellAskYesNo < Minitest::Test
     assert_equal [:with_reading], reads, "fallback readline must run inside the terminal guard"
   end
 
+  # Issue #754 (2): the plain-terminal confirmation read sat inside
+  # with_reading with an empty buffer — exactly the state safe_wakeup!
+  # treats as idle — so a wake-worthy event arriving while the y/n question
+  # was on screen injected an Enter and auto-answered the spurious default
+  # (the !plan approval, !plugin delete and the boot wizard ask all default
+  # to "n": a spurious DECLINE, never an approval). A pending confirmation
+  # is a collecting state: no keystroke may be injected during the read and
+  # the notice must stay queued for the next regular prompt.
+  def test_wake_during_confirmation_waits_for_the_next_regular_prompt
+    ungetc_calls = []
+    on_read = nil
+    fake_reline = Object.new
+    fake_reline.define_singleton_method(:line_buffer) { "" }
+    fake_reline.define_singleton_method(:ungetc) { |c| ungetc_calls << c }
+    fake_reline.define_singleton_method(:readline) do |_p, _h|
+      on_read&.call # the kworker stand-in: the event lands while blocked
+      ""
+    end
+    guard = Rubik::REPL::TerminalGuard.new(output: StringIO.new, reline: fake_reline)
+    @shell, @d1, @d2 = build_shell(reline: fake_reline, output: QuietOutput, terminal_guard: guard)
+    @shell.instance_variable_set(:@running, true)
+    @shell.instance_variable_set(:@replaying, false)
+    on_read = -> { @shell.handle_subagent_event(:subagent_completed, { id: "sub-9", role: "Tester", state: :completed }) }
+
+    with_env("RUBIK_TEST", nil) do
+      assert_equal "n", @shell.ask_yes_no("Apply the plan?", default: "n")
+    end
+
+    assert_empty ungetc_calls, "a wake arriving during the confirmation must never inject a keystroke"
+    assert @shell.pending_wake_notices?, "the wake must wait for the next regular prompt"
+  end
+
+  # The collecting contract, pinned on the guard surface: the confirmation
+  # read must mark the guard collecting (wrapping the reading state), the
+  # same shield paste collection and the restored-prompt read use. Guards
+  # without with_collecting keep working (plain with_reading).
+  def test_confirmation_read_is_marked_collecting_for_the_wake
+    calls = []
+    guard = Object.new
+    guard.define_singleton_method(:with_reading) do |&b|
+      calls << :reading
+      b.call
+    end
+    guard.define_singleton_method(:with_collecting) do |&b|
+      calls << :collecting
+      b.call
+    end
+    fake_reline = Object.new
+    fake_reline.define_singleton_method(:readline) { |_p, _h| "y" }
+    @shell, @d1, @d2 = build_shell(reline: fake_reline, output: QuietOutput, terminal_guard: guard)
+    @shell.instance_variable_set(:@ui_theme, Object.new.tap { |t| t.define_singleton_method(:color?) { false } })
+    with_env("RUBIK_TEST", nil) do
+      assert_equal "y", @shell.ask_yes_no("Apply?", default: "n")
+    end
+    assert_equal [:collecting, :reading], calls,
+                 "the confirmation must be collecting INSIDE reading so a wake waits for the regular prompt"
+  end
+
   def test_tee_io_wrapping_real_output_is_still_interactive
     # Production !plan runs with @output = TeeIO($stdout, captured StringIO);
     # the StringIO capture target must NOT make us short-circuit to the

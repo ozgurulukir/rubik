@@ -40,6 +40,37 @@ class TestSubagentReactiveWakeSettlement < Minitest::Test
     end
   end
 
+  # Issue #754: a reline double that parks like a REAL idle prompt —
+  # readline blocks until the injected Enter arrives. Unlike WakeReline
+  # (whose readline returns "" by hand) this double can only be released
+  # by the kick itself, so the assertion observes exactly what a terminal
+  # would see: the wake must supply the line, not the test.
+  class BlockingWakeReline
+    attr_reader :ungetc_calls, :timed_out
+    attr_accessor :line_buffer
+
+    def initialize
+      @line_buffer = ""
+      @ungetc_calls = []
+      @enter = Queue.new
+      @timed_out = false
+    end
+
+    def ungetc(char)
+      @ungetc_calls << char
+      @enter << char
+    end
+
+    def readline(_prompt, *_)
+      begin
+        @enter.pop(timeout: 2.0)
+      rescue ThreadError
+        @timed_out = true
+      end
+      "" # the injected Enter lands as an empty line; a missed kick degrades honestly
+    end
+  end
+
   # FakeLLM that emits a subagent completion mid-turn (a pipeline peer
   # settling while maestro works) and optionally raises Interrupt
   # mid-stream. Each call renders a unique marker so the turn count is
@@ -71,13 +102,13 @@ class TestSubagentReactiveWakeSettlement < Minitest::Test
     end
   end
 
-  def build_shell
+  def build_shell(reline: WakeReline.new)
     temp_dir = Dir.mktmpdir("rubik_wake_settle")
     temp_home = Dir.mktmpdir("rubik_wake_settle_home")
     config = Rubik::Config.new(root_dir: temp_dir, home_dir: temp_home)
     output = StringIO.new
     shell = Rubik::REPL::Shell.new(config: config, output: output, root_dir: temp_dir,
-                                   reline: WakeReline.new)
+                                   reline: reline)
     shell.instance_variable_set(:@running, true)
     (@shells ||= []) << [shell, temp_dir, temp_home]
     shell
@@ -158,6 +189,33 @@ class TestSubagentReactiveWakeSettlement < Minitest::Test
 
     shell.read_and_process_line([], nil)
     assert_equal 2, llm.turns, "the autonomous turn must not chain another"
+  end
+
+  # Issue #754 (1): the end-of-turn wake never fired. At teardown the
+  # stranded notice is enqueued and safe_wakeup! is called, but nothing is
+  # reading at that moment — the kick was refused and nothing retried it at
+  # the next prompt, so a subagent finishing during the user's turn waited
+  # for a manual empty Enter before the autonomous notice turn ran. The
+  # fresh prompt must retry the kick itself: with no heredoc/multiline
+  # buffer pending and wake notices queued, exactly ONE Enter is injected
+  # into the blocked readline — no prompt-side manual line feed.
+  def test_stranded_notice_kicks_the_next_prompt_without_manual_input
+    reline = BlockingWakeReline.new
+    shell = build_shell(reline: reline)
+    llm = ScenarioLLM.new(shell)
+    wire(shell, llm)
+
+    shell.execute_input("go to work")
+    assert_equal 1, llm.turns, "anchor: the user turn itself ran"
+    assert shell.pending_wake_notices?, "B3: the stranded notice armed the wake"
+    assert_empty reline.ungetc_calls, "teardown cannot inject while nothing is reading"
+
+    shell.read_and_process_line([], nil) # the prompt arms itself; NO manual line feed
+
+    refute reline.timed_out, "the blocked readline must be released by the injected Enter alone"
+    assert_equal ["\n".ord], reline.ungetc_calls, "exactly ONE injected Enter retries the refused teardown kick"
+    assert_equal 2, llm.turns, "the autonomous notice turn fired at the fresh prompt"
+    refute shell.pending_wake_notices?, "the queue is drained by the notice turn"
   end
 
   # The ^C branch must also drain ALREADY-QUEUED wake debt (a notice armed

@@ -18,7 +18,7 @@ module Rubik
         BUDGET_EXHAUSTED_EVENT = :subagent_budget_exhausted
         COMPACTED_EVENT = :subagent_context_compacted
         AUTO_APPLY_FAILED_EVENT = :subagent_auto_apply_failed
-        ERROR_PAUSED_EVENT = :subagent_error_paused
+        ERROR_PAUSED_EVENT = Rubik::Events::SUBAGENT_ERROR_PAUSED
         QUESTION_EVENT = :subagent_question
         MESSAGE_EVENT = Rubik::Events::SUBAGENT_MESSAGE_TO_PARENT
 

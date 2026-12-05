@@ -143,13 +143,31 @@ module Rubik
 
         # Kuyruk taşması bir :completed olayını yuttuysa sicili dürüstçe
         # uzlaştır: sicil girdisi kalırsa kapı sonsuza dek "uçuşta" kalırdı.
-        def discard_completion(payload)
+        def discard_completion(payload, label: "completion")
           envelope = @lock.synchronize { @pruners.delete(payload[:id].to_s) }
           return unless envelope
 
           back_off!
           Pruner.log_via(@dmesg, :warn,
-                         "pruner completion for #{payload[:id]} dropped (queue overflow) — ledger reconciled, window untouched")
+                         "pruner #{label} for #{payload[:id]} dropped (queue overflow) — ledger reconciled, window untouched")
+        end
+
+        # Issue #758: an LLM error parks the spawned pruner up to
+        # error_wait_timeout (300 s) without a completion — the ledger entry
+        # kept the gate "in flight" the whole time. Treat the pause as an
+        # incomplete completion: drop the entry and back off (a resumed run
+        # completes as a foreign ledger miss; its plan drops honestly).
+        def error_paused_event(payload)
+          envelope = @lock.synchronize { @pruners.delete(payload[:id].to_s) }
+          return unless envelope
+
+          @lock.synchronize do
+            back_off!
+            @last_receipt = "failed: error_paused"
+          end
+          Pruner.log_via(@dmesg, :warn,
+                         "pruner run #{payload[:id]} error-paused — ledger entry dropped, gate freed; " \
+                         "if the run resumes, its plan is dropped (#{payload[:error].to_s[0, 120]})")
         end
 
         # ---- Seam 3: worker thread'i (:subagent_completed işlenirken) -----
