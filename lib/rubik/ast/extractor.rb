@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "digest"
 require_relative "../log"
 require_relative "extraction_result"
 require_relative "ruby_extractor"
@@ -53,7 +54,24 @@ module Rubik
       # AST::ExtractionResult.
       def self.extract_result(file_path, content = nil)
         ext = File.extname(file_path).downcase
+        content = read_content(file_path, content)
+        result = result_for(file_path, ext, content)
+        # Content identity at extraction time: the cache writer only persists
+        # these symbols while the file still hashes to this digest.
+        result.content_digest = content && Digest::SHA256.hexdigest(content)
+        result
+      rescue StandardError, ScriptError, SystemStackError => e
+        Rubik::Log.warn(:ast, "Extraction failed for #{file_path}: #{e.class}: #{e.message}") if ENV["RUBIK_DEBUG"]
+        ExtractionResult.new(symbols: [], status: :failed, source: :none, detail: "#{e.class}: #{e.message}")
+      end
 
+      def self.read_content(file_path, content)
+        return content unless content.nil?
+
+        File.exist?(file_path) ? File.read(file_path) : ""
+      end
+
+      def self.result_for(file_path, ext, content)
         # 1. Ruby files: always use Prism-powered RubyExtractor first
         return RubyExtractor.extract_result(file_path, content) if ext == ".rb" || ruby_path?(file_path, content)
 
@@ -74,10 +92,8 @@ module Rubik
         # in environments without the tree-sitter pack or for extensions no
         # language extractor claims (:unavailable, legacy Ruby parse).
         fallback_result(file_path, content, ext)
-      rescue StandardError, ScriptError, SystemStackError => e
-        Rubik::Log.warn(:ast, "Extraction failed for #{file_path}: #{e.class}: #{e.message}") if ENV["RUBIK_DEBUG"]
-        ExtractionResult.new(symbols: [], status: :failed, source: :none, detail: "#{e.class}: #{e.message}")
       end
+      private_class_method :result_for, :read_content
 
       def self.fallback_result(file_path, content, ext, status: nil, detail: nil)
         extractor = FALLBACK_EXTRACTORS[ext]

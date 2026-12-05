@@ -93,6 +93,7 @@ module Rubik
         "lsp.enabled" => { type: :boolean },
         "lsp.auto_start" => { type: :boolean },
         "lsp.auto_diagnostics" => { type: :boolean },
+        "lsp.initialize_timeout" => { type: :integer, min: 1 },
         "mcp.enabled" => { type: :boolean },
         "context.auto_recover_on_overflow" => { type: :boolean },
         "context.log_failed_turns" => { type: :boolean },

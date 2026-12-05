@@ -146,4 +146,36 @@ class TestRepoContextReader < Minitest::Test
     assert_nil result[:git_branch]
     assert_equal File.basename(@tmp), result[:workspace_summary][:project_name]
   end
+
+  # Issue #770: an unreadable protocol file must not fail the turn.
+  def test_read_protocol_xml_skips_unreadable_file
+    skip "root can read mode-000 files" if Process.uid.zero?
+
+    write("AGENTS.md", "secret")
+    path = File.join(@tmp, "AGENTS.md")
+    File.chmod(0o000, path)
+    begin
+      reader = Rubik::Context::RepoContextReader.new(root_dir: @tmp)
+      assert_equal "", reader.read_protocol_xml
+    ensure
+      File.chmod(0o644, path)
+    end
+  end
+
+  def test_read_protocol_xml_falls_through_to_readable_second_candidate
+    skip "root can read mode-000 files" if Process.uid.zero?
+
+    write("AGENTS.md", "secret")
+    write("RULES.md", "readable rules")
+    path = File.join(@tmp, "AGENTS.md")
+    File.chmod(0o000, path)
+    begin
+      reader = Rubik::Context::RepoContextReader.new(root_dir: @tmp)
+      xml = reader.read_protocol_xml
+      assert_includes xml, "readable rules"
+      refute_includes xml, "secret"
+    ensure
+      File.chmod(0o644, path)
+    end
+  end
 end

@@ -435,6 +435,10 @@ lsp:
   # Feed compiler/linter errors back to the model instantly when write_file is called
   auto_diagnostics: true
 
+  # Seconds to wait for the initialize handshake. Cold or large workspaces can
+  # exceed the legacy 5s deadline; a slow handshake is not a crash.
+  initialize_timeout: 30
+
   # Seconds to wait for compiler diagnostics after buffer sync or file write
   feedback_timeout: 0.5
 

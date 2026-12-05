@@ -191,6 +191,44 @@ module Rubik
         end
       end
 
+      # Persists the in-memory graph. Failed-extraction files are excluded:
+      # their in-memory symbols are protected stale data or untrustworthy
+      # best-effort fallback, and pinning them under a fresh stat would make
+      # the staleness permanent. Each surviving entry carries the digest of
+      # the source it was extracted from, so CacheStore can drop a file that
+      # changed while warm-up was still running.
+      def save_to_cache(cache_store)
+        return false unless cache_store
+
+        snapshot = nil
+        statuses = nil
+        sources = nil
+        digests = nil
+        skipped_failed = 0
+        @mutex.synchronize do
+          snapshot = @file_symbols.each_with_object({}) do |(file_path, symbols), copy|
+            if _get_extraction_status_unlocked(file_path) == :failed
+              skipped_failed += 1
+              next
+            end
+
+            copy[file_path] = symbols.dup
+          end
+          statuses = {}
+          sources = {}
+          digests = {}
+          snapshot.each_key do |file_path|
+            statuses[file_path] = _get_extraction_status_unlocked(file_path) || :ok
+            sources[file_path] = @extraction_source[file_path] || :unknown
+            digests[file_path] = @extraction_digest[file_path]
+          end
+        end
+        skipped = "cache snapshot excluded #{skipped_failed} file(s) with failed extractions; they re-extract on next boot"
+        Rubik::Log.warn(:ast, skipped) if skipped_failed.positive?
+
+        CacheStore.save_via(cache_store, snapshot, statuses, sources, digests)
+      end
+
       def symbol_definition(symbol_name)
         target = @mutex.synchronize do
           candidates = _symbol_candidate_pairs_unlocked(symbol_name)
@@ -239,6 +277,8 @@ module Rubik
         end
 
         _remove_file_unlocked(stored_key)
+        @extraction_digest.delete(stored_key)
+        @extraction_digest[stored_key] = result.content_digest if result.content_digest
 
         ext = File.extname(stored_key).downcase
         lang = CacheStore::LANGUAGE_MAP[ext] || "code"

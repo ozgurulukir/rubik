@@ -22,6 +22,7 @@ module Rubik
     class TreeSitterExtractor
       @parser_generation = 0
       @generation_mutex = Mutex.new
+      @failed_parsers = {}
 
       LANGUAGE_MAP = {
         ".py" => { parser: "python", walker: TreeSitter::PythonWalker },
@@ -44,10 +45,8 @@ module Rubik
         ".zig" => { parser: "zig", walker: TreeSitter::ZigWalker }
       }.freeze
 
-      # A `.h` file is ambiguous: plain C headers and C++ headers share the
-      # extension. Sniff for constructs C cannot express so a C++ header is
-      # parsed with the cpp grammar instead of producing ERROR nodes and bogus
-      # top-level symbols.
+      # `.h` is ambiguous (C and C++ share it): sniff C++-only constructs so a
+      # C++ header uses the cpp grammar instead of producing ERROR nodes.
       CPP_HEADER_MARKERS = [
         /\bnamespace\s+[A-Za-z_]/,
         /\btemplate\s*</,
@@ -71,29 +70,36 @@ module Rubik
         end
 
         def parser_for(lang_name)
-          generation = @generation_mutex.synchronize { @parser_generation }
+          generation, failed = @generation_mutex.synchronize { [@parser_generation, @failed_parsers.key?(lang_name)] }
+          return nil if failed
+
           if Thread.current[:rubik_ts_parser_generation] != generation
             Thread.current[:rubik_ts_parsers] = {}
             Thread.current[:rubik_ts_parser_generation] = generation
           end
-          Thread.current[:rubik_ts_parsers][lang_name] ||= TreeSitterLanguagePack.get_parser(lang_name)
+          Thread.current[:rubik_ts_parsers][lang_name] ||= begin
+            TreeSitterLanguagePack.get_parser(lang_name)
+          rescue StandardError => e
+            @generation_mutex.synchronize { @failed_parsers[lang_name] = true }
+            Rubik::Log.warn(:ast, "tree-sitter parser unavailable for #{lang_name}: #{e.class}: #{e.message}")
+            nil
+          end
         end
 
         def clear_parsers!
-          @generation_mutex.synchronize { @parser_generation += 1 }
+          @generation_mutex.synchronize do
+            @parser_generation += 1
+            @failed_parsers.clear
+          end
           Thread.current[:rubik_ts_parsers] = {}
         end
 
-        # Array-or-nil seam (unchanged contract for every existing caller):
-        # nil means "fall back to the regex extractor".
         def extract(file_path, content = nil)
           result = extract_result(file_path, content)
           result.trustworthy? ? result.symbols : nil
         end
 
-        # Structured outcome (issue #147): status :ok / :partial / :failed /
-        # :unavailable plus best-effort symbols, so an empty result is never
-        # confused with a broken parse. See AST::ExtractionResult.
+        # Structured outcome (issue #147): status plus best-effort symbols (AST::ExtractionResult).
         def extract_result(file_path, content = nil)
           return unavailable_result unless available?
 
@@ -106,7 +112,7 @@ module Rubik
           return unavailable_result unless mapping
 
           parser = parser_for(mapping[:parser])
-          return failed_result("no parser for #{mapping[:parser]}") unless parser
+          return unavailable_result("no parser for #{mapping[:parser]}") unless parser
 
           tree = parser.parse(code)
           return failed_result("parser returned no tree") unless tree&.root_node
@@ -115,8 +121,7 @@ module Rubik
           if root_has_error?(tree.root_node)
             return failed_result("tree-sitter reported syntax errors with no symbols") if symbols.empty?
 
-            return ExtractionResult.new(symbols: symbols, status: :partial, source: :tree_sitter,
-                                        detail: "tree-sitter reported syntax errors")
+            return ExtractionResult.new(symbols: symbols, status: :partial, source: :tree_sitter, detail: "tree-sitter reported syntax errors")
           end
 
           ExtractionResult.new(symbols: symbols, status: :ok, source: :tree_sitter)
@@ -150,8 +155,8 @@ module Rubik
           ExtractionResult.new(symbols: [], status: :failed, source: :none, detail: detail)
         end
 
-        def unavailable_result
-          ExtractionResult.new(symbols: [], status: :unavailable, source: :none)
+        def unavailable_result(detail = nil)
+          ExtractionResult.new(symbols: [], status: :unavailable, source: :fallback, detail: detail)
         end
       end
     end

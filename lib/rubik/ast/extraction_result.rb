@@ -18,7 +18,10 @@ module Rubik
     # `source` names who produced the symbols (:ruby, :tree_sitter,
     # :fallback, :none) and `detail` carries the failure reason when there is
     # one.
-    ExtractionResult = Struct.new(:symbols, :status, :source, :detail, keyword_init: true) do
+    # `content_digest` is the SHA-256 of the exact source that produced these
+    # symbols (set by Extractor), so the cache writer can refuse to pin them
+    # under a newer file content's digest.
+    ExtractionResult = Struct.new(:symbols, :status, :source, :detail, :content_digest, keyword_init: true) do
       def ok?
         status == :ok
       end

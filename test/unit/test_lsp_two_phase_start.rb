@@ -163,6 +163,62 @@ class TestLspTwoPhaseStart < Minitest::Test
     end
   end
 
+  # A first-handshake client that #stop can unblock (a real Client's stop
+  # shuts the transport down and makes the in-flight initialize fail).
+  class DisposableClient
+    attr_reader :language, :server_cmd, :started_with
+    attr_accessor :running
+
+    def initialize(language)
+      @language = language
+      @server_cmd = "fake-#{language}"
+      @running = false
+      @stopped = false
+      @entered = Queue.new
+      @release = Queue.new
+    end
+
+    def available? = true
+    def alive? = @running
+    def crashed? = false
+    def server_pid = nil
+    def all_diagnostics = {}
+    def all_diagnostic_snapshots = {}
+
+    def start(initialize_timeout: nil)
+      @started_with = initialize_timeout
+      @entered << true
+      @release.pop
+      @running = !@stopped
+    end
+
+    def await_start_entered(timeout = 5)
+      Timeout.timeout(timeout) { @entered.pop }
+    end
+
+    def stop
+      @stopped = true
+      @running = false
+      @release << true
+    end
+  end
+
+  # Records the handshake deadline the Manager passes to start.
+  class TimeoutRecordingClient < StaticClient
+    attr_reader :initialize_timeout
+
+    def initialize(language)
+      super
+      @running = false
+    end
+
+    def start(initialize_timeout: nil)
+      @initialize_timeout = initialize_timeout
+      @running = true
+      true
+    end
+  end
+
   def setup
     @tmp = Dir.mktmpdir("rubik_lsp_two_phase")
     @managers = []
@@ -180,7 +236,7 @@ class TestLspTwoPhaseStart < Minitest::Test
   def test_hung_handshake_does_not_block_status_or_diagnostics_for_another_language
     ruby = BlockingClient.new("ruby")
     go = StaticClient.new("go")
-    manager = build_manager("ruby" => ruby, "go" => go)
+    manager = build_manager({ "ruby" => ruby, "go" => go })
     manager.clients["go"] = go
 
     start_thread = Thread.new { manager.client_for("ruby") }
@@ -205,7 +261,7 @@ class TestLspTwoPhaseStart < Minitest::Test
 
   def test_stop_waits_for_in_flight_start_then_stops_the_published_client
     ruby = BlockingClient.new("ruby")
-    manager = build_manager("ruby" => ruby)
+    manager = build_manager({ "ruby" => ruby })
     start_thread = Thread.new { manager.client_for("ruby") }
     stop_thread = nil
     begin
@@ -231,7 +287,7 @@ class TestLspTwoPhaseStart < Minitest::Test
 
   def test_dispose_during_start_stops_the_late_client_and_returns_nil
     ruby = BlockingClient.new("ruby")
-    manager = build_manager("ruby" => ruby)
+    manager = build_manager({ "ruby" => ruby })
     result = Queue.new
     start_thread = Thread.new { result << manager.client_for("ruby") }
     begin
@@ -252,7 +308,7 @@ class TestLspTwoPhaseStart < Minitest::Test
   def test_other_language_start_completes_while_first_handshake_is_parked
     ruby = BlockingClient.new("ruby")
     go = ImmediateClient.new("go")
-    manager = build_manager("ruby" => ruby, "go" => go)
+    manager = build_manager({ "ruby" => ruby, "go" => go })
 
     start_thread = Thread.new { manager.client_for("ruby") }
     go_thread = nil
@@ -287,7 +343,7 @@ class TestLspTwoPhaseStart < Minitest::Test
 
   def test_failed_start_then_retry_publishes_the_successful_client
     flaky = FlakyClient.new("ruby")
-    manager = build_manager("ruby" => flaky)
+    manager = build_manager({ "ruby" => flaky })
 
     first = manager.client_for("ruby")
     assert_same flaky, first
@@ -301,12 +357,50 @@ class TestLspTwoPhaseStart < Minitest::Test
     assert_equal 2, flaky.start_count
   end
 
+  def test_context_dispose_during_first_handshake_leaves_no_live_server
+    client = DisposableClient.new("ruby")
+    ctx = Rubik::Runtime::Context.new
+    manager = build_manager({ "ruby" => client }, context: ctx)
+    result = Queue.new
+    start_thread = Thread.new do
+      result << manager.hover(File.join(@tmp, "a.rb"), 0, 0)
+    rescue StandardError => e
+      result << e
+    end
+    begin
+      client.await_start_entered
+      ctx.dispose
+
+      outcome = Timeout.timeout(5) { result.pop }
+      refute_kind_of Exception, outcome, "disposal must not escape as an exception"
+      refute outcome[:ok]
+      refute client.running
+      refute client.alive?, "the disposer must stop the late-published server"
+      refute manager.clients.values.any?(&:running)
+      assert_equal 0, ctx.disposable_count
+    ensure
+      client.stop
+      start_thread.kill if start_thread.alive?
+    end
+  end
+
+  def test_configured_initialize_timeout_is_passed_to_client_start
+    client = TimeoutRecordingClient.new("ruby")
+    manager = build_manager({ "ruby" => client }, config: { "lsp.initialize_timeout" => 7 })
+
+    result = manager.start_client("ruby")
+
+    assert result[:ok]
+    assert_equal 7, client.initialize_timeout
+  end
+
   private
 
-  def build_manager(clients)
+  def build_manager(clients, context: nil, config: {})
     manager = Rubik::LSP::Manager.new(
-      config: { "lsp.enabled" => true, "lsp.auto_start" => true },
-      root_dir: @tmp
+      config: { "lsp.enabled" => true, "lsp.auto_start" => true }.merge(config),
+      root_dir: @tmp,
+      context: context
     )
     manager.instance_variable_set(:@provisioner, FakeProvisioner.new(clients))
     @managers << manager

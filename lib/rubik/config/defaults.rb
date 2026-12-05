@@ -91,6 +91,7 @@ module Rubik
           "enabled" => true,
           "auto_start" => true,
           "auto_diagnostics" => true,
+          "initialize_timeout" => 30, # seconds; cold/large workspaces exceed the legacy 5s handshake deadline
           "feedback_timeout" => 0.5,
           "servers" => {
             "go" => "gopls", "rust" => "rust-analyzer", "zig" => "zls", "c" => "clangd", "cpp" => "clangd",

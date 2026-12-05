@@ -218,7 +218,7 @@ class TestASTCacheStore < Minitest::Test
     File.write(file_path, "def legacy_fn; end\n")
 
     stat = File.stat(file_path)
-    digest = Digest::SHA256.file(file_path).hexdigest
+    digest = @store.send(:hash_file, file_path)
 
     payload = {
       "version" => Rubik::AST::CacheStore::SCHEMA_VERSION,
@@ -254,7 +254,7 @@ class TestASTCacheStore < Minitest::Test
     File.write(file_path, "def foo; end\n")
 
     stat = File.stat(file_path)
-    digest = Digest::SHA256.file(file_path).hexdigest
+    digest = @store.send(:hash_file, file_path)
 
     valid_info = {
       "size" => stat.size,
@@ -305,7 +305,7 @@ class TestASTCacheStore < Minitest::Test
     outside_file = File.join(outside_dir, "secret.rb")
     File.write(outside_file, "def secret; end\n")
     stat = File.stat(outside_file)
-    digest = Digest::SHA256.file(outside_file).hexdigest
+    digest = @store.send(:hash_file, outside_file)
 
     entry = {
       "size" => stat.size, "mtime" => stat.mtime.to_i, "mtime_f" => stat.mtime.to_f,
@@ -368,5 +368,66 @@ class TestASTCacheStore < Minitest::Test
 
     assert_equal 50, loaded.size
     assert_operator warm_load_time, :<, 1.0, "warm load for 50 files must be subsecond"
+  end
+
+  def test_save_skips_symbols_when_extraction_digest_mismatches
+    file_path = File.join(@temp_root, "edited.rb")
+    File.write(file_path, "def new_name; end\n")
+    old_symbol = Rubik::AST::Symbol.new(name: "old_name", kind: :function, file: file_path, line_start: 1, line_end: 1)
+
+    assert @store.save({ file_path => [old_symbol] }, digests: { file_path => Digest::SHA256.hexdigest("def old_name; end\n") })
+
+    data = JSON.parse(File.read(@store.cache_path))
+    assert_empty data["files"], "symbols from old content must not be pinned under the new digest"
+  end
+
+  def test_save_persists_symbols_while_extraction_digest_matches
+    file_path = File.join(@temp_root, "current.rb")
+    File.write(file_path, "def current_name; end\n")
+    symbol = Rubik::AST::Symbol.new(name: "current_name", kind: :function, file: file_path, line_start: 1, line_end: 1)
+
+    # The extraction digest follows the text-mode source the extractor parsed
+    # (Extractor#read_content), not the raw bytes (Windows newline translation).
+    assert @store.save({ file_path => [symbol] }, digests: { file_path => @store.send(:hash_file, file_path) })
+
+    data = JSON.parse(File.read(@store.cache_path))
+    assert_equal(["current_name"], data["files"]["current.rb"]["symbols"].map { |s| s["name"] })
+  end
+
+  def test_save_matches_extraction_digest_under_windows_newline_translation
+    file_path = File.join(@temp_root, "translated.rb")
+    # On Windows File.write emits CRLF, while File.read (used by the
+    # extractor) translates it back to LF. The cache writer must hash the same
+    # text-mode view instead of the raw bytes, or every entry is dropped.
+    File.binwrite(file_path, "def translated_name; end\r\n")
+    symbol = Rubik::AST::Symbol.new(name: "translated_name", kind: :function, file: file_path, line_start: 1, line_end: 1)
+    original_read = File.method(:read)
+    translated = lambda do |path, *args|
+      path == file_path ? "def translated_name; end\n" : original_read.call(path, *args)
+    end
+
+    File.stub(:read, translated) do
+      assert @store.save({ file_path => [symbol] }, digests: { file_path => Digest::SHA256.hexdigest("def translated_name; end\n") })
+    end
+
+    data = JSON.parse(File.read(@store.cache_path))
+    assert_equal(["translated_name"], data["files"]["translated.rb"]["symbols"].map { |s| s["name"] },
+                 "a text-mode digest must not disagree with the cache writer on Windows")
+  end
+
+  def test_graph_save_drops_symbols_for_content_edited_after_extraction
+    file_path = File.join(@temp_root, "race.rb")
+    File.write(file_path, "def old_name; end\n")
+    graph = Rubik::AST::Graph.new
+    graph.index_file(file_path)
+
+    File.write(file_path, "def new_name; end\n")
+    assert graph.save_to_cache(@store)
+
+    data = JSON.parse(File.read(@store.cache_path))
+    assert_empty data["files"]
+    fresh = Rubik::AST::Graph.new
+    fresh.load_from_cache(@store)
+    assert_empty fresh.symbols
   end
 end

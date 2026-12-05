@@ -21,6 +21,10 @@ module Rubik
       # A single server message must not crowd out the rest of the system
       # prompt (issue #697).
       MAX_DIAGNOSTIC_MESSAGE_CHARS = 2000
+      # Aggregate ceiling for the whole <lsp_diagnostics> block: escaping can
+      # inflate a message several-fold, so a per-message cap alone is not
+      # enough (issue #771).
+      MAX_DIAGNOSTICS_SECTION_CHARS = 24_000
 
       def self.find_protocol_files(root_dir = Dir.pwd)
         Rubik::Context::RepoContextReader.new(root_dir: root_dir).find_protocol_files
@@ -272,7 +276,9 @@ module Rubik
             start = range["start"].is_a?(Hash) ? range["start"] : {}
             line_no = start["line"].is_a?(Numeric) ? start["line"] : 0
             start_line = line_no + 1
-            msg = Rubik::Platform.xml_escape(truncate_diagnostic_message(d["message"]))
+            # Escape first, then cap: capping the raw text lets a message of
+            # `<` characters expand past the budget several times over.
+            msg = truncate_diagnostic_message(Rubik::Platform.xml_escape(d["message"]))
             parsed_diags << {
               severity: sev,
               tag: "    <diagnostic file=\"#{Rubik::Platform.xml_escape(fpath)}\" line=\"#{start_line}\" severity=\"#{sev}\">#{msg}</diagnostic>"
@@ -296,9 +302,18 @@ module Rubik
             <lsp_status enabled="true" active_servers="#{Rubik::Platform.xml_escape(active_servers.join(', '))}" clean="true" />
           XML
         else
-          # Prioritize errors before warnings when capping
+          # Prioritize errors before warnings when capping, then stop before
+          # the aggregate section budget is exhausted (issue #771).
           sorted_diags = parsed_diags.sort_by { |d| d[:severity] == "error" ? 0 : 1 }
-          shown_diags = sorted_diags.first(max_diagnostics).map { |d| d[:tag] }
+          shown_diags = []
+          budget = MAX_DIAGNOSTICS_SECTION_CHARS
+          sorted_diags.first(max_diagnostics).each do |diagnostic|
+            tag = diagnostic[:tag]
+            break if tag.length + 1 > budget
+
+            shown_diags << tag
+            budget -= tag.length + 1
+          end
           omitted_count = parsed_diags.size - shown_diags.size
           omitted_notice = omitted_count.positive? ? "\n    <!-- #{omitted_count} additional diagnostics omitted for brevity -->" : ""
           shown_attr = omitted_count.positive? ? " shown=\"#{shown_diags.size}\"" : ""
@@ -346,7 +361,11 @@ module Rubik
         text = message.to_s
         return text if text.length <= MAX_DIAGNOSTIC_MESSAGE_CHARS
 
-        "#{text[0, MAX_DIAGNOSTIC_MESSAGE_CHARS]}…"
+        # Do not cut an XML entity in half. CGI.escapeHTML emits named
+        # (&amp;), decimal (&#39;) and hex (&#x27;) forms; a dangling one
+        # makes the prompt XML malformed. Strip any partial entity at the cut.
+        truncated = text[0, MAX_DIAGNOSTIC_MESSAGE_CHARS].sub(/&(?:#[xX][0-9a-fA-F]*|#\d*|[a-zA-Z]*)\z/, "")
+        "#{truncated}…"
       end
       private_class_method :truncate_diagnostic_message
 
