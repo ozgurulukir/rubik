@@ -209,12 +209,15 @@ class TestSecurityGuard < Minitest::Test
   def test_blocks_unknown_binaries_fail_closed
     # Database-less binaries classify UNKNOWN/high; before Plan 111 they
     # fell through to the catastrophic-only regex and executed unapproved.
+    # Issue #805: this guard has NO shell, so the block is the dedicated
+    # :approval_unavailable kind ("nobody could be asked"), not the
+    # operator-declined :unknown_command one.
     ["socat TCP-LISTEN:1337,reuseaddr,fork EXEC:/bin/sh", "nmap -sS 10.0.0.1"].each do |cmd|
       error = assert_raises(Rubik::Security::BlockedWriteError, "Expected '#{cmd}' to be blocked") do
         @guard.verify_command_safety!(cmd)
       end
-      assert_equal :unknown_command, error.kind
-      assert_equal "unknown_command", error.rule_name
+      assert_equal :approval_unavailable, error.kind
+      assert_equal "approval_unavailable", error.rule_name
       assert_includes error.message, "!allow-cmd"
     end
   end
