@@ -466,4 +466,55 @@ class TestPlatformProcess < Minitest::Test
     assert_equal 124, res[:exit_code]
     assert_equal false, res[:timed_out], "exit 124 alone must not be classified as a timeout"
   end
+
+  # ── Issue #773: an orphan holding the output pipes ──
+  #
+  # The direct child exits, but a background descendant keeps the write end
+  # open. Joining the drain threads would wait for the descendant's whole
+  # lifetime; the deadline must instead close the read ends and kill the
+  # child's process group.
+
+  def test_timeout_returns_when_an_orphan_holds_the_output_pipes
+    skip "process-group teardown unavailable on Windows" if Gem.win_platform?
+
+    heartbeat = File.join(@tmp_dir, "orphan_heartbeat")
+    pid_file = File.join(@tmp_dir, "orphan_pid")
+    child_command = [
+      RbConfig.ruby, "-e",
+      "loop { File.write(#{heartbeat.inspect}, Time.now.to_f.to_s); sleep 0.05 }"
+    ]
+    parent_script = <<~RUBY
+      child = Process.spawn(*#{child_command.inspect})
+      File.write(#{pid_file.inspect}, child.to_s)
+      exit 0
+    RUBY
+
+    started = Time.now
+    res = Rubik::Platform.popen_capture(RbConfig.ruby, "-e", parent_script, timeout: 1)
+    elapsed = Time.now - started
+
+    refute res[:ok]
+    assert_equal 124, res[:exit_code]
+    assert_equal true, res[:timed_out]
+    assert_operator elapsed, :<, 2.5,
+                    "an orphan holding the pipe must not block past the timeout (took #{elapsed.round(2)}s)"
+
+    orphan_pid = File.read(pid_file).to_i
+    assert wait_until(3) { !descendant_alive?(orphan_pid) }, "the orphaned descendant must be killed"
+  ensure
+    kill_and_reap(File.read(pid_file).to_i) if pid_file && File.exist?(pid_file)
+  end
+
+  def test_timeout_returns_when_an_orphan_holds_stderr
+    skip "POSIX sh required" if Gem.win_platform?
+
+    started = Time.now
+    res = Rubik::Platform.popen_capture("sh", "-c", "sleep 4 1>&2 & exit 3", timeout: 1)
+    elapsed = Time.now - started
+
+    refute res[:ok]
+    assert_equal 124, res[:exit_code], "the deadline must win over the child's own exit status"
+    assert_operator elapsed, :<, 2.5,
+                    "an orphan holding stderr must not block past the timeout (took #{elapsed.round(2)}s)"
+  end
 end

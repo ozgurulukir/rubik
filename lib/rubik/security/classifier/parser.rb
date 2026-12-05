@@ -9,7 +9,11 @@ module Rubik
     module Classifier
       module Parser
         def self.parse(expression, shell: nil)
-          is_pwsh = shell.to_s.downcase == "powershell" || shell == :pwsh || shell == :powershell
+          # ShellResolver resolves to the string "pwsh"; older callers pass
+          # :pwsh / :powershell or "powershell". All select the PowerShell
+          # grammar so the shell hint from the sandbox driver is honoured
+          # (issue #742).
+          is_pwsh = ["pwsh", "powershell"].include?(shell.to_s.downcase)
 
           if is_pwsh
             Parsers::PowerShell.parse(expression)

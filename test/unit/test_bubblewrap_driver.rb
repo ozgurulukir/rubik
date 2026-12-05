@@ -82,6 +82,72 @@ class TestBubblewrapDriver < Minitest::Test
     end
   end
 
+  # Issue #742: bwrap used to inherit the full host environment (its
+  # popen_capture call took no env hash). It now receives the shared
+  # credential-free env AND clears the environment inside the sandbox,
+  # re-adding only PATH and HOME.
+  def test_bubblewrap_clears_env_and_strips_credentials
+    key = "RUBIK_BWRAP_ENVTEST_TOKEN"
+    original = ENV.fetch(key, nil)
+    ENV[key] = "leaked-secret-value"
+
+    driver = Rubik::Sandbox::Driver::BubblewrapDriver.new
+    captured = capture_bwrap_args(driver, "echo ok", chdir: @temp_dir)
+
+    env = captured.first
+    assert_kind_of Hash, env, "the sanitized env must be the first popen_capture argument"
+    assert env.key?(key), "credential-shaped vars must be explicitly unset for bwrap itself"
+    assert_nil env[key]
+
+    assert_includes captured, "--clearenv"
+    setenv_pairs = captured.each_index.filter_map do |i|
+      [captured[i + 1], captured[i + 2]] if captured[i] == "--setenv"
+    end
+    path_pair = setenv_pairs.find { |(name, _value)| name == "PATH" }
+    refute_nil path_pair, "--clearenv must be followed by an explicit PATH re-add"
+    assert_includes path_pair[1], "/usr/bin"
+    assert_includes setenv_pairs, ["HOME", File.expand_path(@temp_dir)]
+  ensure
+    # `key` is assigned after the availability skip in the child test, so on
+    # a skip both locals are nil — guard before touching ENV.
+    if key
+      original.nil? ? ENV.delete(key) : ENV[key] = original
+    end
+  end
+
+  def test_bubblewrap_child_cannot_read_host_credentials
+    driver = Rubik::Sandbox::Driver::BubblewrapDriver.new
+    skip "bwrap unavailable" unless driver.available?
+
+    probe = driver.run("true", chdir: @temp_dir)
+    skip "bwrap cannot run in this environment: #{probe[:stderr]}" unless probe[:ok]
+
+    key = "RUBIK_BWRAP_ENVTEST_LEAK_TOKEN"
+    original = ENV.fetch(key, nil)
+    ENV[key] = "leaked-secret-value"
+
+    res = driver.run("printf '%s' \"$#{key}\"", chdir: @temp_dir)
+    assert res[:ok], "bwrap run failed: #{res[:stderr]}"
+    assert_equal "", res[:stdout], "the cleared sandbox environment must not contain host credentials"
+
+    home = driver.run("printf '%s' \"$HOME\"", chdir: @temp_dir)
+    assert home[:ok], "bwrap run failed: #{home[:stderr]}"
+    assert_equal File.expand_path(@temp_dir), home[:stdout], "HOME must be re-added as the workspace"
+  ensure
+    # `key` is assigned after the availability skip in the child test, so on
+    # a skip both locals are nil — guard before touching ENV.
+    if key
+      original.nil? ? ENV.delete(key) : ENV[key] = original
+    end
+  end
+
+  def test_bubblewrap_declines_unenforceable_resource_limits
+    refute Rubik::Sandbox::Driver::BubblewrapDriver.new.supports_resource_limits?,
+           "bwrap cannot enforce memory/CPU ceilings and must not silently ignore them"
+    assert Rubik::Sandbox::Driver::DockerDriver.new.supports_resource_limits?
+    assert Rubik::Sandbox::Driver::PodmanDriver.new.supports_resource_limits?
+  end
+
   def test_bubblewrap_does_not_expose_host_home_directory
     driver = Rubik::Sandbox::Driver::BubblewrapDriver.new
     skip "bwrap unavailable" unless driver.available?

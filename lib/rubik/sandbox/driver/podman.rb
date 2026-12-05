@@ -17,6 +17,10 @@ module Rubik
           !Rubik::Platform.which("podman").nil?
         end
 
+        def supports_resource_limits?
+          true
+        end
+
         def run(cmd, timeout: 15, chdir: Dir.pwd, allow_network: false, memory_limit_mb: 512, cpus: "1.0", verified: false)
           # Defense-in-depth (issue #591): re-run the shared session guard
           # before spawning, the same way ProcessDriver does, so a caller

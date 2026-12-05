@@ -414,23 +414,58 @@ class TestSandboxDrivers < Minitest::Test
     assert_includes res[:stdout], "SILENT_OK"
   end
 
-  def test_process_driver_pwsh_routing_skips_the_posix_gate
+  def test_process_driver_pwsh_routing_gates_with_pwsh_shell
     driver = Rubik::Sandbox::Driver::ProcessDriver.new
     resolved = { argv: ["echo", "pwsh"], shell: "pwsh", note: nil }
+    calls = []
+
+    gate = lambda do |cmd, shell: nil|
+      calls << [cmd, shell]
+      true
+    end
 
     Rubik::Sandbox::ShellResolver.stub(:resolve, resolved) do
-      driver.stub(:verify_command_safety!, ->(*) { flunk "POSIX gate must not run for pwsh routing" }) do
+      driver.stub(:verify_command_safety!, gate) do
         res = driver.run("Get-Date -Format yyyy", chdir: @temp_dir)
         assert res[:ok]
         assert_equal "pwsh", res[:shell]
       end
     end
+    assert_equal [["Get-Date -Format yyyy", "pwsh"]], calls,
+                 "pwsh routing must be gated with pwsh grammar, not POSIX"
+  end
+
+  def test_verified_pwsh_commands_are_re_gated_with_pwsh_shell
+    driver = Rubik::Sandbox::Driver::ProcessDriver.new
+    resolved = { argv: ["echo", "pwsh"], shell: "pwsh", note: nil }
+    calls = []
+
+    gate = lambda do |cmd, shell: nil|
+      calls << [cmd, shell]
+      true
+    end
+
+    Rubik::Sandbox::ShellResolver.stub(:resolve, resolved) do
+      driver.stub(:verify_command_safety!, gate) do
+        res = driver.run("ls env:", chdir: @temp_dir, verified: true)
+        assert res[:ok]
+      end
+    end
+    assert_equal [["ls env:", "pwsh"]], calls,
+                 "a verified command is still re-gated with the resolved pwsh shell"
   end
 
   def test_process_driver_pwsh_fingerprint_routing
     skip "pwsh not available" unless Rubik::Platform.which("pwsh")
 
-    driver = Rubik::Sandbox::Driver::ProcessDriver.new
+    # The command database is POSIX-oriented, so `Get-Date` is unknown to the
+    # classifier and the fail-closed gate blocks it. This test is about
+    # resolver/routing, not classification (covered by the gating tests), so
+    # inject a permissive guard and exercise the real pwsh spawn.
+    pass_through_guard = Object.new
+    def pass_through_guard.verify_command_safety!(_cmd, shell: nil, **_opts) = true # rubocop:disable Lint/UnusedMethodArgument -- permissive test double
+
+    driver = Rubik::Sandbox::Driver::ProcessDriver.new(guard: pass_through_guard)
     res = driver.run("Get-Date -Format yyyy", chdir: @temp_dir, timeout: 60)
     assert res[:ok], "expected pwsh execution to succeed, got: #{res.inspect}"
     assert_equal "pwsh", res[:shell]

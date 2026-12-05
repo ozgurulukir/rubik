@@ -29,6 +29,11 @@ module Rubik
         TMPFS_HARDENED = "/tmp:rw,noexec,nosuid"
         private_constant :TMPFS_HARDENED
 
+        # Explicit PATH re-added after --clearenv. The mounted system trees
+        # contain the binaries; the host PATH is not inherited inside.
+        SANDBOX_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        private_constant :SANDBOX_PATH
+
         def name
           "bwrap"
         end
@@ -37,7 +42,15 @@ module Rubik
           Rubik::Platform.linux? && !Rubik::Platform.which("bwrap").nil?
         end
 
-        def run(cmd, timeout: 15, chdir: Dir.pwd, allow_network: false, memory_limit_mb: 512, cpus: "1.0", verified: false) # rubocop:disable Lint/UnusedMethodArgument
+        # bwrap exposes no cgroup/limit flags, so memory and CPU ceilings
+        # cannot be enforced here. Declining them keeps the Runner from
+        # passing limits this driver would silently ignore (issue #742); use
+        # the docker/podman drivers when resource limits are required.
+        def supports_resource_limits?
+          false
+        end
+
+        def run(cmd, timeout: 15, chdir: Dir.pwd, allow_network: false, verified: false)
           # Defense-in-depth: re-run the shared session guard before spawning,
           # the same way the docker/podman/process drivers do, so a caller
           # that forgot its own pre-check is still gated by operator policy.
@@ -45,7 +58,12 @@ module Rubik
 
           workspace = File.expand_path(chdir)
 
-          bwrap_cmd = ["bwrap"]
+          # --clearenv drops the inherited host environment inside the
+          # sandbox; only PATH and HOME are re-added explicitly so commands
+          # still find their binaries and have a writable home. HOME points
+          # at the workspace because the host home is deliberately not
+          # mounted.
+          bwrap_cmd = ["bwrap", "--clearenv", "--setenv", "PATH", SANDBOX_PATH]
 
           MINIMAL_RO_BINDS.each do |path|
             bwrap_cmd.push("--ro-bind", path, path) if File.directory?(path)
@@ -63,6 +81,7 @@ module Rubik
             end
           end
 
+          bwrap_cmd.push("--setenv", "HOME", workspace)
           bwrap_cmd.push("--chdir", workspace)
           bwrap_cmd.push("--unshare-net") unless allow_network
           bwrap_cmd.push("--unshare-pid", "--die-with-parent")
@@ -70,6 +89,7 @@ module Rubik
           bwrap_cmd.push("sh", "-c", cmd)
 
           res = Rubik::Platform.popen_capture(
+            Rubik::Platform.credential_free_env,
             *bwrap_cmd,
             timeout: timeout,
             chdir: workspace,

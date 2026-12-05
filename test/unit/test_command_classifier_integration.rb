@@ -419,4 +419,30 @@ class TestCommandClassifierIntegration < Minitest::Test
     assert_equal :dangerous, Classifier.classify("python3 script.py").classification
     assert_equal :dangerous, Classifier.classify("python -m unknown_module").classification
   end
+
+  # Issue #742: ShellResolver resolves PowerShell to the string "pwsh"; the
+  # parser dispatch must select the PowerShell grammar for that spelling too,
+  # not only for :pwsh/:powershell.
+  def test_pwsh_shell_string_hint_selects_the_powershell_parser
+    parsed = []
+    pwsh = Rubik::Security::Classifier::Parsers::PowerShell
+    bash = Rubik::Security::Classifier::Parsers::Bash
+
+    pwsh_parse = lambda do |expr|
+      parsed << [:pwsh, expr]
+      [[], []]
+    end
+    bash_parse = lambda do |expr|
+      parsed << [:bash, expr]
+      [[], []]
+    end
+
+    pwsh.stub(:parse, pwsh_parse) do
+      bash.stub(:parse, bash_parse) do
+        Classifier.classify("Get-ChildItem $env:TEMP", shell: "pwsh")
+      end
+    end
+
+    assert_equal [[:pwsh, "Get-ChildItem $env:TEMP"]], parsed
+  end
 end
