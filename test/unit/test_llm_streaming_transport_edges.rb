@@ -39,6 +39,8 @@ class TestLLMStreamingTransportEdges < Minitest::Test
     def request(req)
       @requests << req
       response = @responses.size > 1 ? @responses.shift : @responses.first
+      raise response if response.is_a?(Exception) || response.is_a?(Class)
+
       yield response if block_given?
       response
     end
@@ -81,6 +83,35 @@ class TestLLMStreamingTransportEdges < Minitest::Test
     )
 
     assert_equal 2, http.requests.size
+    assert_equal "Hi", chunks.map(&:text_delta).compact.join
+  end
+
+  # Issue #744: a 429/5xx retry must not spend the one clean fresh-socket
+  # retry, so a transport reset on the next attempt still reaches the queued
+  # 200 instead of surfacing "Connection reset by peer".
+  def test_streaming_server_error_then_transport_reset_reaches_success
+    ok = FakeStreamResponse.new("200", %(data: {"choices":[{"delta":{"content":"Hi"}}]}\n\n))
+    responses = [FakeStreamResponse.new("503", "boom"), Errno::ECONNRESET, ok]
+
+    chunks, http = stream_with(
+      responses, formatter: Rubik::LLM::OpenAIFormatter.new,
+                 max_retries: 3, backoff_base: 0
+    )
+
+    assert_equal 3, http.requests.size
+    assert_equal "Hi", chunks.map(&:text_delta).compact.join
+  end
+
+  def test_streaming_rate_limit_then_transport_reset_reaches_success
+    ok = FakeStreamResponse.new("200", %(data: {"choices":[{"delta":{"content":"Hi"}}]}\n\n))
+    responses = [FakeStreamResponse.new("429", "slow", "Retry-After" => "0"), Errno::ECONNRESET, ok]
+
+    chunks, http = stream_with(
+      responses, formatter: Rubik::LLM::OpenAIFormatter.new,
+                 max_429_retries: 3, backoff_base: 0
+    )
+
+    assert_equal 3, http.requests.size
     assert_equal "Hi", chunks.map(&:text_delta).compact.join
   end
 

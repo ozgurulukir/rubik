@@ -3,6 +3,7 @@
 require_relative "provider"
 require_relative "client"
 require_relative "formatter"
+require_relative "message_sanitizer"
 
 module Rubik
   module LLM
