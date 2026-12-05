@@ -525,8 +525,10 @@ class TestPlatformProcess < Minitest::Test
   end
 
   def test_process_liveness_reports_unknown_when_signal_zero_is_unsupported
-    ::Process.stub(:kill, ->(*) { raise NotImplementedError }) do
-      assert_equal :unknown, Rubik::Platform.process_liveness(424_242)
+    Rubik::Platform.stub(:windows?, false) do
+      ::Process.stub(:kill, ->(*) { raise NotImplementedError }) do
+        assert_equal :unknown, Rubik::Platform.process_liveness(424_242)
+      end
     end
   end
 end
