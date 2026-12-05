@@ -3,6 +3,7 @@
 require_relative "entry"
 require_relative "parser"
 require_relative "../buffer/path_validator"
+require_relative "../log"
 
 module Rubik
   module Diagnostics
@@ -91,6 +92,8 @@ module Rubik
       # previous slice for that file is replaced per harvest (issue #601),
       # so repeated collect_lsp! calls stay bounded instead of accreting
       # stale entries.
+      # Returns the Entry objects added for this file (an explicit, testable
+      # result instead of whatever Hash#reject! happened to return).
       def add_lsp_diagnostics(file_path, lsp_diags)
         # An empty harvest is meaningful: it clears the file's old errors.
         # Replacing the slice (even with nothing) must not be skipped (issue #698).
@@ -99,28 +102,32 @@ module Rubik
 
         @mutex.synchronize do
           @entries.reject! { |e| e.file == rel_file }
+          added = []
           Array(lsp_diags).each do |d|
             next unless d.is_a?(Hash)
 
-            range = d["range"].is_a?(Hash) ? d["range"] : {}
-            start_pos = range["start"].is_a?(Hash) ? range["start"] : {}
-            line = (start_pos["line"] || 0) + 1
-            col = (start_pos["character"] || 0) + 1
-            sev = LSP_SEVERITY_MAP[d["severity"]] || :error
-            cat = d["severity"] == 1 ? :type : :lint
+            range = lsp_hash(d, "range")
+            start_pos = lsp_hash(range, "start")
+            severity = lsp_field(d, "severity")
+            line = lsp_int(lsp_field(start_pos, "line")) + 1
+            col = lsp_int(lsp_field(start_pos, "character")) + 1
+            sev = LSP_SEVERITY_MAP[severity] || :error
+            cat = severity == 1 ? :type : :lint
 
-            @entries << Entry.new(
+            added << Entry.new(
               file: rel_file,
               line: line,
               col: col,
               severity: sev,
-              code: d["code"],
-              message: d["message"].to_s.strip,
+              code: lsp_field(d, "code"),
+              message: lsp_field(d, "message").to_s.strip,
               category: cat,
               raw_text: d.to_s
             )
           end
+          @entries.concat(added)
           evict_oldest_beyond_cap
+          added
         end
       end
 
@@ -131,6 +138,8 @@ module Rubik
         all_diags = manager.all_diagnostics
         all_diags.each do |file_path, diags|
           add_lsp_diagnostics(file_path, diags)
+        rescue StandardError => e
+          Rubik::Log.warn(:diagnostics, "LSP diagnostic harvest failed for #{file_path}: #{e.class}: #{e.message}")
         end
         entries
       end
@@ -174,7 +183,7 @@ module Rubik
 
         lines = ["<diagnostics>"]
         current.each do |e|
-          loc = e.file ? " file=\"#{e.file}\"" : ""
+          loc = e.file ? " file=\"#{escape_xml(e.file)}\"" : ""
           loc += " line=\"#{e.line}\"" if e.line
           loc += " col=\"#{e.col}\"" if e.col
           lines << "  <issue severity=\"#{e.severity}\" category=\"#{e.category}\"#{loc}>#{escape_xml(e.message)}</issue>"
@@ -199,6 +208,27 @@ module Rubik
       end
 
       private
+
+      def lsp_field(hash, key)
+        return nil unless hash.is_a?(Hash)
+
+        hash.key?(key) ? hash[key] : hash[key.to_sym]
+      end
+
+      def lsp_hash(hash, key)
+        value = lsp_field(hash, key)
+        value.is_a?(Hash) ? value : {}
+      end
+
+      # LSP positions arrive from an external process: coerce every numeric
+      # field instead of letting a String/Symbol abort the whole harvest.
+      def lsp_int(value)
+        Integer(value, exception: false) || 0
+      end
+
+      def relative_path?(norm_path)
+        !norm_path.start_with?("/") && !norm_path.match?(%r{\A[a-zA-Z]:/})
+      end
 
       def all_entries
         @mutex.synchronize do
@@ -240,6 +270,9 @@ module Rubik
         return nil if path.nil? || path.to_s.empty?
 
         norm_path = path.to_s.tr("\\", "/")
+        # Relative paths are workspace-relative by construction; a ".." segment
+        # would let a malformed payload name a host file outside the root.
+        return nil if relative_path?(norm_path) && norm_path.split("/").include?("..")
         return nil unless within_allowed_root?(norm_path)
 
         norm_root = @root_dir.to_s.tr("\\", "/")
