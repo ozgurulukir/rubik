@@ -6,6 +6,76 @@ commits, 2026-08-23 → 2026-10-09, see `git log`).
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.16.1] - 2026-12-05
+
+The hardening patch: security classification and credential redaction
+learned the remaining bypass shapes, the runtime teardown drains even when
+interrupted and stopped pinning stale symbols, and a twenty-branch fix
+wave hardened config trust boundaries, storage session resilience, REPL
+input validation, sandbox shell grammars, LLM error surfaces, MCP/plugin
+install recovery, AST Windows cache persistence and the subagent
+lifecycle edges.
+
+### Fixed
+
+- **Security (PR #777/#778/#735):** escape decoding and extractor coverage
+  in critical-path policy, system paths hidden in joined option values,
+  noclobber and fd-prefixed redirects classified as writes, and every
+  remaining credential shape masked in the redactor, MCP status display
+  and config output.
+- **Config trust (PR #779):** untrusted project config writes rejected
+  along the filter's seams, env values and dotted paths validated,
+  scalar writes to nested sections rejected, concurrent saves serialized
+  with a sidecar flock, and project config creatable only inside the
+  workspace.
+- **Runtime (PR #781/#795):** teardown unwind is tracked and interrupted
+  teardown still drains fully, signals defer past the drain, registration
+  is rejected during the manager drain, context-satisfied edges drop
+  before fiber cycle detection, reaped init units evict and completed
+  task scopes dispose.
+- **REPL input (PR #782/#792):** pasted bang command blocks dispatch line
+  by line, replay recording is guarded, untracked aliases resolve,
+  invalid limits and fields in operator commands are rejected, agent
+  `!format` is staged through the buffer, and wake kicks retry at a fresh
+  prompt with confirmations shielded.
+- **UI (PR #792):** paint, display width and ANSI stripping are hardened
+  and frame padding aligns with tab stops.
+- **Storage & sessions (PR #786):** put counts are re-derived with the
+  real session line logged, non-object json lines are skipped instead of
+  aborting restore, meta.json non-objects, delete journaling order and
+  type-row references are hardened, and requeued digests respawn while
+  the session annal stays bounded.
+- **Tools (PR #788):** integer params stay integer against non-numeric
+  defaults, waits and delete/apply reporting are hardened, directory and
+  NUL read diagnostics are honest, and indexed symlinked files are found
+  by grep.
+- **LLM & connect (PR #789):** in-band errors surface with retry state
+  reset, empty in-band error bodies are ignored, the catalog cap lifts,
+  provider limits are honored, and a diagnostic no longer truncates
+  mid-entity.
+- **Sandbox & platform (PR #791):** cmd/pwsh are gated with the resolved
+  shell grammar (including quote-chain rejection), bwrap stops
+  inheriting host env and limits, the polynomial quote regex is dropped,
+  and popen_capture stays bounded when an orphan holds pipes.
+- **AST & LSP (PR #794):** text-mode source is hashed so Windows cache
+  saves survive, cache entries are validated with the writer's digest,
+  parser failures are memoized without pinning stale symbols, the LSP
+  first handshake disposal is guarded with a wider initialize timeout,
+  and escaped LSP output is capped with hardened parsing.
+- **MCP & plugins (PR #790/#798):** stdio close is resumable and
+  oversized replies fail, manifest deletes serialize, interrupted
+  installs and corrupt bootstraps recover, and a platform liveness probe
+  catches stale installs.
+- **Subagents & goal ledger (PR #787):** parked slots wake with lineage
+  kept and children cascaded, forged goal-ledger stickiness is rejected,
+  terminal ledgers retire, the pruner gate reconciles after an
+  error-paused run, and orchestrator parses json tool calls before
+  repairing newlines.
+- **Dev tooling (PR #793):** parallel workers are killed on INT/TERM with
+  only live workers signaled, and the slow-file list is read from its
+  constant (dependabot bumps for `diff-lcs`, rubocop and
+  `ruby/setup-ruby` in PR #734/#736/#737).
+
 ## [0.16.0] - 2026-12-04
 
 The workspace-integrity minor: git merge readiness became a first-class
@@ -2140,7 +2210,8 @@ installation section.
 - Context: serialized index mutations, snapshot-outside-lock reconcile,
   streaming-first truncation.
 
-[Unreleased]: https://github.com/ozgurulukir/rubik/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/ozgurulukir/rubik/compare/v0.16.1...HEAD
+[0.16.1]: https://github.com/ozgurulukir/rubik/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/ozgurulukir/rubik/compare/v0.15.5...v0.16.0
 [0.15.5]: https://github.com/ozgurulukir/rubik/compare/v0.15.4...v0.15.5
 [0.15.4]: https://github.com/ozgurulukir/rubik/compare/v0.15.3...v0.15.4
