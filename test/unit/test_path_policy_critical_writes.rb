@@ -141,7 +141,14 @@ class TestPathPolicyCriticalWrites < Minitest::Test
   end
 
   def test_critical_path_matches_decoded_and_casefolded_candidates
-    assert @policy.critical_path?(".g\\it/config")
+    # POSIX bash strips the unquoted backslash so `.g\it/config` targets
+    # `.git/config`; on Windows `\` is a real separator, making it a
+    # different (non-critical) path. Mirrors test_backslash_escaped_git_path_is_blocked.
+    if Rubik::Platform.windows?
+      refute @policy.critical_path?(".g\\it/config")
+    else
+      assert @policy.critical_path?(".g\\it/config")
+    end
     assert @policy.critical_path?(".GIT/config")
     assert @policy.critical_path?("foo/.GIT/hooks/x")
     assert @policy.critical_path?("ID_RSA")
