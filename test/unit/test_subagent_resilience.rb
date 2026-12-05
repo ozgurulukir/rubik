@@ -76,6 +76,49 @@ class TestSubagentResilience < Minitest::Test
     refute res.transient_error?(Rubik::LLM::ClientError.new("HTTP 400 Bad Request: Invalid JSON payload"))
   end
 
+  # Issue #799: the typed ClientError#transient? flag is authoritative for
+  # the subagent plane (parity with goal_session.rb's consumption of the
+  # same flag), the "not transient" veto stays ABOVE the flag, and the
+  # widened message arms stay free of the "512 tokens" false positive (#681).
+  def test_typed_transient_flag_overrides_message_wording
+    res = Rubik::Orchestrator::Subagent::Resilience
+
+    issue_probe = ["HTTP 502 Bad Gateway", "Service Unavailable",
+                   "upstream connect error or disconnect/reset before headers",
+                   "overloaded_error", "rate limit exceeded", "Request timed out"]
+    issue_probe.each do |msg|
+      err = Rubik::LLM::ClientError.new(msg, transient: true)
+      assert res.transient_error?(err),
+             "a typed-transient error must classify transient regardless of wording: #{msg.inspect}"
+    end
+
+    # Permanent-by-flag stays permanent: no message arm matches, flag false.
+    refute res.transient_error?(Rubik::LLM::ClientError.new("HTTP 401 Unauthorized: Invalid API key", transient: false))
+    refute res.transient_error?(Rubik::LLM::ClientError.new("quota exceeded for project", transient: false))
+
+    # The veto outranks the typed flag (an error that SAYS it is not
+    # transient is not retried into a loop).
+    refute res.transient_error?(Rubik::LLM::ClientError.new("exit code 502 not transient", transient: true))
+  end
+
+  def test_widened_transient_arms_hit_untyped_wording_without_false_positives
+    res = Rubik::Orchestrator::Subagent::Resilience
+
+    ["Service Unavailable", "upstream connect error or disconnect/reset before headers",
+     "overloaded_error", "provider throttled the request", "empty stream from provider",
+     "502 Bad Gateway", "504 Gateway Timeout", "Internal Server Error"].each do |msg|
+      assert res.transient_error?(Rubik::LLM::ClientError.new(msg)),
+             "untyped transient wording must classify transient: #{msg.inspect}"
+    end
+
+    # The #681 false positives stay dead: a number in the 500s next to an
+    # unrelated noun is not a status.
+    ["512 tokens remaining", "line 550 exceeded", "claude-500-turbo model", "task 504 of 1000 completed"].each do |msg|
+      refute res.transient_error?(Rubik::LLM::ClientError.new(msg)),
+             "non-status 5xx-shaped text must stay permanent: #{msg.inspect}"
+    end
+  end
+
   def test_retry_transient_retries_and_succeeds
     res = Rubik::Orchestrator::Subagent::Resilience
     attempts = 0
