@@ -94,7 +94,7 @@ class TestASTHardening < Minitest::Test
     File.write(test_file, "def test_fn; end\n")
 
     stat = File.stat(test_file)
-    valid_digest = Digest::SHA256.file(test_file).hexdigest
+    valid_digest = Digest::SHA256.hexdigest(File.read(test_file))
 
     # Missing digest -> invalid
     cached_without_digest = {

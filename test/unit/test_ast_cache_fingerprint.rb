@@ -48,7 +48,7 @@ class TestASTCacheFingerprint < Minitest::Test
           "size" => stat.size,
           "mtime" => stat.mtime.to_i,
           "mtime_f" => stat.mtime.to_f,
-          "digest" => Digest::SHA256.file(path).hexdigest,
+          "digest" => Digest::SHA256.hexdigest(File.read(path)),
           "symbols" => [{ "name" => "legacy", "kind" => "function", "line_start" => 1, "line_end" => 1 }]
         }
       }
@@ -93,12 +93,18 @@ class TestASTCacheFingerprint < Minitest::Test
     sym = Rubik::AST::Symbol.new(name: "App", kind: :class, file: path, line_start: 1, line_end: 1)
     @store.save({ path => [sym] })
 
-    Digest::SHA256.stub(:file, ->(*) { raise "unchanged file must not be re-hashed" }) do
+    original_read = File.method(:read)
+    guarded_read = lambda do |file, *args|
+      raise "unchanged file must not be re-hashed" if file == path
+
+      original_read.call(file, *args)
+    end
+    File.stub(:read, guarded_read) do
       assert @store.save({ path => [sym] })
     end
 
     data = JSON.parse(File.read(@store.cache_path))
-    assert_equal Digest::SHA256.file(path).hexdigest, data["files"]["app.rb"]["digest"]
+    assert_equal Digest::SHA256.hexdigest(File.read(path)), data["files"]["app.rb"]["digest"]
   end
 
   def test_save_via_passes_sources_to_kwarg_store
