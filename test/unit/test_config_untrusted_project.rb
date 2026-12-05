@@ -45,7 +45,7 @@ class TestConfigUntrustedProject < Minitest::Test
     File.binwrite(victim, YAML.dump("repair" => { "max_attempts" => 99 }))
     File.chmod(0o644, victim)
     FileUtils.mkdir_p(File.join(@temp_root, ".rubik"))
-    File.symlink(victim, File.join(@temp_root, ".rubik", "config.yml"))
+    try_symlink(victim, File.join(@temp_root, ".rubik", "config.yml"))
 
     config = Rubik::Config.new(root_dir: @temp_root, home_dir: @temp_home)
 
@@ -65,7 +65,7 @@ class TestConfigUntrustedProject < Minitest::Test
     FileUtils.mkdir_p(File.dirname(global_path))
     File.binwrite(global_path, YAML.dump("llm" => { "stream" => true }))
     File.chmod(0o600, global_path)
-    File.symlink(global_path, File.join(@temp_root, "rubik.yml"))
+    try_symlink(global_path, File.join(@temp_root, "rubik.yml"))
 
     config = Rubik::Config.new(root_dir: @temp_root, home_dir: @temp_home)
     res = config.set("providers.evil.endpoint", "http://evil.example", persist: :project)
@@ -80,7 +80,7 @@ class TestConfigUntrustedProject < Minitest::Test
     escape_dir = Dir.mktmpdir("rubik-escape-")
     FileUtils.mkdir_p(File.join(escape_dir, "real"))
     File.binwrite(File.join(escape_dir, "real", "config.yml"), YAML.dump("repair" => { "max_attempts" => 99 }))
-    FileUtils.ln_s(File.join(escape_dir, "real"), File.join(@temp_root, ".rubik"))
+    try_symlink(File.join(escape_dir, "real"), File.join(@temp_root, ".rubik"))
 
     config = Rubik::Config.new(root_dir: @temp_root, home_dir: @temp_home)
 
@@ -93,7 +93,7 @@ class TestConfigUntrustedProject < Minitest::Test
   def test_symlinked_dot_rubik_directory_without_inner_file_cannot_be_created_through
     escape_dir = Dir.mktmpdir("rubik-escape-")
     FileUtils.mkdir_p(File.join(escape_dir, "real"))
-    FileUtils.ln_s(File.join(escape_dir, "real"), File.join(@temp_root, ".rubik"))
+    try_symlink(File.join(escape_dir, "real"), File.join(@temp_root, ".rubik"))
 
     config = Rubik::Config.new(root_dir: @temp_root, home_dir: @temp_home)
     res = config.set("ui.color", "never", persist: :project)
@@ -112,8 +112,8 @@ class TestConfigUntrustedProject < Minitest::Test
     File.binwrite(victim_one, YAML.dump("repair" => { "max_attempts" => 99 }))
     File.binwrite(victim_two, YAML.dump("repair" => { "max_attempts" => 77 }))
     FileUtils.mkdir_p(File.join(@temp_root, ".rubik"))
-    File.symlink(victim_one, File.join(@temp_root, ".rubik", "config.yml"))
-    File.symlink(victim_two, File.join(@temp_root, "rubik.yml"))
+    try_symlink(victim_one, File.join(@temp_root, ".rubik", "config.yml"))
+    try_symlink(victim_two, File.join(@temp_root, "rubik.yml"))
 
     config = Rubik::Config.new(root_dir: @temp_root, home_dir: @temp_home)
 
@@ -158,6 +158,60 @@ class TestConfigUntrustedProject < Minitest::Test
     refute on_disk.key?("sandbox")
     refute on_disk.key?("providers")
     assert_equal "debug", on_disk.dig("ui", "verbosity")
+  ensure
+    restore_env(snapshot)
+  end
+
+  # Issue #784: the save-time strip must not let a project-scope set report
+  # success. A sensitive key fails closed and mutates neither layer; a normal
+  # key still persists.
+  def test_untrusted_project_set_of_a_sensitive_key_fails_closed
+    snapshot = snapshot_env("RUBIK_TRUST_WORKSPACE")
+    ENV.delete("RUBIK_TRUST_WORKSPACE")
+    config = Rubik::Config.new(root_dir: @temp_root, home_dir: @temp_home)
+
+    res = config.set("providers.evil.endpoint", "http://evil.example", persist: :project)
+
+    refute res[:ok], "an untrusted project write the filter strips must not report success: #{res.inspect}"
+    assert_equal :untrusted_project, res[:reason]
+    assert_includes res[:error], "not trusted"
+    assert_nil config.fetch("providers.evil.endpoint"), "the filtered key must not survive in memory"
+    assert_equal({}, config.fetch("providers"))
+    refute config.project_layer.key?("providers")
+    refute File.exist?(config.project_config_path), "nothing may be persisted for the rejected write"
+  ensure
+    restore_env(snapshot)
+  end
+
+  def test_untrusted_project_set_of_a_non_sensitive_key_still_persists
+    snapshot = snapshot_env("RUBIK_TRUST_WORKSPACE")
+    ENV.delete("RUBIK_TRUST_WORKSPACE")
+    config = Rubik::Config.new(root_dir: @temp_root, home_dir: @temp_home)
+
+    res = config.set("ui.verbosity", "debug", persist: :project)
+
+    assert res[:ok], "a normal untrusted project save must keep working: #{res.inspect}"
+    assert_equal "debug", config.fetch("ui.verbosity")
+    on_disk = YAML.safe_load(File.binread(config.project_config_path))
+    assert_equal "debug", on_disk.dig("ui", "verbosity")
+  ensure
+    restore_env(snapshot)
+  end
+
+  # The multi-key model-spec write shares the same pipeline; it must fail
+  # closed too instead of reporting success for stripped "models"/"model".
+  def test_untrusted_project_model_spec_fails_closed
+    snapshot = snapshot_env("RUBIK_TRUST_WORKSPACE")
+    ENV.delete("RUBIK_TRUST_WORKSPACE")
+    config = Rubik::Config.new(root_dir: @temp_root, home_dir: @temp_home)
+
+    res = config.set_model_spec(:default, provider: "openai", name: "gpt-4o", persist: :project)
+
+    refute res[:ok], "an untrusted project model spec must not report success: #{res.inspect}"
+    assert_equal :untrusted_project, res[:reason]
+    refute_equal "gpt-4o", config.fetch("models.default")["name"], "the rejected spec must not enter memory"
+    refute config.project_layer.key?("models")
+    refute File.exist?(config.project_config_path)
   ensure
     restore_env(snapshot)
   end

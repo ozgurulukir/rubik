@@ -15,6 +15,8 @@ module Rubik
         res = @monitor.synchronize do
           entries = pairs.map do |key, value|
             KeyPath.valid_config_key_path!(key, @data)
+            return untrusted_project_write_rejection(key) if untrusted_project_write_blocked?(key, persist)
+
             typed_val = normalize_value(key, value)
             policy = guard_secret_write(key, typed_val, persist)
             return { ok: false, error: policy[:block], reason: :policy_blocked } if policy&.key?(:block)

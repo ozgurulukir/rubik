@@ -8,7 +8,7 @@ require_relative "../security/workspace_trust_store"
 module Rubik
   module CLI
     class WorkspaceTrust
-      TRUSTED_WORKSPACES_KEY = "trusted_workspaces"
+      TRUSTED_WORKSPACES_KEY = Rubik::Security::WorkspaceTrustStore::TRUSTED_WORKSPACES_KEY
       TRUST_OPTION = "Trust and continue"
       EXIT_OPTION = "Exit"
 
@@ -83,7 +83,7 @@ module Rubik
         end
 
         def default_store_path
-          File.join(Platform.home_dir, ".rubik", "trusted_workspaces.yml")
+          Rubik::Security::WorkspaceTrustStore.default_store_path
         end
       end
     end
