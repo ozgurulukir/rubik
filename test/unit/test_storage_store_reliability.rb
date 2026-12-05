@@ -89,6 +89,90 @@ class TestStorageStoreReliability < Minitest::Test
     assert_equal 1, @store.list(type: "note").size
   end
 
+  def test_non_object_meta_json_is_quarantined_and_degraded_like_a_parse_error
+    meta_path = Rubik::Storage::Layout.meta_path(@store.project_dir)
+    FileUtils.mkdir_p(File.dirname(meta_path))
+    File.write(meta_path, "[]")
+
+    record = nil
+    _out, err = capture_io { record = @store.put(type: "note", title: "survives array meta") }
+
+    assert_equal 1, record["row"],
+                 "a valid-JSON non-object meta must not wedge every subsequent put"
+    assert File.exist?("#{meta_path}.corrupt"), "the non-object bytes must be preserved"
+    assert_includes File.read("#{meta_path}.corrupt"), "[]"
+    assert_includes err, "non-object meta.json"
+    assert_equal 1, @store.list(type: "note").size
+  end
+
+  def test_null_meta_json_degrades_and_ref_counts_rebuild
+    meta_path = Rubik::Storage::Layout.meta_path(@store.project_dir)
+    FileUtils.mkdir_p(File.dirname(meta_path))
+    File.write(meta_path, "null")
+
+    _out, _err = capture_io { @store.put(type: "note", title: "survives null meta") }
+
+    summary = @store.project_summary
+    assert_equal({ "note" => 1 }, summary["entity_counts"])
+    assert_equal 1, @store.list(type: "note").size
+  end
+
+  def test_read_paths_do_not_quarantine_non_object_meta
+    meta_path = Rubik::Storage::Layout.meta_path(@store.project_dir)
+    FileUtils.mkdir_p(File.dirname(meta_path))
+    File.write(meta_path, "42")
+
+    @store.project_summary
+
+    refute File.exist?("#{meta_path}.corrupt"), "a read must not mutate the filesystem"
+  end
+
+  def test_delete_crash_at_meta_write_keeps_the_row_and_the_alias_resolvable
+    @store.put(type: "note", title: "doomed", ref: "myalias")
+    meta_path = Rubik::Storage::Layout.meta_path(@store.project_dir)
+    original = Rubik::Platform.method(:atomic_write)
+
+    Rubik::Platform.stub(:atomic_write, lambda { |path, *args|
+      raise IOError, "crash at save_meta" if path == meta_path
+
+      original.call(path, *args)
+    }) do
+      assert_raises(IOError) { @store.delete(type: "note", id: "1") }
+    end
+
+    assert_equal 1, @store.list(type: "note").size,
+                 "the row must be written away only AFTER meta commits — a crash must not strand a dangling ref"
+    assert_equal "doomed", @store.get(type: "note", id: "myalias")&.dig("title"),
+                 "the alias must stay resolvable after a mid-delete crash"
+  end
+
+  def test_delete_derives_counts_from_the_remaining_records
+    @store.put(type: "note", title: "one")
+    @store.put(type: "note", title: "two")
+    meta_path = Rubik::Storage::Layout.meta_path(@store.project_dir)
+    meta = JSON.parse(File.read(meta_path))
+    meta["counts"]["note"] = 5 # pre-existing drift (e.g. from an earlier crash window)
+    File.write(meta_path, JSON.generate(meta))
+
+    @store.delete(type: "note", id: "1")
+
+    counts = JSON.parse(File.read(meta_path)).dig("counts", "note")
+    assert_equal 1, counts, "delete must re-derive the count from the rows that remain"
+  end
+
+  def test_type_row_shaped_ref_names_are_rejected
+    record = @store.put(type: "note", title: "aliased")
+
+    error = assert_raises(ArgumentError) { @store.set_ref("memory.7", record["id"]) }
+    assert_includes error.message, "type.row"
+
+    assert_raises(ArgumentError) { @store.put(type: "note", title: "again", ref: "wiki.12") }
+
+    @store.set_ref("myalias", record["id"])
+    assert_equal "aliased", @store.get(type: "note", id: "myalias")&.dig("title"),
+                 "legit aliases must keep resolving after the type.row rejection"
+  end
+
   def test_symlinked_index_lock_fails_before_any_row_is_committed
     skip "File::NOFOLLOW is POSIX-only" unless defined?(File::NOFOLLOW)
 
