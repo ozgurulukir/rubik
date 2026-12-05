@@ -121,16 +121,32 @@ module Rubik
         [0xFFF9, 0xFFFB], [0xE0100, 0xE01EF]
       ].freeze
 
-      # Grapheme-aware width: an emoji ZWJ sequence is ONE visible glyph, not
-      # the sum of its code points; a variation selector adds no cell.
-      def self.display_width(str)
-        Capability.strip_ansi(str.to_s).each_grapheme_cluster.sum do |cluster|
-          points = cluster.codepoints
-          next 0 if points.all? { |cp| zero_width?(cp) }
+      # Tab stops advance to the next multiple of 8 columns; the right rail
+      # used to drift because a tab counted as a single cell (issue #775).
+      TAB_WIDTH = 8
 
-          points.any? { |cp| wide?(cp) } ? 2 : 1
+      # Grapheme-aware width: an emoji ZWJ sequence is ONE visible glyph, not
+      # the sum of its code points; a variation selector adds no cell. Tabs
+      # advance to the next tab stop and C0 controls occupy no cell.
+      def self.display_width(str)
+        column = 0
+        Capability.strip_ansi(str.to_s).each_grapheme_cluster do |cluster|
+          points = cluster.codepoints
+          if points == [0x09] # tab: advance to the next tab stop
+            column += TAB_WIDTH - (column % TAB_WIDTH)
+          elsif points.all? { |cp| control?(cp) || zero_width?(cp) }
+            next
+          else
+            column += points.any? { |cp| wide?(cp) } ? 2 : 1
+          end
         end
+        column
       end
+
+      def self.control?(codepoint)
+        codepoint < 0x20 || codepoint == 0x7F
+      end
+      private_class_method :control?
 
       def self.zero_width?(codepoint)
         ZERO_WIDTH_RANGES.any? { |(a, b)| codepoint.between?(a, b) }

@@ -41,6 +41,36 @@ class TestUITheme < Minitest::Test
     assert_includes err, "unknown style"
   end
 
+  def test_paint_scrubs_invalid_utf8_when_color_is_enabled
+    invalid = +"abc\xFF<script>"
+    invalid.force_encoding(Encoding::UTF_8)
+
+    painted = color_theme.paint(invalid, :bold)
+
+    assert_includes painted, "\e["
+    assert_includes painted, "<script>"
+    assert painted.valid_encoding?, "decorated output must be valid UTF-8"
+  end
+
+  def test_paint_passes_invalid_utf8_through_when_color_is_disabled
+    invalid = +"abc\xFF<script>"
+    invalid.force_encoding(Encoding::UTF_8)
+
+    out = plain_theme.paint(invalid, :bold)
+
+    assert_equal invalid, out
+    refute out.valid_encoding?, "plain path must not rewrite the caller's bytes"
+  end
+
+  def test_paint_converts_valid_non_utf8_encodings
+    latin1 = "café".encode(Encoding::ISO_8859_1)
+
+    painted = color_theme.paint(latin1, :bold)
+
+    assert_includes painted, "café"
+    assert painted.valid_encoding?
+  end
+
   def test_default_palette_is_color_blind_safe
     styles = Rubik::UI::Theme::STYLES
 
