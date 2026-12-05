@@ -70,19 +70,55 @@ puts "test:parallel: #{n} workers over #{files.size} files (#{suite || 'all'})"
 $stdout.flush
 
 # LIFO-ordered reversion: every spawned process gets exactly one registered
-# inverse; on interrupt/timeout the list unwinds newest-first via kill_tree.
-inverses = pids.map { |pid| -> { Rubik::Platform.kill_tree(pid) } }
+# inverse, keyed by pid so a reaped worker's inverse is removed before at_exit
+# could signal a recycled pid. The inverses run from an at_exit hook so an
+# Interrupt or SIGTERM (neither is a StandardError, so `rescue` cannot reach
+# them) still tears the workers down instead of leaving them running.
+inverses = pids.to_h { |pid| [pid, -> { Rubik::Platform.kill_tree(pid) }] }
+
+at_exit do
+  next if inverses.empty?
+
+  puts "test:parallel: unwinding #{inverses.size} worker(s)"
+  inverses.values.reverse_each do |kill|
+    kill.call
+  rescue StandardError => e
+    warn "test:parallel: worker cleanup failed: #{e.class}: #{e.message}"
+  end
+end
+
+# Trap handlers only forward TERM to the direct workers: kill_tree's helper
+# processes and grace-period sleeps are unsafe inside a signal trap, so the
+# actual tree kill/escalation belongs to the at_exit hook above. exit raises
+# SystemExit, which unwinds through at_exit and reaps each worker's tree.
+shutdown = lambda do |signal|
+  pids.each do |pid|
+    Process.kill("TERM", pid)
+  rescue StandardError
+    # The worker may have exited between the signal and this call.
+    nil
+  end
+  warn "test:parallel: received #{signal}, terminating workers"
+  exit(128 + Signal.list.fetch(signal))
+end
+
+["INT", "TERM"].each do |signal|
+  Signal.trap(signal) { shutdown.call(signal) }
+rescue ArgumentError
+  # Some Windows builds do not expose every POSIX signal name.
+  nil
+end
 
 exit_codes = pids.map do |pid|
   _pid2, status = Process.wait2(pid)
-  inverses.pop
+  inverses.delete(pid)
   # A worker killed by a signal has no exitstatus (nil on every platform).
   # Report the conventional 128+signal code instead of handing nil to the
   # zero? check below, which would abort the runner with a NoMethodError and
   # hide the real failing worker.
   status.exitstatus || (status.signaled? ? 128 + status.termsig : -1)
 rescue StandardError
-  inverses.pop&.call
+  inverses.delete(pid)&.call
   -1
 end
 wall = Process.clock_gettime(Process::CLOCK_MONOTONIC) - t0
