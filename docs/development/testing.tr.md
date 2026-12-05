@@ -10,7 +10,7 @@ Bu depoda testlerin nasıl çalıştırılacağını, adlandırılacağını ve 
 | --- | --- |
 | `bundle exec rake test` | Tam suite (unit + integration), serial loader — referans koşu |
 | `bundle exec rake` | Aynı tam suite, tek süreçli loader'lar üzerinden (`test:unit_once` + `test:integration`) |
-| `bundle exec rake test:fast` | Unit testler eksi ölçülmüş yavaş dosyalar (`SLOW_UNIT_FILES`, `dev/slow_unit_files.rb`) |
+| `bundle exec rake test:fast` | Unit testler eksi yavaş dosyalar (`SLOW_UNIT_FILES`, `dev/slow_unit_files.rb`) |
 | `bundle exec rake test:slow` | Yalnızca izole edilmiş yavaş unit dosyaları |
 | `bundle exec rake test:unit` / `test:integration` | Yalnızca tek dizin ağacı |
 | `bundle exec rake test:parallel[4]` | N paralel worker süreci; geliştirme makinesinde **N=4, ölçülmüş tek 0 hatasız yapılandırma** (6/8'i timing-kırılgan testleri tetikler) |
