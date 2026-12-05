@@ -100,6 +100,11 @@ module Rubik
         return ToolOutput.error("SubagentSupervisor is not available in runtime context.") unless sup
 
         specs = extract_subagent_specs(args)
+        # Shape-contract violations come back pre-formatted (#812) — a raise
+        # here would escape the rescue below, since extraction sits outside it.
+        return specs if specs.is_a?(ToolOutput)
+        return ToolOutput.error(specs[:error]) if specs.is_a?(Hash) && specs[:error]
+
         return ToolOutput.error("No valid subagents specified to invoke.") if specs.empty?
 
         # Task ownership (issue #125): the spawning context's token owns the new

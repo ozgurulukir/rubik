@@ -257,6 +257,56 @@ class TestSubagentTools < Minitest::Test
     assert_includes res.to_s, "Failed to invoke subagent(s): Max concurrency limit reached"
   end
 
+  # Issue #812: the batch and single shapes are disjoint. A blended call used
+  # to drop the outer keys silently — the item's missing role crashed with
+  # "Subagent role cannot be empty", and an outer type_name was discarded,
+  # turning a write-capable coder request into a read-only research agent.
+  def test_invoke_subagent_rejects_blended_batch_and_single_shapes
+    sup = DummySupervisor.new(root_dir: "/tmp/fake_ws")
+    tool = Rubik::Tools::InvokeSubagentTool.new(supervisor: sup)
+
+    res = tool.execute(role: "Retitle", prompt: "Retitle [HIGH] issues", type_name: "coder",
+                       subagents: [{ prompt: "Retitle [HIGH] issues", max_steps: 12 }])
+    assert res.error?, "role/prompt blended onto a batch call must be rejected"
+    assert_includes res.to_s, "Ambiguous invoke_subagent call"
+
+    # The quieter half: an outer type_name alone is dropped by the batch
+    # branch — the write-capable tier must never silently downgrade.
+    res_tier = tool.execute(type_name: "coder", subagents: [{ role: "Fixer", prompt: "Fix the parser" }])
+    assert res_tier.error?
+    assert_includes res_tier.to_s, "Ambiguous invoke_subagent call"
+  end
+
+  def test_invoke_subagent_names_the_offending_batch_index
+    sup = DummySupervisor.new(root_dir: "/tmp/fake_ws")
+    tool = Rubik::Tools::InvokeSubagentTool.new(supervisor: sup)
+
+    res_role = tool.execute(subagents: [{ role: "Worker", prompt: "Do it" }, { prompt: "No role here" }])
+    assert res_role.error?
+    assert_includes res_role.to_s, "subagents[1].role"
+
+    res_prompt = tool.execute(subagents: [{ role: "Worker", prompt: "   " }])
+    assert res_prompt.error?
+    assert_includes res_prompt.to_s, "subagents[0].prompt"
+
+    res_non_hash = tool.execute(subagents: ["retitle everything"])
+    assert res_non_hash.error?
+    assert_includes res_non_hash.to_s, "subagents[0] must be an object"
+  end
+
+  # Valid input keeps its contract: batch -> Array of specs, single -> one
+  # spec, nothing -> [] (the tool turns that into "No valid subagents").
+  def test_invoke_subagent_valid_shapes_unchanged_by_contract_guard
+    tool = Rubik::Tools::InvokeSubagentTool.new(supervisor: DummySupervisor.new(root_dir: "/tmp/fake_ws"))
+
+    specs = tool.send(:extract_subagent_specs, subagents: [{ role: "Worker", prompt: "Fix it", type_name: "coder" }])
+    assert_instance_of Array, specs
+    assert_equal "coder", specs.first[:type_name]
+
+    assert_empty tool.send(:extract_subagent_specs, {})
+    assert_empty tool.send(:extract_subagent_specs, subagents: [])
+  end
+
   # =========================================================================
   # 3. ManageSubagentsTool
   # =========================================================================
