@@ -604,17 +604,41 @@ class TestPlatform < Minitest::Test
     def close = true
   end
 
-  def test_atomic_write_survives_fsync_failure
+  # Fake read-only directory handle for the parent-dir fsync tests (issue
+  # #811): fsync behavior is injected per test so unsupported/failing
+  # directory fsyncs are exercised identically on every platform.
+  class FakeDirIO
+    def initialize(on_fsync)
+      @on_fsync = on_fsync
+    end
+
+    def fsync = @on_fsync.call
+
+    def close = true
+  end
+
+  def test_atomic_write_raises_durability_error_when_data_fsync_fails
+    # Issue #811 (fail-closed): a data fsync failure must surface as a typed
+    # error so callers can abort. The old test_atomic_write_survives_fsync_failure
+    # pinned the swallow — it encoded the bug and was rewritten to this contract.
     target = File.join(@temp_dir, "fsync_target.txt")
+    File.binwrite(target, "ORIGINAL")
     real_open = File.method(:open)
     File.stub(:open, lambda { |path, *_args, &blk|
       real_open.call(path, "wb") { |f| f.write("payload") }
       blk.call(FsyncBoomIO.new)
     }) do
-      Rubik::Platform.atomic_write(target, "payload")
+      error = assert_raises(Rubik::Platform::DurabilityError) do
+        Rubik::Platform.atomic_write(target, "payload")
+      end
+
+      assert_equal target, error.path, "the error must carry the target path"
+      assert_kind_of IOError, error.cause, "the original fsync failure must ride Exception#cause"
     end
 
-    assert_equal "payload", File.read(target), "the rename must still land the content"
+    assert_equal "ORIGINAL", File.binread(target),
+                 "target must stay byte-identical: no rename may follow a failed data fsync"
+    assert_empty Dir.glob("#{target}.tmp.*"), "temp file must be cleaned up per the existing guard"
   end
 
   def test_atomic_write_survives_cleanup_rm_f_failure
@@ -625,6 +649,105 @@ class TestPlatform < Minitest::Test
     end
 
     assert_equal "kept", File.read(target)
+  end
+
+  # Issue #811 step 1: the parent-directory fsync must run AFTER the rename
+  # lands and BEFORE the temp file is unlinked in the cleanup guard — the
+  # reverse order would force a directory entry the rename never made.
+  def test_atomic_write_fsyncs_parent_directory_after_rename
+    target = File.join(@temp_dir, "dirsync_order.txt")
+    events = []
+    real_rename = File.method(:rename)
+    File.stub(:rename, lambda { |src, dst|
+      events << :rename
+      real_rename.call(src, dst)
+    }) do
+      Rubik::Platform.stub(:fsync_parent_directory, ->(*) { events << :dir_fsync }) do
+        Rubik::Platform.atomic_write(target, "dirsync-body")
+      end
+    end
+
+    assert_equal "dirsync-body", File.read(target)
+    assert_equal [:rename, :dir_fsync], events, "dir fsync must follow the rename"
+  end
+
+  def test_fsync_parent_directory_opens_containing_dir
+    # The helper must open the file's CONTAINING directory itself — that is
+    # the object whose entry the rename mutated. Exercised with a recorder
+    # delegating to the real File.open, so POSIX platforms also prove a real
+    # directory fsync is tolerated by their filesystems.
+    skip "directories cannot be File.open'd on Windows; the guard returns early" if Rubik::Platform.windows?
+    target = File.join(@temp_dir, "dirsync_probe.txt")
+    File.binwrite(target, "x")
+    opened = []
+    real_open = File.method(:open)
+    File.stub(:open, lambda { |path, *args, &blk|
+      opened << path
+      real_open.call(path, *args, &blk)
+    }) do
+      Rubik::Platform.fsync_parent_directory(target)
+    end
+
+    assert_includes opened, @temp_dir, "the containing directory itself must be opened"
+  end
+
+  def test_atomic_write_tolerates_unsupported_parent_dir_fsync
+    # Issue #811: the directory fsync is best-effort ONLY — EINVAL-style
+    # unsupported answers must not fail the write (only the data fsync is
+    # fail-closed).
+    target = File.join(@temp_dir, "dirsync_unsupported.txt")
+    fake_dir = FakeDirIO.new(-> { raise Errno::EINVAL, "dir fsync unsupported" })
+    real_open = File.method(:open)
+    File.stub(:open, lambda { |path, *args, &blk|
+      if path == @temp_dir
+        blk.call(fake_dir)
+      else
+        real_open.call(path, *args, &blk)
+      end
+    }) do
+      Rubik::Platform.atomic_write(target, "still-lands")
+    end
+
+    assert_equal "still-lands", File.read(target)
+    assert_empty Dir.glob("#{target}.tmp.*")
+  end
+
+  def test_atomic_write_survives_parent_dir_fsync_io_error
+    # A genuinely failing dir fsync on a filesystem that supports it stays
+    # best-effort per the issue: EIO must be tolerated quietly, too.
+    target = File.join(@temp_dir, "dirsync_eio.txt")
+    fake_dir = FakeDirIO.new(-> { raise Errno::EIO, "dir fsync io error" })
+    real_open = File.method(:open)
+    File.stub(:open, lambda { |path, *args, &blk|
+      if path == @temp_dir
+        blk.call(fake_dir)
+      else
+        real_open.call(path, *args, &blk)
+      end
+    }) do
+      Rubik::Platform.atomic_write(target, "eio-lands")
+    end
+
+    assert_equal "eio-lands", File.read(target)
+    assert_empty Dir.glob("#{target}.tmp.*")
+  end
+
+  def test_fsync_parent_directory_skipped_on_windows
+    # Windows cannot File.open a directory; the platform guard must skip the
+    # fsync without opening the path at all (issue #811).
+    target = File.join(@temp_dir, "dirsync_windows.txt")
+    opened = []
+    real_open = File.method(:open)
+    File.stub(:open, lambda { |path, *args, &blk|
+      opened << path
+      real_open.call(path, *args, &blk)
+    }) do
+      Rubik::Platform.stub(:windows?, true) do
+        Rubik::Platform.fsync_parent_directory(target)
+      end
+    end
+
+    assert_empty opened, "the Windows guard must not open the directory"
   end
 
   def test_kill_tree_unix_branch_survives_missing_pid
