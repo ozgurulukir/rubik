@@ -264,6 +264,40 @@ class TestGrepSearchNativeParity < Minitest::Test
     end
   end
 
+  # Issue #752: the scanner indexes symlinked FILES, but rg skips them
+  # without --follow (which would also follow symlinked directories and
+  # escape/loop). The native path must defer to the Ruby universe whenever
+  # an in-scope indexed file is a symlink.
+  def test_symlinked_file_is_found_by_both_backends_and_path_filter
+    skip "ripgrep is unavailable; native/fallback parity requires rg" unless Rubik::Tools::NativeSearch.available?
+
+    temp_dir = Dir.mktmpdir
+    begin
+      File.write(File.join(temp_dir, "real.rb"), "needle in a symlinked file\n")
+      try_symlink("real.rb", File.join(temp_dir, "link.rb"))
+
+      buffer_manager = Rubik::Buffer::Manager.new(root_dir: temp_dir)
+      idx_off = Rubik::Context::Index.new(root_dir: temp_dir, native: "off")
+      idx_native = Rubik::Context::Index.new(root_dir: temp_dir, native: "on")
+      idx_off.full_scan
+      idx_native.full_scan
+      off = Rubik::Tools::GrepSearchTool.new(buffer_manager, idx_off, root_dir: temp_dir, config: OffConfig.new)
+      native = Rubik::Tools::GrepSearchTool.new(buffer_manager, idx_native, root_dir: temp_dir, config: AutoConfig.new)
+
+      native_result = native.execute("query" => "needle")
+      assert_includes native_result, "link.rb:1:", "the native path must not silently omit an indexed symlink"
+      assert_includes native_result, "real.rb:1:"
+      assert_equal off.execute("query" => "needle"), native_result
+
+      filtered_native = native.execute("query" => "needle", "path" => "link.rb")
+      filtered_off = off.execute("query" => "needle", "path" => "link.rb")
+      assert_includes filtered_native, "link.rb:1:"
+      assert_equal filtered_off, filtered_native
+    ensure
+      FileUtils.remove_entry(temp_dir)
+    end
+  end
+
   class OffConfig
     def fetch(_key, _default = nil)
       "off"

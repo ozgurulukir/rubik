@@ -83,7 +83,7 @@ class TestSubagentTools < Minitest::Test
     attr_accessor :default_max_steps, :spawn_batch_result, :instances, :wait_for_result,
                   :extend_budget_result, :resume_result, :resume_all_result,
                   :redeploy_result, :reap_result, :kill_result, :kill_all_result, :root_dir
-    attr_reader :type_registry, :spawned_specs, :killed_ids, :provider_status
+    attr_reader :type_registry, :spawned_specs, :killed_ids, :provider_status, :wait_timeouts
 
     def initialize(root_dir: "/tmp/fake_ws")
       @default_max_steps = 15
@@ -93,6 +93,7 @@ class TestSubagentTools < Minitest::Test
       @spawn_batch_result = nil
       @instances = {}
       @wait_for_result = []
+      @wait_timeouts = []
       @extend_budget_result = true
       @resume_result = true
       @resume_all_result = ["subagent-1"]
@@ -129,7 +130,8 @@ class TestSubagentTools < Minitest::Test
       @instances[id]
     end
 
-    def wait_for(_ids, timeout: 5) # rubocop:disable Lint/UnusedMethodArgument
+    def wait_for(_ids, timeout: 5)
+      @wait_timeouts << timeout
       @wait_for_result
     end
 
@@ -319,6 +321,27 @@ class TestSubagentTools < Minitest::Test
     res = tool.execute(action: "status", conversation_id: "subagent-1")
     data = JSON.parse(res.to_s)
     assert_equal({ "capacity" => 2, "active" => 1, "available" => 1 }, data["provider_gate"])
+  end
+
+  def test_manage_subagents_wait_clamps_timeout_to_maximum
+    sup = DummySupervisor.new(root_dir: "/tmp/fake_ws")
+    tool = Rubik::Tools::ManageSubagentsTool.new(supervisor: sup)
+
+    tool.execute(action: "wait", timeout: 2_000_000)
+
+    assert_equal [Rubik::Orchestrator::Subagent::Notices::MAX_WAIT_TIMEOUT], sup.wait_timeouts,
+                 "model-supplied wait timeouts must not reach the supervisor unbounded"
+  end
+
+  def test_manage_subagents_status_clamps_timeout_to_maximum
+    sup = DummySupervisor.new(root_dir: "/tmp/fake_ws")
+    inst = DummySubagentInstance.new(id: "subagent-1", state: :running, root_dir: "/tmp/fake_ws")
+    sup.instances = { "subagent-1" => inst }
+    tool = Rubik::Tools::ManageSubagentsTool.new(supervisor: sup)
+
+    tool.execute(action: "status", conversation_id: "subagent-1", timeout: 3600)
+
+    assert_equal [Rubik::Orchestrator::Subagent::Notices::MAX_WAIT_TIMEOUT], sup.wait_timeouts
   end
 
   def test_invoke_subagent_reports_an_inferred_type_tier

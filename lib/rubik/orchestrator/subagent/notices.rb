@@ -196,6 +196,10 @@ module Rubik
         end
 
         DEFAULT_WAIT_TIMEOUT = 30
+        # Model-supplied wait/status timeouts are clamped to this ceiling:
+        # an unbounded value would hold the turn (and the supervisor) open
+        # for as long as the model asks.
+        MAX_WAIT_TIMEOUT = 600
         def render_ids(ids) = "[#{Array(ids).map { |id| "'#{id}'" }.join(', ')}]"
 
         def wait_hint(ids, timeout: DEFAULT_WAIT_TIMEOUT) = "manage_subagents(action: 'wait', conversation_ids: #{render_ids(ids)}, timeout: #{timeout})"

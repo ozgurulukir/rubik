@@ -97,6 +97,10 @@ module Rubik
         # Symmetric with the synthesize twin's refusal to shadow built-ins.
         return ToolOutput.error("Cannot delete built-in command '!#{clean}'") if previous_meta && previous_meta[:custom] == false
 
+        # Nothing live and nothing on disk means the delete would be a no-op;
+        # reporting success there is a lie the model will act on.
+        return ToolOutput.error("Nothing to delete: command '!#{clean}' is not registered [scope: #{scope}].") unless previous_meta || overlay_present?(:command, clean, scope)
+
         # Disk first (AGENTS.md §1.A): a failed delete must leave the live
         # registration intact rather than orphaning it for the whole session.
         if [:project, :global].include?(scope)
@@ -129,6 +133,10 @@ module Rubik
         previous_tool = @tool_registry&.get(clean)
         previous_origin = previous_tool ? @tool_registry.origin(clean) : nil
 
+        # Same no-op guard as delete_command: a name absent from both the
+        # live registry and the requested scope's disk overlay.
+        return ToolOutput.error("Nothing to delete: tool '#{clean}' is not registered [scope: #{scope}].") unless previous_tool || overlay_present?(:tool, clean, scope)
+
         # Disk first: match delete_command so a failed disk delete never
         # removes a still-live tool from the registry.
         if [:project, :global].include?(scope)
@@ -144,6 +152,29 @@ module Rubik
         end
 
         "Successfully deleted tool '#{clean}' [scope: #{scope}]."
+      end
+
+      # Whether the requested scope already holds a disk artifact for this
+      # name. Session scope is live-only by definition.
+      def overlay_present?(kind, clean, scope)
+        return false unless [:project, :global].include?(scope)
+
+        dir_method = "#{scope}_#{kind == :command ? 'commands' : 'tools'}_dir"
+        return false unless @overlay_storage.respond_to?(dir_method)
+
+        dir = @overlay_storage.public_send(dir_method)
+        File.file?(File.join(dir, overlay_filename(kind, clean)))
+      end
+
+      # Filename the overlay store will write for this kind/name pair
+      # (mirrors OverlayStorage's Kind normalize_name + filename_for).
+      def overlay_filename(kind, clean)
+        normalized = if kind == :command
+                       clean.gsub(/[^a-z0-9_:]/, "_").gsub(":", "_")
+                     else
+                       clean.gsub(/[^a-z0-9_]/, "_")
+                     end
+        "#{normalized}.rb"
       end
 
       # One inverse-registration seam for both kinds; no inverse is needed on

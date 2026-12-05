@@ -279,6 +279,16 @@ class TestExpandedTools < Minitest::Test
     assert_includes missing.downcase, "file not found"
   end
 
+  def test_read_file_tolerates_non_numeric_paging_params
+    tool = Rubik::Tools::ReadFileTool.new(@buffer_manager)
+    @buffer_manager.write("tolerant.rb", "alpha\nbeta\ngamma\n")
+
+    res = tool.execute("path" => "tolerant.rb", "offset" => {}, "limit" => [])
+
+    assert_includes res, "alpha", "invalid offset/limit shapes must not raise out of the tool"
+    assert_includes res, "gamma"
+  end
+
   def test_result_to_s_basic
     result = Rubik::Tools::Result.new(tool_name: "test", output: "hello world")
     assert_equal "hello world", result.to_s

@@ -167,8 +167,11 @@ module Rubik
           properties: {
             action: { type: "string", description: "Action to perform",
                       enum: Rubik::Orchestrator::Subagent::Narration::SCHEMA_ACTIONS },
-            timeout: { type: "integer", description: "Max seconds to wait for actions 'wait' or 'status' if running " \
-                                                     "(default: #{Rubik::Orchestrator::Subagent::Notices::DEFAULT_WAIT_TIMEOUT} for wait)" },
+            timeout: { type: "integer", minimum: 1,
+                       maximum: Rubik::Orchestrator::Subagent::Notices::MAX_WAIT_TIMEOUT,
+                       description: "Max seconds to wait for actions 'wait' or 'status' if running " \
+                                    "(default: #{Rubik::Orchestrator::Subagent::Notices::DEFAULT_WAIT_TIMEOUT} for wait; " \
+                                    "capped at #{Rubik::Orchestrator::Subagent::Notices::MAX_WAIT_TIMEOUT})" },
             conversation_ids: { type: "array", items: { type: "string" }, description: "IDs of subagents to manage/wait" },
             conversation_id: { type: "string", description: "Single subagent ID (display id; actions 'transcript'/'result' also " \
                                                             "accept the unique storage id — the only valid transcript address)" },
@@ -214,7 +217,8 @@ module Rubik
           inst = sup.get(id)
           return ToolOutput.error("Subagent '#{id}' not found.") unless inst
 
-          timeout = (args["timeout"] || args[:timeout]).to_i
+          timeout = param(args, :timeout, type: :integer)
+          timeout = timeout.clamp(1, Rubik::Orchestrator::Subagent::Notices::MAX_WAIT_TIMEOUT) if timeout.positive?
           wait_reason = nil
           if timeout.positive? && inst.running?
             outcome = sup.respond_to?(:wait) ? sup.wait([id], timeout: timeout) : nil

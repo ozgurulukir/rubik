@@ -31,6 +31,10 @@ module Rubik
     # remains available via tools.native: off.
     module NativeSearch
       BASE_FLAGS = ["--no-messages", "--no-heading", "-n", "--hidden"].freeze
+      # Deliberately no --follow: ripgrep would then follow symlinked
+      # DIRECTORIES too, escaping the search root or looping. Symlinked
+      # FILES were indexed on purpose, so GrepSearchTool checks the index
+      # and uses its Ruby path whenever one is in scope (issue #752).
       # Upper bound for the early-kill cap: an unbounded value streams every
       # match into memory before the tool's own output cap can trim it.
       MAX_RESULTS_CAP = 1000

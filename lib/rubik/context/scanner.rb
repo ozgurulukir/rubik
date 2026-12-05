@@ -183,12 +183,17 @@ module Rubik
             Digest::SHA256.hexdigest(content)
           end
 
-        {
+        entry = {
           size: stat.size,
           mtime: mtime_us,
           hash: hash,
           language: lang
         }
+        # The walker lists symlinked FILES on purpose (see walk_dir); the
+        # flag lets the grep native path know when its rg universe would
+        # omit an indexed file and must fall back to the Ruby scan.
+        entry[:symlink] = true if File.symlink?(full_path)
+        entry
       end
 
       # PERF: integer math avoids Rational allocation from Time#to_r (~5x faster, zero allocation)

@@ -162,6 +162,30 @@ class TestBufferApplyConflict < Minitest::Test
     assert_includes result, 'Call read_file(path: "test.txt", reload: true)'
   end
 
+  def test_apply_buffer_tool_reports_mixed_conflict_as_error
+    clean = File.join(@temp_dir, "clean.txt")
+    conflicted = File.join(@temp_dir, "conflict.txt")
+    File.binwrite(clean, "clean init\n")
+    File.binwrite(conflicted, "conflict init\n")
+
+    manager = Rubik::Buffer::Manager.new(root_dir: @temp_dir)
+    manager.read("clean.txt")
+    manager.read("conflict.txt")
+    manager.write("clean.txt", "clean buffer\n")
+    manager.write("conflict.txt", "conflict buffer\n")
+    File.binwrite(conflicted, "external change\n")
+
+    result = Rubik::Tools::ApplyBufferTool.new(manager).execute
+
+    assert_predicate result, :error?, "a mixed apply must not be reported as success"
+    assert result.start_with?("Successfully applied 1 modified file(s) to disk: clean.txt"),
+           "the applied line stays first for the model's retry reasoning"
+    assert_includes result, "[CONFLICT] conflict.txt:"
+
+    normalized = Rubik::Tools::ResultNormalizer.normalize(result, tool_name: "apply_buffer")
+    assert_equal :error, normalized.status
+  end
+
   def test_read_file_tool_supports_reload_param
     file_path = File.join(@temp_dir, "test.txt")
     File.binwrite(file_path, "initial content\n")
