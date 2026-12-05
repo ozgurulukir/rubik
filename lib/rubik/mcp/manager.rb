@@ -20,8 +20,15 @@ module Rubik
       attr_reader :config, :root_dir, :servers, :clients, :tools, :guard
       attr_accessor :tools_registry, :runtime_manager, :context
 
+      # Exact flag names only (issue #747): a name that merely CONTAINS one of
+      # these words (`--secret-file`) is not a credential flag, and a bare
+      # credential-bearing value (`Authorization: Bearer …`,
+      # `{"api_key":"…"}`) is never one — both fall through to
+      # Redactor.redact, which masks their value parts.
       CREDENTIAL_FLAGS = [
-        "token", "access-token", "access_token", "api-key", "api_key", "key", "secret", "password", "passwd", "auth", "authorization", "credential"
+        "token", "access-token", "access_token", "api-key", "api_key", "apikey", "key",
+        "secret", "password", "passwd", "auth", "authorization", "credential",
+        "client-secret", "client_secret", "auth-token", "auth_token"
       ].freeze
       # Short flags have no word for the shared Redactor vocabulary to key on.
       CREDENTIAL_SHORT_FLAGS = ["k", "p"].freeze
@@ -385,7 +392,10 @@ module Rubik
 
       # !mcp status is printed to the terminal and recorded in the transcript:
       # a token passed as a server argument must never appear verbatim
-      # (issue #676).
+      # (issues #676, #747). Exact credential flags mask their value; every
+      # other argument goes through Redactor.redact, which masks the value
+      # part of credential-shaped `Key: value` arguments, inline JSON values
+      # and any recognizable token shape.
       def mask_command_display(parts)
         masked = []
         mask_next = false
@@ -417,11 +427,12 @@ module Rubik
 
       def credential_flag?(flag)
         token = flag.to_s
+        return false unless token.start_with?("-")
+
         name = token.sub(/\A--?/, "").downcase
         return true if CREDENTIAL_FLAGS.include?(name)
-        return true if token.start_with?("-") && !token.start_with?("--") && CREDENTIAL_SHORT_FLAGS.include?(name)
 
-        Rubik::Security::Redactor.secret_key?(name)
+        !token.start_with?("--") && CREDENTIAL_SHORT_FLAGS.include?(name)
       end
 
       # Config boot, decomposed into a BootRun (boot_run.rb): the five named

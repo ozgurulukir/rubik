@@ -174,9 +174,12 @@ class TestSubagentTeardownAndDurability < Minitest::Test
       assert formatter.save!(path, [{ role: "user", content: "second" }], Monitor.new)
     end
 
-    assert_equal 1, calls.size
-    assert_equal path, calls.first[0]
-    assert_includes calls.first[1], "second"
+    # Other live components may write unrelated files through
+    # Platform.atomic_write; only calls for this transcript prove the
+    # once-per-save contract.
+    target_calls = calls.select { |target, _content| target == path }
+    assert_equal 1, target_calls.size
+    assert_includes target_calls.first[1], "second"
     assert_includes File.read(path), "second"
     assert_empty Dir.glob(File.join(File.dirname(path), "*.tmp.*")), "no temp file may be left behind"
   end
