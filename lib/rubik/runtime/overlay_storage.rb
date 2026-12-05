@@ -154,6 +154,10 @@ module Rubik
               "created_at" => Time.now.iso8601
             }
             manifest_store.with_manifest_lock(dir) do
+              # A corrupt manifest loads as {}; writing only this entry would
+              # erase every other consent record. Refuse instead, matching
+              # record_hash (issue #748).
+              refuse_corrupt_manifest!(dir, :record, basename)
               locked = load_manifest(dir)
               unless locked.key?(basename)
                 locked[basename] = entry

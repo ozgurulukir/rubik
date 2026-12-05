@@ -60,16 +60,17 @@ module Rubik
         return unless Dir.exist?(dir)
 
         Dir.children(dir).each do |entry|
-          next unless entry.match?(/\.(?:old\.)?tmp\.\d+\.[0-9a-f]{16}\z/)
-
           path = File.join(dir, entry)
+          # Invalid-byte filenames make the regex match raise ArgumentError;
+          # they cannot be one of our ASCII staging names anyway.
+          next unless entry.valid_encoding? && entry.match?(/\.(?:old\.)?tmp\.\d+\.[0-9a-f]{16}\z/)
           next unless File.directory?(path)
 
           owner = entry[/\.(?:old\.)?tmp\.(\d+)\./, 1].to_i
           next if owner != ::Process.pid && process_alive?(owner)
 
           FileUtils.rm_rf(path)
-        rescue SystemCallError => e
+        rescue SystemCallError, ArgumentError => e
           Rubik::Log.warn(:plugin, "could not sweep stale install directory #{path} (#{e.class}: #{e.message})")
         end
       end
