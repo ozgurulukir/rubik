@@ -92,7 +92,9 @@ end
 # actual tree kill/escalation belongs to the at_exit hook above. exit raises
 # SystemExit, which unwinds through at_exit and reaps each worker's tree.
 shutdown = lambda do |signal|
-  pids.each do |pid|
+  # Only live workers: a reaped pid may already belong to an unrelated
+  # process, and its inverse was removed when wait2 returned.
+  inverses.each_key do |pid|
     Process.kill("TERM", pid)
   rescue StandardError
     # The worker may have exited between the signal and this call.
