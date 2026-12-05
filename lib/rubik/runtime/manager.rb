@@ -28,6 +28,10 @@ module Rubik
         # it to deactivate fibers gated on a retracted service (AGENTS.md §5).
         @fiber_deps = {}
         @disposed = false
+        # Set for the whole drain (issue #756): registration/provide stay
+        # rejected while teardown runs, so a fiber cannot enter the registry
+        # after the disposal snapshot and survive the seal.
+        @disposing = false
       end
 
       # Retry-policy aliases keep Manager-facing names stable (G4).
@@ -53,7 +57,7 @@ module Rubik
       def register_fiber(fiber)
         deps = Array(fiber.inject).map { |n| n.to_s.downcase }
         previous = @monitor.synchronize do
-          raise ContextDisposedError, "Cannot register fiber on a disposed Manager" if @disposed
+          raise ContextDisposedError, "Cannot register fiber on a disposed Manager" if @disposed || @disposing
 
           old = @fibers[fiber.name]
           @fiber_deps.delete(fiber.name) unless deps.empty?
@@ -108,7 +112,7 @@ module Rubik
       # Both transitions run reconcile_all(changed_service:) OUTSIDE the monitor.
       def provide(service_name, service)
         @monitor.synchronize do
-          raise ContextDisposedError, "Cannot provide service on a disposed Manager" if @disposed
+          raise ContextDisposedError, "Cannot provide service on a disposed Manager" if @disposed || @disposing
 
           @context.provide(service_name, service)
         end

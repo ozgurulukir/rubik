@@ -80,6 +80,34 @@ class TestRuntimeManagerDisposeSignals < Minitest::Test
     assert_nil @manager.dispose!
   end
 
+  def test_registration_during_the_drain_is_rejected_and_does_not_leak
+    entered = Queue.new
+    release = Queue.new
+    @manager.register_component("blocker") do |sub_ctx|
+      sub_ctx.on_dispose do
+        entered << :in
+        release.pop
+      end
+      Object.new
+    end
+
+    disposer = Thread.new { @manager.dispose! }
+    entered.pop
+
+    # The disposal snapshot has been taken and the drain is in progress:
+    # a fiber registered now would never be disposed (issue #756).
+    assert_raises(Rubik::Runtime::ContextDisposedError) do
+      @manager.register_component("late") { Object.new }
+    end
+
+    release << :go
+    disposer.join(5)
+    refute disposer.alive?, "dispose! must finish once the drain is released"
+
+    assert @manager.disposed?
+    assert_empty @manager.fibers, "a fiber registered mid-drain must not survive the seal"
+  end
+
   def test_system_exit_from_fiber_teardown_also_drains_completely
     register_worker("worker")
     register_worker("exiting", inverse: -> { raise SystemExit, "exit during teardown" })

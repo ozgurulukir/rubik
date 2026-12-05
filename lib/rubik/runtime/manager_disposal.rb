@@ -20,25 +20,36 @@ module Rubik
       # false until the drain completes — a manager is never left sealed
       # with half its registry (or an undisposed root context) behind it.
       def dispose!
-        fibers_to_dispose = nil
         @monitor.synchronize do
-          return if @disposed
+          # A concurrent or re-entrant dispose returns at once; the first
+          # caller owns the drain (@disposing gate).
+          return if @disposed || @disposing
 
-          fibers_to_dispose = @fibers.values.reverse
+          @disposing = true
           @retry_gate.clear_all # fresh-eye R2: no bookkeeping outlives the manager
         end
 
-        # Execute fiber teardown and context disposal OUTSIDE the monitor lock
-        # so arbitrary user teardown inverses never serialize manager operations (Finding F4).
-        deferred_signal = dispose_fibers(fibers_to_dispose)
-
+        deferred_signal = nil
         begin
-          @context.dispose
-        rescue Interrupt, SystemExit => e
-          deferred_signal ||= e
-        end
+          # Execute fiber teardown and context disposal OUTSIDE the monitor lock
+          # so arbitrary user teardown inverses never serialize manager operations (Finding F4).
+          fibers_to_dispose = @monitor.synchronize { @fibers.values.reverse }
+          deferred_signal = dispose_fibers(fibers_to_dispose)
 
-        @monitor.synchronize { @disposed = true }
+          begin
+            @context.dispose
+          rescue Interrupt, SystemExit => e
+            deferred_signal ||= e
+          end
+        ensure
+          # Seal even when a non-signal error escapes the drain: the root
+          # context has already been disposed, so the manager must not
+          # accept new registration afterwards.
+          @monitor.synchronize do
+            @disposed = true
+            @disposing = false
+          end
+        end
         raise deferred_signal if deferred_signal
       end
 
