@@ -108,7 +108,11 @@ class TestBubblewrapDriver < Minitest::Test
     assert_includes path_pair[1], "/usr/bin"
     assert_includes setenv_pairs, ["HOME", File.expand_path(@temp_dir)]
   ensure
-    original.nil? ? ENV.delete(key) : ENV[key] = original
+    # `key` is assigned after the availability skip in the child test, so on
+    # a skip both locals are nil — guard before touching ENV.
+    if key
+      original.nil? ? ENV.delete(key) : ENV[key] = original
+    end
   end
 
   def test_bubblewrap_child_cannot_read_host_credentials
@@ -130,7 +134,11 @@ class TestBubblewrapDriver < Minitest::Test
     assert home[:ok], "bwrap run failed: #{home[:stderr]}"
     assert_equal File.expand_path(@temp_dir), home[:stdout], "HOME must be re-added as the workspace"
   ensure
-    original.nil? ? ENV.delete(key) : ENV[key] = original
+    # `key` is assigned after the availability skip in the child test, so on
+    # a skip both locals are nil — guard before touching ENV.
+    if key
+      original.nil? ? ENV.delete(key) : ENV[key] = original
+    end
   end
 
   def test_bubblewrap_declines_unenforceable_resource_limits

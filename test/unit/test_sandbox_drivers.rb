@@ -458,7 +458,14 @@ class TestSandboxDrivers < Minitest::Test
   def test_process_driver_pwsh_fingerprint_routing
     skip "pwsh not available" unless Rubik::Platform.which("pwsh")
 
-    driver = Rubik::Sandbox::Driver::ProcessDriver.new
+    # The command database is POSIX-oriented, so `Get-Date` is unknown to the
+    # classifier and the fail-closed gate blocks it. This test is about
+    # resolver/routing, not classification (covered by the gating tests), so
+    # inject a permissive guard and exercise the real pwsh spawn.
+    pass_through_guard = Object.new
+    def pass_through_guard.verify_command_safety!(_cmd, shell: nil, **_opts) = true # rubocop:disable Lint/UnusedMethodArgument -- permissive test double
+
+    driver = Rubik::Sandbox::Driver::ProcessDriver.new(guard: pass_through_guard)
     res = driver.run("Get-Date -Format yyyy", chdir: @temp_dir, timeout: 60)
     assert res[:ok], "expected pwsh execution to succeed, got: #{res.inspect}"
     assert_equal "pwsh", res[:shell]

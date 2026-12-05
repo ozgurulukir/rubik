@@ -159,17 +159,34 @@ module Rubik
         # allowlist entry would let the second command through. Any cmd
         # metacharacter inside a POSIX single-quoted span is a grammar
         # divergence and is rejected (#742).
-        CMD_SINGLE_QUOTE_METACHAR = /'[^']*[&|<>^%][^']*'/
-        private_constant :CMD_SINGLE_QUOTE_METACHAR
+        #
+        # Detection is a single linear pass (toggling on quotes) rather than
+        # a quote-bounded regex: the earlier `/'[^']*[&|<>^%][^']*'/` was
+        # vulnerable to polynomial backtracking on hostile input
+        # (CodeQL rb/polynomial-redos).
+        CMD_METACHAR = /[&|<>^%]/
+        private_constant :CMD_METACHAR
 
         def verify_cmd_specific_safe!(cmd)
           return unless Rubik::Platform.windows?
 
           command = cmd.to_s
-          raise_dangerous(command, rule_name: "cmd_single_quote_metachar") if command.match?(CMD_SINGLE_QUOTE_METACHAR)
+          raise_dangerous(command, rule_name: "cmd_single_quote_metachar") if single_quoted_metachar?(command)
           return unless CMD_DANGEROUS_CONSTRUCTS.any? { |p| command.match?(p) }
 
           raise_dangerous(command, rule_name: "cmd.exe_construct")
+        end
+
+        def single_quoted_metachar?(command)
+          quoted = false
+          command.each_char.any? do |char|
+            if char == "'"
+              quoted = !quoted
+              false
+            else
+              quoted && CMD_METACHAR.match?(char)
+            end
+          end
         end
 
         # Raise the standard BlockedWriteError used throughout the guard
