@@ -179,4 +179,23 @@ class TestSandboxSecurity672 < Minitest::Test
     assert_equal [["dir 'x & whoami /priv'", "cmd"]], calls,
                  "a verified cmd-routed command must be re-gated with cmd grammar"
   end
+
+  # End-to-end version of the exploit shape: an operator allowlists the cmd
+  # builtin `dir`, and the verified spawn path must still reject the command
+  # before cmd.exe gets a chance to honour `&`.
+  def test_allowlisted_cmd_builtin_with_single_quoted_metachar_is_blocked_before_spawn
+    cmd = "dir 'x & whoami /priv'"
+    resolved = Rubik::Sandbox::ShellResolver.resolve(cmd, platform: :windows)
+    assert_equal "cmd", resolved[:shell], "the dir builtin must route to cmd"
+
+    guard = Rubik::Security::Guard.new(command_allowlist: ["dir"], audit_log_path: nil)
+    driver = Rubik::Sandbox::Driver::ProcessDriver.new(guard: guard)
+
+    Rubik::Platform.stub(:windows?, true) do
+      error = assert_raises(Rubik::Security::BlockedWriteError) do
+        driver.run(cmd, chdir: @root, verified: true)
+      end
+      assert_equal "cmd_single_quote_metachar", error.rule_name
+    end
+  end
 end
