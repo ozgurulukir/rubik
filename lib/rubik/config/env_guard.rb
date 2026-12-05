@@ -18,10 +18,14 @@ module Rubik
         Schema.validate_value!(key, value, strict: strict)
       end
 
-      # Walk the env layer's typed leaves and remove any schema-backed value
-      # that fails its spec, recording a warning instead of raising. Mutates
-      # and returns the layer so the merged config never sees the rejected
-      # value (and cannot resurrect it on a later set).
+      # Walk the env layer's typed leaves and remove any value that fails its
+      # spec, recording a warning instead of raising. Keys without a
+      # DEFINITIONS entry are validated against the type inferred from their
+      # default (issue #774): RUBIK_CONTEXT_MAX_TOKENS=abc previously landed
+      # as the raw String "abc" with no warning, although the fail-soft env
+      # contract promises one. Mutates and returns the layer so the merged
+      # config never sees the rejected value (and cannot resurrect it on a
+      # later set).
       def validate_env_layer!(layer, warnings, prefix = "")
         return layer unless layer.is_a?(Hash)
 
@@ -30,11 +34,15 @@ module Rubik
           val = layer[key]
           if val.is_a?(Hash)
             validate_env_layer!(val, warnings, full)
-          elsif Schema::DEFINITIONS.key?(full) && !validate_typed_value!(full, val, strict: false)
-            warnings << "[CONFIG] Ignoring invalid environment value '#{full}=#{val.inspect}'; " \
-                        "using the configured default instead."
-            layer.delete(key)
+            next
           end
+
+          spec = EnvLoader.inferred_spec(full, DEFAULT_CONFIG)
+          next if spec.nil? || Schema.validate_value!(full, val, strict: false, spec: spec)
+
+          warnings << "[CONFIG] Ignoring invalid environment value '#{full}=#{val.inspect}'; " \
+                      "using the configured default instead."
+          layer.delete(key)
         end
         layer
       end
@@ -42,7 +50,10 @@ module Rubik
       # File-sourced layers are hand-edited, so a mistyped known key must
       # degrade to a warning (and the default) instead of aborting boot.
       # Mirrors validate_env_layer!'s fail-soft path, but also drops a
-      # section whose value is not a Hash so its leaves cannot be nilled.
+      # section whose value is not a Hash so its leaves cannot be nilled,
+      # and a Hash planted at a schema-typed leaf (issue #772): the scalar
+      # case was dropped here, but a Hash recursed with no schema and
+      # survived sanitization, crashing boot in the strict validation.
       def sanitize_file_layer!(layer, warnings, schema = DEFAULT_CONFIG, prefix = "")
         return layer unless layer.is_a?(Hash)
 
@@ -53,6 +64,10 @@ module Rubik
 
           if section.is_a?(Hash) && !section.empty? && !val.is_a?(Hash)
             warnings << "[CONFIG] Ignoring invalid '#{full}': expected a configuration section (Hash), got #{val.class}."
+            layer.delete(key)
+          elsif val.is_a?(Hash) && Schema::DEFINITIONS.key?(full)
+            warnings << "[CONFIG] Ignoring invalid '#{full}': expected a #{Schema::DEFINITIONS[full][:type]} value, got a Hash; " \
+                        "using the configured default instead."
             layer.delete(key)
           elsif val.is_a?(Hash)
             sanitize_file_layer!(val, warnings, section, full)

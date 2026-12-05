@@ -3,6 +3,7 @@
 require "fileutils"
 require "tty-prompt"
 require "yaml/store"
+require_relative "../security/workspace_trust_store"
 
 module Rubik
   module CLI
@@ -49,16 +50,11 @@ module Rubik
           false
         end
 
-        def trusted?(workspace, store_path: default_store_path)
-          return true if ENV["RUBIK_TRUST_WORKSPACE"] == "1" && store_path == default_store_path
-          return false unless File.file?(store_path)
-
-          store = YAML::Store.new(store_path, true)
-          store.transaction(true) do
-            Array(store[TRUSTED_WORKSPACES_KEY]).include?(File.realpath(workspace))
-          end
-        rescue Psych::Exception, SystemCallError
-          false
+        # Read side lives in Rubik::Security::WorkspaceTrustStore (issue #772):
+        # core code must be able to answer "is this workspace trusted?" without
+        # loading this interactive CLI module, and the two must not drift.
+        def trusted?(workspace, store_path: Rubik::Security::WorkspaceTrustStore.default_store_path)
+          Rubik::Security::WorkspaceTrustStore.trusted?(workspace, store_path: store_path)
         end
 
         def trust!(workspace, store_path: default_store_path)

@@ -180,4 +180,43 @@ class TestConfigYamlStore < Minitest::Test
       end
     end
   end
+
+  def test_sidecar_lock_files_are_created_for_both_scopes
+    config = Rubik::Config.new(root_dir: @temp_root, home_dir: @temp_home)
+
+    assert config.set("ui.color", "never", persist: :global)[:ok]
+    assert File.exist?("#{config.global_config_path}.lock"),
+           "global saves must create (and keep) their sidecar lock file"
+
+    assert config.set("ui.verbosity", "debug", persist: :project)[:ok]
+    assert File.exist?("#{config.project_config_path}.lock"),
+           "project saves must create (and keep) their sidecar lock file"
+  end
+
+  def test_save_blocks_until_the_sidecar_flock_is_released
+    config = Rubik::Config.new(root_dir: @temp_root, home_dir: @temp_home)
+    # A second open file description contends on the flock exactly like a
+    # second rubik process would. The holder intentionally stays open across
+    # the contention window, so the blockless form is load-bearing here.
+    holder = File.open("#{config.global_config_path}.lock", File::RDWR | File::CREAT, 0o600) # rubocop:disable Style/FileOpen
+    holder.flock(File::LOCK_EX)
+
+    saver = Thread.new { config.set("ui.color", "never", persist: :global) }
+
+    sleep 0.3
+    refute_equal false, saver.status, "save! must wait on the sidecar flock while another holder keeps it"
+
+    holder.flock(File::LOCK_UN)
+    holder.close
+    holder = nil
+
+    refute_nil saver.join(10), "save! must complete after the lock is released"
+    res = saver.value
+    assert res[:ok]
+    assert_equal "never", config.fetch("ui.color")
+  ensure
+    holder&.close
+    saver&.join(5)
+    saver&.kill
+  end
 end

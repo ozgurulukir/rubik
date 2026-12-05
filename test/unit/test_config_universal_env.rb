@@ -60,6 +60,60 @@ class TestConfigUniversalEnv < Minitest::Test
     restore_env(snapshot)
   end
 
+  def test_inferred_env_values_are_validated_against_their_default_type
+    # Issue #774: keys without a DEFINITIONS entry previously accepted any
+    # String verbatim ("abc", "nan") with no warning.
+    simulated_env = {
+      "RUBIK_CONTEXT_MAX_TOKENS" => "abc",           # default 32768 (Integer)
+      "RUBIK_LSP_FEEDBACK_TIMEOUT" => "nan",         # default 0.5 (Float)
+      "RUBIK_AGENT_GOAL_AUTO_CONTINUE_LIMIT" => "-5" # default 0 (Integer, no min)
+    }
+
+    warnings = []
+    loaded = Rubik::Config::EnvLoader.load_env(simulated_env, Rubik::Config::DEFAULT_CONFIG, warnings)
+    config = Rubik::Config.new(root_dir: @temp_root, home_dir: @temp_home)
+    validated = config.send(:validate_env_layer!, loaded, warnings)
+
+    refute validated.dig("context", "max_tokens"), "a non-integer for an Integer-default key must be dropped"
+    refute validated.dig("lsp", "feedback_timeout"), "a non-float for a Float-default key must be dropped"
+    assert_equal(-5, validated.dig("agent", "goal_auto_continue_limit"), "a valid integer of the default's type is coerced")
+    assert(warnings.any? { |w| w.include?("Ignoring invalid environment value 'context.max_tokens=\"abc\"'") })
+    assert(warnings.any? { |w| w.include?("Ignoring invalid environment value 'lsp.feedback_timeout=\"nan\"'") })
+  end
+
+  def test_inferred_env_validation_falls_back_to_defaults_at_boot
+    snapshot = snapshot_env("RUBIK_CONTEXT_MAX_TOKENS", "RUBIK_LSP_FEEDBACK_TIMEOUT",
+                            "RUBIK_AGENT_GOAL_AUTO_CONTINUE_LIMIT", "RUBIK_AGENT_MAX_STEPS")
+    ENV["RUBIK_CONTEXT_MAX_TOKENS"] = "abc"
+    ENV["RUBIK_LSP_FEEDBACK_TIMEOUT"] = "nan"
+    ENV["RUBIK_AGENT_GOAL_AUTO_CONTINUE_LIMIT"] = "-5"
+    ENV["RUBIK_AGENT_MAX_STEPS"] = "0" # DEFINITIONS-backed: min 1
+
+    config = Rubik::Config.new(root_dir: @temp_root, home_dir: @temp_home)
+
+    assert_equal 32_768, config.fetch("context.max_tokens")
+    assert_equal 0.5, config.fetch("lsp.feedback_timeout")
+    assert_equal(-5, config.fetch("agent.goal_auto_continue_limit"))
+    assert_equal 40, config.fetch("agent.max_steps")
+    assert(config.warnings.any? { |w| w.include?("context.max_tokens") && w.include?("Ignoring invalid environment") })
+    assert(config.warnings.any? { |w| w.include?("lsp.feedback_timeout") && w.include?("Ignoring invalid environment") })
+    assert(config.warnings.any? { |w| w.include?("agent.max_steps") && w.include?("Ignoring invalid environment") })
+  ensure
+    restore_env(snapshot)
+  end
+
+  def test_string_typed_env_keys_stay_strings
+    simulated_env = {
+      "RUBIK_PROJECT_TEST_COMMAND" => "0.5",
+      "RUBIK_UI_STATUSLINE_TEMPLATE" => "{a} {b}"
+    }
+
+    loaded = Rubik::Config::EnvLoader.load_env(simulated_env, Rubik::Config::DEFAULT_CONFIG, [])
+
+    assert_equal "0.5", loaded.dig("project", "test_command")
+    assert_equal "{a} {b}", loaded.dig("ui", "statusline_template")
+  end
+
   def test_legacy_env_variables_bridge_with_deprecation_warnings
     simulated_env = {
       "RUBIK_NATIVE" => "off",

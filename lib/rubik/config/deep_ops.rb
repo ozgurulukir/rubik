@@ -34,6 +34,16 @@ module Rubik
         end
       end
 
+      # Issue #759: an ANCESTOR of an operator-only prefix passes the
+      # descendant gate, but writing the bare root replaces the whole subtree
+      # in the session layer, so every protected leaf under it resets to its
+      # permissive default (agent !config set buffer 5 re-enabled
+      # apply_buffer). The set gate refuses both directions.
+      def self.operator_only_config_ancestor?(key)
+        k = key.to_s.strip
+        OPERATOR_ONLY_CONFIG_PREFIXES.any? { |prefix| prefix.start_with?("#{k}.") }
+      end
+
       private
 
       def deep_dup(obj)

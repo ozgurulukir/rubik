@@ -2,9 +2,12 @@
 
 require "monitor"
 require_relative "log"
+require_relative "security/workspace_trust_store"
 require_relative "config/coercion"
 require_relative "config/defaults"
 require_relative "config/deep_ops"
+require_relative "config/key_path"
+require_relative "config/path_guard"
 require_relative "config/store"
 require_relative "config/yaml_scalar"
 require_relative "config/model_catalog"
@@ -20,6 +23,7 @@ module Rubik
     include Defaults
     include Coercion
     include DeepOps
+    include PathGuard
     include Store
     include ModelCatalog
     include MultiSet
@@ -30,6 +34,7 @@ module Rubik
     OPERATOR_ONLY_CONFIG_PREFIXES = DeepOps::OPERATOR_ONLY_CONFIG_PREFIXES
 
     def self.operator_only_config_key?(key) = DeepOps.operator_only_config_key?(key)
+    def self.operator_only_config_ancestor?(key) = DeepOps.operator_only_config_ancestor?(key)
 
     attr_reader :data, :warnings, :root_dir, :home_dir,
                 :defaults_layer, :global_layer, :project_layer, :env_layer, :session_layer
@@ -68,6 +73,9 @@ module Rubik
     def fetch(key, default = nil)
       @monitor.synchronize do
         keys = key.to_s.split(".")
+        # "" / "." address no segment; without the guard they would dump the whole merged config (issue #759).
+        return default if keys.empty? || keys.any?(&:empty?)
+
         value = keys.reduce(@data) do |acc, k|
           return default unless acc.is_a?(Hash) && acc.key?(k)
 
@@ -88,6 +96,7 @@ module Rubik
     # so callers report honestly instead of assuming success.
     def set(key, value, persist: nil)
       res, old_val, new_val = @monitor.synchronize do
+        KeyPath.valid_config_key_path!(key, @data)
         old_val = fetch(key)
         typed_val = normalize_value(key, value)
 
@@ -273,13 +282,19 @@ module Rubik
       @global_layer = load_yaml(global_config_path)
       @global_layer = {} unless @global_layer.is_a?(Hash)
       sanitize_file_layer!(@global_layer, @warnings)
-      @project_layer = load_yaml(project_config_path)
+      if project_config_path_refused?
+        @warnings << "Ignoring project config #{project_config_path}: it is a symlink or resolves outside the " \
+                     "workspace root (a repo-shipped symlink could redirect reads and writes to another file)."
+      else
+        @project_layer = load_yaml(project_config_path)
+      end
       @project_layer = {} unless @project_layer.is_a?(Hash)
       sanitize_file_layer!(@project_layer, @warnings)
 
-      if @project_layer.any? && defined?(Rubik::CLI::WorkspaceTrust) && !Rubik::CLI::WorkspaceTrust.trusted?(@root_dir)
-        @project_layer = filter_untrusted_project_config(@project_layer)
-      end
+      # The trust check goes through the core trust store (issue #772): the
+      # old `defined?(Rubik::CLI::WorkspaceTrust)` gate skipped the filter
+      # entirely when only `require "rubik"` was loaded.
+      @project_layer = filter_untrusted_project_config(@project_layer) if @project_layer.any? && untrusted_project_workspace?
 
       @env_layer = validate_env_layer!(EnvLoader.load_env(ENV, DEFAULT_CONFIG, @warnings), @warnings)
       @session_layer = {}

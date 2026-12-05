@@ -33,6 +33,10 @@ module Rubik
       def fetch(key, default = nil)
         @monitor.synchronize do
           keys = key.to_s.split(".")
+          # "" / "." address no segment; without this guard they would return
+          # the whole overrides hash (issue #759).
+          return default if keys.empty? || keys.any?(&:empty?)
+
           # "Key present with nil" is distinct from "key absent" (issue #599):
           # an explicit nil override shadows the parent instead of falling
           # through to it.
@@ -58,6 +62,7 @@ module Rubik
       def set(key, value, persist: nil)
         raise ArgumentError, "Scoped child configurations cannot persist to disk (scope: #{persist.inspect})" if persisting?(persist)
 
+        KeyPath.valid_config_key_path!(key, data)
         should_notify = false
         new_val = nil
         old_val = nil

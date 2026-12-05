@@ -77,4 +77,136 @@ class TestConfigAgentSecurity < Minitest::Test
     assert_includes out.string, "Config 'workspace.allow_external_writes' updated to 'true'"
     assert_equal true, cfg.fetch("workspace.allow_external_writes")
   end
+
+  def test_agent_cannot_reset_operator_only_subtree_via_ancestor_write
+    cfg = Rubik::Config.new(root_dir: @temp_root, home_dir: @temp_home)
+    cfg.set("buffer.model_can_apply", false)
+    cfg.set("tools.call_timeout", 30)
+    out = StringIO.new
+    shell = Rubik::REPL::Shell.new(config: cfg, output: out, root_dir: @temp_root)
+    cmd_handler = shell.commands["config"][:handler]
+    shell.agent_caller = true
+    agent_ctx = Rubik::REPL::CommandContext.new(shell)
+
+    out.reopen
+    cmd_handler.call(["set", "buffer", "5"], agent_ctx)
+    assert_includes out.string, "Security Error", "an ancestor of buffer.model_can_apply must be refused (issue #759)"
+    assert_equal false, cfg.fetch("buffer.model_can_apply"),
+                 "the protected leaf must keep its restrictive value"
+
+    out.reopen
+    cmd_handler.call(["set", "tools", "{}"], agent_ctx)
+    assert_includes out.string, "Security Error"
+    assert_equal 30, cfg.fetch("tools.call_timeout")
+    assert_equal false, cfg.fetch("tools.circuit_breaker.enabled")
+  end
+
+  def test_agent_ancestor_gate_covers_bare_roots_of_protected_prefixes
+    cfg = Rubik::Config.new(root_dir: @temp_root, home_dir: @temp_home)
+    out = StringIO.new
+    shell = Rubik::REPL::Shell.new(config: cfg, output: out, root_dir: @temp_root)
+    cmd_handler = shell.commands["config"][:handler]
+    shell.agent_caller = true
+    agent_ctx = Rubik::REPL::CommandContext.new(shell)
+
+    ["buffer", "tools", "llm", "storage", "skills", "workspace", "project"].each do |root_key|
+      out.reopen
+      cmd_handler.call(["set", root_key, "1"], agent_ctx)
+      assert_includes out.string, "Security Error", "bare root '#{root_key}' must be refused for agents"
+    end
+  end
+
+  def test_agent_can_still_write_leaf_keys_under_protected_roots
+    cfg = Rubik::Config.new(root_dir: @temp_root, home_dir: @temp_home)
+    out = StringIO.new
+    shell = Rubik::REPL::Shell.new(config: cfg, output: out, root_dir: @temp_root)
+    cmd_handler = shell.commands["config"][:handler]
+    shell.agent_caller = true
+    agent_ctx = Rubik::REPL::CommandContext.new(shell)
+
+    out.reopen
+    cmd_handler.call(["set", "buffer.prompt_indicator", "false"], agent_ctx)
+    assert_includes out.string, "updated to 'false'"
+    assert_equal false, cfg.fetch("buffer.prompt_indicator")
+  end
+
+  def test_config_get_parent_never_prints_nested_secrets
+    cfg = Rubik::Config.new(root_dir: @temp_root, home_dir: @temp_home)
+    cfg.set("providers", { "foo" => { "api_key" => "FAKESECRET1", "endpoint" => "https://x" } })
+    cfg.set("llm.headers", { "Authorization" => "Bearer FAKESECRET2" })
+    out = StringIO.new
+    shell = Rubik::REPL::Shell.new(config: cfg, output: out, root_dir: @temp_root)
+    cmd_handler = shell.commands["config"][:handler]
+    shell.agent_caller = true
+    agent_ctx = Rubik::REPL::CommandContext.new(shell)
+
+    out.reopen
+    cmd_handler.call(["get", "providers"], agent_ctx)
+    assert_includes out.string, Rubik::Security::Redactor::MASK_STRING
+    assert_includes out.string, "https://x", "non-secret fields stay visible"
+    refute_includes out.string, "FAKESECRET1", "api_key must never render through a parent get (issue #759)"
+
+    out.reopen
+    cmd_handler.call(["get", "llm"], agent_ctx)
+    refute_includes out.string, "FAKESECRET2", "credential-shaped header values must never render"
+    assert_includes out.string, Rubik::Security::Redactor::MASK_STRING
+
+    out.reopen
+    cmd_handler.call(["get", "."], agent_ctx)
+    refute_includes out.string, "FAKESECRET", "a dot key must not dump the merged config"
+    assert_includes out.string, "not set or empty"
+  end
+
+  def test_config_set_echo_never_prints_a_credential_shaped_payload
+    cfg = Rubik::Config.new(root_dir: @temp_root, home_dir: @temp_home)
+    out = StringIO.new
+    shell = Rubik::REPL::Shell.new(config: cfg, output: out, root_dir: @temp_root)
+    cmd_handler = shell.commands["config"][:handler]
+    shell.agent_caller = false
+    human_ctx = Rubik::REPL::CommandContext.new(shell)
+
+    out.reopen
+    cmd_handler.call(
+      ["set", "providers.openai", '{"api_key":"FAKESECRET3","endpoint":"https://x"}'], human_ctx
+    )
+
+    refute_includes out.string, "FAKESECRET3", "the set echo must not print a credential-shaped value"
+    assert_includes out.string, Rubik::Security::Redactor::MASK_STRING
+    assert_includes out.string, "https://x", "non-secret fields stay visible"
+  end
+
+  def test_rejected_agent_write_leaves_persisted_saves_working
+    cfg = Rubik::Config.new(root_dir: @temp_root, home_dir: @temp_home)
+    out = StringIO.new
+    shell = Rubik::REPL::Shell.new(config: cfg, output: out, root_dir: @temp_root)
+    cmd_handler = shell.commands["config"][:handler]
+    shell.agent_caller = true
+    agent_ctx = Rubik::REPL::CommandContext.new(shell)
+
+    cmd_handler.call(["set", "buffer", "5"], agent_ctx)
+    cmd_handler.call(["set", ". ", "x"], agent_ctx)
+
+    shell.agent_caller = false
+    out.reopen
+    cmd_handler.call(["set", "ui.color", "never", "--global"], agent_ctx)
+    assert_includes out.string, "updated to 'never'"
+    reloaded = Rubik::Config.new(root_dir: @temp_root, home_dir: @temp_home)
+    assert_equal "never", reloaded.fetch("ui.color"),
+                 "the corrupted keys must not have poisoned later persisted saves"
+  end
+
+  def test_human_section_scalar_write_is_rejected_by_the_schema
+    cfg = Rubik::Config.new(root_dir: @temp_root, home_dir: @temp_home)
+    out = StringIO.new
+    shell = Rubik::REPL::Shell.new(config: cfg, output: out, root_dir: @temp_root)
+    cmd_handler = shell.commands["config"][:handler]
+    shell.agent_caller = false
+    human_ctx = Rubik::REPL::CommandContext.new(shell)
+
+    out.reopen
+    cmd_handler.call(["set", "buffer", "5"], human_ctx)
+    assert_includes out.string, "Error:", "a Hash section must stay a Hash (issue #759)"
+    assert_includes out.string, "configuration section"
+    assert_equal true, cfg.fetch("buffer.model_can_apply")
+  end
 end

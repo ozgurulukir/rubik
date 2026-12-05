@@ -284,16 +284,52 @@ module Rubik
 
         def self.operator_only_config_key?(key) = Rubik::Config.operator_only_config_key?(key)
 
+        def self.operator_only_config_ancestor?(key) = Rubik::Config.operator_only_config_ancestor?(key)
+
+        # Credential-shaped header leaf names (llm.headers.Authorization) are
+        # secrets even though their path does not end in api_key (issue #759).
+        HEADER_LEAF_PATTERN = /\A(?:[^.]+\.)?headers\.([^.]+)\z/
+        private_constant :HEADER_LEAF_PATTERN
+
         # Secrets never render: plaintext shows as the redaction mask, while
         # a rubik-secret: pointer prints as-is (it names a location, not a
-        # credential). Shared by get/set-echo/list so the three surfaces
-        # cannot drift.
+        # credential). The walk is recursive and threads the full dot-path, so
+        # a parent key (!config get providers / !config get llm) cannot leak a
+        # nested api_key leaf, an MCP env credential or a credential-shaped
+        # header value into the transcript. Shared by get/set-echo/list so the
+        # three surfaces cannot drift.
         private_class_method def self.display_value(key, val)
-          if Rubik::Config::SecretPolicy.secret_key?(key) && !Rubik::Security::SecretStore.reference?(val)
-            Rubik::Security::Redactor::MASK_STRING
-          else
-            val
+          mask_display_secrets(key.to_s, val)
+        end
+
+        private_class_method def self.mask_display_secrets(key, val)
+          if display_secret_key?(key)
+            return val if Rubik::Security::SecretStore.reference?(val)
+
+            return Rubik::Security::Redactor::MASK_STRING
           end
+
+          case val
+          when Hash
+            val.each_with_object({}) do |(child_key, child_val), out|
+              child_path = key.empty? ? child_key.to_s : "#{key}.#{child_key}"
+              out[child_key] = mask_display_secrets(child_path, child_val)
+            end
+          when Array
+            val.map { |item| mask_display_secrets(key, item) }
+          else
+            # A raw string (e.g. the argument echoed by `!config set`) can
+            # itself carry a credential-shaped JSON/`key: value` payload;
+            # redact it like the structured walk does for hash leaves.
+            val.is_a?(String) ? Rubik::Security::Redactor.redact(val) : val
+          end
+        end
+
+        private_class_method def self.display_secret_key?(key)
+          return true if Rubik::Config::SecretPolicy.secret_key?(key)
+
+          match = key.match(HEADER_LEAF_PATTERN)
+          match && Rubik::Security::Redactor.secret_key?(match[1])
         end
 
         private_class_method def self.register_config_command(shell)
@@ -324,9 +360,12 @@ module Rubik
               val = clean_args[2..]&.join(" ")
               if key.nil? || key.empty? || val.nil? || val.empty?
                 ctx.out.puts "Usage: !config set <key> <val> [--project|--global]"
-              elsif ctx.agent_caller && operator_only_config_key?(key)
+              elsif ctx.agent_caller && (operator_only_config_key?(key) || operator_only_config_ancestor?(key))
                 # Security boundary: agents cannot alter security, sandbox, subagent governance,
-                # plugins (arbitrary code execution), LSP binary commands, or external write policies.
+                # plugins (arbitrary code execution), LSP binary commands, or external write
+                # policies. An ANCESTOR of an operator-only prefix passes the prefix gate, but
+                # replacing the bare root resets every protected leaf under it to its permissive
+                # default (issue #759), so roots like "buffer" / "tools" are refused too.
                 ctx.out.puts "Security Error: configuration key '#{key}' is operator-only and cannot be altered by autonomous agents."
               else
                 begin
