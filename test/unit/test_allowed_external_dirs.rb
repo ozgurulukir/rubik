@@ -314,7 +314,13 @@ class TestAllowedExternalDirs < Minitest::Test
     # A malformed (non-Array) value after the key was touched must NOT leave
     # the previously-merged union live (fail-open). It is treated as an empty
     # authoritative config: config-sourced dirs are revoked, with a warning.
-    cfg.set("workspace.allowed_external_dirs", "/not/an/array", persist: false)
+    # Issue #808: the schema now rejects scalars at Config#set, so the merged
+    # view is poisoned directly and the config-authoritative flag is armed by
+    # hand — an embedder passing a raw Hash (or editing the file underneath a
+    # live process) bypasses Config validation entirely, and this runner
+    # branch is the last line of defense.
+    cfg.data["workspace"]["allowed_external_dirs"] = "/not/an/array"
+    runner.instance_variable_set(:@allowed_dirs_config_touched, true)
 
     warn_output = capture_io { runner.reconfigure! }.last
     assert_includes warn_output, "must be an Array"
