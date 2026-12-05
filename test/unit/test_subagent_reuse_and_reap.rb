@@ -370,6 +370,43 @@ class TestSubagentReuseAndReap < Minitest::Test
     assert first.disposed?, "evicted tombstone is cleaned up (now outside the monitor, issue #595-5)"
   end
 
+  def test_tombstone_eviction_keeps_lineage_for_live_children
+    # Issue #751: evicting a completed parent's tombstone must not make its
+    # live child an orphan. Reparenting to root understates the child's depth
+    # (admitting a nested spawn one level past max_depth) and detaches the
+    # cascade lineage; depth and orphan logic consult the bounded lineage map
+    # instead of tombstone retention.
+    sup = new_supervisor(config: { "subagents.max_depth" => 2, "subagents.reap_finished_after" => 0.001,
+                                   "subagents.tombstone_limit" => 0 })
+    parent = spawn_done(sup, "Root Worker")
+    wait_until { Time.now - parent.ended_at > 0.005 }
+
+    gate = Queue.new
+    blocking = Object.new
+    blocking.define_singleton_method(:complete) do |_h, _o = {}|
+      gate.pop
+      done_provider.complete
+    end
+    child = sup.spawn(role: "Child", prompt: "long task", parent_id: parent.id, provider: blocking, max_steps: 2)
+    wait_until { child.state == :running }
+
+    sup.reap_orphans # reaps + evicts the parent tombstone (limit 0), then runs the reparent pass
+    assert_nil sup.get(parent.id), "the parent tombstone is evicted"
+    assert_equal parent.id, child.parent_id, "an evicted tombstone is still lineage — no reparent to root"
+
+    error = assert_raises(Rubik::Orchestrator::Subagent::DepthExceededError) do
+      sup.spawn(role: "Grandchild", prompt: "one level too deep", parent_id: child.id, max_steps: 2)
+    end
+    assert_includes error.message, "recursion depth limit exceeded"
+
+    assert_equal :already_finished, sup.kill(parent.id, cascade: true),
+                 "the evicted parent's own record is gone"
+    assert wait_until { child.disposed? }, "a cascade through an evicted parent still reaches its live child"
+  ensure
+    gate << :release if gate
+    sup&.shutdown_all
+  end
+
   def test_redeployed_run_mints_tool_call_ids_disjoint_from_the_preserved_history
     inst = spawn_done(@sup, "Reuser", "first task")
     channel_one = Rubik::Orchestrator::TurnExecutor::SubagentChannel.new(inst)

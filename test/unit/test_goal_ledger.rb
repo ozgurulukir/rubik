@@ -179,6 +179,24 @@ class TestGoalLedger < Minitest::Test
     assert_equal "completed", @store.get(type: "goal", id: id)["status"], "finalize is idempotent"
   end
 
+  def test_update_refuses_a_finalized_ledger
+    # Issue #749: after the goal ends the ledger is terminal — a patch
+    # against the finalized stamp must be refused, not accepted with a rev
+    # bump (the tool's own error text promises the ledger exists only while
+    # a goal loop runs).
+    led = ledger
+    led.update(JSON.generate({ "rev" => 0, "ops" => [add_task_op] }))
+    led.finalize!(:completed)
+    rev = led.snapshot[:rev]
+
+    result = led.update(JSON.generate({ "rev" => rev, "ops" => [add_task_op(id: "t2")] }))
+
+    assert_equal :rejected, result.status
+    assert_includes result.reasons.first[:message], "finalized"
+    assert_equal rev, led.snapshot[:rev], "a finalized ledger never bumps rev"
+    assert_empty led.snapshot_doc["tasks"].select { |t| t["id"] == "t2" }, "no op lands after finalize"
+  end
+
   # ---- degradation ----
 
   def test_degrades_honestly_without_a_store_in_memory_ledger_still_updates
@@ -378,5 +396,29 @@ class TestGoalLedger < Minitest::Test
     row = @store.get(type: "goal", id: suspended_id)
     assert row, "a suspended resume point survives retention pruning"
     assert_equal "suspended", row["status"]
+  end
+
+  def test_pruning_never_deletes_another_goals_suspended_rows
+    # Issue #749: suspended rows are cross-process resume stamps — the
+    # 16-newest cap was project-wide, so the 17th-oldest LIVE ledger's row
+    # was deleted and its resume honestly refused forever after. This
+    # ledger's prune may only touch its own chain.
+    suspended_ids = 20.times.map do |i|
+      other = ledger(goal_text: "suspended goal #{i}")
+      other.update(JSON.generate({ "rev" => 0, "ops" => [add_task_op(id: "s#{i}")] }))
+      other.suspend!("goal_id" => "goal-s#{i}", "attempt" => 1)
+      other.snapshot[:storage_id]
+    end
+
+    worker = ledger(goal_text: "this process")
+    20.times { |i| worker.update(JSON.generate({ "rev" => i, "ops" => [add_task_op(id: "worker#{i}")] })) }
+
+    suspended_ids.each do |id|
+      row = @store.get(type: "goal", id: id)
+      assert row, "a suspended resume stamp of another goal survives this ledger's prune (issue #749)"
+      assert_equal "suspended", row["status"]
+      refute_nil GL::Ledger.load(store: @store, storage_id: id),
+                 "cross-process resume of the stamped goal stays possible"
+    end
   end
 end

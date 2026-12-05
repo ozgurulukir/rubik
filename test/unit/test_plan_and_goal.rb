@@ -619,9 +619,13 @@ class TestPlanAndGoal < Minitest::Test
 
     state = shell2.runtime_manager.context.get(Rubik::Coeffects::GOAL_STATE)
     assert_equal :completed, state.status
-    rehydrated = shell2.runtime_manager.context.get(Rubik::Coeffects::GOAL_LEDGER)
-    assert_operator rehydrated.rev, :>, rev_at_suspend, "the drift flip must bump the rev"
-    task = rehydrated.snapshot_doc["tasks"].first
+    # #749 retires the GOAL_LEDGER coeffect on every terminal transition, so
+    # inspect the finalized row the ledger persisted instead of the coeffect.
+    row = store.get(type: "goal", id: state.ledger_id)
+    refute_nil row, "the finalized ledger row must remain inspectable"
+    rehydrated = JSON.parse(row["body"])
+    assert_operator rehydrated["rev"], :>, rev_at_suspend, "the drift flip must bump the rev"
+    task = rehydrated["tasks"].first
     assert_equal "stale", task["status"], "the first resumed step's verification must flip the drifted task"
     assert_equal "failed", task.dig("verify", "last_check", "state")
   ensure

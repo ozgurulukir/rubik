@@ -131,7 +131,10 @@ module Rubik
         def evict_overflow!
           evicted = []
           while @finished.size > tombstone_limit
-            _id, inst = @finished.shift
+            id, inst = @finished.shift
+            # Retention may forget the tombstone, never the lineage (#751):
+            # a live child keeps its depth and cascade chain.
+            record_lineage!(id, inst.parent_id) if inst
             evicted << inst if inst
           end
           evicted

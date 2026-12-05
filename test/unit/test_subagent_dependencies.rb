@@ -35,6 +35,15 @@ class TestSubagentDependencies < Minitest::Test
     provider
   end
 
+  # A provider that keeps burning steps (unknown tool call each turn) so a
+  # worker runs out of budget and parks on its own, like a real mid-task run.
+  def exhausting_provider
+    resp = Struct.new(:content, :tool_calls).new("Working", [{ "id" => "c1", "tool" => "dummy", "args" => {} }])
+    provider = Object.new
+    provider.define_singleton_method(:complete) { |_hist, _opts = {}| resp }
+    provider
+  end
+
   # ---------------------------------------------------------------- releases
 
   def test_dependency_fs_chain_releases_after_completion
@@ -230,6 +239,59 @@ class TestSubagentDependencies < Minitest::Test
     assert_equal :completed, sup.get("subagent-3").state, "X completed -> Y launches and completes"
   ensure
     sup&.shutdown_all
+  end
+
+  # ------------------------------------------------ parked-run release
+
+  def test_budget_exhausted_park_releases_slot_blocked_specs
+    # Issue #751: a run that parks in :budget_exhausted leaves the active
+    # pool without a completion/kill/redeploy sweep, so a spec requeued by
+    # concurrency pressure stays queued until an unrelated settle or the
+    # parked TTL. The slot-freeing park transition must sweep the queue.
+    sup = new_supervisor(exhausting_provider, config: { "subagents.max_concurrency" => 1,
+                                                        "subagents.budget_wait_timeout" => 0.05 })
+    hog = sup.spawn(role: "Hog", prompt: "burn budget", max_steps: 2)
+    assert wait_until { hog.state == :running }, "setup: the hog holds the only slot"
+
+    results = sup.spawn_batch([{ role: "Blocked", prompt: "needs the slot", max_steps: 2,
+                                 provider: done_provider }])
+    assert_equal :queued, results[0][0], "the spec is requeued under concurrency pressure"
+    assert_predicate hog, :active?
+
+    assert wait_until { hog.state == :budget_exhausted }, "the hog burns its budget and parks"
+    refute hog.active?, "the parked run no longer holds its slot"
+
+    assert wait_until { sup.get("subagent-2").is_a?(Rubik::Orchestrator::Subagent::Instance) },
+           "the freed slot must wake the queued spec"
+    assert(wait_until { sup.get("subagent-2")&.terminal_and_settled? })
+    assert_equal :completed, sup.get("subagent-2").state
+  ensure
+    sup&.shutdown_all
+  end
+
+  def test_cascade_kill_reaches_children_of_settled_parent
+    # Issue #751: kill(parent, cascade: true) on an already-settled parent
+    # returned :already_finished before the cascade branch, so the parent's
+    # live children kept spending budget. The cascade must recurse into the
+    # children before the settled guard (the parent's own outcome stays).
+    done = done_provider
+    gate = Queue.new
+    blocking = Object.new
+    blocking.define_singleton_method(:complete) do |_h, _o = {}|
+      gate.pop
+      done.complete
+    end
+
+    a = @sup.spawn(role: "Settler", prompt: "finish fast", provider: done, max_steps: 2)
+    wait_until { a.terminal_and_settled? }
+    b = @sup.spawn(role: "Loose Child", prompt: "still working", parent_id: a.id, provider: blocking, max_steps: 3)
+    wait_until { b.state == :running }
+
+    result = @sup.kill(a.id, cascade: true)
+    assert_equal :already_finished, result, "the settled parent's own outcome is not rewritten"
+    assert wait_until { b.disposed? }, "the settled parent's live child must be killed by the cascade"
+  ensure
+    gate << :release if gate
   end
 
   # ------------------------------------------------ surfaces: wait/list/etc

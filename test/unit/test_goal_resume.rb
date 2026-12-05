@@ -482,7 +482,7 @@ class TestGoalResume < Minitest::Test
     assert_equal ["still a string?"], loaded.snapshot_doc["open_questions"]
   end
 
-  def test_retention_bounds_stale_suspended_rows_but_keeps_the_resume_target
+  def test_pruning_a_worker_ledger_preserves_other_goals_suspended_rows
     ids = 20.times.map do |i|
       one = GL::Ledger.create!(goal_text: "goal #{i}", store: @store)
       one.suspend!(stamp_meta(attempt: i + 1))
@@ -492,17 +492,20 @@ class TestGoalResume < Minitest::Test
     assert_equal 20, before.size
     resume_target = before.last.id
 
-    # Any accepted patch triggers retention; it must bound stale suspended
-    # rows while preserving the row `.last` would resume.
+    # Issue #749: retention is CHAIN-scoped. A worker ledger's accepted patch
+    # must not reap another goal's suspended resume stamp — the old
+    # project-wide cap deleted the 17th-oldest LIVE ledger's row and refused
+    # its cross-process resume forever.
     worker = GL::Ledger.create!(goal_text: "worker", store: @store)
     worker.update(JSON.generate({ "rev" => 0, "ops" => [{ "op" => "replace", "path" => "/objective",
                                                           "value" => "worker v1" }] }))
 
     after = Rubik::Orchestrator::GoalSession.suspended_rows(@store)
-    assert_operator after.size, :<, before.size, "stale suspended rows are reaped"
+    assert_equal before.size, after.size, "another goal's suspended stamps are not this ledger's garbage"
+    assert_equal ids.sort, after.map(&:id).sort, "every suspended resume stamp survives the worker's prune"
     assert_includes after.map(&:id), resume_target, "the `.last` resume target survives"
-    assert_operator after.size, :<=, GL::Ledger::MAX_RETAINED_REVISIONS + 1
-    assert_includes ids, resume_target
+    refute_nil GL::Ledger.load(store: @store, storage_id: resume_target),
+               "the preserved resume stamp still rehydrates"
   end
 
   def test_suspend_degrades_without_store_but_keeps_in_process_resume_alive

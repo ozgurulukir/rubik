@@ -67,6 +67,45 @@ module Rubik
           %(<#{tag} rev="#{snap['rev']}" entries="#{body.size}">\n  #{body.join("\n  ")}\n</#{tag}>)
         end
       end
+
+      # B (re-verification): iç mutasyon girişi — drift flip'leri MODEL
+      # ΔΣ validasyonunu ATLAR (bu bir model patch'i değildir) ama rev BUMP
+      # EDİLİR: :conflict, drift sinyalinin ta kendisidir (model bayat rev
+      # ile patch gönderir → conflict → yeniden okur → stale bayraklarını
+      # GÖRÜR — paper'ın zero-recovery mekanizması). Tek yazar disiplini:
+      # persistence A'nın kendi put yolundan geçer. Ledger'a include edilir
+      # (issue #749 extraction: keeps the coordinator under its line cap).
+      module InternalDrift
+        def apply_internal_drift!(flips)
+          @monitor.synchronize do
+            flips.each do |flip|
+              item = @doc[flip[:collection]]&.[](flip[:index])
+              next unless item.is_a?(Hash)
+
+              item["status"] = "stale" if flip[:collection] == "tasks"
+              applied_status = flip[:collection] == "tasks" ? "stale" : item["status"].to_s
+              verify_h = item["verify"].is_a?(Hash) ? item["verify"].dup : {}
+              verify_h["last_check"] = { "state" => "failed", "from" => flip[:from].to_s, "to" => applied_status,
+                                         "reason" => flip[:reason].to_s, "at" => flip[:at].to_s, "spec" => flip[:spec] }
+              item["verify"] = verify_h
+            end
+            return nil if flips.empty?
+
+            @doc["rev"] += 1
+            @updated_at = Time.now.utc
+            if @store && @storage_id
+              @store.put(type: "goal", id: @storage_id, title: row_title, body: canonical_json,
+                         tags: ["goal-ledger"], links: @last_links, status: "active")
+            end
+            @last_drift_note = DriftNote.render(snap: deep_dup(@doc))
+            log(:ledger_drift, "internal drift applied: #{flips.size} flip(s), rev #{@doc['rev']}")
+            { rev: @doc["rev"], flipped: flips.size }
+          end
+        rescue StandardError => e
+          degrade("drift persistence", e)
+          nil
+        end
+      end
     end
   end
 end

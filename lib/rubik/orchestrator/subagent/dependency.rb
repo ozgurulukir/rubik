@@ -351,18 +351,26 @@ module Rubik
             cancelled.concat(cancel_dependents_of([spec.id]))
             true
           elsif (inst = @instances[id])
-            # A settled run already has its terminal outcome: neither its
-            # dependents nor its result may be rewritten by a kill (#680).
-            return :already_finished if inst.settled? || inst.disposed?
-
+            # Cascade precedes the settled guard (#751): a settled run's own
+            # terminal outcome is protected (#680) — neither its dependents
+            # nor its result may be rewritten — but its LIVE children must not
+            # keep spending budget because the parent settled first.
             if cascade
               @instances.values.select { |c| c.parent_id == inst.id }.each do |child|
                 kill_locked(child.id, cascade, cancelled, targets)
               end
             end
+            return :already_finished if inst.settled? || inst.disposed?
+
             cancelled.concat(cancel_dependents_of([inst.id]))
             targets << inst
             true
+          elsif cascade && (orphans = @instances.values.select { |c| c.parent_id == id }).any?
+            # The target's own record is gone (evicted/never tracked), but its
+            # live children still name it as parent. Lineage preservation
+            # (#751) keeps that edge; a cascade must still reach them.
+            orphans.each { |child| kill_locked(child.id, cascade, cancelled, targets) }
+            :already_finished
           else
             false
           end

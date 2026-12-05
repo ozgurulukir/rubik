@@ -330,4 +330,102 @@ class TestGoalLedgerVerification < Minitest::Test
     assert_empty history.select { |m| m[:content].to_s.start_with?("<ledger_drift ") },
                  "an accepted patch clears the one-shot drift note"
   end
+
+  # ---- issue #749: the harness annotation is not model-writable ----
+
+  # The flip's own last_check record, copied back with `to` rewritten to the
+  # status the forged patch re-installs — exactly what a model can write.
+  def forged_verify_with(doc_verify, to:)
+    doc_verify.merge("last_check" => doc_verify["last_check"].merge("to" => to))
+  end
+
+  def test_forged_last_check_cannot_hide_a_failing_spec
+    led = ledger(tasks: [{ "id" => "t1", "status" => "done", "verify" => exists_spec("lib/gone.rb") }])
+    GL::Verifier.verify!(led, trigger: :step, root_dir: @root, config: {})
+    forged_verify = forged_verify_with(led.snapshot_doc["tasks"].first["verify"], to: "done")
+    assert forged_verify["last_check"], "setup: the flip installed the harness annotation"
+
+    rev = led.snapshot[:rev]
+    result = led.update(JSON.generate({ "rev" => rev, "ops" => [
+                                        { "op" => "replace", "path" => "/tasks/0",
+                                          "value" => { "id" => "t1", "title" => "t1", "status" => "done",
+                                                       "verify" => forged_verify } }
+                                      ] }))
+    assert_equal :applied, result.status
+
+    5.times { GL::Verifier.verify!(led, trigger: :step, root_dir: @root, config: {}) }
+
+    assert_equal "stale", led.snapshot_doc["tasks"].first["status"],
+                 "a copied last_check must not suppress re-verification of a failing spec (issue #749)"
+    assert_operator led.snapshot[:rev], :>, rev, "the failing spec flips again after the forged patch"
+    assert_equal 2, @bus_events.size, "the re-check emits its own drift event"
+  end
+
+  def test_forged_last_check_via_verify_field_write_is_stripped_too
+    led = ledger(tasks: [{ "id" => "t1", "status" => "done", "verify" => exists_spec("lib/gone.rb") }])
+    GL::Verifier.verify!(led, trigger: :step, root_dir: @root, config: {})
+    forged_verify = forged_verify_with(led.snapshot_doc["tasks"].first["verify"], to: "done")
+
+    rev = led.snapshot[:rev]
+    led.update(JSON.generate({ "rev" => rev, "ops" => [
+                               { "op" => "replace", "path" => "/tasks/0/status", "value" => "done" },
+                               { "op" => "replace", "path" => "/tasks/0/verify", "value" => forged_verify }
+                             ] }))
+    5.times { GL::Verifier.verify!(led, trigger: :step, root_dir: @root, config: {}) }
+
+    assert_equal "stale", led.snapshot_doc["tasks"].first["status"],
+                 "the /tasks/N/verify write path strips the harness annotation too (issue #749)"
+    assert_operator led.snapshot[:rev], :>, rev
+  end
+
+  # ---- issue #749: unknown results do not re-emit on every step ----
+
+  def contains_spec(path)
+    { "type" => "file_contains", "path" => path, "pattern" => "needle" }
+  end
+
+  def test_unknown_results_do_not_reemit_their_event_on_every_step
+    File.write(File.join(@root, "big.txt"), "x" * (GL::VerifySpec::READ_CAP_BYTES + 1))
+    led = ledger(notes: [{ "id" => "e1", "text" => "note", "verify" => contains_spec("big.txt") }])
+    rev_before = led.snapshot[:rev]
+
+    7.times { GL::Verifier.verify!(led, trigger: :step, root_dir: @root, config: {}) }
+
+    assert_equal 1, @bus_events.size,
+                 "an unprovable read emits its warn once per (rev, item fingerprint), not per step (issue #749)"
+    assert_equal rev_before, led.snapshot[:rev], "unknowns never flip, so rev stays put"
+  end
+
+  def test_unknown_event_dedup_reopens_once_per_rev
+    File.write(File.join(@root, "big.txt"), "x" * (GL::VerifySpec::READ_CAP_BYTES + 1))
+    led = ledger(notes: [{ "id" => "e1", "text" => "note", "verify" => contains_spec("big.txt") }],
+                 tasks: [{ "id" => "t1", "status" => "done", "verify" => exists_spec("gone.rb") }])
+    GL::Verifier.verify!(led, trigger: :step, root_dir: @root, config: {})
+    assert_operator led.snapshot[:rev], :>, 0, "setup: the failing task flipped and bumped the rev"
+    assert_equal 1, @bus_events.size, "setup: the flip and the unknown share one event"
+
+    3.times { GL::Verifier.verify!(led, trigger: :step, root_dir: @root, config: {}) }
+    assert_equal 2, @bus_events.size,
+                 "the unknown is re-observed once at the bumped rev, then stays silent (issue #749)"
+  end
+
+  def test_one_step_reads_a_shared_verify_file_once
+    File.write(File.join(@root, "shared.txt"), "needle here")
+    led = ledger(notes: [
+                   { "id" => "e1", "text" => "one", "verify" => contains_spec("shared.txt") },
+                   { "id" => "e2", "text" => "two", "verify" => contains_spec("shared.txt") }
+                 ])
+    reads = 0
+    original_open = File.method(:open)
+    counting_open = lambda do |*args, &block|
+      reads += 1 if args.first.to_s.end_with?("shared.txt")
+      original_open.call(*args, &block)
+    end
+
+    File.stub(:open, counting_open) do
+      GL::Verifier.verify!(led, trigger: :step, root_dir: @root, config: {})
+    end
+
+    assert_equal 1, reads, "one evaluation pass reads a shared file once (issue #749)"
+  end
 end
