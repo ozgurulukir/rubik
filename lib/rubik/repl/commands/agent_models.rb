@@ -165,8 +165,19 @@ module Rubik
           if p_name.nil? || p_name.empty? || m_name.nil? || m_name.empty?
             ctx.out.puts "Usage: !model add <provider_name> <model_name> [--context=LIMIT] [--project|--global]"
           else
+            # Issue #761: the !provider equivalents reject zero/negative and
+            # truncated limits — parse through the same shared helper (a 0
+            # limit makes the compactor run on every step and reaches the
+            # provider after reboot).
             context_arg = clean_args.find { |a| a.start_with?("--context=") }
-            c_limit = context_arg ? context_arg.split("=", 2).last.to_i : 32_768
+            c_limit = 32_768
+            if context_arg
+              c_limit = Base.parse_context_limit(context_arg.split("=", 2).last)
+              if c_limit.nil?
+                ctx.out.puts "Error: --context must be a positive integer."
+                return
+              end
+            end
             res = ctx.config.upsert_provider_model(p_name, m_name, context_limit: c_limit, persist: scope)
             ctx.refresh_llm_registry!
             if res[:ok]
@@ -180,18 +191,22 @@ module Rubik
         end
 
         private_class_method def self.handle_context_command(clean_args, ctx, scope)
-          if clean_args.size == 2 && clean_args[1] =~ /^\d+$/
+          # Issue #761: limits are positive integers only via the shared
+          # parse_context_limit — 0 used to persist (the /^\d+$/ check let
+          # it through) and garbage fell through to the wrong branch.
+          if clean_args.size == 2 && (limit = Base.parse_context_limit(clean_args[1]))
             def_spec = ctx.config.model_spec(:default)
             update_context_limit(ctx, scope, def_spec["provider"], def_spec["name"],
-                                 clean_args[1].to_i, "default model #{def_spec['provider']}/#{def_spec['name']}")
-          elsif clean_args.size == 3 && ["default", "fast", "advanced"].include?(clean_args[1].downcase) && clean_args[2] =~ /^\d+$/
+                                 limit, "default model #{def_spec['provider']}/#{def_spec['name']}")
+          elsif clean_args.size == 3 && ["default", "fast", "advanced"].include?(clean_args[1].downcase) &&
+                (limit = Base.parse_context_limit(clean_args[2]))
             role = clean_args[1].downcase.to_sym
             spec = ctx.config.model_spec(role)
             update_context_limit(ctx, scope, spec["provider"], spec["name"],
-                                 clean_args[2].to_i, "#{role} model #{spec['provider']}/#{spec['name']}")
-          elsif clean_args.size == 4 && clean_args[3] =~ /^\d+$/
+                                 limit, "#{role} model #{spec['provider']}/#{spec['name']}")
+          elsif clean_args.size == 4 && (limit = Base.parse_context_limit(clean_args[3]))
             update_context_limit(ctx, scope, clean_args[1].downcase, clean_args[2],
-                                 clean_args[3].to_i, "#{clean_args[1].downcase}/#{clean_args[2]}")
+                                 limit, "#{clean_args[1].downcase}/#{clean_args[2]}")
           else
             ctx.out.puts "Usage: !model context <limit> | !model context <default|fast|advanced> <limit> | " \
                          "!model context <provider> <model> <limit> [--project|--global]"

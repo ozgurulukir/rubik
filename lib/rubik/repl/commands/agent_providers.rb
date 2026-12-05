@@ -20,7 +20,22 @@ module Rubik
         # Provider names become dot-path segments in `providers.<name>`; a
         # dotted name forges a nested key and poisons the registry at boot.
         PROVIDER_NAME = /\A[a-z0-9_-]+\z/
-        FREE_FORM_FIELDS = ["stream", "stream_timeout", "open_timeout", "tool_native", "num_ctx"].freeze
+        # Provider types the registry actually builds; anything else silently
+        # degrades to an OpenAI-compatible provider there, so it is refused
+        # at the command seam instead (issue #761).
+        ALLOWED_PROVIDER_TYPES = ["openai_compatible", "openai", "ollama", "anthropic"].freeze
+        # Free-form provider fields mapped to the value type their raw
+        # argument must coerce to via Config#parse_scalar_value; a mismatched
+        # value is refused instead of persisted (#761) — a raw "notabool"
+        # String is truthy, and a bad timeout only fails at request time.
+        FREE_FORM_FIELD_TYPES = {
+          "stream" => :boolean,
+          "tool_native" => :boolean,
+          "stream_timeout" => :number,
+          "open_timeout" => :number,
+          "num_ctx" => :integer
+        }.freeze
+        FREE_FORM_FIELDS = FREE_FORM_FIELD_TYPES.keys.freeze
         SETTABLE_FIELDS = (FREE_FORM_FIELDS + [
           "key", "api_key", "key-env", "key_env", "api_key_env", "endpoint", "url", "host", "type"
         ]).freeze
@@ -30,6 +45,30 @@ module Rubik
 
           ctx.out.puts "Error: Invalid provider name '#{name}'. Use only [a-z0-9_-]."
           false
+        end
+
+        private_class_method def self.valid_provider_type?(p_type, ctx)
+          return true if ALLOWED_PROVIDER_TYPES.include?(p_type)
+
+          ctx.out.puts "Error: provider type '#{p_type}' is not supported. " \
+                       "Valid types: #{ALLOWED_PROVIDER_TYPES.join(', ')}."
+          false
+        end
+
+        private_class_method def self.free_form_value_acceptable?(coerced, expected)
+          case expected
+          when :boolean then [true, false].include?(coerced)
+          when :number then coerced.is_a?(Numeric)
+          else coerced.is_a?(Integer)
+          end
+        end
+
+        private_class_method def self.free_form_type_label(expected)
+          case expected
+          when :boolean then "a boolean (true/false)"
+          when :number then "a number"
+          else "an integer"
+          end
         end
 
         def self.register(shell)
@@ -96,6 +135,7 @@ module Rubik
                          "[--key=API_KEY | --key-env=ENV_VAR] [--model=NAME] [--context=LIMIT] [--project|--global]"
             return
           end
+          return unless valid_provider_type?(p_type, ctx)
 
           key_arg = clean_args.find { |a| a.start_with?("--key=") || a.start_with?("--api-key=") }
           key_env_arg = clean_args.find { |a| a.start_with?("--key-env=") }
@@ -105,10 +145,13 @@ module Rubik
           api_key = key_arg&.split("=", 2)&.last
           key_env = key_env_arg&.split("=", 2)&.last
           m_name = model_arg ? model_arg.split("=", 2).last : "default"
-          c_limit = context_arg ? context_arg.split("=", 2).last.to_i : 32_768
-          if c_limit <= 0
-            ctx.out.puts "Error: --context must be a positive integer."
-            return
+          c_limit = 32_768
+          if context_arg
+            c_limit = Base.parse_context_limit(context_arg.split("=", 2).last)
+            if c_limit.nil?
+              ctx.out.puts "Error: --context must be a positive integer."
+              return
+            end
           end
 
           normalized_endpoint = if ["openai_compatible", "openai"].include?(p_type)
@@ -146,10 +189,13 @@ module Rubik
           return unless valid_provider_name?(p_name, ctx)
 
           context_arg = clean_args.find { |a| a.start_with?("--context=") }
-          c_limit = context_arg ? context_arg.split("=", 2).last.to_i : 32_768
-          if c_limit <= 0
-            ctx.out.puts "Error: --context must be a positive integer."
-            return
+          c_limit = 32_768
+          if context_arg
+            c_limit = Base.parse_context_limit(context_arg.split("=", 2).last)
+            if c_limit.nil?
+              ctx.out.puts "Error: --context must be a positive integer."
+              return
+            end
           end
 
           res = ctx.config.upsert_provider_model(p_name, m_name, context_limit: c_limit, persist: scope)
@@ -220,13 +266,27 @@ module Rubik
             end
             p_spec["endpoint"] = val
           when "type"
-            p_spec["type"] = val
+            # Issue #761: the registry silently substitutes the
+            # OpenAI-compatible provider for an unknown type — refuse here
+            # instead of persisting a surprise.
+            return unless valid_provider_type?(val.downcase, ctx)
+
+            p_spec["type"] = val.downcase
           else
             # Free-form fields (stream, tool_native, num_ctx, ...) are
             # typed through parse_scalar_value so "false" becomes a
             # real false — a raw "false" String is truthy in Ruby and
             # would silently re-enable the flag it means to disable.
-            p_spec[field] = ctx.config.parse_scalar_value(val)
+            # Issue #761: the coerced value must ALSO match the field's
+            # expected type; "stream notabool" or "stream_timeout abc"
+            # used to persist as-is and only fail at request time.
+            expected = FREE_FORM_FIELD_TYPES.fetch(field)
+            coerced = ctx.config.parse_scalar_value(val)
+            unless free_form_value_acceptable?(coerced, expected)
+              ctx.out.puts "Error: provider field '#{field}' expects #{free_form_type_label(expected)}, got '#{val}'."
+              return
+            end
+            p_spec[field] = coerced
           end
 
           res = ctx.config.set("providers.#{p_name}", p_spec, persist: scope)
@@ -281,8 +341,10 @@ module Rubik
         private_class_method def self.handle_set_provider_context(clean_args, ctx, scope)
           p_name = clean_args[1]&.downcase
           m_name = clean_args[2]
-          limit_val = clean_args[3]&.to_i
-          if p_name.nil? || p_name.empty? || m_name.nil? || m_name.empty? || limit_val.nil? || limit_val <= 0
+          # Issue #761: bare `to_i` truncated "12abc" to 12 and silently
+          # mis-set the limit; a positive integer or nothing.
+          limit_val = clean_args[3] ? Base.parse_context_limit(clean_args[3]) : nil
+          if p_name.nil? || p_name.empty? || m_name.nil? || m_name.empty? || limit_val.nil?
             ctx.out.puts "Usage: !provider set-context <provider> <model> <limit_in_tokens> [--project|--global]"
             return
           end
