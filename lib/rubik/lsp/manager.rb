@@ -6,6 +6,7 @@ require_relative "circuit_breaker"
 require_relative "client_provisioner"
 require_relative "server_command"
 require_relative "../storage/layout"
+require_relative "../runtime/context"
 require_relative "../runtime/discovery"
 require_relative "../runtime/diagnostic_engine"
 
@@ -155,27 +156,32 @@ module Rubik
 
           return { ok: true, message: "LSP server for '#{lang_str}' is already running (PID: #{client.server_pid})" } if client.running
 
-          started = client.start
-          return { ok: false, error: "LSP server for '#{lang_str}' was stopped while starting" } unless publish_started_client(lang_str, client, generation)
+          start_guard = register_start_disposable(lang_str, client)
+          begin
+            started = start_with_timeout(client)
+            return { ok: false, error: "LSP server for '#{lang_str}' was stopped while starting" } unless publish_started_client(lang_str, client, generation)
 
-          if started
-            reset_circuit!(lang_str)
-            @monitor.synchronize { @recovery_errors.delete(lang_str) }
-            register_client(lang_str, client)
-            { ok: true, message: "Started LSP server for '#{lang_str}' (#{ServerCommand.display(client.server_cmd)})" }
-          else
-            restart_failed(lang_str, client, drop_stored: true)
-            failure = Runtime::DiagnosticEngine.diagnose(
-              cmd: ServerCommand.display(client.server_cmd),
-              exit_code: 1,
-              stderr: "Failed to initialize LSP server handshake for '#{lang_str}'"
-            )
-            {
-              ok: false,
-              error: "Failed to initialize LSP server for '#{lang_str}'",
-              diagnostic: failure,
-              suggestion: failure.suggestion
-            }
+            if started
+              reset_circuit!(lang_str)
+              @monitor.synchronize { @recovery_errors.delete(lang_str) }
+              register_client_guarded(lang_str, client)
+              { ok: true, message: "Started LSP server for '#{lang_str}' (#{ServerCommand.display(client.server_cmd)})" }
+            else
+              restart_failed(lang_str, client, drop_stored: true)
+              failure = Runtime::DiagnosticEngine.diagnose(
+                cmd: ServerCommand.display(client.server_cmd),
+                exit_code: 1,
+                stderr: "Failed to initialize LSP server handshake for '#{lang_str}'"
+              )
+              {
+                ok: false,
+                error: "Failed to initialize LSP server for '#{lang_str}'",
+                diagnostic: failure,
+                suggestion: failure.suggestion
+              }
+            end
+          ensure
+            unregister_start_disposable(start_guard)
           end
         end
       end
@@ -455,12 +461,15 @@ module Rubik
       # short state lock; on failure the crash bookkeeping runs under the state
       # lock and the teardown (`stop`) happens outside it.
       def apply_start(lang, client, generation, recovering)
-        if client.start
+        start_guard = register_start_disposable(lang, client)
+        if start_with_timeout(client)
           publish_started_client(lang, client, generation, register: true)
         else
           restart_failed(lang, client, reason: recovering ? "LSP server restart failed for '#{lang}'" : nil)
           publish_client_state(lang, client, generation)
         end
+      ensure
+        unregister_start_disposable(start_guard)
       end
 
       # Publish a client that just handshook, then register its coeffect. A
@@ -542,7 +551,7 @@ module Rubik
       def start_succeeded(lang, client)
         @breaker.note_healthy_start(lang)
         @monitor.synchronize { @recovery_errors.delete(lang) }
-        register_client(lang, client)
+        register_client_guarded(lang, client)
       end
 
       def client_dead?(client)
@@ -555,7 +564,7 @@ module Rubik
       # disposal monitor can never invert the lock order.
       def register_client(lang, client)
         lang_str = lang.to_s.downcase
-        effective_ctx = @context || @runtime_manager&.context
+        effective_ctx = effective_context
         return unless effective_ctx
 
         effective_ctx.provide("lsp:#{lang_str}", client)
@@ -577,7 +586,7 @@ module Rubik
           @registered_disposable_langs.delete(lang_str)
           @client_inverses.delete(lang_str)
         end
-        effective_ctx = @context || @runtime_manager&.context
+        effective_ctx = effective_context
         return unless effective_ctx
 
         effective_ctx.unprovide("lsp:#{lang_str}") if effective_ctx.respond_to?(:unprovide)
@@ -599,6 +608,52 @@ module Rubik
           current
         end
         stop_client_safely(client) if client
+      end
+
+      def effective_context
+        @context || @runtime_manager&.context
+      end
+
+      # Covers the window before register_client installs the permanent
+      # context inverse: a disposal during the very first handshake must stop
+      # the child process instead of orphaning it. Removed after start.
+      def register_start_disposable(_lang, client)
+        effective_context&.on_dispose { stop_client_safely(client) }
+      end
+
+      def unregister_start_disposable(inverse)
+        effective_context&.unregister_disposable(inverse) if inverse
+      end
+
+      def register_client_guarded(lang, client)
+        register_client(lang, client)
+      rescue Rubik::Runtime::ContextDisposedError
+        drop_client(lang, client)
+        stop_client_safely(client)
+        raise
+      end
+
+      def drop_client(lang, client)
+        @monitor.synchronize { @clients.delete(lang) if @clients[lang].equal?(client) }
+      end
+
+      # The real Client accepts the handshake deadline as a keyword; older
+      # duck-typed clients and test doubles expose a zero-arity start.
+      def start_with_timeout(client)
+        parameters = begin
+          client.method(:start).parameters
+        rescue NameError
+          nil
+        end
+        accepts_timeout = parameters.nil? || parameters.any? do |kind, name|
+          kind == :keyrest || ([:key, :keyreq].include?(kind) && name == :initialize_timeout)
+        end
+        accepts_timeout ? client.start(initialize_timeout: initialize_timeout) : client.start
+      end
+
+      def initialize_timeout
+        value = Rubik::Storage::Layout.config_get(@config, "lsp.initialize_timeout", 30)
+        value.is_a?(Numeric) && value.positive? ? value : 30
       end
 
       def stop_client_safely(client)

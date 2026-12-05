@@ -271,4 +271,39 @@ class TestLSPClient < Minitest::Test
     assert_equal diag_data, client.diagnostics_for("lib/app.rb")
     assert_equal diag_data, client.diagnostics_for('lib\app.rb')
   end
+
+  def test_initialize_timeout_default_exceeds_legacy_five_seconds
+    assert_operator Rubik::LSP::Client::DEFAULT_INITIALIZE_TIMEOUT, :>, 5
+  end
+
+  def test_start_honors_explicit_initialize_timeout
+    skip "ruby path contains spaces" if RbConfig.ruby.include?(" ")
+
+    dir = Dir.mktmpdir
+    begin
+      script_path = File.join(dir, "slow_init_server.rb")
+      skip "temp path contains spaces" if script_path.include?(" ")
+      File.write(script_path, <<~'RUBY')
+        require "json"
+        loop do
+          header = $stdin.gets or break
+          len = header.split(":").last.strip.to_i
+          $stdin.gets
+          msg = JSON.parse($stdin.read(len))
+          next unless msg["id"]
+          sleep 0.2 if msg["method"] == "initialize"
+          body = JSON.dump(jsonrpc: "2.0", id: msg["id"], result: { capabilities: {} })
+          $stdout.write("Content-Length: #{body.bytesize}\r\n\r\n#{body}")
+          $stdout.flush
+        end
+      RUBY
+      client = Rubik::LSP::Client.new("custom", root_dir: dir, server_cmd: "#{RbConfig.ruby} #{script_path}")
+      skip "ruby spawn unavailable" unless client.available?
+
+      assert client.start(initialize_timeout: 2), "a slow handshake must succeed inside the raised deadline"
+      client.stop
+    ensure
+      remove_temp_dir(dir)
+    end
+  end
 end

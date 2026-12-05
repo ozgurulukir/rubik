@@ -40,6 +40,11 @@ module Rubik
       # lsp_diagnostics tool from ever hanging on a wedged server.
       DIAGNOSTIC_PULL_TIMEOUT = 5
 
+      # Handshake deadline. Real servers on a cold or large workspace can
+      # exceed five seconds, so the Manager passes the configured
+      # `lsp.initialize_timeout` explicitly; this is the library fallback.
+      DEFAULT_INITIALIZE_TIMEOUT = 30
+
       # The snapshot shape returned when no running client holds the
       # document — one home shared by Client rescue paths and the Manager's
       # inactive fallbacks, so the contract gains a key once, not 4×.
@@ -116,7 +121,7 @@ module Rubik
         !resolved_binary(bin).nil?
       end
 
-      def start
+      def start(initialize_timeout: DEFAULT_INITIALIZE_TIMEOUT)
         return false unless available?
 
         stop if alive? || @transport.stale?
@@ -161,7 +166,7 @@ module Rubik
                                       publishDiagnostics: { relatedInformation: true }
                                     }
                                   }
-                                })
+                                }, timeout: initialize_timeout)
 
         if init_res.nil?
           stop
