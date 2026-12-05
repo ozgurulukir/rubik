@@ -335,6 +335,11 @@ module Rubik
             @budget_cond.wait(exhausted_ttl) if @state == :budget_exhausted
             if @state == :budget_exhausted
               transition!(:failed)
+              # The wait fact retires with its pause (issue #751): leaving it
+              # set made state_note(:failed) borrow the paused_error halt
+              # wording for a budget death. A plain :failed narrates through
+              # last_error — nothing is invented.
+              @pause_facts = nil
               @last_error ||= "Budget exhausted and no grant arrived within #{exhausted_ttl}s"
               @unit&.sync_state!
               return false

@@ -20,6 +20,7 @@ require_relative "completion"
 require_relative "dependency"
 require_relative "messaging"
 require_relative "activation"
+require_relative "lineage"
 require_relative "conversation_id"
 
 module Rubik
@@ -49,6 +50,7 @@ module Rubik
         include ReaperSupervisor
         include CompletionSupervisor
         include DependencySupervisor
+        include LineageSupervisor
         include MessagingSupervisor
         include ActivationSupervisor
         include SpawnSupervisor
@@ -74,6 +76,10 @@ module Rubik
           # sibling maps — ReaperSupervisor writes it, every reader may
           # assume it is initialized.
           @finished = {}
+          # Bounded lineage memory (issue #751): id => parent_id recorded at
+          # tombstone eviction (ReaperSupervisor) so depth and orphan logic
+          # consult a lineage that outlives tombstone retention.
+          @lineage = {}
           @deferred = {}
           @monitor = Monitor.new
           @wait_cond = @monitor.new_cond
@@ -93,10 +99,19 @@ module Rubik
           @result_archive = ResultArchive.new(config: @config)
 
           if @event_bus.respond_to?(:subscribe)
+            # A run parking in :budget_exhausted frees its concurrency slot
+            # without a completion/kill/redeploy sweep (#751): sweep the queue
+            # here or slot-blocked specs stall until an unrelated settle or the
+            # parked TTL. (:waiting_budget still holds its slot — the state on
+            # this payload is the freed one.)
+            completed_wake = @event_bus.subscribe(Notices::COMPLETED_EVENT) do |payload|
+              release_ready! if payload.is_a?(Hash) && payload[:state] == :budget_exhausted
+              notify_wait!
+            end
             @wake_subscriptions = [
               [Notices::ERROR_PAUSED_EVENT, @event_bus.subscribe(Notices::ERROR_PAUSED_EVENT) { notify_wait! }],
               [Notices::BUDGET_EXHAUSTED_EVENT, @event_bus.subscribe(Notices::BUDGET_EXHAUSTED_EVENT) { notify_wait! }],
-              [Notices::COMPLETED_EVENT, @event_bus.subscribe(Notices::COMPLETED_EVENT) { notify_wait! }]
+              [Notices::COMPLETED_EVENT, completed_wake]
             ]
             if defined?(Notices::QUESTION_EVENT)
               @wake_subscriptions << [Notices::QUESTION_EVENT,
@@ -218,7 +233,10 @@ module Rubik
           reap_finished!
           @monitor.synchronize do
             # Reparent only when the parent is unknown; inactivity is not death (#729).
-            known = (@instances.keys + @finished.keys + @deferred.keys).to_set
+            # An EVICTED tombstone is retention, not death — its lineage stays
+            # resolvable through the bounded map (#751), so its live child
+            # keeps both the depth and the cascade chain.
+            known = (@instances.keys + @finished.keys + @deferred.keys + @lineage.keys).to_set
             @instances.each_value do |inst|
               inst.parent_id = ConversationId::ROOT_ID if inst.parent_id != ConversationId::ROOT_ID && !known.include?(inst.parent_id)
             end
@@ -255,31 +273,6 @@ module Rubik
 
           raise ConcurrencyExceededError,
                 "Max subagent concurrency limit reached (#{@max_concurrency}). Please wait for active subagents to finish or kill idle tasks."
-        end
-
-        def validate_depth!(parent_id)
-          depth = calculate_depth(parent_id)
-          return unless depth >= @max_depth
-
-          raise DepthExceededError,
-                "Subagent recursion depth limit exceeded (current depth: #{depth}, max: #{@max_depth}). Nested subagent creation is restricted."
-        end
-
-        def calculate_depth(parent_id)
-          depth = 0
-          curr = parent_id.to_s
-          while curr != ConversationId::ROOT_ID && !curr.empty?
-            # Finished instances live in the tombstone map; a disposed or
-            # unknown parent has no provable lineage. Fail closed instead of
-            # treating it as root, which would let a stale parent id bypass
-            # the recursion limit after the parent was reaped.
-            parent_inst = @instances[curr] || @finished[curr]
-            return @max_depth unless parent_inst
-
-            depth += 1
-            curr = parent_inst.parent_id
-          end
-          depth
         end
 
         def branch_or_inherit_buffer(workspace)

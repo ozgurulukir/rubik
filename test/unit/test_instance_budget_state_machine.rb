@@ -59,6 +59,34 @@ class TestInstanceBudgetStateMachine < Minitest::Test
     end
   end
 
+  def test_budget_exhausted_failure_does_not_narrate_paused_error
+    # Issue #751: the budget-exhausted -> failed transition kept the wait fact
+    # alive, so state_note(:failed) rendered the paused_error halt wording for
+    # a budget death ("halted after Ns in paused_error state"). The wait fact
+    # must retire with its pause: a plain :failed narrates through last_error,
+    # nothing is invented.
+    dir = Dir.mktmpdir("rubik_budget_halt_note")
+    resp = Struct.new(:content, :tool_calls).new("Working", [{ "id" => "c1", "tool" => "dummy", "args" => {} }])
+    provider = Object.new
+    provider.define_singleton_method(:complete) { |_h, _o = {}| resp }
+    cfg = Rubik::Config.new
+    cfg.set("subagents.budget_wait_timeout", 0.05)
+    cfg.set("subagents.error_wait_timeout", 0.05)
+    supervisor = Rubik::Orchestrator::Subagent::Supervisor.new(
+      root_context: @root_context, root_dir: dir, provider: provider, config: cfg
+    )
+
+    inst = supervisor.spawn(role: "Burner", prompt: "burn budget", max_steps: 2)
+    assert wait_until { inst.state == :failed }, "the parked worker times out into :failed"
+
+    assert_includes inst.last_error.to_s, "Budget exhausted"
+    assert_nil inst.state_note, "a budget halt must not borrow the paused_error wording"
+    assert_nil inst.to_h[:state_note]
+  ensure
+    supervisor&.shutdown_all
+    remove_temp_dir(dir)
+  end
+
   def test_notices_format_budget_exhausted_truthfully
     notice = {
       kind: :completed,
