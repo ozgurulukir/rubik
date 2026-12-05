@@ -145,12 +145,21 @@ module Rubik
             scope_match = current_content.match(/# Scope:\s*(.*)/)
             scope = scope_match ? scope_match[1].strip : "unknown"
 
-            manifest[basename] = {
+            # The bootstrap read was taken before any lock; re-load and write
+            # under the manifest lock so a concurrent consent record is not
+            # clobbered (issue #748).
+            entry = {
               "sha256" => current_hash,
               "scope" => scope,
               "created_at" => Time.now.iso8601
             }
-            save_manifest(dir, manifest)
+            manifest_store.with_manifest_lock(dir) do
+              locked = load_manifest(dir)
+              unless locked.key?(basename)
+                locked[basename] = entry
+                save_manifest(dir, locked)
+              end
+            end
             :bootstrapped
           else
             Rubik::Log.warn(:overlay, "[SECURITY] Unknown overlay file '#{basename}' not in manifest. Skipping.")
@@ -492,11 +501,15 @@ module Rubik
         file_path = File.join(target_dir, filename)
         @overlay_guard.ensure_contained_path!(file_path, target_dir)
 
-        refuse_corrupt_manifest!(target_dir, :delete, filename)
-
-        manifest = load_manifest(target_dir)
-        manifest.delete(filename)
-        save_manifest(target_dir, manifest)
+        # Re-load and save under the manifest lock: an unlocked cycle erases a
+        # consent record another process just wrote, rejecting the overlay as
+        # "Unknown overlay file" (issue #748).
+        manifest_store.with_manifest_lock(target_dir) do
+          refuse_corrupt_manifest!(target_dir, :delete, filename)
+          manifest = load_manifest(target_dir)
+          manifest.delete(filename)
+          save_manifest(target_dir, manifest)
+        end
 
         FileUtils.rm_f(file_path)
         { ok: true, name: clean_name, scope: scope, path: file_path }

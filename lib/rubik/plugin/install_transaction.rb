@@ -44,13 +44,45 @@ module Rubik
           consent.call(staged)
           FileUtils.mv(dest, backup) if had_previous
           FileUtils.mv(staged, dest)
-        rescue StandardError
+        rescue Exception # rubocop:disable Lint/RescueException -- Interrupt/SystemExit between the renames must roll back too (issue #748)
           FileUtils.rm_rf(staged)
           FileUtils.mv(backup, dest) if had_previous && File.exist?(backup) && !File.exist?(dest)
           restore_manifest_entry(store, dir, baseline, name)
           raise
         end
         FileUtils.rm_rf(backup) if had_previous
+      end
+
+      # Reclaim staging/backup directories left behind by an interrupted
+      # install (issue #748). Only directories named by this module's suffix
+      # are touched; a different live PID's in-flight staging dir is kept.
+      def sweep_stale_dirs(dir)
+        return unless Dir.exist?(dir)
+
+        Dir.children(dir).each do |entry|
+          next unless entry.match?(/\.(?:old\.)?tmp\.\d+\.[0-9a-f]{16}\z/)
+
+          path = File.join(dir, entry)
+          next unless File.directory?(path)
+
+          owner = entry[/\.(?:old\.)?tmp\.(\d+)\./, 1].to_i
+          next if owner != ::Process.pid && process_alive?(owner)
+
+          FileUtils.rm_rf(path)
+        rescue SystemCallError => e
+          Rubik::Log.warn(:plugin, "could not sweep stale install directory #{path} (#{e.class}: #{e.message})")
+        end
+      end
+
+      def process_alive?(pid)
+        ::Process.kill(0, pid)
+        true
+      rescue Errno::ESRCH
+        false
+      rescue StandardError
+        # EPERM means alive-but-not-ours; platforms without signal 0 also land
+        # here. Err on the side of keeping the directory.
+        true
       end
 
       # Roll back only the entry this install touched. Re-saving the whole
