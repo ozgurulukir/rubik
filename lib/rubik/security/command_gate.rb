@@ -236,7 +236,15 @@ module Rubik
         # Interactive operator approval gate (Antigravity-style single keypress)
         return true if operator_interactive_approval?(cmd_str, shell)
 
-        block_unknown_command!(cmd_str)
+        # Issue #805: distinguish "the operator was asked and declined"
+        # (:unknown_command) from "nobody could be asked" — a non-interactive
+        # session (subagent, CI loop) has no approval channel at all, so the
+        # caller gets a dedicated kind instead of dead-end guidance.
+        if interactive_input_available?(shell)
+          block_unknown_command!(cmd_str)
+        else
+          block_approval_unavailable!(cmd_str)
+        end
       end
 
       # Ambiguous-parse phase of verify_command_safety!: a tree-sitter syntax
@@ -375,16 +383,23 @@ module Rubik
         )
       end
 
+      # True when an interactive approval prompt could actually be shown
+      # (issue #805): the shell exposes interactive_input? and it is on.
+      def interactive_input_available?(shell)
+        effective_shell = shell || @shell
+        effective_shell.respond_to?(:interactive_input?) && effective_shell.interactive_input?
+      end
+
       # Interactive operator approval gate (Antigravity-style single keypress):
       # true (audited) when the operator approves, false when there is no
       # interactive input or the answer is not yes.
       def operator_interactive_approval?(cmd_str, shell)
-        effective_shell = shell || @shell
-        return false unless effective_shell.respond_to?(:interactive_input?) && effective_shell.interactive_input?
+        return false unless interactive_input_available?(shell)
 
         # Defense-in-depth: Un-bypassable catastrophic fallback regex MUST pass before prompt
         verify_command_fallback_regex!(cmd_str)
 
+        effective_shell = shell || @shell
         theme = (effective_shell.respond_to?(:ui_theme) && effective_shell.ui_theme) ||
                 (defined?(Rubik::UI::Theme) ? Rubik::UI::Theme.new : nil)
 
@@ -410,6 +425,29 @@ module Rubik
           kind: :unknown_command,
           blocked_command: display_command(cmd_str),
           rule_name: "unknown_command",
+          probe_like: probe_shape?(cmd_str),
+          segment_report: nil
+        )
+      end
+
+      # Non-interactive unknown-classification block (issue #805): the verdict
+      # is the same fail-closed UNKNOWN, but the distinguishing fact is that
+      # nobody COULD be asked — the caller (subagent, CI loop) gets kind
+      # :approval_unavailable instead of operator-declined :unknown_command.
+      # Guidance names only operator-side remedies (the agent must surface the
+      # request, never run them) and the audit keeps the block on record.
+      def block_approval_unavailable!(cmd_str)
+        @audit.log_audit("blocked_command", command: cmd_str, reason: "approval_unavailable")
+        raise BlockedWriteError.new(
+          "Unknown command execution blocked (fail-closed): #{display_command(cmd_str)}. The binary is not in the " \
+          "command database, so its effects cannot be classified, and this session has no interactive approval " \
+          "channel — nobody can be asked in-band. Only the operator can unblock it: '!allow-cmd add " \
+          "\"<binary> [args]\"' allowlists the exact command prefix, '!allow-dir <path> --rw' or " \
+          "'!workspace add <path> --rw' grant directory access. Surface the request to the operator " \
+          "(report the command in your response and stop retrying); the agent itself cannot run these commands.",
+          kind: :approval_unavailable,
+          blocked_command: display_command(cmd_str),
+          rule_name: "approval_unavailable",
           probe_like: probe_shape?(cmd_str),
           segment_report: nil
         )

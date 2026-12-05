@@ -11,29 +11,26 @@ module Rubik
     # and the Shell publishes (architecture-review Candidate 05). Entry order
     # IS construction order — the historical Shell#initialize sequence, which
     # is load-bearing: the shared guard is built BEFORE every consumer
-    # (buffer, mcp, sandbox runner, task manager) so they all share the same
-    # instance; runtime_manager precedes task_manager / skills / mcp, which
-    # wire into its context; buffer precedes the subagent supervisor.
+    # (buffer, mcp, sandbox runner, task manager); runtime_manager precedes
+    # task_manager / skills / mcp, which wire into its context; buffer
+    # precedes the subagent supervisor.
     #
     #   owns   : the entries (builders, provide keys, optional/reader flags,
     #            inject hooks) and the load-time derivations — Parts struct
     #            members, shell reader names, the build fold, wire provide rows
     #   leaves : key STRINGS and legacy aliases (Rubik::Coeffects SSOT —
     #            entries reference the constants); shell-identity phases
-    #            (register shims, tool registry, UI, LLM route — lifecycle.rb);
-    #            override-kwarg resolution and root resolution (composition.rb);
-    #            tool-layer fallback defaults (Tools::Services)
+    #            (lifecycle.rb); override-kwarg and root resolution
+    #            (composition.rb); tool-layer fallbacks (Tools::Services)
     #
     # Adding a runtime service = its file + barrel require + a Coeffects key
-    # constant + ONE entry here. Parts members, the Shell ivar, the public
-    # reader and the wire provide all derive from that entry at load time;
-    # test_service_catalog.rb locks catalog <-> Parts <-> readers <->
-    # provides <-> Coeffects consistency so the derivation cannot drift.
+    # constant + ONE entry here; Parts members, the Shell ivar, the reader
+    # and the wire provide derive from it. test_service_catalog.rb locks
+    # catalog <-> Parts <-> readers <-> provides <-> Coeffects consistency.
     module ServiceCatalog
       # The fold scope: root inputs, caller-supplied overrides, and hash
-      # access to already-constructed entries. Service constants referenced
-      # inside builders resolve lazily (at fold time), so catalog load order
-      # carries no construction coupling.
+      # access to already-constructed entries. Service constants inside
+      # builders resolve lazily (at fold time): order carries no coupling.
       class Scope
         attr_reader :root_dir, :built
 
@@ -52,9 +49,8 @@ module Rubik
         end
 
         # Forward-reference guard: a builder reaching for a service the fold
-        # has not produced yet fails here, loudly, instead of silently
-        # threading nil downstream. Overrides are visible immediately (an
-        # injected part IS the value its entry will adopt).
+        # has not produced yet fails loudly instead of threading nil
+        # downstream. Overrides are visible immediately.
         def [](name)
           return @built[name] if @built.key?(name)
           return @overrides[name] if @overrides.key?(name)
@@ -104,11 +100,14 @@ module Rubik
                        builder: ->(s) { Array(s[:config].fetch("workspace.allowed_external_dirs", [])).compact }),
         DEFINITION.new(name: :allow_ext_writes, input: true,
                        builder: ->(s) { s[:config].fetch("workspace.allow_external_writes", false) || false }),
+        # Session scratch root (issue #805): granted to BOTH guardrails below.
+        DEFINITION.new(name: :scratch_root, input: true,
+                       builder: ->(s) { Rubik::Workspace::ScratchRoot.prepare(config: s[:config], root_dir: s.root_dir) }),
         # The ONE operator-policy guard (security.*) — built BEFORE every
         # consumer below (buffer, mcp, sandbox runner, task manager) so they
         # all share this instance. Live in-place mutation from !allow-cmd /
-        # !config (repl/config_wiring.rb) then reaches every verification
-        # path in the same session without restarts.
+        # !config (repl/config_wiring.rb) reaches every verification path
+        # without restarts.
         DEFINITION.new(
           name: :guard,
           builder: ->(s) { Rubik::Security::Guard.for_config(s[:config], root_dir: s.root_dir) },
@@ -200,8 +199,7 @@ module Rubik
           builder: ->(s) { Rubik::LLM::Router.new(config: s[:config], registry: s[:llm_registry]) },
           provide: Rubik::Coeffects::ROUTER
         ),
-        # The context owner every later entry wires into; provided to tools
-        # by constructor injection, never as a coeffect.
+        # The context owner every later entry wires into; provided to tools by constructor injection, never as a coeffect.
         DEFINITION.new(name: :runtime_manager, builder: ->(_s) { Rubik::Runtime::Manager.new }),
         DEFINITION.new(name: :overlay_storage,
                        builder: ->(s) { Rubik::Runtime::OverlayStorage.new(root_dir: s.root_dir, home_dir: s.home_dir, guard: s[:guard]) }),
@@ -237,14 +235,17 @@ module Rubik
           provide: Rubik::Coeffects::SKILL_MANAGER,
           optional: true
         ),
-        # Provide key deliberately differs from the member name: third
-        # parties resolve "sandbox" (ctx.require / Coeffects bridge).
+        # Provide key differs from the member name: third parties resolve "sandbox" (ctx.require / Coeffects bridge).
         DEFINITION.new(
           name: :sandbox_runner,
           builder: lambda do |s|
-            Rubik::Sandbox::Runner.new(root_dir: s.root_dir, config: s[:config],
-                                       allowed_external_dirs: s[:allowed_ext_dirs], guard: s[:guard],
-                                       context: s[:runtime_manager]&.context)
+            runner = Rubik::Sandbox::Runner.new(root_dir: s.root_dir, config: s[:config],
+                                                allowed_external_dirs: s[:allowed_ext_dirs], guard: s[:guard],
+                                                context: s[:runtime_manager]&.context)
+            # Scratch grant on both guardrails + the Ω inverse (issue #805).
+            Rubik::Workspace::ScratchRoot.attach(path: s[:scratch_root], buffer: s[:buffer_manager],
+                                                 runner: runner, context: s[:runtime_manager]&.context)
+            runner
           end,
           provide: Rubik::Coeffects::SANDBOX_RUNNER
         ),
@@ -345,10 +346,9 @@ module Rubik
           injectable.find { |e| e.name == :buffer_manager }&.after_inject&.call(values, parts, true) if injected_buffer
         end
 
-        # The construction fold. Caller-supplied overrides (config, event_bus,
-        # buffer_manager, snapshot_store kwargs) adopt their entry verbatim;
-        # everything else runs its builder with the scope. after_build hooks
-        # run per-entry (the config.event_bus cross-wire).
+        # The construction fold: overrides (config, event_bus, buffer_manager,
+        # snapshot_store kwargs) adopt their entry verbatim; everything else
+        # runs its builder. after_build hooks run per-entry (config.event_bus).
         def build(scope)
           ENTRIES.each do |entry|
             next if entry.parts_member == false
@@ -361,9 +361,9 @@ module Rubik
         end
 
         # Wire provide rows, in catalog order. Order is inert at wire time:
-        # the runtime manager holds zero registered fibers until phase 4
-        # (register_runtime_services) and phase 3 (load_plugins) run — every
-        # reconcile_all inside Manager#provide iterates an empty fiber map.
+        # zero registered fibers until phase 4 (register_runtime_services)
+        # and phase 3 (load_plugins) — every reconcile_all inside
+        # Manager#provide iterates an empty fiber map.
         def wire_rows(shell, parts)
           provided.to_h do |entry|
             [entry.provide, case entry.provide_from
