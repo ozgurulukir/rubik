@@ -160,6 +160,19 @@ class TestStorageStoreReliability < Minitest::Test
     assert_equal 1, counts, "delete must re-derive the count from the rows that remain"
   end
 
+  def test_put_derives_counts_from_the_remaining_records
+    @store.put(type: "note", title: "one")
+    meta_path = Rubik::Storage::Layout.meta_path(@store.project_dir)
+    meta = JSON.parse(File.read(meta_path))
+    meta["counts"]["note"] = 5 # stale counter from a crash after save_meta
+    File.write(meta_path, JSON.generate(meta))
+
+    @store.put(type: "note", title: "two")
+
+    counts = JSON.parse(File.read(meta_path)).dig("counts", "note")
+    assert_equal 2, counts, "put must re-derive the count from the rows on disk"
+  end
+
   def test_type_row_shaped_ref_names_are_rejected
     record = @store.put(type: "note", title: "aliased")
 

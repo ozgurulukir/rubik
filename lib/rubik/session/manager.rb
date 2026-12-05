@@ -175,8 +175,10 @@ module Rubik
         event_count = 0
         turns = []
         last_prompt = nil
+        line_number = 0
 
         File.foreach(session_file, mode: "rb") do |line|
+          line_number += 1
           next if line.strip.empty?
 
           event = begin
@@ -185,7 +187,7 @@ module Rubik
             # A corrupt line is dropped from the replayed history — say so
             # instead of losing the row in silence (persistence-path
             # honesty; partial writes after a crash are the normal cause).
-            Rubik::Log.warn(:session, "session restore: dropping unparseable line #{$INPUT_LINE_NUMBER} from #{session_file} (#{e.class}: #{e.message.to_s.chars.first(80).join})")
+            Rubik::Log.warn(:session, "session restore: dropping unparseable line #{line_number} from #{session_file} (#{e.class}: #{e.message.to_s.chars.first(80).join})")
             next
           end
 
@@ -195,7 +197,7 @@ module Rubik
             # and failed the whole restore, discarding every good line before
             # it. Skip it: one non-object line must not abort the restore
             # (issue #765). Log the class only — never the content.
-            Rubik::Log.warn(:session, "session restore: skipping non-object line #{$INPUT_LINE_NUMBER} from #{session_file} (#{event.class})")
+            Rubik::Log.warn(:session, "session restore: skipping non-object line #{line_number} from #{session_file} (#{event.class})")
             next
           end
 

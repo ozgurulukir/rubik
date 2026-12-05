@@ -138,7 +138,11 @@ module Rubik
 
             records = records.reject { |r| r["row"] == record["row"] } << record
             ensure_project_dirs
-            meta_bump_counts(meta, type) unless existing
+            # Counts are re-derived from the record set on every write (SSOT),
+            # so a stale counter left by a crash between save_meta and
+            # write_records heals on the next put instead of compounding
+            # (issue #764). Delete already derives the same way.
+            meta["counts"] = (meta["counts"] || {}).merge(type => records.size)
             meta_set_ref(meta, ref, record["id"]) if ref
             # Journal order (issue #562): commit the allocator state BEFORE the
             # entity row. A crash between the two writes then costs a row number
@@ -421,11 +425,6 @@ module Rubik
         rows[type] = row
         meta["updated_at"] = Time.now.utc.iso8601
         row
-      end
-
-      def meta_bump_counts(meta, type)
-        counts = (meta["counts"] ||= {})
-        counts[type] = counts[type].to_i + 1
       end
 
       def meta_set_ref(meta, name, id)
