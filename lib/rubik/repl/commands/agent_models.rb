@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "base"
+require_relative "../../security/approval_broker"
 require_relative "../../storage/layout"
 require_relative "../../llm"
 
@@ -9,6 +10,28 @@ module Rubik
     module Commands
       module AgentModels
         extend Base
+
+        # Issue #809: an agent's model-routing change may be narrowed by the
+        # mode-aware approval broker so escalation is uniform with the other
+        # permission gates. Capability = "model.<subcmd>": an envelope entry
+        # "model." admits every routing subcommand, "model.set" only that
+        # one. Deny mode (the default) resolves nil, keeping today's
+        # refusal; the broker never mutates mode or envelope (invariant a),
+        # and the ask path prompts only through the keypress seam — never
+        # through AskQuestionTool#auto_select_fallback (invariant c).
+        def self.brokered_model_change_approved?(subcmd, ctx)
+          broker = Rubik::Security::ApprovalBroker.from_config(
+            ctx.config,
+            audit: (ctx.guard if ctx.guard.respond_to?(:log_audit))
+          )
+          verdict = broker.resolve(
+            "model.#{subcmd}",
+            interactive: Rubik::Security::ApprovalBroker.session_interactive?(ctx.input, ctx.output),
+            question: "Allow agent model-routing change (#{subcmd})?",
+            prompt: Rubik::Security::ApprovalBroker.keypress_prompt(ctx)
+          )
+          verdict.equal?(true)
+        end
 
         def self.parse_model_target(target, ctx)
           return ["ollama", ""] if target.nil? || target.empty?
@@ -252,7 +275,11 @@ module Rubik
 
             # Model/router selection is runtime policy — an agent must not
             # redirect the runtime at another provider (issue #687).
-            if ctx.agent_caller && !subcmd.nil? && subcmd != "list"
+            # Issue #809: the refusal may be narrowed ONLY by the mode-aware
+            # approval broker (Security::ApprovalBroker); deny keeps this
+            # gate byte-identical.
+            if ctx.agent_caller && !subcmd.nil? && subcmd != "list" &&
+               !brokered_model_change_approved?(subcmd, ctx)
               ctx.out.puts "Security Error: model routing changes are operator-only and cannot be altered by autonomous agents."
               next
             end
