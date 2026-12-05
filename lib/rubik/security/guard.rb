@@ -100,7 +100,7 @@ module Rubik
       # to today's deny behaviour so existing call sites stay untouched).
       def initialize(custom_patterns: [], command_allowlist: [], allow_safe_probes: true,
                      audit_log_path: Guard.default_audit_log_path, root_dir: nil, shell: nil,
-                     approval_mode: "deny", auto_approve: [])
+                     approval_mode: "deny", auto_approve: [], approval_broker: nil)
         @audit = AuditLog.new(audit_log_path)
         @allowlist = Allowlist.new(command_allowlist)
         @path_policy = PathPolicy.new(custom_patterns: custom_patterns, audit: @audit)
@@ -112,7 +112,8 @@ module Rubik
           root_dir: root_dir,
           shell: shell,
           approval_mode: approval_mode,
-          auto_approve: auto_approve
+          auto_approve: auto_approve,
+          approval_broker: approval_broker
         )
         @synthesis_gate = SynthesisGate.new(audit: @audit)
       end
