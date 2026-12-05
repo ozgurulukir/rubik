@@ -191,6 +191,12 @@ module Rubik
       # closest known files by basename match. The respond_to?(:all_files)
       # guard keeps test doubles without the file indexer honest.
       def self.file_not_found_message(buffer_manager, path)
+        # Issue #766: Buffer::Manager#read returns nil for a directory, but a
+        # directory is an access error, not a missing file. Keep the honest
+        # diagnostic at the presentation seam.
+        root = buffer_manager.respond_to?(:root_dir) ? buffer_manager.root_dir : Dir.pwd
+        return DiagnosticReporter.render_io_error(path, Errno::EISDIR.new(path), operation: "read") if File.directory?(File.expand_path(path.to_s, root))
+
         known_files = buffer_manager.respond_to?(:all_files) ? buffer_manager.all_files : []
         candidates = FuzzyMatcher.best_matches(File.basename(path), known_files.map { |f| File.basename(f) })
         DiagnosticReporter.render_file_not_found(path, candidates: candidates)
