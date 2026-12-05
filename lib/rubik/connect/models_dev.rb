@@ -17,6 +17,9 @@ module Rubik
       CACHE_FILE = "models_dev_catalog.json"
       TTL_SECONDS = 24 * 60 * 60
       FETCH_TIMEOUT = 30 # the document is multi-MB JSON
+      # The probe-grade transport caps bodies at 1 MiB; the catalog is
+      # routinely larger, so it gets its own tens-of-MiB ceiling (issue #745).
+      MAX_BODY_BYTES = 64 * 1024 * 1024
       # Mirrors LLM::Registry's per-model fallback so manual entries behave
       # exactly like !provider add defaults.
       DEFAULT_CONTEXT_LIMIT = 32_768
@@ -65,7 +68,7 @@ module Rubik
 
         return { catalog: cached[:providers], source: :cache } if cached && (now.call.to_i - cached[:fetched_at]) < ttl
 
-        fetched = Http.get_json(CATALOG_URL, timeout: FETCH_TIMEOUT, fetcher: fetcher)
+        fetched = Http.get_json(CATALOG_URL, timeout: FETCH_TIMEOUT, fetcher: fetcher, max_body_bytes: MAX_BODY_BYTES)
         if fetched[:ok] && fetched[:json].is_a?(Hash) && fetched[:json]["providers"].is_a?(Hash)
           write_cache(path, fetched[:json]["providers"], now.call.to_i)
           { catalog: fetched[:json]["providers"], source: :fresh }

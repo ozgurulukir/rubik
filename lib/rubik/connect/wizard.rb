@@ -491,6 +491,11 @@ module Rubik
       end
 
       def spec_endpoint(plan)
+        # AnthropicProvider has no configurable endpoint (its base is fixed in
+        # the provider), so writing one makes the registry warn on every build
+        # that the value is ignored (issue #745).
+        return nil if plan[:type] == "anthropic"
+
         if plan[:type] == "openai_compatible"
           Rubik::LLM::OpenAICompatibleProvider.normalize_endpoint(plan[:base_url])
         else

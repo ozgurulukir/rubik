@@ -132,7 +132,9 @@ class TestConnectWizard < Minitest::Test
     assert res[:ok]
     spec = @config.provider_spec("anthropic")
     assert_equal "anthropic", spec["type"]
-    assert_equal "https://api.anthropic.com", spec["endpoint"]
+    # AnthropicProvider has no configurable endpoint; writing one makes the
+    # registry warn that it is ignored on every build (issue #745).
+    refute spec.key?("endpoint"), "anthropic spec must not carry an ignored endpoint"
     assert_equal [{ "name" => "claude-x", "context_limit" => 200_000 }], spec["models"]
     role = @config.fetch("models.advanced")
     assert_equal "anthropic", role["provider"]

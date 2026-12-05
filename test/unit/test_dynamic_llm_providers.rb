@@ -97,6 +97,24 @@ class TestDynamicLLMProviders < Minitest::Test
     assert_equal "https://openrouter.ai/api/v1/chat/completions", instance.endpoint
   end
 
+  # Issue #745: a model entry that omits context_limit must not pin the
+  # generic 32,768 default over the provider-level limit.
+  def test_provider_context_limit_wins_over_models_without_their_own_limit
+    @config.set("providers", {
+                  "acme" => {
+                    "type" => "openai_compatible",
+                    "endpoint" => "https://api.acme.dev/v1/chat/completions",
+                    "context_limit" => 200_000,
+                    "models" => ["m1", { "name" => "m2" }]
+                  }
+                })
+    registry = Rubik::LLM::Registry.new(@config)
+
+    assert_equal 200_000, registry.context_limit_for("acme", "m1")
+    assert_equal 200_000, registry.context_limit_for("acme", "m2")
+    assert_equal 200_000, registry.context_limit_for("acme", "unknown-model")
+  end
+
   def test_router_returns_context_limit
     @config.set("providers", {
                   "deepseek" => {
