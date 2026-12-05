@@ -50,9 +50,14 @@ module Rubik
         if cmd_meta
           @hooks.trigger(:before_command, parsed.command_name, parsed.args)
 
-          # Lifecycle cmds + goal (which self-manages its own history turns)
+          # Lifecycle cmds + goal (which self-manages its own history turns).
+          # Issue #757: the check must see the RESOLVED command name — an
+          # alias to an untracked lifecycle command ("k" -> "clear") must
+          # take the same untracked branch, or the cleared window gets the
+          # command's own output pushed back as a user/assistant pair and a
+          # repl_command row is recorded.
           untracked_commands = ["quit", "exit", "clear", "reset", "goal"]
-          if untracked_commands.include?(parsed.command_name.downcase)
+          if untracked_commands.include?(cmd_name)
             begin
               cmd_meta[:handler].call(parsed.args, command_context)
             rescue Interrupt
@@ -82,7 +87,12 @@ module Rubik
             output_text = captured.string.strip
             if !cmd_interrupted && !output_text.empty?
               clean_raw = Rubik::Security::Redactor.redact(parsed.raw)
-              @recorder&.record_repl_command(clean_raw, output_text)
+              # Issue #757: replay re-executes recorded commands for history
+              # hydration, but must not re-record them into the live session
+              # — this is the only recorder write without the @replaying
+              # guard, and the row lands in the very JSONL file !replay is
+              # iterating. Every sibling recorder write carries the guard.
+              @recorder&.record_repl_command(clean_raw, output_text) unless @replaying
               # Plan 61 D-8: bound what a bang command leaves in LLM memory; the recorder keeps the full text.
               max_chars = Rubik::Storage::Layout.config_get(@config, "tools.max_output_chars", Rubik::Tools::Truncator::DEFAULT_MAX_CHARS)
               # Deliberately context-scoped (issue #349 F8): truncation_strategy is a
