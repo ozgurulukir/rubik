@@ -157,6 +157,24 @@ class TestConfigAgentSecurity < Minitest::Test
     assert_includes out.string, "not set or empty"
   end
 
+  def test_config_set_echo_never_prints_a_credential_shaped_payload
+    cfg = Rubik::Config.new(root_dir: @temp_root, home_dir: @temp_home)
+    out = StringIO.new
+    shell = Rubik::REPL::Shell.new(config: cfg, output: out, root_dir: @temp_root)
+    cmd_handler = shell.commands["config"][:handler]
+    shell.agent_caller = false
+    human_ctx = Rubik::REPL::CommandContext.new(shell)
+
+    out.reopen
+    cmd_handler.call(
+      ["set", "providers.openai", '{"api_key":"FAKESECRET3","endpoint":"https://x"}'], human_ctx
+    )
+
+    refute_includes out.string, "FAKESECRET3", "the set echo must not print a credential-shaped value"
+    assert_includes out.string, Rubik::Security::Redactor::MASK_STRING
+    assert_includes out.string, "https://x", "non-secret fields stay visible"
+  end
+
   def test_rejected_agent_write_leaves_persisted_saves_working
     cfg = Rubik::Config.new(root_dir: @temp_root, home_dir: @temp_home)
     out = StringIO.new

@@ -318,7 +318,10 @@ module Rubik
           when Array
             val.map { |item| mask_display_secrets(key, item) }
           else
-            val
+            # A raw string (e.g. the argument echoed by `!config set`) can
+            # itself carry a credential-shaped JSON/`key: value` payload;
+            # redact it like the structured walk does for hash leaves.
+            val.is_a?(String) ? Rubik::Security::Redactor.redact(val) : val
           end
         end
 
