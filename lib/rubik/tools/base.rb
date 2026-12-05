@@ -70,13 +70,26 @@ module Rubik
         end
         value = raw.nil? ? default : raw
         case type
-        when :integer then value.to_i
+        when :integer then coerce_integer(value, default)
         when :string then value.to_s
         when :stripped_string then value.to_s.strip
         when :flag then value == true
         else value
         end
       end
+
+      # Model-supplied integers arrive in any JSON shape. Coerce only the
+      # shapes Integer/Float/String can answer; a Hash/Array/boolean would
+      # raise NoMethodError from #to_i and surface as an internals error
+      # instead of the tool's own contract. Invalid shapes fall back to the
+      # default (nil keeps the historical absent-key zero).
+      def coerce_integer(value, default)
+        return value.to_i if value.is_a?(Numeric) || value.is_a?(String)
+        return default.to_i if default.is_a?(Numeric) || default.is_a?(String)
+
+        default.nil? ? 0 : default
+      end
+      private :coerce_integer
 
       # Single home for tool-side coeffect and service resolution (architecture
       # review Candidate A2, issue #368). Unifies the 3 scattered tool-side

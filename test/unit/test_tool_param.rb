@@ -42,6 +42,17 @@ class TestToolParam < Minitest::Test
     assert_equal 30, tool.param({}, :limit, type: :integer, default: 30)
   end
 
+  def test_integer_type_survives_non_numeric_json_shapes
+    # A Hash/Array/boolean has no #to_i; the old implementation raised out of
+    # the tool and surfaced as an internals error. Fall back to the default
+    # (nil keeps the historical zero) and never raise.
+    assert_equal 0, tool.param({ "offset" => {} }, :offset, type: :integer)
+    assert_equal 0, tool.param({ "limit" => [] }, :limit, type: :integer)
+    assert_equal 0, tool.param({ "offset" => true }, :offset, type: :integer)
+    assert_equal 30, tool.param({ "limit" => false }, :limit, type: :integer, default: 30)
+    assert_equal 5, tool.param({ "offset" => 5.9 }, :offset, type: :integer)
+  end
+
   def test_string_and_stripped_string_types
     assert_equal "", tool.param({}, :q, type: :string)
     assert_equal "x", tool.param({ q: " x " }, :q, type: :stripped_string)

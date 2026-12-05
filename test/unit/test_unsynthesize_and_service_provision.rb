@@ -50,6 +50,31 @@ class TestUnsynthesizeAndServiceProvision < Minitest::Test
     assert File.exist?(path)
   end
 
+  def test_unsynthesize_reports_nothing_to_delete_for_unknown_tool
+    result = @tool.execute("name" => "does_not_exist", "kind" => "tool", "scope" => "project")
+
+    assert_predicate result, :error?
+    assert_includes result, "Nothing to delete: tool 'does_not_exist' is not registered"
+  end
+
+  def test_unsynthesize_reports_nothing_to_delete_for_unknown_command
+    result = @tool.execute("name" => "does_not_exist", "kind" => "command", "scope" => "project")
+
+    assert_predicate result, :error?
+    assert_includes result, "Nothing to delete: command '!does_not_exist' is not registered"
+  end
+
+  def test_unsynthesize_deletes_an_overlay_only_tool
+    @overlay.save_tool("ghost", "->(_args) { 'ok' }", scope: :project)
+    path = File.join(@overlay.project_tools_dir, "ghost.rb")
+    assert File.file?(path)
+
+    result = @tool.execute("name" => "ghost", "kind" => "tool", "scope" => "project")
+
+    assert_includes result, "Successfully deleted tool 'ghost'"
+    refute File.exist?(path), "a disk-only synthesized tool must still be deletable"
+  end
+
   def test_provide_service_refuses_reserved_coeffect_name
     @manager.provide(Rubik::Coeffects::CONTEXT_INDEX, Object.new)
     tool = Rubik::Tools::ProvideServiceTool.new(@manager)

@@ -39,7 +39,9 @@ module Rubik
       # Wait surface (issue #126): rows carry state/result/guidance; the
       # header names WHY it returned (deadline/pause/queue/unknown ids).
       def wait_action(sup, args)
-        timeout = [(args["timeout"] || args[:timeout] || Rubik::Orchestrator::Subagent::Notices::DEFAULT_WAIT_TIMEOUT).to_i, 1].max
+        default = Rubik::Orchestrator::Subagent::Notices::DEFAULT_WAIT_TIMEOUT
+        max = Rubik::Orchestrator::Subagent::Notices::MAX_WAIT_TIMEOUT
+        timeout = param(args, :timeout, type: :integer, default: default).clamp(1, max)
         ids = resolve_ids(args) # empty = wait for ALL (wait_any_hint contract)
         outcome = sup.respond_to?(:wait) ? sup.wait(ids, timeout: timeout) : nil
         results = outcome ? outcome.rows : sup.wait_for(ids, timeout: timeout)

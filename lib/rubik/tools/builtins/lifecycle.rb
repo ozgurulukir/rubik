@@ -80,7 +80,7 @@ module Rubik
               ToolOutput.error(messages.join("\n"))
             end
           else
-            messages.join("\n")
+            conflicts.any? || skipped.any? ? ToolOutput.error(messages.join("\n")) : messages.join("\n")
           end
         else
           Rubik::Buffer::ApplyContract.clean_buffer_message(@buffer_manager.last_applied, auto_apply_mode)
