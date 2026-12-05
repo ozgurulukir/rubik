@@ -15,8 +15,11 @@ module Rubik
         # Resolve the section from the full dotted path: a nested Hash default
         # (`tools.circuit_breaker`) is a section too, so a scalar written to it
         # would nil out every leaf under it just like `set("buffer", 5)`.
+        # Empty-default sections stay open on purpose: the shell must tolerate
+        # a malformed layer (`plugins.aliases` set to a scalar) instead of
+        # refusing it at the write boundary.
         section = EnvLoader.deep_fetch(DEFAULT_CONFIG, key_str)
-        if section.is_a?(Hash) && !typed.is_a?(Hash)
+        if section.is_a?(Hash) && !section.empty? && !typed.is_a?(Hash)
           # Issue #759: a scalar replacing a whole section (set("buffer", 5))
           # silently reset every protected leaf under it to its permissive
           # default. A Hash section must stay a Hash.
