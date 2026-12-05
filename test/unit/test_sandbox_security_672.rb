@@ -62,7 +62,12 @@ class TestSandboxSecurity672 < Minitest::Test
       end
     end
 
-    assert_equal 1, calls.size, "the upstream gate must be the only decision point"
+    # #742 re-classifies a cmd/pwsh-routed command with the resolved shell
+    # grammar even after the upstream gate, so Windows (cmd) legitimately sees
+    # a second classification call. Approval and audit remain single.
+    expected_calls = Rubik::Platform.windows? ? 2 : 1
+    assert_equal expected_calls, calls.size,
+                 "one upstream decision plus the shell-specific re-classification (#742)"
     assert_equal 1, prompts, "the operator must be prompted once for one execution"
     assert_equal 1, File.readlines(audit_file).size, "one execution must produce one audit record"
   end
