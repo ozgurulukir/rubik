@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "base"
+require_relative "../../security/approval_broker"
 require_relative "../../storage/layout"
 require_relative "workspace_approval"
 
@@ -286,6 +287,32 @@ module Rubik
 
         def self.operator_only_config_ancestor?(key) = Rubik::Config.operator_only_config_ancestor?(key)
 
+        # Issue #809: an agent's operator-only key write may be narrowed by
+        # the mode-aware approval broker (deny keeps this gate's refusal
+        # byte-identical; ask escalates to the operator; auto/allow decide on
+        # the operator-authored envelope). Invariant (a): a security.* write —
+        # leaf OR bare root — is categorically NON-BROKERABLE: it is refused
+        # here BEFORE the broker is consulted, even when an envelope entry
+        # prefix-matches, because the envelope can never re-admit the
+        # mutation of its own keys. The broker itself never mutates mode or
+        # envelope; only an operator-authored config write can.
+        def self.brokered_operator_only_write_approved?(key, ctx)
+          k = key.to_s.strip
+          return false if k == "security" || k.start_with?("security.")
+
+          broker = Rubik::Security::ApprovalBroker.from_config(
+            ctx.config,
+            audit: (ctx.guard if ctx.guard.respond_to?(:log_audit))
+          )
+          verdict = broker.resolve(
+            k,
+            interactive: Rubik::Security::ApprovalBroker.session_interactive?(ctx.input, ctx.output),
+            question: "Allow agent write to operator-only config key '#{k}'?",
+            prompt: Rubik::Security::ApprovalBroker.keypress_prompt(ctx)
+          )
+          verdict.equal?(true)
+        end
+
         # Credential-shaped header leaf names (llm.headers.Authorization) are
         # secrets even though their path does not end in api_key (issue #759).
         HEADER_LEAF_PATTERN = /\A(?:[^.]+\.)?headers\.([^.]+)\z/
@@ -360,12 +387,16 @@ module Rubik
               val = clean_args[2..]&.join(" ")
               if key.nil? || key.empty? || val.nil? || val.empty?
                 ctx.out.puts "Usage: !config set <key> <val> [--project|--global]"
-              elsif ctx.agent_caller && (operator_only_config_key?(key) || operator_only_config_ancestor?(key))
+              elsif ctx.agent_caller && (operator_only_config_key?(key) || operator_only_config_ancestor?(key)) &&
+                    !brokered_operator_only_write_approved?(key, ctx)
                 # Security boundary: agents cannot alter security, sandbox, subagent governance,
                 # plugins (arbitrary code execution), LSP binary commands, or external write
                 # policies. An ANCESTOR of an operator-only prefix passes the prefix gate, but
                 # replacing the bare root resets every protected leaf under it to its permissive
                 # default (issue #759), so roots like "buffer" / "tools" are refused too.
+                # Issue #809: the refusal may be narrowed ONLY by the mode-aware
+                # approval broker (Security::ApprovalBroker) — never for a
+                # security.* key, which is refused unconditionally below.
                 ctx.out.puts "Security Error: configuration key '#{key}' is operator-only and cannot be altered by autonomous agents."
               else
                 begin

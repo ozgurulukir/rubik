@@ -62,6 +62,13 @@ module Rubik
         # PROJECT config are refused by default (leak vector via commits);
         # this opt-in restores the legacy behavior per workspace.
         "security.allow_project_secrets" => { type: :boolean },
+        # Issue #809 selectable permission gate. The enum keeps a typo'd mode
+        # fail-closed (the broker re-normalizes unknown values to deny at read
+        # time); auto_approve is the operator-authored envelope of capability
+        # prefixes Security::ApprovalBroker may admit in auto/allow modes.
+        # Both keys are operator-only via the "security." prefix.
+        "security.approval_mode" => { type: :enum, allowed: ["deny", "ask", "auto", "allow"] },
+        "security.auto_approve" => { type: :array },
         "buffer.auto_apply" => { type: :enum, allowed: ["manual", "on_test", "on_finish", "always"] },
         "buffer.model_can_apply" => { type: :boolean },
         "buffer.prompt_indicator" => { type: :boolean },
