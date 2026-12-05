@@ -51,4 +51,123 @@ class TestPathPolicyCriticalWrites < Minitest::Test
       assert @policy.check_critical_path_writes!(ast, "echo x > plain.txt")
     end
   end
+
+  # ── issue #741: escaped, case-variant and extraction targets ─────────
+
+  def test_backslash_escaped_git_path_is_blocked
+    skip "POSIX bash strips the unquoted backslash; on Windows \\ is a real separator" if Rubik::Platform.windows?
+
+    Dir.chdir(@temp_dir) do
+      ast = Rubik::Security::Classifier.classify("echo x > .g\\it/config")
+      error = assert_raises(Rubik::Security::BlockedWriteError) do
+        @policy.check_critical_path_writes!(ast, "echo x > .g\\it/config")
+      end
+
+      assert_match(/critical path/, error.message)
+    end
+  end
+
+  def test_case_variant_git_directory_is_blocked
+    Dir.chdir(@temp_dir) do
+      ast = Rubik::Security::Classifier.classify("echo x > .GIT/config")
+      error = assert_raises(Rubik::Security::BlockedWriteError) do
+        @policy.check_critical_path_writes!(ast, "echo x > .GIT/config")
+      end
+
+      assert_match(/critical path/, error.message)
+    end
+  end
+
+  def test_unzip_extraction_into_git_hooks_is_blocked
+    Dir.chdir(@temp_dir) do
+      ast = Rubik::Security::Classifier.classify("unzip -o x.zip -d .git/hooks")
+      error = assert_raises(Rubik::Security::BlockedWriteError) do
+        @policy.check_critical_path_writes!(ast, "unzip -o x.zip -d .git/hooks")
+      end
+
+      assert_match(/critical path/, error.message)
+    end
+  end
+
+  def test_git_apply_directory_is_blocked
+    Dir.chdir(@temp_dir) do
+      ast = Rubik::Security::Classifier.classify("git apply --directory=.git x.patch")
+      error = assert_raises(Rubik::Security::BlockedWriteError) do
+        @policy.check_critical_path_writes!(ast, "git apply --directory=.git x.patch")
+      end
+
+      assert_match(/critical path/, error.message)
+    end
+  end
+
+  def test_git_checkout_index_prefix_is_blocked
+    Dir.chdir(@temp_dir) do
+      ast = Rubik::Security::Classifier.classify("git checkout-index --prefix=.git/ x")
+      error = assert_raises(Rubik::Security::BlockedWriteError) do
+        @policy.check_critical_path_writes!(ast, "git checkout-index --prefix=.git/ x")
+      end
+
+      assert_match(/critical path/, error.message)
+    end
+  end
+
+  def test_sort_output_into_git_config_is_blocked
+    Dir.chdir(@temp_dir) do
+      ["sort -o .git/config f", "sort --output=.git/config f"].each do |cmd|
+        ast = Rubik::Security::Classifier.classify(cmd)
+        assert_raises(Rubik::Security::BlockedWriteError) do
+          @policy.check_critical_path_writes!(ast, cmd)
+        end
+      end
+    end
+  end
+
+  def test_ansi_c_escaped_git_path_is_blocked
+    Dir.chdir(@temp_dir) do
+      ast = Rubik::Security::Classifier.classify("echo x > $'\\x2egit/config'")
+      assert_raises(Rubik::Security::BlockedWriteError) do
+        @policy.check_critical_path_writes!(ast, "echo x > $'\\x2egit/config'")
+      end
+    end
+  end
+
+  def test_read_only_git_pathspecs_still_pass
+    Dir.chdir(@temp_dir) do
+      ["cat .git/config", "git log --oneline .git/config"].each do |cmd|
+        ast = Rubik::Security::Classifier.classify(cmd)
+        assert @policy.check_critical_path_writes!(ast, cmd)
+      end
+    end
+  end
+
+  def test_critical_path_matches_decoded_and_casefolded_candidates
+    # POSIX bash strips the unquoted backslash so `.g\it/config` targets
+    # `.git/config`; on Windows `\` is a real separator, making it a
+    # different (non-critical) path. Mirrors test_backslash_escaped_git_path_is_blocked.
+    if Rubik::Platform.windows?
+      refute @policy.critical_path?(".g\\it/config")
+    else
+      assert @policy.critical_path?(".g\\it/config")
+    end
+    assert @policy.critical_path?(".GIT/config")
+    assert @policy.critical_path?("foo/.GIT/hooks/x")
+    assert @policy.critical_path?("ID_RSA")
+    assert @policy.critical_path?("secrets.PEM")
+    assert @policy.critical_path?("home/.aws/credentials")
+    assert @policy.critical_path?(".netrc")
+    refute @policy.critical_path?(".gitconfig")
+    refute @policy.critical_path?(".g/it/config")
+    refute @policy.critical_path?("notes.txt")
+  end
+
+  def test_new_default_critical_patterns_cover_ssh_and_cloud_secrets
+    Dir.chdir(@temp_dir) do
+      ["echo x > id_ed25519", "echo x > .netrc", "unzip -o arc.zip -d .aws"].each do |cmd|
+        ast = Rubik::Security::Classifier.classify(cmd)
+        assert_raises(Rubik::Security::BlockedWriteError, "expected block: #{cmd}") do
+          @policy.check_critical_path_writes!(ast, cmd)
+        end
+      end
+    end
+  end
 end

@@ -20,24 +20,17 @@ module Rubik
           "/tmp", "/var/tmp", "/dev/null", "/dev/stdin", "/dev/stdout", "/dev/stderr", "/dev/fd", "/dev/tcp", "/dev/udp"
         ].freeze
         DEV_PATHS = ["/dev/null", "/dev/stdin", "/dev/stdout", "/dev/stderr", "/dev/fd/"].freeze
-        WRITE_OPERATORS = [">", ">>", "2>", "&>", ">&", "2>>", "*>"].freeze
+        # Write/read classification comes from the shared redirect predicate
+        # (Parsers::BashExtractors#redirect_affects_classification), so `1>`,
+        # `2>>`, `>|` and `1>|` classify exactly like their plain spellings
+        # (issue #738).
         READ_OPERATORS = ["<"].freeze
         # PERF: Hoist home token array to avoid per-path array allocations in system_path? check.
         HOME_TOKENS = ["~", "~/", "$HOME", "${HOME}"].freeze
-        # Variables whose VALUE the host command executes as a shell command
-        # (git ssh/editor/pager hooks, shell startup files, askpass helpers).
-        # An unclassifiable payload here must fail closed instead of hiding
-        # behind a clean outer allowlist entry (issue #540).
-        EXECUTED_ENV_VARS = [
-          "GIT_SSH_COMMAND", "GIT_EDITOR", "GIT_SEQUENCE_EDITOR", "GIT_EXTERNAL_DIFF",
-          "GIT_PAGER", "GIT_ASKPASS", "EDITOR", "VISUAL", "PAGER", "SHELL", "BASH_ENV", "ENV",
-          "SSH_ASKPASS", "SSH_COMMAND", "LESSOPEN",
-          # Code-loading variables (issue #670): their VALUES are loaded as
-          # code by the host binary, so an unclassifiable payload must fail
-          # closed instead of hiding behind a clean outer allowlist entry.
-          "NODE_OPTIONS", "NODE_PATH", "PERL5OPT", "RUBYLIB", "PYTHONPATH", "PYTHONINSPECT"
-        ].freeze
-        EXECUTED_ENV_PREFIXES = ["GIT_CONFIG_"].freeze
+        # Host-executed env variables live on Matcher::Delegation
+        # (EXECUTED_ENV_VARS) so the `env`-wrapper delegation path
+        # classifies stripped assignments through the same list as these
+        # prefix assignments (issue #739).
         # Pre-subcommand git config assignments that redirect execution
         # (editors, hooks, pagers, ssh, aliases). Global-option stripping
         # removes these before subcommand options are evaluated, so the
@@ -155,7 +148,7 @@ module Rubik
             value = Matcher::Delegation.strip_quotes(value.to_s)
             next [] if value.strip.empty?
 
-            executed = executed_env_var?(name)
+            executed = Matcher::Delegation.executed_env_var?(name)
             inner_invs, warnings = Parser.parse(value, shell: @shell)
             Matcher::Delegation.record_warnings(parse_warnings, warnings)
             if inner_invs.empty? && executed
@@ -172,7 +165,7 @@ module Rubik
             end
             next [] if inner_invs.empty?
 
-            shaped = command_shaped?(inner_invs)
+            shaped = Matcher::Delegation.command_shaped?(inner_invs, @database, shell: @shell)
             # A host-executed variable whose payload we cannot classify is
             # the #540 bypass: `GIT_SSH_COMMAND='nc ...' git push` used to
             # read as a clean `git push`. Floor it to UNKNOWN so the gate
@@ -206,27 +199,6 @@ module Rubik
           end
           result.with(inner_commands: result.inner_commands + inners,
                       classification: classification, risk: risk, classification_reason: reason)
-        end
-
-        # False-positive firewall for ORDINARY env values: they are usually
-        # scalars (LANG=C) or config blobs (CFLAGS="-O2 -Wall", PS1="\u@\h").
-        # A value counts as a command payload only when it parses into an
-        # invocation whose binary the database KNOWS or that is invoked by
-        # path — the same trust boundary the matcher applies to any argv[0].
-        # Host-executed variables (EXECUTED_ENV_VARS / EXECUTED_ENV_PREFIXES)
-        # bypass this firewall in apply_assignment_payloads and fail closed
-        # with an UNKNOWN floor when their payload cannot be classified.
-        def command_shaped?(inner_invs)
-          inner_invs.any? do |inv|
-            binary = inv.argv.first.to_s
-            !binary.empty? && !binary.start_with?("-") &&
-              (@database.get(binary, shell: @shell) || binary.include?("/") || binary.include?("\\"))
-          end
-        end
-
-        def executed_env_var?(name)
-          n = name.to_s
-          EXECUTED_ENV_VARS.include?(n) || EXECUTED_ENV_PREFIXES.any? { |prefix| n.start_with?(prefix) }
         end
 
         def dangerous_git_config_key?(key)
@@ -350,10 +322,17 @@ module Rubik
           all_temp = true
 
           redirects.each do |red|
-            if WRITE_OPERATORS.include?(red.operator) && real_file_path?(red.target)
+            next unless real_file_path?(red.target)
+
+            # The write predicate is shared with the parser's
+            # affects_classification flag so the two lists cannot diverge;
+            # it normalizes fd prefixes and the noclobber `|` suffix, making
+            # `1>`, `2>>`, `>|` and `1>|` land on the same list as their
+            # plain spellings (issue #738).
+            if Parsers::BashExtractors.redirect_affects_classification(red.operator, red.target)
               write_paths << red.target
               all_temp = false unless temp_path?(red.target)
-            elsif READ_OPERATORS.include?(red.operator) && real_file_path?(red.target)
+            elsif READ_OPERATORS.include?(Parsers::BashExtractors.normalize_redirect_operator(red.operator))
               read_paths << red.target
             end
           end
@@ -416,6 +395,7 @@ module Rubik
           return result if Classification.severity(result.classification) < Classification.severity(Classification::LOCAL_EFFECTS)
 
           sys_paths = inv.argv.select { |t| system_path?(t) || dangerous_path_token?(t) }
+          sys_paths.concat(option_value_tokens(inv.argv).select { |t| system_path?(t) || dangerous_path_token?(t) })
           sys_paths.concat(inv.redirects.map(&:target).select { |t| system_path?(t) || dangerous_path_token?(t) })
 
           if sys_paths.any? && result.classification != Classification::DANGEROUS
@@ -441,6 +421,7 @@ module Rubik
           return inner if Classification.severity(inner.classification) < Classification.severity(Classification::LOCAL_EFFECTS)
 
           sys_path = inner.argv.find { |t| system_path?(t) || dangerous_path_token?(t) }
+          sys_path ||= option_value_tokens(inner.argv).find { |t| system_path?(t) || dangerous_path_token?(t) }
           if !sys_path && (inner.classification != Classification::DANGEROUS)
             # Redirect targets are attack surface too — the parser moved them
             # out of argv. Skipped when already DANGEROUS so a /dev/tcp
@@ -612,6 +593,22 @@ module Rubik
         end
         public :system_path?
 
+        # Option values travel joined to their flag (`--output=/etc/x`,
+        # `-o/etc/x`) and system_path? rightly rejects flag-shaped tokens,
+        # so a write target attached to its option skipped the system-path
+        # elevation while the separate-token spelling was blocked. Split the
+        # value out so every joined spelling gets the same elevation as
+        # `curl -o /etc/x` (issue #740).
+        def option_value_tokens(argv)
+          argv.filter_map do |t|
+            if t.start_with?("--") && t.include?("=")
+              t.split("=", 2)[1]
+            elsif t.length > 2 && t.start_with?("-") && !t.start_with?("--")
+              t[2..]
+            end
+          end
+        end
+
         # Bash removes backslashes and decodes $'...' before the kernel sees
         # a path. Compare the DECODED token so `/et\c/passwd` and
         # `$'\x2fetc/passwd'` cannot masquerade as a local path (issue #670).
@@ -720,7 +717,7 @@ module Rubik
         end
 
         # Inner redirects were invisible to the top-level aggregation; their
-        # write targets bucket with the same WRITE_OPERATORS semantics as
+        # write targets bucket with the same redirect-write semantics as
         # top-level ones.
         def collect_inner_write_paths(results)
           results.flat_map do |r|

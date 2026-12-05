@@ -171,6 +171,24 @@ module Rubik
                              followers, expression, context: context,
                                                     pipeline_position: pipeline_position, pipeline_length: pipe_len
                            ))
+            results.concat(walk_redirect_target_substitutions(node, expression))
+            results
+          end
+
+          # Statement-level redirect targets and here-string words (`ls >
+          # "$(id -u)"`, `ls <<< "$(id -u)"`, `ls < <(id -u)`) execute their
+          # substitutions exactly like command arguments — walk them so the
+          # payload surfaces in the classifier result (issue #738). Heredoc
+          # bodies stay data.
+          def walk_redirect_target_substitutions(node, expression)
+            results = []
+            BashExtractors.node_children(node).each do |child|
+              next unless ["file_redirect", "herestring_redirect"].include?(child.kind)
+
+              results.concat(BashExtractors.find_nested_substitutions(child, expression) do |inner_node, ctx|
+                walk_compound_inner(inner_node, expression, context: ctx)
+              end)
+            end
             results
           end
 
@@ -204,9 +222,17 @@ module Rubik
                     walk_compound_inner(inner_node, expression, context: ctx)
                   end)
                 end
-              elsif ["file_redirect", "heredoc_redirect", "herestring_redirect", "variable_assignment"].include?(child.kind)
+              elsif ["heredoc_redirect", "variable_assignment"].include?(child.kind)
+                # Heredoc bodies stay data and pre-command assignment VALUES
+                # are classified by the Engine (apply_assignment_payloads) —
+                # walking them here would surface the payload twice.
                 next
               else
+                # Redirect targets and here-string words execute their
+                # substitutions (`ls > "$(id -u)"`, `ls < <(id -u)`,
+                # `ls 2> >(id -u)`, `ls <<< "$(id -u)"`): arbitrary command
+                # execution must not hide behind a READONLY verdict
+                # (issue #738).
                 results.concat(BashExtractors.find_nested_substitutions(child, expression) do |inner_node, ctx|
                   walk_compound_inner(inner_node, expression, context: ctx)
                 end)

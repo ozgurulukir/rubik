@@ -8,17 +8,62 @@ module Rubik
       module Matcher
         module Delegation
           ASSIGNMENT_RE = /\A[A-Za-z_][A-Za-z0-9_]*=/
+          # Variables whose VALUE the host command executes as a shell
+          # command (git ssh/editor/pager hooks, shell startup files,
+          # askpass helpers) or loads as code (issue #670). An
+          # unclassifiable payload here must fail closed instead of hiding
+          # behind a clean outer allowlist entry (issue #540). Shared with
+          # the Engine so prefix assignments and `env`-wrapped assignments
+          # classify through one list (issue #739).
+          EXECUTED_ENV_VARS = [
+            "GIT_SSH_COMMAND", "GIT_EDITOR", "GIT_SEQUENCE_EDITOR", "GIT_EXTERNAL_DIFF",
+            "GIT_PAGER", "GIT_ASKPASS", "EDITOR", "VISUAL", "PAGER", "SHELL", "BASH_ENV", "ENV",
+            "SSH_ASKPASS", "SSH_COMMAND", "LESSOPEN",
+            "NODE_OPTIONS", "NODE_PATH", "PERL5OPT", "RUBYLIB", "PYTHONPATH", "PYTHONINSPECT"
+          ].freeze
+          EXECUTED_ENV_PREFIXES = ["GIT_CONFIG_"].freeze
+
+          def self.executed_env_var?(name)
+            n = name.to_s
+            EXECUTED_ENV_VARS.include?(n) || EXECUTED_ENV_PREFIXES.any? { |prefix| n.start_with?(prefix) }
+          end
+
+          # False-positive firewall for ORDINARY env values: they are usually
+          # scalars (LANG=C) or config blobs (CFLAGS="-O2 -Wall"). A value
+          # counts as a command payload only when it parses into an
+          # invocation whose binary the database KNOWS or that is invoked by
+          # path — the same trust boundary the matcher applies to any
+          # argv[0]. Host-executed variables bypass this firewall and fail
+          # closed with an UNKNOWN floor.
+          def self.command_shaped?(inner_invs, database, shell: nil)
+            inner_invs.any? do |inv|
+              binary = inv.argv.first.to_s
+              !binary.empty? && !binary.start_with?("-") &&
+                (database.get(binary, shell: shell) || binary.include?("/") || binary.include?("\\"))
+            end
+          end
 
           def self.handle_delegation(
             remaining_positional, delegation, database, full_argv,
-            command_def, parse_warnings, &
+            command_def, parse_warnings, shell: nil, &
           )
             results = []
 
             case delegation.mode
             when DelegationMode::REST_ARE_ARGV
               inner_argv = remaining_positional.dup
-              inner_argv.shift while delegation.strip_assignments && inner_argv.first&.match?(ASSIGNMENT_RE)
+              stripped_assignments = []
+              stripped_assignments << inner_argv.shift while delegation.strip_assignments && inner_argv.first&.match?(ASSIGNMENT_RE)
+
+              # `env GIT_SSH_COMMAND='rm -rf x' git status`: stripping the
+              # assignment off the delegated argv must not discard the
+              # payload — the wrapped command still executes the VALUE.
+              # Classify it like the prefix form (issue #739).
+              stripped_assignments.each do |assignment|
+                results.concat(classify_stripped_assignment(
+                                 assignment, database, shell: shell, parse_warnings: parse_warnings, &
+                               ))
+              end
 
               if inner_argv.any?
                 results << match_inner_command(
@@ -76,6 +121,54 @@ module Rubik
             end
 
             results
+          end
+
+          # Mirror of the Engine's prefix-assignment classification
+          # (apply_assignment_payloads) for assignments stripped by the
+          # REST_ARE_ARGV delegation path: parse the VALUE, keep the
+          # ordinary-variable firewall, and floor host-executed variables
+          # that cannot be classified to UNKNOWN (issues #540, #739).
+          def self.classify_stripped_assignment(assignment, database, shell:, parse_warnings:, &matcher_proc)
+            name, value = assignment.split("=", 2)
+            value = strip_quotes(value.to_s)
+            return [] if value.strip.empty?
+
+            executed = executed_env_var?(name)
+            require_relative "../parser"
+            inner_invs, warnings = Parser.parse(value, shell: shell)
+            record_warnings(parse_warnings, warnings)
+            if inner_invs.empty? && executed
+              # A code-loading variable holding an opaque flag blob (e.g.
+              # `NODE_OPTIONS=--require=...`) parses to no command at all.
+              # Surface it as an UNKNOWN inner so the outer allowlist cannot
+              # rescue a command whose runtime was silently reconfigured.
+              return [match_inner_command(
+                [name], database,
+                delegation_mode: "env_assignment", delegation_source: name,
+                min_classification: Classification::UNKNOWN,
+                parse_warnings: parse_warnings, &matcher_proc
+              )]
+            end
+            return [] if inner_invs.empty?
+
+            shaped = command_shaped?(inner_invs, database, shell: shell)
+            # A host-executed variable whose payload we cannot classify is
+            # the #540 bypass: floor it to UNKNOWN so the gate fails closed
+            # instead of trusting the outer allowlist entry.
+            return [] if !shaped && !executed
+
+            floor = executed && !shaped ? Classification::UNKNOWN : nil
+
+            inner_invs.map do |inner_inv|
+              match_inner_command(
+                inner_inv.argv, database,
+                delegation_mode: "env_assignment",
+                delegation_source: name,
+                min_classification: floor,
+                parse_warnings: parse_warnings,
+                redirects: inner_inv.redirects, &matcher_proc
+              )
+            end
           end
 
           def self.handle_option_delegation(

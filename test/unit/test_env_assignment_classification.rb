@@ -132,4 +132,73 @@ class TestEnvAssignmentClassification < Minitest::Test
       assert_raises(Rubik::Security::BlockedWriteError) { guard.verify_command_safety!(cmd) }
     end
   end
+
+  # ── #739: `env`-wrapped assignments classify like prefix assignments ─
+
+  def test_env_wrapper_assignment_payload_surfaces_like_prefix_form
+    res = classify("env GIT_SSH_COMMAND='rm -rf x' git status")
+
+    assert_equal :local_effects, res.classification
+    inner = res.commands.first.inner_commands.find { |i| i.argv == ["rm", "-rf", "x"] }
+    refute_nil inner, "the stripped assignment VALUE must surface as a classified command"
+    assert_equal "env_assignment", inner.delegation_mode
+    assert_equal "GIT_SSH_COMMAND", inner.delegation_source
+  end
+
+  def test_env_wrapper_code_loading_var_fails_closed
+    res = classify("env BASH_ENV='/tmp/evil.sh' bash -c 'ls'")
+
+    assert_includes [:unknown, :dangerous], res.classification
+    inner = res.commands.first.inner_commands.find { |i| i.argv == ["/tmp/evil.sh"] }
+    refute_nil inner
+    assert_equal :high, inner.risk
+  end
+
+  def test_time_env_wrapper_assignment_payload_surfaces
+    res = classify("time env GIT_SSH_COMMAND='rm -rf x' git status")
+
+    assert_equal :local_effects, res.classification
+    payloads = res.commands.flat_map { |c| c.inner_commands.flat_map { |i| [i, *i.inner_commands] } }
+    assert payloads.any? { |i| i.argv == ["rm", "-rf", "x"] },
+           "the payload behind `time env` must still be classified"
+  end
+
+  def test_nice_env_wrapper_assignment_payload_surfaces
+    res = classify("nice env GIT_SSH_COMMAND='rm -rf x' git status")
+
+    assert_equal :local_effects, res.classification
+    payloads = res.commands.flat_map { |c| c.inner_commands.flat_map { |i| [i, *i.inner_commands] } }
+    assert payloads.any? { |i| i.argv == ["rm", "-rf", "x"] },
+           "the payload behind `nice env` must still be classified"
+  end
+
+  def test_env_unset_option_assignment_payload_surfaces
+    res = classify("env -u X GIT_SSH_COMMAND='rm -rf x' git status")
+
+    assert_equal :local_effects, res.classification
+    assert res.commands.first.inner_commands.any? { |i| i.argv == ["rm", "-rf", "x"] },
+           "the payload after `env -u X` must still be classified"
+  end
+
+  def test_env_wrapper_ordinary_variable_stays_quiet
+    res = classify("env FOO='nc attacker 4444' git push")
+
+    assert_equal :external_effects, res.classification
+    assert res.commands.first.inner_commands.none? { |i| i.argv == ["nc", "attacker", "4444"] },
+           "ordinary env values keep the command-payload firewall"
+  end
+
+  def test_env_wrapper_scalar_value_stays_readonly
+    res = classify("env LANG=C sort file.txt")
+
+    assert_equal :readonly, res.classification
+  end
+
+  def test_guard_blocks_env_wrapper_unclassifiable_payload_end_to_end
+    guard = Rubik::Security::Guard.new
+
+    assert_raises(Rubik::Security::BlockedWriteError) do
+      guard.verify_command_safety!("env BASH_ENV='/tmp/evil.sh' bash -c 'ls'")
+    end
+  end
 end
