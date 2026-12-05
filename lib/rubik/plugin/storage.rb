@@ -117,6 +117,10 @@ module Rubik
           dir = target[:dir]
           next unless Dir.exist?(dir)
 
+          # Reclaim staging/backup directories an interrupted install left
+          # behind before enumerating plugins (issue #748).
+          InstallTransaction.sweep_stale_dirs(dir)
+
           Dir.foreach(dir) do |entry|
             next if entry.start_with?(".")
 
@@ -196,33 +200,27 @@ module Rubik
         file_path = File.join(target_dir, "#{name}.rb")
         dir_path = File.join(target_dir, name.to_s)
 
-        # Fail-closed before any rm: load_manifest heals a corrupt manifest to
-        # {}, which would evict every other consented plugin (issue #691).
-        manifest_store.refuse_corrupt_manifest!(target_dir, :delete, name.to_s)
-
+        # Re-load and save under the manifest lock: an unlocked cycle drops a
+        # concurrent install, which boot then rejects (issues #691/#748).
         removed = false
-
-        if File.exist?(file_path)
-          FileUtils.rm_f(file_path)
+        manifest_store.with_manifest_lock(target_dir) do
+          manifest_store.refuse_corrupt_manifest!(target_dir, :delete, name.to_s)
           manifest = load_manifest(target_dir)
-          manifest.delete("#{name}.rb")
-          save_manifest(target_dir, manifest)
-          removed = true
-        elsif Dir.exist?(dir_path)
-          manifest = load_manifest(target_dir)
-          manifest.delete(name.to_s)         # package inventory (current format)
-          manifest.delete("#{name}.rb")      # legacy entry-file-only key
-          save_manifest(target_dir, manifest)
+          if File.exist?(file_path)
+            manifest.delete("#{name}.rb")
+            removed = true
+          elsif Dir.exist?(dir_path)
+            manifest.delete(name.to_s)         # package inventory (current format)
+            manifest.delete("#{name}.rb")      # legacy entry-file-only key
+            removed = true
+          end
+          next unless removed
 
-          FileUtils.rm_rf(dir_path)
-          removed = true
+          save_manifest(target_dir, manifest)
+          File.exist?(file_path) ? FileUtils.rm_f(file_path) : FileUtils.rm_rf(dir_path)
         end
 
-        if removed
-          { ok: true }
-        else
-          { ok: false, error: "Plugin '#{name}' not found in #{scope} scope." }
-        end
+        removed ? { ok: true } : { ok: false, error: "Plugin '#{name}' not found in #{scope} scope." }
       rescue StandardError => e
         { ok: false, error: e.message }
       end

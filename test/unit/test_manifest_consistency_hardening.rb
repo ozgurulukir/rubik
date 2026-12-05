@@ -121,4 +121,70 @@ class TestManifestConsistencyHardening < Minitest::Test
     refute manifest.key?("new_plugin.rb"), "the failed install must remove its own entry"
     refute File.exist?(dest)
   end
+
+  # Issue #748: remove_plugin must hold the manifest lock across its
+  # re-load → delete → save cycle, so an install committed concurrently is
+  # not silently dropped.
+  def test_remove_plugin_keeps_a_concurrent_install
+    storage = Rubik::Plugin::Storage.new(root_dir: @temp_dir, home_dir: @home_dir)
+    dir = storage.project_plugins_dir
+    File.write(File.join(dir, "srcB.rb"), "# srcB\n")
+    storage.save_manifest(dir, { "srcB.rb" => { "sha256" => "a" * 64, "scope" => "project", "created_at" => Time.now.iso8601 } })
+
+    installed = Queue.new
+    injected = false
+    original_load = storage.method(:load_manifest)
+    storage.stub(:load_manifest, lambda do |scope_dir|
+      return original_load.call(scope_dir) if injected
+
+      injected = true
+      snapshot = original_load.call(scope_dir)
+      # Commit an install while remove is between load and save. With the
+      # lock held it blocks until remove finishes; without it the write lands
+      # too late and is clobbered.
+      Thread.new do
+        storage.manifest_store.record_hash(scope_dir, "srcA.rb", "b" * 64, scope: :project)
+        installed << true
+      end
+      sleep 0.1
+      snapshot
+    end) do
+      assert storage.remove_plugin("srcB", scope: :project)[:ok]
+    end
+
+    assert installed.pop(timeout: 3), "the concurrent install must complete"
+    manifest = storage.load_manifest(dir)
+    assert manifest.key?("srcA.rb"), "a concurrent install must survive remove_plugin"
+    refute manifest.key?("srcB.rb"), "the removed plugin entry must be gone"
+  end
+
+  # Issue #748: OverlayStorage#delete has the same read-modify-write shape and
+  # must not erase a consent record another writer just committed.
+  def test_overlay_delete_keeps_a_concurrent_save
+    @overlay.save_command("gone", "->(args) { 'gone' }", scope: :project)
+    dir = @overlay.project_commands_dir
+
+    saved = Queue.new
+    injected = false
+    original_load = @overlay.method(:load_manifest)
+    @overlay.stub(:load_manifest, lambda do |scope_dir|
+      return original_load.call(scope_dir) if injected
+
+      injected = true
+      snapshot = original_load.call(scope_dir)
+      Thread.new do
+        @overlay.save_command("kept", "->(args) { 'kept' }", scope: :project)
+        saved << true
+      end
+      sleep 0.1
+      snapshot
+    end) do
+      assert @overlay.delete_command("gone", scope: :project)[:ok]
+    end
+
+    assert saved.pop(timeout: 3), "the concurrent save must complete"
+    manifest = @overlay.load_manifest(dir)
+    assert manifest.key?("kept.rb"), "a concurrent overlay save must survive delete"
+    refute manifest.key?("gone.rb"), "the deleted overlay entry must be gone"
+  end
 end
