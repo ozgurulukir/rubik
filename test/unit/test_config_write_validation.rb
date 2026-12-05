@@ -93,4 +93,17 @@ class TestConfigWriteValidation < Minitest::Test
     assert_equal true, @config.fetch("buffer.model_can_apply")
     assert_equal true, @config.fetch("buffer.exit_guard")
   end
+
+  def test_nested_hash_sections_must_stay_a_hash
+    # The section guard must resolve the full dotted path, not only top-level
+    # defaults: tools.circuit_breaker is a section too.
+    ["tools.circuit_breaker", "providers", "model"].each do |key|
+      error = assert_raises(ArgumentError) { @config.set(key, 5) }
+
+      assert_includes error.message, "configuration section", "expected #{key} to be protected"
+    end
+
+    assert_equal false, @config.fetch("tools.circuit_breaker.enabled")
+    assert_equal 5, @config.fetch("tools.circuit_breaker.threshold")
+  end
 end

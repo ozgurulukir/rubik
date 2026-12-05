@@ -12,8 +12,11 @@ module Rubik
         key_str = key.to_s
         typed = deep_stringify_keys(Schema.coerce(key_str, parse_scalar_for_key(key_str, value)))
         Schema.validate_value!(key_str, typed, strict: true)
-        section = DEFAULT_CONFIG[key_str]
-        if section.is_a?(Hash) && !section.empty? && !typed.is_a?(Hash)
+        # Resolve the section from the full dotted path: a nested Hash default
+        # (`tools.circuit_breaker`) is a section too, so a scalar written to it
+        # would nil out every leaf under it just like `set("buffer", 5)`.
+        section = EnvLoader.deep_fetch(DEFAULT_CONFIG, key_str)
+        if section.is_a?(Hash) && !typed.is_a?(Hash)
           # Issue #759: a scalar replacing a whole section (set("buffer", 5))
           # silently reset every protected leaf under it to its permissive
           # default. A Hash section must stay a Hash.
