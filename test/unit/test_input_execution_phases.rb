@@ -164,6 +164,62 @@ class TestInputExecutionPhases < Minitest::Test
     assert_empty events_of("repl_command")
   end
 
+  def test_alias_to_untracked_lifecycle_command_takes_the_untracked_branch
+    # Issue #757: the untracked check compared the ALIAS name, so an alias
+    # to !clear ran the tracked branch — the cleared window got the
+    # command's own output pushed back as a user/assistant pair and a
+    # repl_command row was recorded. The real clear handler runs here.
+    # (Catalog entries expose no shell reader — resolve via CommandContext.)
+    Rubik::REPL::CommandContext.new(@shell).plugin_manager.register_alias("k", "clear")
+    @shell.conversation_history << { role: "user", content: "seed turn" }
+
+    @shell.execute_command(fake_parsed("k"))
+
+    assert_empty @shell.conversation_history,
+                 "alias to !clear must leave the window it just emptied: #{@shell.conversation_history.inspect}"
+    assert_empty events_of("repl_command")
+    assert_includes @output.string, "Conversation context cleared"
+  end
+
+  def test_replayed_command_hydrates_history_without_re_recording
+    # Issue #757: record_repl_command was the only recorder write without an
+    # `unless @replaying` guard, so `!replay` re-recorded every read-only
+    # command into the live JSONL it was iterating.
+    calls = []
+    install_fake_command("fakecmd", lambda { |_args, ctx|
+      calls << :called
+      ctx.out.puts "hello from fake"
+    })
+    @shell.instance_variable_set(:@replaying, true)
+
+    @shell.execute_command(fake_parsed("fakecmd"))
+
+    assert_equal [:called], calls, "replay still executes the command"
+    last_user = @shell.conversation_history.last(2).first
+    assert_equal "user", last_user&.dig(:role), "history hydration stays"
+    assert_empty events_of("repl_command"), "the replayed command must not be re-recorded"
+  ensure
+    @shell.instance_variable_set(:@replaying, false)
+  end
+
+  def test_replayed_session_file_gains_no_rows
+    # End-to-end #757 pin: replaying a session that recorded a tracked
+    # command adds no row to the session file (the unguarded write used to
+    # append while the replayer's File.foreach was still reading). The fake
+    # handler rides the read-only "status" name so the replayer's allow-list
+    # lets it through.
+    install_fake_command("status", ->(_args, ctx) { ctx.out.puts "hello from fake" })
+    @shell.execute_command(fake_parsed("status"))
+    events_before = @shell.recorder.events.size
+
+    replayer = Rubik::Session::Replayer.new(@shell)
+    replayer.replay_file(@shell.recorder.session_file)
+
+    assert_equal 1, replayer.replayed_events.size
+    assert_equal events_before, @shell.recorder.events.size,
+                 "replay must hydrate history without re-recording into the live session"
+  end
+
   def test_unknown_command_prints_available_list_without_dispatch
     @shell.execute_command(fake_parsed("nosuchcmd"))
 

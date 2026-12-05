@@ -16,6 +16,12 @@ module Rubik
       # pasted `<< EOF` must enter heredoc mode, never join a burst (#684).
       HEREDOC_OPENER = /\A[ \t]*(?:![a-zA-Z0-9_.-]+[ \t]+)?<<[-~]?[ \t]+['"]?([A-Za-z0-9_]+)['"]?[ \t]*\z/
 
+      # Issue #755: honest refusal for a paste block that starts with a bang
+      # command but mixes in non-command lines.
+      MIXED_BANG_BLOCK_REFUSAL = "[Rubik] Refusing pasted block: it starts with a bang command but also contains " \
+                                 "non-command lines. Run the bang commands one at a time, or paste prompts " \
+                                 "without a leading '!'."
+
       def run_stream(stream)
         stream.each_line do |line|
           break unless @running
@@ -233,7 +239,7 @@ module Rubik
       def process_heredoc_line(line, multiline_buffer, heredoc_delimiter)
         if line.strip == heredoc_delimiter
           full_text = multiline_buffer.join("\n")
-          submit_interactive_prompt(full_text)
+          submit_interactive_prompt(full_text, heredoc_submission: true)
           { stop: false, buffer: [], delimiter: nil }
         else
           multiline_buffer << line
@@ -272,7 +278,25 @@ module Rubik
         @interactive_prompt_loop && !@replaying && interactive_input?
       end
 
-      def submit_interactive_prompt(text)
+      def submit_interactive_prompt(text, heredoc_submission: false)
+        # Issue #755: a pasted block whose lines are all bang commands must
+        # never ride one command turn — the parser inspects only the first
+        # character, so every following line became an argument of the first
+        # (a pasted "!sh a / !sh b" ran a single `sh a !sh b`). Dispatch such
+        # blocks line by line; a bang-first block mixing prose is refused
+        # outright (joined it would swallow the prose as arguments, split it
+        # would fire the prose as prompt turns). Prompt-first pastes keep the
+        # single-turn design, and heredoc submissions hand their body to the
+        # command as one argument text by design (#684).
+        unless heredoc_submission
+          if CommandParser.bang_command_block?(text)
+            CommandParser.command_block_lines(text).each { |line| submit_interactive_prompt(line) }
+            return
+          elsif CommandParser.bang_mixed_block?(text)
+            @output.puts MIXED_BANG_BLOCK_REFUSAL
+            return
+          end
+        end
         return execute_input(text) unless prompt_grace_interactive?
 
         if CommandParser.parse(text).type == :prompt

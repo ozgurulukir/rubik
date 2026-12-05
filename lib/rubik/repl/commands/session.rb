@@ -13,6 +13,7 @@ module Rubik
         # and the unknown-subcommand fallback branch, so the two cannot drift.
         USAGE_SESSION = "Usage: !session <list | resume [id] | save <name> | info | prune [days] [--apply] [--all]>"
         PRUNE_DEFAULT_DAYS = 7
+        DEFAULT_HISTORY_LIMIT = 20
 
         def self.register(shell)
           shell.register_command("history", description: "List recent session history", audience: :both) do |args, ctx|
@@ -37,7 +38,21 @@ module Rubik
 
         class << self
           def run_history(args, ctx)
-            limit = (args.first || 20).to_i
+            raw_limit = args.first
+            if raw_limit.nil?
+              limit = DEFAULT_HISTORY_LIMIT
+            else
+              # Issue #761: a non-positive or non-numeric limit used to
+              # reach read_history bare — `-1` raised ArgumentError
+              # (negative array size) out of the dispatch, garbage printed
+              # nothing. Report usage and fall back to the default.
+              limit = Base.parse_context_limit(raw_limit)
+              if limit.nil?
+                ctx.out.puts "Usage: !history [count] (count must be a positive integer; " \
+                             "defaults to #{DEFAULT_HISTORY_LIMIT})"
+                limit = DEFAULT_HISTORY_LIMIT
+              end
+            end
             hist = ctx.recorder.read_history(limit)
             hist.each_with_index do |item, idx|
               ctx.out.puts " #{idx + 1}: #{item['payload']}"

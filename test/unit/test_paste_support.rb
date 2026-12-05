@@ -143,6 +143,99 @@ class TestPasteSupport < Minitest::Test
     assert_equal ["", "!plan\nbody"], executed
   end
 
+  # Issue #755 harness: the probe command captures real handler dispatch
+  # (execute_input is NOT stubbed here — the block-splitting happens before
+  # it), so a pasted bang block's handler invocations can be counted.
+  def executed_with_probe(lines, clock: nil, pending: false)
+    probe_calls = []
+    @shell.register_command("probe", description: "test probe") do |args, _ctx|
+      probe_calls << args
+      "probe ran"
+    end
+    if clock || pending
+      @shell.define_singleton_method(:paste_clock) { clock&.shift || 999.0 }
+      @shell.define_singleton_method(:paste_pending?) { pending }
+      @shell.define_singleton_method(:paste_burst_eligible?) { true }
+    end
+    Reline.stub(:readline, ->(_prompt, _add_hist) { lines.shift }) do
+      @shell.run_interactive
+    end
+    [probe_calls, @output.string]
+  end
+
+  def test_paste_burst_of_bang_commands_dispatches_each_line
+    # Issue #755: a pasted block joined with newlines used to parse as ONE
+    # command (the parser inspects only the first character), so the second
+    # line became an argument of the first ("!probe one / !probe two" ran a
+    # single probe with args ["one", "!probe", "two"]).
+    clock = [0.0, 0.010, 0.020, 0.030, 0.040]
+    lines = ["", "!probe one", "!probe two", "\x04", "exit"]
+    probe_calls, = executed_with_probe(lines, clock: clock)
+
+    assert_equal [["one"], ["two"]], probe_calls,
+                 "each bang line of a pasted burst must dispatch individually: #{probe_calls.inspect}"
+  end
+
+  def test_bracketed_paste_of_bang_commands_dispatches_each_line
+    # Issue #755, Reline bracketed paste path: real Reline returns the whole
+    # paste as one string containing newlines — no burst collector involved.
+    lines = ["", "!probe alpha\n!probe beta", "exit"]
+    probe_calls, = executed_with_probe(lines)
+
+    assert_equal [["alpha"], ["beta"]], probe_calls,
+                 "a bracketed-paste bang block must dispatch one command per line: #{probe_calls.inspect}"
+  end
+
+  def test_explicit_paste_of_bang_commands_dispatches_each_line
+    # Issue #755, `!paste` path: the same no-join rule applies to the
+    # explicit paste mode's joined block.
+    lines = ["!probe x", "!probe y", ".", "exit"]
+    @shell.instance_variable_set(:@paste_requested, true)
+    probe_calls, = executed_with_probe(lines)
+
+    assert_equal [["x"], ["y"]], probe_calls,
+                 "!paste blocks must not swallow later bang lines as arguments: #{probe_calls.inspect}"
+  end
+
+  def test_bracketed_prompt_paste_still_yields_a_single_turn
+    # Issue #755 guard: the single-turn design is pinned for PROMPTS — a
+    # prompt-first paste must remain one turn, split or not.
+    executed = []
+    @shell.define_singleton_method(:execute_input) { |text| executed << text }
+    lines = ["", "def foo\n  1 + 1\nend", "exit"]
+    Reline.stub(:readline, ->(_prompt, _add_hist) { lines.shift }) do
+      @shell.run_interactive
+    end
+
+    assert_equal ["def foo\n  1 + 1\nend"], executed.reject { |t| t.strip.empty? },
+                 "prompt-first pastes keep the single-turn contract: #{executed.inspect}"
+  end
+
+  def test_bang_block_mixing_prose_is_refused_not_joined
+    # Issue #755 minimum guarantee: a block whose FIRST line is a bang
+    # command but which also carries non-command lines must never be joined
+    # into one command (the prose would become arguments) nor fired as
+    # accidental prompt turns — it is refused with an honest message and the
+    # loop keeps running ("exit" below still works).
+    clock = [0.0, 0.010, 0.020, 0.030, 0.040]
+    lines = ["", "!probe one", "just prose", "\x04", "exit"]
+    probe_calls, output = executed_with_probe(lines, clock: clock)
+
+    assert_empty probe_calls, "a mixed bang/prose block must not dispatch: #{probe_calls.inspect}"
+    assert_includes output, "Refusing", "the refusal must be reported to the user"
+  end
+
+  def test_heredoc_fed_command_body_stays_one_command
+    # Issue #755 guard: a heredoc submission (`!probe << EOF`) hands its body
+    # to the command as ONE argument text by design (#684) — the paste-block
+    # split must not touch it.
+    lines = ["", "!probe << EOF", "body", "EOF", "\x04"]
+    probe_calls, = executed_with_probe(lines, pending: true)
+
+    assert_equal [["body"]], probe_calls,
+                 "heredoc bodies stay one submission: #{probe_calls.inspect}"
+  end
+
   def test_paste_join_window_config
     assert_equal 120, @shell.paste_join_window_ms
   end

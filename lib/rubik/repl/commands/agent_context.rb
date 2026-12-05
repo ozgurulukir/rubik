@@ -232,7 +232,9 @@ module Rubik
               ctx.out.puts "  • Warning Threshold      : #{(warn_r.to_f * 100).to_i}% (step #{(cur_max.to_i * warn_r.to_f).ceil})"
               ctx.out.puts "  • Ask Continue on Limit  : #{ask_c}"
             elsif clean_args.first.downcase == "default"
-              num = clean_args[1].to_i
+              # Issue #761: bare `to_i` truncated "1e9" to 1 and silently
+              # mis-set the budget — only a plain digit string is accepted.
+              num = Base.parse_context_limit(clean_args[1]) || 0
               if num <= 0
                 ctx.out.puts "Usage: !steps default <number> [--project|--global]"
               else
@@ -242,7 +244,7 @@ module Rubik
                 ctx.out.puts "Agent default max steps set to #{num} [#{Base.scope_label(scope)}]."
               end
             elsif clean_args.first.downcase == "goal"
-              num = clean_args[1].to_i
+              num = Base.parse_context_limit(clean_args[1]) || 0
               if num <= 0
                 ctx.out.puts "Usage: !steps goal <number> [--project|--global]"
               else
@@ -252,7 +254,7 @@ module Rubik
                 ctx.out.puts "Goal mode max steps set to #{num} [#{Base.scope_label(scope)}]."
               end
             elsif clean_args.first.downcase == "plan"
-              num = clean_args[1].to_i
+              num = Base.parse_context_limit(clean_args[1]) || 0
               if num <= 0
                 ctx.out.puts "Usage: !steps plan <number> [--project|--global]"
               else

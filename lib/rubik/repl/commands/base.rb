@@ -58,6 +58,21 @@ module Rubik
           true
         end
 
+        # Strict positive-integer parser shared by the operator commands
+        # (!provider / !model context flags, !history count, !step budgets —
+        # issue #761). Bare `to_i` truncates ("12abc" -> 12, "1e9" -> 1) and
+        # zero/negative values must be refused, not silently coerced: a 0
+        # context limit makes the compactor run on every step and reaches
+        # the provider. Returns the Integer, or nil when the raw value is
+        # not a plain positive integer.
+        def self.parse_context_limit(raw)
+          value = raw.to_s.strip
+          return nil unless value.match?(/\A\d+\z/)
+
+          parsed = value.to_i
+          parsed.positive? ? parsed : nil
+        end
+
         def parse_scope(args)
           Base.parse_scope(args)
         end
