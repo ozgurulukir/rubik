@@ -46,4 +46,30 @@ class TestOrchestratorLoopErrorPaths < Minitest::Test
 
     assert_equal({ "tool" => "read_file" }, parsed)
   end
+
+  def test_parse_tool_call_keeps_a_newline_escape_inside_a_string_value
+    # Issue #750: the pre-pass rewrote "\n" (a valid JSON escape) into a raw
+    # newline inside the string, so the fragment became invalid JSON and the
+    # fallback returned nil — the tool never ran. Both the bare and fenced
+    # shapes must parse to the call with the real multi-line value intact.
+    bare = '{"tool":"write_file","args":{"content":"line1\\nline2"}}'
+    parsed = Rubik::Orchestrator::TurnExecutor.parse_tool_call(bare)
+    refute_nil parsed
+    assert_equal "line1\nline2", parsed.dig("args", "content")
+
+    fenced = "```json\n#{bare}\n```"
+    parsed = Rubik::Orchestrator::TurnExecutor.parse_tool_call(fenced)
+    refute_nil parsed
+    assert_equal "line1\nline2", parsed.dig("args", "content")
+  end
+
+  def test_parse_tool_call_repairs_bare_newlines_outside_strings_only_once
+    # A literal "\n" between members (outside strings) is a repair candidate;
+    # when the repaired copy is still invalid the fallback returns nil — a
+    # second parser error must never escape into the step loop.
+    repaired = Rubik::Orchestrator::TurnExecutor.parse_tool_call("{\"tool\":\"x\",\\n\"args\":{}}")
+    assert_equal({ "tool" => "x", "args" => {} }, repaired)
+
+    assert_nil Rubik::Orchestrator::TurnExecutor.parse_tool_call("{\"tool\":\"x\",\\n\"args\": }")
+  end
 end

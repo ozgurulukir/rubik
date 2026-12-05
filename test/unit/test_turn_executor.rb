@@ -179,6 +179,32 @@ class TestTurnExecutor < Minitest::Test
     assert_equal :ok, tool_row[:status]
   end
 
+  def test_fallback_call_with_multiline_string_content_dispatches
+    # Issue #750: a "\n" inside a JSON string value is a valid escape, but
+    # the fallback pre-pass rewrote it to a raw newline before parsing, so
+    # multi-line file content degraded the response to final text and the
+    # tool never ran. The fenced call must dispatch the tool with the real
+    # multi-line content intact.
+    @registry.register(Class.new(Rubik::Tools::BaseTool) do
+      def initialize
+        super(name: "append_note", description: "Append multi-line content")
+      end
+
+      def execute(args)
+        "noted: #{args['content']}"
+      end
+    end.new)
+    @loop.instance_variable_set(:@step_count, 1)
+    result = @executor.call(response(text: '```json\n{"tool": "append_note", "args": {"content": "line1\\nline2"}}\n```'))
+
+    assert_nil result, "a tool-call turn continues the loop"
+    tool_row = @loop.history.find { |m| m[:role] == "tool" }
+    refute_nil tool_row, "the fallback call must dispatch, not degrade to final text"
+    assert_equal "append_note", tool_row[:tool_name]
+    assert_equal :ok, tool_row[:status]
+    assert_includes tool_row[:content], "line1\nline2"
+  end
+
   def test_malformed_string_args_echo_the_rejected_payload_without_dispatch
     # Model-controlled fallback text with non-JSON string args must not
     # raise into the step loop NOR dispatch degraded {} args (issue #55

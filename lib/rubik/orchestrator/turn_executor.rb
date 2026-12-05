@@ -5,6 +5,7 @@ require_relative "../platform"
 require_relative "tool_call_id"
 require_relative "tool_history"
 require_relative "provider_recovery"
+require_relative "turn_executor/json_call_fallback"
 
 module Rubik
   module Orchestrator
@@ -24,29 +25,14 @@ module Rubik
     # sites. The compaction actuator it drives (emergency_compact!) has
     # exactly one home: here.
     class TurnExecutor
+      # JSON-text tool-call fallback (Plan 61): the parser lives in the
+      # JsonCallFallback leaf (issue #750's string-literal-aware repair); this
+      # delegation keeps the public class-level surface stable.
+      def self.parse_tool_call(text)
+        JsonCallFallback.parse_tool_call(text)
+      end
+
       class << self
-        # JSON-text tool-call fallback (Plan 61): a non-tool-native model's
-        # JSON reply parses to one tool call. Degenerate model text — a
-        # bare "```json" fence, an empty fence, or a valid-JSON non-object
-        # — degrades to nil (no tool call; the text is treated as output)
-        # instead of raising into the step loop: fallback text is
-        # model-controlled, so the same bounded policy as parse_json_args
-        # applies.
-        def parse_tool_call(text)
-          cleaned = text.to_s.gsub("\\n", "\n")
-          json_str = if cleaned.include?("```json")
-                       cleaned.split("```json").last.to_s.split("```").first.to_s.strip
-                     elsif cleaned.start_with?("{") && cleaned.end_with?("}")
-                       cleaned
-                     end
-          return nil if json_str.nil? || json_str.empty?
-
-          parsed = JSON.parse(json_str)
-          parsed.is_a?(Hash) ? parsed : nil
-        rescue JSON::ParserError
-          nil
-        end
-
         def extract_finish_reason(res)
           return nil unless res.respond_to?(:raw) && res.raw.is_a?(Hash)
 
