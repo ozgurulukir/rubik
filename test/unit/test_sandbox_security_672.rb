@@ -134,4 +134,49 @@ class TestSandboxSecurity672 < Minitest::Test
 
     assert_empty rm_calls, "a --rm container that completed normally needs no force-remove"
   end
+
+  # Issue #742: cmd.exe does not treat single quotes as quoting. A POSIX
+  # single-quoted span holding a cmd metacharacter is ONE argument to the
+  # bash classifier but a chain to cmd.exe.
+  def test_cmd_routed_single_quote_metacharacters_are_rejected
+    driver = Rubik::Sandbox::Driver::ProcessDriver.new
+
+    Rubik::Platform.stub(:windows?, true) do
+      ["&", "|", "<", ">", "^", "%"].each do |meta|
+        cmd = "dir 'x #{meta} whoami /priv'"
+        error = assert_raises(Rubik::Security::BlockedWriteError, cmd) do
+          driver.send(:verify_cmd_specific_safe!, cmd)
+        end
+        assert_equal :cmd_construct, error.kind
+        assert_equal "cmd_single_quote_metachar", error.rule_name
+      end
+
+      # Plain cmd quoting without a metacharacter, and double-quoted
+      # metacharacters (which cmd.exe honours as grouping), stay allowed.
+      assert_nil driver.send(:verify_cmd_specific_safe!, "dir 'some filter'")
+      assert_nil driver.send(:verify_cmd_specific_safe!, 'dir "x & y"')
+    end
+  end
+
+  def test_verified_cmd_commands_are_re_gated_with_cmd_shell
+    calls = []
+    guard = Object.new
+    guard.define_singleton_method(:verify_command_safety!) do |cmd, shell: nil|
+      calls << [cmd, shell]
+      raise Rubik::Security::BlockedWriteError, "gate reached"
+    end
+    driver = Rubik::Sandbox::Driver::ProcessDriver.new(guard: guard)
+    resolved = { argv: ["cmd", "/c", "dir 'x & whoami /priv'"], shell: "cmd", note: nil }
+
+    Rubik::Sandbox::ShellResolver.stub(:resolve, resolved) do
+      Rubik::Platform.stub(:windows?, true) do
+        assert_raises(Rubik::Security::BlockedWriteError) do
+          driver.run("dir 'x & whoami /priv'", chdir: @root, verified: true)
+        end
+      end
+    end
+
+    assert_equal [["dir 'x & whoami /priv'", "cmd"]], calls,
+                 "a verified cmd-routed command must be re-gated with cmd grammar"
+  end
 end

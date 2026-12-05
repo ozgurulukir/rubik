@@ -27,16 +27,12 @@ module Rubik
           true
         end
 
-        def run(cmd, timeout: 15, chdir: Dir.pwd, allow_network: false, memory_limit_mb: 512, cpus: "1.0", verified: false) # rubocop:disable Lint/UnusedMethodArgument -- sürücü arayüzü kwarg'leri korunuyor
+        def run(cmd, timeout: 15, chdir: Dir.pwd, allow_network: false, verified: false) # rubocop:disable Lint/UnusedMethodArgument -- shared driver interface
           resolved = ShellResolver.resolve(cmd, preference: @options[:shell] || "auto")
-          # Defense in depth: the POSIX argv path used to reach spawn with no
-          # gate at all (only the cmd.exe branch re-verified). Gate it here.
-          # cmd is already gated inside spawn_args_for with cmd semantics.
-          # PowerShell cmdlets use a different vocabulary the POSIX classifier
-          # cannot classify. pwsh routing therefore relies on the upstream
-          # RunCommandTool gate; direct Sandbox::Runner callers must gate first.
-          # A PowerShell-aware classifier is tracked as a follow-up.
-          verify_command_safety!(cmd) unless verified || ["cmd", "pwsh"].include?(resolved[:shell])
+          # Resolve BEFORE gating: cmd.exe and pwsh re-parse the string with
+          # their own grammar, so the POSIX-grammar verdict the upstream
+          # `verified:` gate produced is not authoritative for them (#742).
+          verify_resolved_shell_safety!(cmd, resolved, verified: verified)
           env = child_env
 
           res = Rubik::Platform.popen_capture(
@@ -67,6 +63,26 @@ module Rubik
         # that is stripped.
         def child_env
           Rubik::Platform.credential_free_env
+        end
+
+        # Shell-aware re-gate (issue #742). The upstream `verified:` gate
+        # (RunCommandTool) classifies the raw string with the default POSIX
+        # grammar. When the resolved shell is cmd or pwsh, that verdict is not
+        # authoritative: cmd.exe does not honour single quotes, and pwsh has
+        # its own cmdlet vocabulary. Re-run the guard with the resolved shell
+        # hint even for verified commands; cmd additionally keeps its
+        # cmd.exe-specific static check (spawn_args_for). POSIX shells keep
+        # the historical single upstream gate when verified.
+        def verify_resolved_shell_safety!(cmd, resolved, verified:)
+          case resolved[:shell]
+          when "cmd"
+            # Non-verified cmd is fully gated by spawn_args_for -> verify_cmd_safe.
+            verify_command_safety!(cmd, shell: "cmd") if verified
+          when "pwsh"
+            verify_command_safety!(cmd, shell: "pwsh")
+          else
+            verify_command_safety!(cmd) unless verified
+          end
         end
 
         # cmd.exe parses its tail with its own quoting rules that standard
@@ -137,11 +153,23 @@ module Rubik
         ].freeze
         private_constant :CMD_DANGEROUS_CONSTRUCTS
 
+        # cmd.exe does not treat single quotes as quoting. A POSIX-parseable
+        # `dir 'x & whoami /priv'` is ONE quoted argument to the bash
+        # classifier but `dir` + `&` chain to cmd.exe, so a cmd builtin
+        # allowlist entry would let the second command through. Any cmd
+        # metacharacter inside a POSIX single-quoted span is a grammar
+        # divergence and is rejected (#742).
+        CMD_SINGLE_QUOTE_METACHAR = /'[^']*[&|<>^%][^']*'/
+        private_constant :CMD_SINGLE_QUOTE_METACHAR
+
         def verify_cmd_specific_safe!(cmd)
           return unless Rubik::Platform.windows?
-          return unless CMD_DANGEROUS_CONSTRUCTS.any? { |p| cmd.to_s.match?(p) }
 
-          raise_dangerous(cmd.to_s, rule_name: "cmd.exe_construct")
+          command = cmd.to_s
+          raise_dangerous(command, rule_name: "cmd_single_quote_metachar") if command.match?(CMD_SINGLE_QUOTE_METACHAR)
+          return unless CMD_DANGEROUS_CONSTRUCTS.any? { |p| command.match?(p) }
+
+          raise_dangerous(command, rule_name: "cmd.exe_construct")
         end
 
         # Raise the standard BlockedWriteError used throughout the guard

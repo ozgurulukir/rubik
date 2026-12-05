@@ -414,17 +414,45 @@ class TestSandboxDrivers < Minitest::Test
     assert_includes res[:stdout], "SILENT_OK"
   end
 
-  def test_process_driver_pwsh_routing_skips_the_posix_gate
+  def test_process_driver_pwsh_routing_gates_with_pwsh_shell
     driver = Rubik::Sandbox::Driver::ProcessDriver.new
     resolved = { argv: ["echo", "pwsh"], shell: "pwsh", note: nil }
+    calls = []
+
+    gate = lambda do |cmd, shell: nil|
+      calls << [cmd, shell]
+      true
+    end
 
     Rubik::Sandbox::ShellResolver.stub(:resolve, resolved) do
-      driver.stub(:verify_command_safety!, ->(*) { flunk "POSIX gate must not run for pwsh routing" }) do
+      driver.stub(:verify_command_safety!, gate) do
         res = driver.run("Get-Date -Format yyyy", chdir: @temp_dir)
         assert res[:ok]
         assert_equal "pwsh", res[:shell]
       end
     end
+    assert_equal [["Get-Date -Format yyyy", "pwsh"]], calls,
+                 "pwsh routing must be gated with pwsh grammar, not POSIX"
+  end
+
+  def test_verified_pwsh_commands_are_re_gated_with_pwsh_shell
+    driver = Rubik::Sandbox::Driver::ProcessDriver.new
+    resolved = { argv: ["echo", "pwsh"], shell: "pwsh", note: nil }
+    calls = []
+
+    gate = lambda do |cmd, shell: nil|
+      calls << [cmd, shell]
+      true
+    end
+
+    Rubik::Sandbox::ShellResolver.stub(:resolve, resolved) do
+      driver.stub(:verify_command_safety!, gate) do
+        res = driver.run("ls env:", chdir: @temp_dir, verified: true)
+        assert res[:ok]
+      end
+    end
+    assert_equal [["ls env:", "pwsh"]], calls,
+                 "a verified command is still re-gated with the resolved pwsh shell"
   end
 
   def test_process_driver_pwsh_fingerprint_routing
