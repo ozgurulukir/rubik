@@ -587,6 +587,25 @@ security:
   # env var — a project config cannot enable it for itself.
   allow_project_secrets: false
 
+  # Permission gate mode (issue #809) — how a would-be denial is resolved:
+  #   deny   (default) today's static behaviour; allowlist/classifier only,
+  #         plus the legacy interactive prompt for unknown commands.
+  #   ask    escalate the denial to the operator interactively; a session
+  #         with no human present denies.
+  #   auto   the maestro may approve only what an auto_approve prefix
+  #         covers; outside the envelope it denies unconditionally.
+  #   allow  only auto_approve-listed capabilities run at all; no prompts.
+  # Every brokered decision is audit-logged with the approver identity
+  # (operator / maestro / envelope / policy). Operator-only key; an
+  # unrecognised value evaluates to deny.
+  approval_mode: deny
+
+  # The envelope: operator-authored capability prefixes (case-sensitive
+  # prefix match on the capability string) Security::ApprovalBroker may
+  # admit in auto/allow mode. Operator-only key — agents can never write
+  # security.approval_mode or security.auto_approve.
+  auto_approve: []
+
 # `sandbox.shell` — which shell run_command commands run under.
 # `auto` (default) selects per command through a syntax gate:
 #   - cmd.exe builtins with no binary (dir, where, cls, ...) [Windows]      -> cmd
