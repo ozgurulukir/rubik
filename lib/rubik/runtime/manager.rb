@@ -5,10 +5,13 @@ require_relative "context"
 require_relative "fiber"
 require_relative "fiber_ordering"
 require_relative "fiber_retry_gate"
+require_relative "manager_disposal"
 
 module Rubik
   module Runtime
     class Manager
+      include ManagerDisposal
+
       attr_reader :context, :retry_gate
 
       def initialize(context = nil)
@@ -25,6 +28,10 @@ module Rubik
         # it to deactivate fibers gated on a retracted service (AGENTS.md §5).
         @fiber_deps = {}
         @disposed = false
+        # Set for the whole drain (issue #756): registration/provide stay
+        # rejected while teardown runs, so a fiber cannot enter the registry
+        # after the disposal snapshot and survive the seal.
+        @disposing = false
       end
 
       # Retry-policy aliases keep Manager-facing names stable (G4).
@@ -50,7 +57,7 @@ module Rubik
       def register_fiber(fiber)
         deps = Array(fiber.inject).map { |n| n.to_s.downcase }
         previous = @monitor.synchronize do
-          raise ContextDisposedError, "Cannot register fiber on a disposed Manager" if @disposed
+          raise ContextDisposedError, "Cannot register fiber on a disposed Manager" if @disposed || @disposing
 
           old = @fibers[fiber.name]
           @fiber_deps.delete(fiber.name) unless deps.empty?
@@ -105,7 +112,7 @@ module Rubik
       # Both transitions run reconcile_all(changed_service:) OUTSIDE the monitor.
       def provide(service_name, service)
         @monitor.synchronize do
-          raise ContextDisposedError, "Cannot provide service on a disposed Manager" if @disposed
+          raise ContextDisposedError, "Cannot provide service on a disposed Manager" if @disposed || @disposing
 
           @context.provide(service_name, service)
         end
@@ -130,7 +137,16 @@ module Rubik
       end
 
       def topological_sort_fibers(fibers)
-        sorted, cycled = FiberOrdering.sort(fibers)
+        # Issue #762: cycle detection reads only the declared provides/inject
+        # names, never the context — a mutual pair whose keys are supplied
+        # from outside (already provided at the root) activated fine at
+        # registration but then reported a false cycle on the next
+        # reconcile_all and was torn down. The satisfaction predicate drops
+        # those edges before the cycle check; the same lookup as
+        # ComponentFiber#ready_to_activate? (root-level has?) keeps the two
+        # consistent — a fiber with a dropped edge can activate without the
+        # provider, so the ordering constraint is genuinely unnecessary.
+        sorted, cycled = FiberOrdering.sort(fibers, satisfied: ->(key) { @context.has?(key) })
         handle_fiber_cycle(cycled) unless cycled.empty?
         sorted
       end
@@ -200,28 +216,6 @@ module Rubik
 
       def failed_fibers
         @monitor.synchronize { @fibers.values.select { |f| f.state == :failed } }
-      end
-
-      def dispose!
-        fibers_to_dispose = nil
-        @monitor.synchronize do
-          return if @disposed
-
-          @disposed = true
-          fibers_to_dispose = @fibers.values.reverse
-          @fibers.clear
-          @retry_gate.clear_all # fresh-eye R2: no bookkeeping outlives the manager
-        end
-
-        # Execute fiber teardown and context disposal OUTSIDE the monitor lock
-        # so arbitrary user teardown inverses never serialize manager operations (Finding F4).
-        fibers_to_dispose.each do |fiber|
-          fiber.dispose!
-        rescue StandardError => e
-          Rubik::Log.warn(:runtime, "fiber '#{fiber.name}' dispose failed: #{e.class}: #{e.message}")
-        end
-
-        @context.dispose
       end
 
       private

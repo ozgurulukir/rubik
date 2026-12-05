@@ -6,6 +6,7 @@ require "time"
 require_relative "../log"
 require_relative "../platform"
 require_relative "task_retention"
+require_relative "task_watchers"
 require_relative "../security/guard" unless defined?(Rubik::Security::Guard)
 require_relative "../security/redactor" unless defined?(Rubik::Security::Redactor)
 
@@ -83,6 +84,8 @@ module Rubik
 
     # Manages async background processes with deadlock-immune streaming.
     class TaskManager
+      include TaskWatchers
+
       attr_reader :guard, :context, :root_dir, :max_buffer_lines
       attr_accessor :init
 
@@ -139,8 +142,13 @@ module Rubik
         # cascade-killed) and the REPL then fails every turn with
         # ContextDisposedError on the next root extend. Non-Rubik duck-typed
         # hosts pass through unchanged (their #extend is Module#extend).
+        # A scope created by this extend is manager-owned (issue #763): once
+        # the task is terminal and no Init unit owns it, the completion
+        # watcher disposes it so the parent's child bookkeeping returns to
+        # baseline instead of leaking one undisposed child per task.
         parent_ctx = ctx || @context
-        target_ctx = parent_ctx.is_a?(Rubik::Runtime::Context) ? parent_ctx.extend : parent_ctx
+        owned_scope = parent_ctx.is_a?(Rubik::Runtime::Context)
+        target_ctx = owned_scope ? parent_ctx.extend : parent_ctx
 
         task_id = next_task_id
         ring_buf = RingBuffer.new(@max_buffer_lines)
@@ -159,7 +167,7 @@ module Rubik
 
         begin
           task.collector_threads = spawn_collector_threads(stdout, stderr, ring_buf)
-          spawn_completion_watcher(task, stdin, wait_thr, target_ctx)
+          spawn_completion_watcher(task, stdin, wait_thr, target_ctx, owned_scope: owned_scope)
           target_ctx.on_dispose { kill(task.id) } if target_ctx.respond_to?(:on_dispose)
           effective_init = resolve_init(target_ctx)
           effective_init&.register(Rubik::Kernel::ProcessUnit.new(task, task_manager: self, context: target_ctx))
@@ -295,25 +303,10 @@ module Rubik
         end
       end
 
-      # Watch to completion, finalize status, sync state, and close stdin.
-      def spawn_completion_watcher(task, stdin, wait_thr, target_ctx)
-        Thread.new do
-          status = wait_thr.value
-          @monitor.synchronize do
-            if task.status == :running
-              task.exit_code = status.exitstatus
-              task.status = status.success? ? :completed : :failed
-              task.ended_at = Time.now
-            end
-            TaskRetention.prune!(@tasks)
-          end
-          resolve_init(target_ctx)&.get(task.id)&.sync_state!
-        rescue StandardError => e
-          Rubik::Log.warn(:runtime, "Task #{task.id} completion watcher failed: #{e.class}: #{e.message}")
-        ensure
-          begin; stdin.close unless stdin.closed?; rescue IOError; nil; end
-        end
-      end
+      # Completion watching and per-task scope close-out live in TaskWatchers
+      # (issue #763 extraction): finalize status, prune the retention ring,
+      # sync the Init unit, and dispose the manager-created scope when no
+      # Init unit owns it.
 
       def resolve_init(target_ctx)
         @init || (target_ctx.respond_to?(:get) && Rubik::Coeffects.get(target_ctx, Rubik::Coeffects::INIT))

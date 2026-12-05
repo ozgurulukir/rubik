@@ -4,12 +4,18 @@
 # over provides/injects/requires with legacy-alias canonicalization. Returns
 # [sorted, cycled] — cycle failure REPORTING stays in the Manager (it touches
 # the context's dmesg service); this module only computes the order.
+#
+# `satisfied:` is an optional predicate (key -> bool) consulted before adding
+# a consumer->provider edge (issue #762): a dependency already satisfied by
+# the context imposes no ordering constraint among the fibers, so the edge is
+# dropped and an externally supplied key can never fabricate a cycle between
+# fibers that merely declare a mutual provides/inject pair.
 module Rubik
   module Runtime
     module FiberOrdering
       module_function
 
-      def sort(fibers)
+      def sort(fibers, satisfied: nil)
         return [fibers, []] if fibers.size <= 1
 
         provider_map = {}
@@ -27,6 +33,8 @@ module Rubik
           needed = (Array(consumer.inject) + Array(consumer.requires)).map { |d| d.to_s.downcase }
           prereqs = Set.new
           needed.each do |k|
+            next if satisfied&.call(k)
+
             providers = (provider_map[k] || []) + (provider_map[Rubik::Coeffects.canonical(k)] || [])
             providers.each { |p| prereqs << p if p != consumer && fibers.include?(p) }
           end

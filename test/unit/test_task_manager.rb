@@ -369,8 +369,11 @@ class TestTaskManager < Minitest::Test
     reaped = init.reap_dead_units!
     assert_equal [task.id], reaped.map(&:id)
 
-    unit = init.get(task.id)
+    # Issue #763: reaped units are evicted from the Init registry, so the
+    # reaped unit is reached through the reap result rather than init.get.
+    unit = reaped.first
     assert_predicate unit.context, :disposed?, "Reaping must dispose the unit's own scoped context"
+    assert_nil init.get(task.id), "a reaped unit must be evicted from the Init registry"
     refute @context.disposed?, "Reaping a dead task must never dispose the shared runtime root"
     assert @context.has?("sentinel_service"), "Root services must survive task reaping"
     assert_equal baseline, @context.disposable_count,
@@ -424,6 +427,82 @@ class TestTaskManager < Minitest::Test
                  "Assembly failure must dispose the per-task child context"
   ensure
     manager&.kill_all
+  end
+
+  # =========================================================================
+  # Per-task scope eviction (issue #763)
+  #
+  # 150 completed tasks used to leave 150 undisposed child contexts and 151
+  # inverses on the parent (no Init), and 150 lingering reaped units in the
+  # Init registry (with Init). The spawn layer is stubbed — no real
+  # processes — with fake stdio pipes and a duck-typed wait thread.
+  # =========================================================================
+
+  def stub_task_spawn(manager)
+    manager.define_singleton_method(:open_task_pipes) do |_cmd, _chdir, _ctx|
+      rs, ws = IO.pipe
+      ws.close
+      ro, wo = IO.pipe
+      re, we = IO.pipe
+      wo.close
+      we.close
+      wait_thr = Thread.new do
+        sleep 0.01
+        Struct.new(:exitstatus, :success?).new(0, true)
+      ensure
+        begin; ro.close; rescue IOError; nil; end
+        begin; re.close; rescue IOError; nil; end
+      end
+      wait_thr.define_singleton_method(:pid) { rand(4_000_000..4_099_999) }
+      [rs, ro, re, wait_thr]
+    end
+    yield
+  ensure
+    manager.singleton_class.remove_method(:open_task_pipes) if manager.singleton_class.method_defined?(:open_task_pipes)
+  end
+
+  def test_completed_tasks_without_init_dispose_their_scoped_contexts
+    manager = Rubik::Runtime::TaskManager.new(guard: @guard, context: @context)
+    baseline_children = @context.instance_variable_get(:@children).size
+    baseline_inverses = @context.disposable_count
+
+    stub_task_spawn(manager) do
+      150.times { |i| manager.start("ruby -e 'exit 0' # #{i}") }
+    end
+    assert wait_until(5.0, step: 0.01) { manager.list.none?(&:running?) }
+
+    assert_operator manager.list.size, :<=, Rubik::Runtime::TaskRetention::LIMIT,
+                    "the task registry stays within its retention cap"
+    children = @context.instance_variable_get(:@children)
+    assert_equal baseline_children, children.size,
+                 "every per-task child context must be pruned from the parent once the task completes"
+    assert children.all?(&:disposed?), "no live per-task child context may remain"
+    assert_equal baseline_inverses, @context.disposable_count,
+                 "the parent's Omega accumulator must return to its baseline (zero-restart)"
+  ensure
+    manager&.kill_all
+  end
+
+  def test_completed_tasks_with_init_evict_units_at_reap
+    init = Rubik::Kernel::Init.new(context: @context)
+    manager = Rubik::Runtime::TaskManager.new(guard: @guard, context: @context, init: init)
+
+    stub_task_spawn(manager) do
+      150.times { |i| manager.start("ruby -e 'exit 0' # #{i}") }
+    end
+    assert wait_until(5.0, step: 0.01) { manager.list.none?(&:running?) }
+
+    # An Init owns the units: the watcher stays hands-off and reaping (turn
+    # boundary / Init#stop) owns the scope disposal and eviction.
+    assert_equal 150, init.size
+    init.reap_dead_units!
+    assert_operator init.size, :<=, Rubik::Runtime::TaskRetention::LIMIT,
+                    "reaping must evict the dead units (issue #763)"
+    children = @context.instance_variable_get(:@children)
+    assert children.all?(&:disposed?), "reaping must dispose every per-task scope"
+  ensure
+    manager&.kill_all
+    init&.reap_dead_units!
   end
 
   # Issue #586: the ring buffer bounds line COUNT not BYTES — a single huge
