@@ -30,7 +30,16 @@ module Rubik
           raise NotImplementedError
         end
 
-        def run(cmd, timeout: 15, chdir: Dir.pwd, allow_network: false, memory_limit_mb: 512, cpus: "1.0", verified: false)
+        # Whether this driver can enforce memory/CPU ceilings. The Runner only
+        # forwards `memory_limit_mb:` / `cpus:` to drivers that answer true;
+        # a driver that cannot enforce them must not accept-and-ignore the
+        # limits (issue #742). bwrap has no cgroup-limit flags, and the
+        # process driver runs directly on the host.
+        def supports_resource_limits?
+          false
+        end
+
+        def run(cmd, timeout: 15, chdir: Dir.pwd, allow_network: false, verified: false)
           raise NotImplementedError
         end
 

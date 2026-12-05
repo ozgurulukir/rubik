@@ -18,7 +18,8 @@ module Rubik
       # workspace and any explicitly allowed read-only binds, and the process
       # driver runs on the host with only command-level guardrails.
       INTEGRITY_ONLY_NOTE = "integrity only, NOT a secret-confinement boundary " \
-                            "(only credential-shaped env vars are stripped; allowed read-only binds can still expose host files)"
+                            "(credential-shaped env vars are stripped; bwrap clears the sandbox env; " \
+                            "allowed read-only binds can still expose host files)"
 
       def initialize(root_dir: Dir.pwd, allow_network: false, driver: nil, config: nil, allowed_external_dirs: [], guard: nil, context: nil)
         @root_dir = File.expand_path(root_dir)
@@ -229,8 +230,7 @@ module Rubik
           timeout: effective_timeout,
           chdir: chdir_path,
           allow_network: allow_network?,
-          memory_limit_mb: mem_limit,
-          cpus: cpus,
+          **resource_limit_args(active_driver, mem_limit, cpus),
           verified: verified
         )
 
@@ -242,6 +242,16 @@ module Rubik
           res[:isolation] = isolation_disclosure if disclose_isolation?
         end
         res
+      end
+
+      # Only drivers that actually enforce resource ceilings receive the
+      # configured limits. A driver that cannot (bwrap, process) declares
+      # supports_resource_limits? == false, so the limits are neither passed
+      # nor silently ignored (issue #742).
+      def resource_limit_args(driver, memory_limit_mb, cpus)
+        return {} unless driver.respond_to?(:supports_resource_limits?) && driver.supports_resource_limits?
+
+        { memory_limit_mb: memory_limit_mb, cpus: cpus }
       end
 
       def disclose_isolation?
