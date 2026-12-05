@@ -181,12 +181,9 @@ module Rubik
       # can defer to the Ruby path instead of silently missing them (rg
       # ignores symlinks without --follow, which would also escape the root).
       def symlinked_in_scope?(idx, path_filter, ext_filter)
-        return false unless idx.respond_to?(:files)
+        return false unless idx.respond_to?(:symlinked_paths)
 
-        idx.files.any? do |file_key, info|
-          info.is_a?(Hash) && info[:symlink] &&
-            pass_path?(file_key, path_filter) && pass_extension?(file_key, ext_filter)
-        end
+        idx.symlinked_paths.any? { |file_key| pass_path?(file_key, path_filter) && pass_extension?(file_key, ext_filter) }
       end
 
       # Memory-scans the dirty buffer files and merges them with the disk

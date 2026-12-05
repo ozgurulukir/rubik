@@ -309,4 +309,23 @@ class TestGrepSearchNativeParity < Minitest::Test
       "auto"
     end
   end
+
+  def test_symlink_detection_does_not_iterate_index_files
+    temp_dir = Dir.mktmpdir
+    begin
+      File.write(File.join(temp_dir, "a.rb"), "needle\n")
+      idx = Rubik::Context::Index.new(root_dir: temp_dir, native: "off")
+      idx.full_scan
+      assert_empty idx.symlinked_paths
+      idx.stub(:files, -> { flunk "grep symlink check must not walk idx.files" }) do
+        refute Rubik::Tools::GrepSearchTool.new(nil, idx, root_dir: temp_dir).send(:symlinked_in_scope?, idx, "", "")
+      end
+
+      try_symlink("a.rb", File.join(temp_dir, "l.rb"))
+      idx.update_file("l.rb")
+      assert_equal ["l.rb"], idx.symlinked_paths
+    ensure
+      FileUtils.remove_entry(temp_dir)
+    end
+  end
 end

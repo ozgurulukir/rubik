@@ -517,4 +517,18 @@ class TestPlatformProcess < Minitest::Test
     assert_operator elapsed, :<, 2.5,
                     "an orphan holding stderr must not block past the timeout (took #{elapsed.round(2)}s)"
   end
+
+  def test_process_liveness_reports_alive_for_self_and_dead_for_invalid_pid
+    assert_equal :alive, Rubik::Platform.process_liveness(::Process.pid)
+    assert_equal :dead, Rubik::Platform.process_liveness(0)
+    assert_equal :dead, Rubik::Platform.process_liveness(nil)
+  end
+
+  def test_process_liveness_reports_unknown_when_signal_zero_is_unsupported
+    Rubik::Platform.stub(:windows?, false) do
+      ::Process.stub(:kill, ->(*) { raise NotImplementedError }) do
+        assert_equal :unknown, Rubik::Platform.process_liveness(424_242)
+      end
+    end
+  end
 end

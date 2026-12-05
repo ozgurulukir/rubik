@@ -10,6 +10,8 @@ module Rubik
     # Staged installs for plugin adds (issue #691): consent is recorded before
     # the new copy becomes visible, and every failure restores the old copy.
     module InstallTransaction
+      UNKNOWN_OWNER_MAX_AGE_SECONDS = 24 * 60 * 60
+
       module_function
 
       def file(source, dest, store, baseline, name, scope)
@@ -67,7 +69,7 @@ module Rubik
           next unless File.directory?(path)
 
           owner = entry[/\.(?:old\.)?tmp\.(\d+)\./, 1].to_i
-          next if owner != ::Process.pid && process_alive?(owner)
+          next unless reclaimable?(owner, path)
 
           FileUtils.rm_rf(path)
         rescue SystemCallError, ArgumentError => e
@@ -75,15 +77,18 @@ module Rubik
         end
       end
 
-      def process_alive?(pid)
-        ::Process.kill(0, pid)
-        true
-      rescue Errno::ESRCH
-        false
-      rescue StandardError
-        # EPERM means alive-but-not-ours; platforms without signal 0 also land
-        # here. Err on the side of keeping the directory.
-        true
+      # A live foreign owner keeps its directory. When the platform cannot
+      # report liveness (:unknown), only a directory older than
+      # UNKNOWN_OWNER_MAX_AGE_SECONDS is reclaimed, so a concurrent install
+      # is never swept from under it.
+      def reclaimable?(owner, path)
+        return true if owner == ::Process.pid
+
+        case Rubik::Platform.process_liveness(owner)
+        when :dead then true
+        when :alive then false
+        else Time.now - File.mtime(path) > UNKNOWN_OWNER_MAX_AGE_SECONDS
+        end
       end
 
       # Roll back only the entry this install touched. Re-saving the whole

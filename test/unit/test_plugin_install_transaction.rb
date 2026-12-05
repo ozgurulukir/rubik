@@ -71,4 +71,34 @@ class TestPluginInstallTransaction < Minitest::Test
     refute File.exist?(stale), "stale staging directories must be swept at discovery"
     refute File.exist?(stale_backup), "stale backup directories must be swept at discovery"
   end
+
+  def stage_foreign(dir, pid, age_seconds: 0)
+    path = File.join(dir, "srcB.tmp.#{pid}.#{'c' * 16}")
+    FileUtils.mkdir_p(path)
+    File.utime(Time.now - age_seconds, Time.now - age_seconds, path)
+    path
+  end
+
+  def test_unknown_liveness_sweeps_only_old_directories
+    dir = @storage.project_plugins_dir
+    fresh = stage_foreign(dir, 999_991)
+    old = stage_foreign(dir, 999_992, age_seconds: Rubik::Plugin::InstallTransaction::UNKNOWN_OWNER_MAX_AGE_SECONDS + 60)
+
+    Rubik::Platform.stub(:process_liveness, :unknown) { @storage.discover_plugins(scope: :project) }
+
+    assert File.exist?(fresh), "a recent directory of an unknowable owner must be kept"
+    refute File.exist?(old), "an old directory of an unknowable owner must be reclaimed"
+  end
+
+  def test_live_foreign_owner_is_kept_and_dead_owner_is_swept
+    dir = @storage.project_plugins_dir
+    live = stage_foreign(dir, 999_993, age_seconds: 10 * 24 * 3600)
+    dead = stage_foreign(dir, 999_994)
+
+    liveness = ->(pid) { pid == 999_993 ? :alive : :dead }
+    Rubik::Platform.stub(:process_liveness, liveness) { @storage.discover_plugins(scope: :project) }
+
+    assert File.exist?(live)
+    refute File.exist?(dead)
+  end
 end
