@@ -361,6 +361,20 @@ class TestAllowedExternalDirs < Minitest::Test
     refute_includes shell.buffer_manager.allowed_external_dirs, "/"
   end
 
+  def test_apply_rechecks_write_authorization_after_a_grant_is_revoked
+    manager = Rubik::Buffer::Manager.new(root_dir: @temp_root, allowed_external_dirs: [@allowed_dir1])
+    target = File.join(@allowed_dir1, "temp_scratch.rb")
+    original = File.binread(target)
+    manager.write(target, "class TempScratch\n  def scratch_method\n    999\n  end\nend\n")
+
+    manager.rw_allowed_dirs.delete(File.expand_path(@allowed_dir1))
+    error = assert_raises(Rubik::Buffer::ApplyFailedError) { manager.apply! }
+
+    assert_equal :write_blocked, error.kind
+    assert_equal original, File.binread(target), "the revoked grant must block the write at apply time"
+    assert manager.dirty?, "the blocked entry stays dirty for a retry after re-granting"
+  end
+
   def test_config_set_syncs_allowed_external_dirs_without_ast_trigger
     out = StringIO.new
     cfg = Rubik::Config.new(root_dir: @temp_root, home_dir: @temp_home)

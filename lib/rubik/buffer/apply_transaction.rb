@@ -123,6 +123,12 @@ module Rubik
           )
         end
 
+        # A workspace grant revoked since buffering must still block the
+        # write (issue #766): the containment check above is only half of
+        # the write policy — re-run its authorization branch too.
+        authorize_write!(rel_path, index: index, keys_to_apply: keys_to_apply,
+                                   applied_paths: applied_paths, conflicts: conflicts, skipped: skipped)
+
         content = overlay.buffer[rel_path]
 
         begin
@@ -141,6 +147,23 @@ module Rubik
         overlay.dirty_files.delete(rel_path)
         overlay.buffer.delete(rel_path)
         applied_paths << rel_path
+      end
+
+      # Re-run the for_write policy immediately before the atomic write.
+      # The disk policy is Manager in production; test doubles may omit the
+      # seam, so tolerate a missing method rather than fail the write.
+      def authorize_write!(rel_path, index:, keys_to_apply:, applied_paths:, conflicts:, skipped:)
+        return unless @disk_policy.respond_to?(:verify_write_authorization!)
+
+        @disk_policy.verify_write_authorization!(rel_path)
+      rescue Rubik::Buffer::InvalidPathError => e
+        @event_bus&.emit(:buffer_write_blocked, path: rel_path)
+        raise apply_failure(
+          "Write blocked: '#{rel_path}' is no longer authorized at apply time (#{e.message}). " \
+          "Re-grant the workspace or discard the buffered edit, then retry.",
+          kind: :write_blocked, applied: applied_paths, failed: rel_path,
+          pending: pending_after(keys_to_apply, index), conflicts: conflicts, skipped: skipped
+        ), cause: e
       end
 
       # Build the structured partial-apply error with frozen report copies —
