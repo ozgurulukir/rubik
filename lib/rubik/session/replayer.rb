@@ -63,7 +63,10 @@ module Rubik
           rescue JSON::ParserError, EncodingError, ArgumentError
             nil
           end
-          process_event(event) if event
+          # A non-object line (null/array/integer) raised a TypeError out of
+          # process_event and aborted the whole replay — skip it like an
+          # unparseable line (issue #765).
+          process_event(event) if event.is_a?(Hash)
         end
         true
       ensure

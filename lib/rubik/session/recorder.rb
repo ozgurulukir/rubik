@@ -118,11 +118,20 @@ module Rubik
           File.foreach(@session_file) do |line|
             next if line.strip.empty?
 
-            begin
-              push_event(JSON.parse(scrub_line(line)))
+            parsed = begin
+              JSON.parse(scrub_line(line))
             rescue JSON::ParserError, EncodingError, ArgumentError => e
               # The message would quote session content; log the class only.
               Rubik::Log.debug(:session, "skipped malformed session line (#{e.class})")
+              next
+            end
+            # A valid JSON line that is not an object pushed a nil/array into
+            # @events and read_history raised on every later call — skip it
+            # like a malformed line (issue #765; class only, never content).
+            if parsed.is_a?(Hash)
+              push_event(parsed)
+            else
+              Rubik::Log.debug(:session, "skipped non-object session line (#{parsed.class})")
             end
           end
         end

@@ -189,6 +189,16 @@ module Rubik
             next
           end
 
+          unless event.is_a?(Hash)
+            # A valid JSON line that is not an object (null/array/integer —
+            # hand edit or foreign writer) previously raised past this loop
+            # and failed the whole restore, discarding every good line before
+            # it. Skip it: one non-object line must not abort the restore
+            # (issue #765). Log the class only — never the content.
+            Rubik::Log.warn(:session, "session restore: skipping non-object line #{$INPUT_LINE_NUMBER} from #{session_file} (#{event.class})")
+            next
+          end
+
           event_count += 1
           type = event["type"].to_s
           payload = event["payload"]
@@ -290,7 +300,10 @@ module Rubik
           event_count += 1 if last_byte && last_byte != 10
         end
 
-        first_event = parse_event_line(first_line) || {}
+        # A first line that parses to a non-object (hand edit: "[1, 2]") must
+        # not poison the listing — the session is still healthy (issue #765).
+        first_parsed = parse_event_line(first_line)
+        first_event = first_parsed.is_a?(Hash) ? first_parsed : {}
 
         last_prompt = nil
         chunk_size = 4096
@@ -314,7 +327,9 @@ module Rubik
               next if line.strip.empty?
 
               ev = parse_event_line(line)
-              next unless ev
+              # Skip non-object lines too: an array/integer line raised a
+              # TypeError out of the whole listing before (issue #765).
+              next unless ev.is_a?(Hash)
 
               type = ev["type"].to_s
               next unless PROMPT_EVENT_TYPES.include?(type)
