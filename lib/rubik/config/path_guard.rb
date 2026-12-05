@@ -46,8 +46,24 @@ module Rubik
         File.exist?(path) && safe_project_config_candidate?(path)
       end
 
+      # A not-yet-existing target is only creatable when its nearest existing
+      # ancestor (following symlinks) resolves back inside the workspace root.
+      # Without the ancestor check a repo-shipped `.rubik -> /outside` symlink
+      # with no `config.yml` inside passed as "creatable" and the first save
+      # wrote through the symlink outside the workspace.
       def creatable_project_config_path?(path)
-        !File.symlink?(path) && !File.exist?(path)
+        return false if File.symlink?(path) || File.exist?(path)
+
+        ancestor = File.dirname(path)
+        until File.exist?(ancestor) || File.symlink?(ancestor)
+          parent = File.dirname(ancestor)
+          break if parent == ancestor
+
+          ancestor = parent
+        end
+        within_workspace_root?(File.realpath(ancestor), File.realpath(@root_dir))
+      rescue SystemCallError
+        false
       end
 
       # A candidate is usable when it does not exist yet (fresh create) or
@@ -58,15 +74,19 @@ module Rubik
         link = File.lstat(path)
         return false if link.symlink?
 
-        real_path = File.realpath(path)
-        real_root = File.realpath(@root_dir)
-        # The separator is required: without it "/tmp/root_foo" would pass a
-        # "/tmp/root" containment check on a bare-prefix string comparison.
+        within_workspace_root?(File.realpath(path), File.realpath(@root_dir))
+      rescue SystemCallError
+        false
+      end
+
+      # The separator is required: without it "/tmp/root_foo" would pass a
+      # "/tmp/root" containment check on a bare-prefix string comparison.
+      def within_workspace_root?(real_path, real_root)
+        return true if real_path == real_root
+
         separators = [File::SEPARATOR]
         separators << File::ALT_SEPARATOR if File::ALT_SEPARATOR
         separators.any? { |sep| real_path.start_with?("#{real_root}#{sep}") }
-      rescue SystemCallError
-        false
       end
     end
   end

@@ -90,6 +90,22 @@ class TestConfigUntrustedProject < Minitest::Test
     remove_temp_dir(escape_dir)
   end
 
+  def test_symlinked_dot_rubik_directory_without_inner_file_cannot_be_created_through
+    escape_dir = Dir.mktmpdir("rubik-escape-")
+    FileUtils.mkdir_p(File.join(escape_dir, "real"))
+    FileUtils.ln_s(File.join(escape_dir, "real"), File.join(@temp_root, ".rubik"))
+
+    config = Rubik::Config.new(root_dir: @temp_root, home_dir: @temp_home)
+    res = config.set("ui.color", "never", persist: :project)
+
+    assert res[:ok], "the write must land on the safe sibling: #{res.inspect}"
+    refute res[:path].start_with?(escape_dir), "the save must not go through the symlinked .rubik"
+    refute File.exist?(File.join(escape_dir, "real", "config.yml")),
+           "a repo-shipped .rubik symlink must not create a config file outside the workspace"
+  ensure
+    remove_temp_dir(escape_dir)
+  end
+
   def test_all_symlinked_candidates_fail_closed
     victim_one = File.join(@temp_root, "victim-one.yml")
     victim_two = File.join(@temp_root, "victim-two.yml")
