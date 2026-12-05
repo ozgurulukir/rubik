@@ -214,6 +214,25 @@ module Rubik
         nil
       end
 
+      TASKLIST_TIMEOUT_SECONDS = 2.0
+
+      # Three-valued liveness probe: :alive, :dead, or :unknown when the
+      # platform cannot answer (e.g. Ruby builds without signal 0). Callers
+      # decide how to treat :unknown; none should invent their own probe.
+      def process_liveness(pid)
+        return :dead unless pid.is_a?(Integer) && pid.positive?
+        return windows_process_liveness(pid) if windows?
+
+        ::Process.kill(0, pid)
+        :alive
+      rescue Errno::ESRCH
+        :dead
+      rescue Errno::EPERM
+        :alive
+      rescue StandardError, NotImplementedError
+        :unknown
+      end
+
       private
 
       # Deadline watchdog (issue #479): kill the tree from a separate thread
@@ -372,6 +391,20 @@ module Rubik
         rescue StandardError
           nil
         end
+      end
+
+      # tasklist ships with every Windows install; resolve it under
+      # SystemRoot rather than PATH (same trust rule as capture_helper).
+      def windows_process_liveness(pid)
+        exe = File.join(ENV.fetch("SystemRoot", "C:\\Windows"), "System32", "tasklist.exe")
+        return :unknown unless File.executable?(exe)
+
+        out = Timeout.timeout(TASKLIST_TIMEOUT_SECONDS) do
+          Open3.capture2(exe, "/FI", "PID eq #{pid}", "/NH", "/FO", "CSV", err: File::NULL).first
+        end
+        out.to_s.match?(/"#{pid}"/) ? :alive : :dead
+      rescue StandardError
+        :unknown
       end
 
       def process_alive?(pid)

@@ -31,10 +31,20 @@ module Rubik
           native: native
         )
         @files = {}
+        @symlinked_paths = nil
         @languages = []
         @last_scan_time = nil
         @last_scan_aborted = false
         @last_scan_error = nil
+      end
+
+      # Indexed paths that are symlinked files, memoised so callers such as
+      # grep stay O(1) when the repository has none. Invalidated by every
+      # index mutation; a stale entry only ever errs towards "has symlinks".
+      def symlinked_paths
+        @mutex.synchronize do
+          @symlinked_paths ||= @files.select { |_path, info| info.is_a?(Hash) && info[:symlink] }.keys.freeze
+        end
       end
 
       def update_file_filters(includes: nil, excludes: nil)
@@ -59,6 +69,7 @@ module Rubik
           report = scanner_report
           @mutex.synchronize do
             @files = files
+            @symlinked_paths = nil
             @languages = languages
             @last_scan_time = Time.now - start_time
             store_scan_outcome!(report)
@@ -100,6 +111,7 @@ module Rubik
           report = scanner_report
           @mutex.synchronize do
             @files = new_scan
+            @symlinked_paths = nil
             @languages = languages
             @last_scan_time = Time.now - start_time
             store_scan_outcome!(report)
@@ -119,6 +131,7 @@ module Rubik
         unless File.file?(full_path)
           return @mutex.synchronize do
             @files.delete(rel_path)
+            @symlinked_paths = nil
             false
           end
         end
@@ -128,6 +141,7 @@ module Rubik
           old_info = @files[rel_path]
           if old_info.nil? || old_info[:hash] != info[:hash]
             @files[rel_path] = info
+            @symlinked_paths = nil
             @languages = @scanner.detect_languages(@files)
             true
           else
