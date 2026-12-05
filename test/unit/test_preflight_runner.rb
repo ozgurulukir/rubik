@@ -65,7 +65,9 @@ class TestPreflightRunner < Minitest::Test
   end
 
   def test_non_callable_code_is_surfaced
-    res = Rubik::Tools::PreflightRunner.run("42", {}, mode: :tool, guard: guard)
+    # The default 5s deadline is too tight for Windows CI subprocess startup;
+    # the dedicated deadline test below still exercises the real kill path.
+    res = Rubik::Tools::PreflightRunner.run("42", {}, mode: :tool, timeout: 20, guard: guard)
     assert_kind_of String, res
     assert_includes res, "callable"
   end

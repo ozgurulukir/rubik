@@ -164,7 +164,11 @@ module Rubik
       def in_band_error(res_json)
         return nil unless res_json.is_a?(Hash)
 
-        res_json["error"] || (res_json["data"].is_a?(Hash) ? res_json["data"]["error"] : nil)
+        error = res_json["error"] || (res_json["data"].is_a?(Hash) ? res_json["data"]["error"] : nil)
+        # An empty body (""/{}/[]) is not an error signal; only raise when
+        # the provider actually attached a message (#744).
+        error = nil if error.respond_to?(:empty?) && error.empty?
+        error
       end
 
       def build_response(res_json, messages)

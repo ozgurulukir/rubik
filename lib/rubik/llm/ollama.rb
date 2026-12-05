@@ -54,9 +54,9 @@ module Rubik
         # Ollama reports failures inside an HTTP 200 body (both /api/chat and
         # legacy /api/generate). The stream path raises for the same shape;
         # the batch path must not degrade it into an empty response (#744).
-        if (error = res_json["error"])
-          raise ClientError, BaseFormatter.in_band_error_message(error, fallback: "Ollama response error")
-        end
+        error = res_json["error"]
+        error = nil if error.respond_to?(:empty?) && error.empty?
+        raise ClientError, BaseFormatter.in_band_error_message(error, fallback: "Ollama response error") if error
 
         msg_content = res_json.dig("message", "content") || ""
         in_tokens = res_json["prompt_eval_count"] || estimate_tokens(messages.map { |m| m[:content] || m["content"] }.join)

@@ -42,6 +42,22 @@ class TestLLMBatchInBandErrors < Minitest::Test
     end
   end
 
+  def test_empty_openai_in_band_error_is_not_treated_as_a_failure
+    response = { "error" => {}, "choices" => [{ "message" => { "content" => "ok" } }] }
+
+    Rubik::LLM::HTTPClient.stub :post_json, response do
+      result = Rubik::LLM::OpenAICompatibleProvider.new(api_key: "sk-test").complete([{ role: "user", content: "hi" }])
+      assert_equal "ok", result.text
+    end
+  end
+
+  def test_empty_ollama_in_band_error_is_not_treated_as_a_failure
+    Rubik::LLM::HTTPClient.stub :post_json, { "error" => "", "message" => { "content" => "ok" } } do
+      result = Rubik::LLM::OllamaProvider.new.complete([{ role: "user", content: "hi" }])
+      assert_equal "ok", result.text
+    end
+  end
+
   def test_openai_compatible_loads_standalone_with_message_sanitizer
     assert_provider_loads("rubik/llm/openai_compatible")
   end
