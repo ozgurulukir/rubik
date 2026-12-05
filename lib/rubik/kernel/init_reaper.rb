@@ -51,13 +51,14 @@ module Rubik
         return if units.empty?
 
         @monitor.synchronize do
-          units.each do |unit|
-            id = unit.id.to_s
-            next unless @units[id].equal?(unit)
-
-            @units.delete(id)
-            @order.delete(id)
+          # Issue #785: compute the still-registered id set once, then
+          # evict from @order with a single reject! instead of an O(n)
+          # delete per reaped unit (O(k·n) on a large reap).
+          reaped_ids = units.each_with_object(Set.new) do |unit, ids|
+            ids << unit.id.to_s if @units[unit.id.to_s].equal?(unit)
           end
+          reaped_ids.each { |id| @units.delete(id) }
+          @order.reject! { |id| reaped_ids.include?(id) }
         end
       end
     end

@@ -165,24 +165,27 @@ module Rubik
       def run(input_stream = nil)
         @running = true
         @stopped = false # a Shell may be reused after an idempotent stop
+        completed = false
 
         if input_stream
           run_stream(input_stream)
         else
           run_interactive
         end
+        completed = true
       ensure
         # #685: stream/script mode must tear down just like interactive mode.
         # run_interactive has its own ensure; stop is idempotent, so the
-        # second call is a no-op.
-        stop
+        # second call is a no-op. Issue #785: only suppress a deferred signal
+        # when this body really is unwinding an exception.
+        stop(unwinding: !completed)
       end
 
       def running?
         !@running.nil? && @running
       end
 
-      def stop
+      def stop(unwinding: false)
         return if @stopped
 
         @stopped = true
@@ -219,10 +222,11 @@ module Rubik
         # Issue #756: a Ctrl+C landing mid-teardown (the SIGINT trap is still
         # live on the exit path) is deferred above, so every remaining step
         # and the ambient-handle reset still run. The FIRST signal re-raises
-        # here — but never over an in-flight exception: when stop runs from
-        # an ensure block, that exception owns the unwind (isolate_stop_step
-        # contract below), and the in-flight signal already reaches callers.
-        raise deferred_signal if deferred_signal && $ERROR_INFO.nil?
+        # here — unless the caller is already unwinding. Issue #785: `$!` is
+        # non-nil for the whole dynamic extent of a rescue, not only for an
+        # exception that will propagate, so the enclosing ensure passes an
+        # explicit `unwinding:` instead (isolate_stop_step contract below).
+        raise deferred_signal if deferred_signal && !unwinding
       end
       alias close stop
       alias dispose stop
