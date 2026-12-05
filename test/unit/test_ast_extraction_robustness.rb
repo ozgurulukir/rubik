@@ -180,4 +180,47 @@ class TestASTExtractionRobustness < Minitest::Test
       assert_includes Rubik::AST::Extractor.supported_extensions, ext
     end
   end
+
+  def test_parser_acquisition_failure_is_memoized_and_reports_unavailable
+    skip "tree-sitter unavailable" unless Rubik::AST::TreeSitterExtractor.available?
+
+    calls = 0
+    Rubik::AST::TreeSitterExtractor.clear_parsers!
+    begin
+      TreeSitterLanguagePack.stub(:get_parser, lambda { |_lang|
+        calls += 1
+        raise TreeSitterLanguagePack::DownloadError, "offline"
+      }) do
+        first = Rubik::AST::TreeSitterExtractor.extract_result("a.py", "def a(): pass\n")
+        second = Rubik::AST::TreeSitterExtractor.extract_result("b.py", "def b(): pass\n")
+
+        assert_equal 1, calls, "a failed parser acquisition must be memoized per language"
+        assert_equal :unavailable, first.status
+        assert_equal :fallback, first.source
+        assert_equal :unavailable, second.status
+      end
+
+      fallback = Rubik::AST::Extractor.extract_result("a.py", "def a(): pass\n")
+      assert_equal :ok, fallback.status, "an unavailable parser must still merge the regex fallback"
+      assert_equal :fallback, fallback.source
+    ensure
+      Rubik::AST::TreeSitterExtractor.clear_parsers!
+    end
+  end
+
+  def test_regex_fallbacks_scrub_invalid_utf8_instead_of_raising
+    cases = {
+      Rubik::AST::PythonExtractor => ["bad.py", "def latin():\n  pass\n"],
+      Rubik::AST::TypeScriptExtractor => ["bad.ts", "function latin() {}\n"],
+      Rubik::AST::GoExtractor => ["bad.go", "func latin() {}\n"],
+      Rubik::AST::RustExtractor => ["bad.rs", "fn latin() {}\n"],
+      Rubik::AST::ZigExtractor => ["bad.zig", "fn latin() void {}\n"],
+      Rubik::AST::CExtractor => ["bad.c", "int latin() { return 0; }\n"]
+    }
+    cases.each do |extractor, (file_path, source)|
+      bad = "#{source}\xE9".force_encoding("UTF-8")
+      names = extractor.extract(file_path, bad).map(&:name)
+      assert_includes names, "latin", "#{extractor} must scrub invalid UTF-8"
+    end
+  end
 end

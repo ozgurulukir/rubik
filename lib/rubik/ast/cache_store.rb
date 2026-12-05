@@ -21,7 +21,13 @@ module Rubik
         version = defined?(Rubik::VERSION) ? Rubik::VERSION : "unknown"
         ts = defined?(Rubik::AST::TreeSitterExtractor) && Rubik::AST::TreeSitterExtractor.available?
         grammar = if ts && defined?(TreeSitterLanguagePack)
-                    TreeSitterLanguagePack.respond_to?(:version) ? TreeSitterLanguagePack.version.to_s : "unknown"
+                    if defined?(TreeSitterLanguagePack::VERSION)
+                      TreeSitterLanguagePack::VERSION.to_s
+                    elsif TreeSitterLanguagePack.respond_to?(:version)
+                      TreeSitterLanguagePack.version.to_s
+                    else
+                      "unknown"
+                    end
                   else
                     "none"
                   end
@@ -66,11 +72,12 @@ module Rubik
         File.join(@home_dir, ".rubik", "cache", project_hash, "ast_index.json")
       end
 
-      def save(file_symbols_hash, statuses: {}, sources: {})
+      def save(file_symbols_hash, statuses: {}, sources: {}, digests: {})
         return false unless file_symbols_hash.is_a?(Hash)
 
         statuses = {} unless statuses.is_a?(Hash)
         sources = {} unless sources.is_a?(Hash)
+        digests = {} unless digests.is_a?(Hash)
         previous = previous_entries
 
         data = {
@@ -106,12 +113,17 @@ module Rubik
           # Unchanged files keep the digest computed at index/load time;
           # re-hashing every file on each watcher batch dominated save cost.
           prior = previous[rel_path]
-          digest = (prior["digest"] if prior && self.class.entry_matches_stat?(prior, stat))
-          digest ||= begin
-            Digest::SHA256.file(full_path).hexdigest
-          rescue Errno::ENOENT, Errno::EACCES
-            nil
-          end
+          prior_digest = (prior["digest"] if prior && self.class.entry_matches_stat?(prior, stat))
+          expected_digest = digests[file_path]
+          digest = if expected_digest
+                     prior_digest == expected_digest ? expected_digest : hash_file(full_path)
+                   else
+                     prior_digest || hash_file(full_path)
+                   end
+          # The file changed after these symbols were extracted: persisting
+          # them would pin old symbols under the new content's digest, so drop
+          # this entry and let the next scan re-extract it.
+          next if expected_digest && digest != expected_digest
 
           # Bodies are intentionally NOT persisted: they dominate the cache
           # size and are re-extracted lazily from source via Symbol#body.
@@ -178,7 +190,13 @@ module Rubik
         {}
       end
 
-      def self.save_via(store, snapshot, statuses, sources = {})
+      def hash_file(path)
+        Digest::SHA256.file(path).hexdigest
+      rescue Errno::ENOENT, Errno::EACCES
+        nil
+      end
+
+      def self.save_via(store, snapshot, statuses, sources = {}, digests = {})
         params = begin
           store.method(:save).parameters
         rescue NameError
@@ -191,7 +209,15 @@ module Rubik
           accepts_sources = params.nil? || params.any? do |kind, name|
             kind == :keyrest || ([:key, :keyreq].include?(kind) && name == :sources)
           end
-          return store.save(snapshot, statuses: statuses, sources: sources) if accepts_sources
+          accepts_digests = params.nil? || params.any? do |kind, name|
+            kind == :keyrest || ([:key, :keyreq].include?(kind) && name == :digests)
+          end
+          if accepts_sources
+            return store.save(snapshot, statuses: statuses, sources: sources, digests: digests) if accepts_digests
+
+            return store.save(snapshot, statuses: statuses, sources: sources)
+          end
+          return store.save(snapshot, statuses: statuses, digests: digests) if accepts_digests
 
           return store.save(snapshot, statuses: statuses)
         end

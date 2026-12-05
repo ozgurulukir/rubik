@@ -369,4 +369,42 @@ class TestASTCacheStore < Minitest::Test
     assert_equal 50, loaded.size
     assert_operator warm_load_time, :<, 1.0, "warm load for 50 files must be subsecond"
   end
+
+  def test_save_skips_symbols_when_extraction_digest_mismatches
+    file_path = File.join(@temp_root, "edited.rb")
+    File.write(file_path, "def new_name; end\n")
+    old_symbol = Rubik::AST::Symbol.new(name: "old_name", kind: :function, file: file_path, line_start: 1, line_end: 1)
+
+    assert @store.save({ file_path => [old_symbol] }, digests: { file_path => Digest::SHA256.hexdigest("def old_name; end\n") })
+
+    data = JSON.parse(File.read(@store.cache_path))
+    assert_empty data["files"], "symbols from old content must not be pinned under the new digest"
+  end
+
+  def test_save_persists_symbols_while_extraction_digest_matches
+    file_path = File.join(@temp_root, "current.rb")
+    File.write(file_path, "def current_name; end\n")
+    symbol = Rubik::AST::Symbol.new(name: "current_name", kind: :function, file: file_path, line_start: 1, line_end: 1)
+
+    assert @store.save({ file_path => [symbol] }, digests: { file_path => Digest::SHA256.file(file_path).hexdigest })
+
+    data = JSON.parse(File.read(@store.cache_path))
+    assert_equal(["current_name"], data["files"]["current.rb"]["symbols"].map { |s| s["name"] })
+  end
+
+  def test_graph_save_drops_symbols_for_content_edited_after_extraction
+    file_path = File.join(@temp_root, "race.rb")
+    File.write(file_path, "def old_name; end\n")
+    graph = Rubik::AST::Graph.new
+    graph.index_file(file_path)
+
+    File.write(file_path, "def new_name; end\n")
+    assert graph.save_to_cache(@store)
+
+    data = JSON.parse(File.read(@store.cache_path))
+    assert_empty data["files"]
+    fresh = Rubik::AST::Graph.new
+    fresh.load_from_cache(@store)
+    assert_empty fresh.symbols
+  end
 end

@@ -39,6 +39,7 @@ module Rubik
         @file_symbols = Hash.new { |h, k| h[k] = [] }
         @extraction_status = {}
         @extraction_source = {}
+        @extraction_digest = {}
         @lookup_index = LookupIndex.new
         @mutex = Mutex.new
         @warmup_generation = 0
@@ -89,6 +90,7 @@ module Rubik
           @file_symbols.clear
           @extraction_status.clear
           @extraction_source.clear
+          @extraction_digest.clear
           @lookup_index.clear
           @warmup_generation += 1
           @warmup_status = { state: :ready, indexed: 0, total: nil, generation: @warmup_generation }
@@ -138,6 +140,10 @@ module Rubik
               syms = result.symbols
               statuses[file_path] = result.status
               sources[file_path] = result.source
+              # Same stale-pin guard as the live index path: these symbols were
+              # extracted from `result.content_digest`, so save must not pin
+              # them under a newer file content.
+              @extraction_digest[stored_key] = result.content_digest if result.content_digest
             end
 
             @file_symbols[stored_key] = syms.dup
@@ -155,41 +161,6 @@ module Rubik
           @lookup_index.invalidate_sorted_entries
           total_symbols
         end
-      end
-
-      def save_to_cache(cache_store)
-        return false unless cache_store
-
-        snapshot = nil
-        statuses = nil
-        sources = nil
-        skipped_failed = 0
-        @mutex.synchronize do
-          snapshot = @file_symbols.each_with_object({}) do |(file_path, symbols), copy|
-            # Failed-extraction honesty across the cache boundary: a :failed
-            # file's in-memory symbols are protected stale data or
-            # untrustworthy best-effort fallback. Persisting them would let
-            # CacheStore re-stat the CURRENT file and pin them under a fresh
-            # digest, making the staleness permanent — skip them and let the
-            # next boot re-extract.
-            if _get_extraction_status_unlocked(file_path) == :failed
-              skipped_failed += 1
-              next
-            end
-
-            copy[file_path] = symbols.dup
-          end
-          statuses = {}
-          sources = {}
-          snapshot.each_key do |file_path|
-            statuses[file_path] = _get_extraction_status_unlocked(file_path) || :ok
-            sources[file_path] = @extraction_source[file_path] || :unknown
-          end
-        end
-        skipped = "cache snapshot excluded #{skipped_failed} file(s) with failed extractions; they re-extract on next boot"
-        Rubik::Log.warn(:ast, skipped) if skipped_failed.positive?
-
-        CacheStore.save_via(cache_store, snapshot, statuses, sources)
       end
 
       def smart_context_for(symbol_name)
@@ -260,6 +231,7 @@ module Rubik
         if clear_status
           @extraction_status.delete(stored_key)
           @extraction_source.delete(stored_key)
+          @extraction_digest.delete(stored_key)
         end
 
         existing = @file_symbols.delete(stored_key) || []

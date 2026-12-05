@@ -115,4 +115,13 @@ class TestASTCacheFingerprint < Minitest::Test
     assert Rubik::AST::CacheStore.save_via(store, {}, {}, { "a.rb" => :ruby })
     assert_equal({ "a.rb" => :ruby }, store.saved_sources)
   end
+
+  def test_fingerprint_uses_grammar_pack_version_constant
+    skip "tree-sitter unavailable" unless Rubik::AST::TreeSitterExtractor.available?
+    skip "grammar pack has no VERSION constant" unless defined?(TreeSitterLanguagePack::VERSION)
+
+    fingerprint = Rubik::AST::CacheStore.extractor_fingerprint
+    assert_includes fingerprint, TreeSitterLanguagePack::VERSION.to_s
+    refute fingerprint.end_with?("|unknown"), "grammar-pack upgrade must invalidate the cache"
+  end
 end

@@ -22,7 +22,7 @@ module Rubik
 
       def initialize(file_path, content = nil)
         @file_path = file_path
-        @content = content || (File.exist?(file_path) ? File.read(file_path) : "")
+        @content = Symbol.scrub_if_invalid(content || (File.exist?(file_path) ? File.read(file_path) : ""))
         @lines = @content.lines
       end
 
