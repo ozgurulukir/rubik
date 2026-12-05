@@ -26,7 +26,8 @@ class PromptGraceProbe
   def paste_burst_eligible? = false
   def print_banner = nil
   def prepare_prompt_line(_) = ["PROMPT> ", false]
-  def stop = (@running = false)
+  # run/run_interactive pass `unwinding:` on teardown (issue #785).
+  def stop(**) = (@running = false)
 
   def execute_input(text)
     puts "EXECUTED #{JSON.generate(text)}"
