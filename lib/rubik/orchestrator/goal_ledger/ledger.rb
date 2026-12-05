@@ -6,7 +6,10 @@ require_relative "../../prompt/context_compactor"
 require_relative "../../storage/layout"
 require_relative "../../uris"
 require_relative "deep_ops"
+require_relative "drift"
+require_relative "history_refresh"
 require_relative "suspend_lifecycle"
+require_relative "unknown_memo"
 require_relative "xml_render"
 
 module Rubik
@@ -39,6 +42,8 @@ module Rubik
         # log, degrade) doğal erişir. Σ XML render yüzeyi XmlRender'da.
         include SuspendLifecycle
         include XmlRender
+        include InternalDrift
+        include HistoryRefresh
         include DeepOps
 
         # A planı üretim şemasını SAHİPLENİR: goal skeleton örnek örneği
@@ -67,6 +72,7 @@ module Rubik
           @updated_at = nil
           @last_drift_note = nil
           @suspend_meta = nil
+          @unknown_memo = UnknownMemo.new
           @doc = seed_doc(goal_text)
         end
 
@@ -152,6 +158,15 @@ module Rubik
         # döner ve ESKİ Σ korunur (goal loop asla brick olmaz).
         def update(patch_or_text)
           @monitor.synchronize do
+            # A finalized ledger is terminal (issue #749): the goal loop has
+            # ended, so ΔΣ patches are refused instead of silently bumping the
+            # stamp's rev — the tool's own error text promises the ledger
+            # exists only while a goal loop runs.
+            if @finalized
+              return Result.new(status: :rejected, reasons: [finalized_rejection],
+                                rev: @doc["rev"], uri: ledger_uri)
+            end
+
             # Validation is pure; keeping validate+apply under the monitor
             # prevents a concurrent writer from slipping between them.
             verdict = Validator.validate(patch_or_text, schema: PRODUCTION_SCHEMA, current_doc: @doc)
@@ -174,28 +189,7 @@ module Rubik
           end
         end
 
-        # Adım başı yenileme: mevcut Σ satırlarını düşürüp TEK güncel satırı
-        # <user_task> hedef satırının peşine yerleştirir (tek-Σ-satırı
-        # invaryantı — pinli satırlar compaction'ı baypas ederek şişemez).
-        # Ledger satırı role "user" zorunludur: EmergencyCompactor hard
-        # tier'ı user satırlarına dokunmaz (emergency_compactor.rb:59-77).
-        def refresh_in_history!(history)
-          return if history.nil? || !history.respond_to?(:reject!)
-
-          @monitor.synchronize do
-            # Σ satırı tanıması gramer tek evinden (ContextCompactor):
-            # render ve tanıma aynı sabitleri tüketir.
-            history.reject! { |msg| Prompt::ContextCompactor.ledger_message?(msg) || Prompt::ContextCompactor.drift_message?(msg) }
-            anchor = history.rindex { |msg| Prompt::ContextCompactor.goal_message?(msg) }
-            if anchor
-              history.insert(anchor + 1, { role: "user", content: render_xml })
-              history.insert(anchor + 2, { role: "user", content: @last_drift_note }) if @last_drift_note
-            else
-              history << { role: "user", content: render_xml }
-              history << { role: "user", content: @last_drift_note } if @last_drift_note
-            end
-          end
-        end
+        # Adım başı Σ pinleme gövdesi HistoryRefresh sayfasında (issue #749).
 
         # Terminal damga (complete!/fail!/stop! sonrası): son revizyon
         # satırına status yazılır (id korunur — version++), idempotenttir.
@@ -224,40 +218,22 @@ module Rubik
         # bayat rev ile patch gönderir → conflict → yeniden okur → stale
         # bayraklarını GÖRÜR — paper'ın zero-recovery mekanizması). Tek
         # yazar disiplini: persistence A'nın kendi put yolundan geçer.
-        def apply_internal_drift!(flips)
-          @monitor.synchronize do
-            flips.each do |flip|
-              item = @doc[flip[:collection]]&.[](flip[:index])
-              next unless item.is_a?(Hash)
-
-              item["status"] = "stale" if flip[:collection] == "tasks"
-              applied_status = flip[:collection] == "tasks" ? "stale" : item["status"].to_s
-              verify_h = item["verify"].is_a?(Hash) ? item["verify"].dup : {}
-              verify_h["last_check"] = { "state" => "failed", "from" => flip[:from].to_s, "to" => applied_status,
-                                         "reason" => flip[:reason].to_s, "at" => flip[:at].to_s, "spec" => flip[:spec] }
-              item["verify"] = verify_h
-            end
-            return nil if flips.empty?
-
-            @doc["rev"] += 1
-            @updated_at = Time.now.utc
-            if @store && @storage_id
-              @store.put(type: "goal", id: @storage_id, title: row_title, body: canonical_json,
-                         tags: ["goal-ledger"], links: @last_links, status: "active")
-            end
-            @last_drift_note = DriftNote.render(snap: deep_dup(@doc))
-            log(:ledger_drift, "internal drift applied: #{flips.size} flip(s), rev #{@doc['rev']}")
-            { rev: @doc["rev"], flipped: flips.size }
-          end
-        rescue StandardError => e
-          degrade("drift persistence", e)
-          nil
-        end
+        # Gövde InternalDrift sayfasında (issue #749 extraction).
 
         # Verifier girişi: Monitor'lu FROZEN kopya — FS IO kilit dışı
         # değerlendirilir (verifier.rb disiplini).
         def snapshot_doc
           @monitor.synchronize { deep_freeze(deep_dup(@doc)) }
+        end
+
+        # Unknown-result dedup (issue #749): an unprovable read reports once
+        # per (rev, item fingerprint) — UnknownMemo is the state page.
+        def filter_fresh_unknowns(rev, unknowns)
+          @monitor.synchronize { @unknown_memo.fresh(rev, unknowns) }
+        end
+
+        def remember_unknowns(rev, unknowns)
+          @monitor.synchronize { @unknown_memo.remember(rev, unknowns) }
         end
 
         # Test/seam gözlemcisi: güncel drift notu (yoksa nil).
@@ -315,10 +291,16 @@ module Rubik
         def prune_superseded_rows!
           rows = @store.list(type: "goal").select { |s| s.tags.include?("goal-ledger") }
           own_ids = own_revision_ids
+          # Retention is CHAIN-scoped (issue #749): a suspended row is another
+          # goal's cross-process resume stamp and is live for its own session.
+          # A project-wide cap deleted the 17th-oldest live ledger's stamp, so
+          # its resume was refused forever. Only this ledger's own history is
+          # prunable here; its own suspended stamps keep the existing separate
+          # retention window.
           own = rows.select { |s| own_ids.key?(s.id) }.sort_by(&:row)
-          suspended = rows.select { |s| s.status == "suspended" }.sort_by(&:updated_at)
-          keep = (own.last(MAX_RETAINED_REVISIONS + 1) + suspended.last(MAX_RETAINED_REVISIONS)).to_set(&:id)
-          (own + suspended).map(&:id).uniq.each { |id| @store.delete(type: "goal", id: id) unless keep.include?(id) }
+          own_suspended = own.select { |s| s.status == "suspended" }.sort_by(&:updated_at)
+          keep = (own.last(MAX_RETAINED_REVISIONS + 1) + own_suspended.last(MAX_RETAINED_REVISIONS)).to_set(&:id)
+          own.each { |s| @store.delete(type: "goal", id: s.id) unless keep.include?(s.id) }
         rescue StandardError => e
           degrade("revision row pruning", e)
         end
@@ -327,6 +309,14 @@ module Rubik
           log(:patch_exhausted, "patch budget exhausted after #{@rejections} consecutive rejections; " \
                                 "ledger unchanged at rev #{@doc['rev']}")
           Result.new(status: :exhausted, rev: @doc["rev"], uri: ledger_uri)
+        end
+
+        # The terminal-write refusal's reason row (issue #749): same five-key
+        # contract as Validator rejections, so the tool renders it unchanged.
+        def finalized_rejection
+          GoalLedger.reason(:schema, op_index: nil, path: "",
+                                     message: "the goal ledger is finalized — the goal loop has ended",
+                                     hint: "no patch can change a finalized ledger; start a new !goal to plan afresh")
         end
 
         def final_result

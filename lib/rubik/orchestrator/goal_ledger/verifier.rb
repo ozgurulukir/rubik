@@ -27,24 +27,30 @@ module Rubik
 
           snap = ledger.snapshot_doc
           flips, unknowns = evaluate(snap, root_dir)
+          # Unknown reporting dedupes per (rev, item fingerprint) (issue
+          # #749): an unprovable read must not warn on every step.
+          unknowns = ledger.filter_fresh_unknowns(snap["rev"], unknowns)
           return nil if flips.empty? && unknowns.empty?
 
           outcome = flips.empty? ? nil : ledger.apply_internal_drift!(flips)
+          ledger.remember_unknowns(snap["rev"], unknowns)
           Drift.emit(trigger: trigger, ledger: ledger, flips: flips, unknowns: unknowns, rev: outcome&.dig(:rev))
           { rev: outcome&.dig(:rev), flipped: flips.size, unknowns: unknowns,
             note: flips.empty? ? nil : DriftNote.render(snap: ledger.snapshot_doc) }
         end
 
-        # Kilit dışı: snapshot frozen Hash'lerdir; yalnız disk okunur.
-        def evaluate(snap, root_dir)
+        # Kilit dışı: snapshot frozen Hash'lerdir; yalnız disk okunur. The
+        # read cache memoises per step (one evaluation pass): several items
+        # pinned to the same file read it once (issue #749).
+        def evaluate(snap, root_dir, read_cache = {})
           flips = []
           unknowns = []
-          collect(snap, "tasks", root_dir, flips, unknowns)
-          collect(snap, "environment_notes", root_dir, flips, unknowns)
+          collect(snap, "tasks", root_dir, flips, unknowns, read_cache)
+          collect(snap, "environment_notes", root_dir, flips, unknowns, read_cache)
           [flips, unknowns]
         end
 
-        def collect(snap, collection, root_dir, flips, unknowns)
+        def collect(snap, collection, root_dir, flips, unknowns, read_cache)
           items = snap[collection]
           return unless items.is_a?(Array)
 
@@ -60,7 +66,7 @@ module Rubik
             spec = item.is_a?(Hash) ? item["verify"] : nil
             next if spec.nil?
 
-            verdict, detail = run_spec(spec, root_dir)
+            verdict, detail = run_spec(spec, root_dir, read_cache)
             if verdict == :ok
               # ok hiçbir şey yapmaz (sessiz) — stale temizliği yalnızca
               # modelin normal ΔΣ patch'idir; harness asla iyileştirmez.
@@ -78,7 +84,7 @@ module Rubik
         end
 
         # -> [:ok|:failed|:unknown, reason]
-        def run_spec(raw, root_dir)
+        def run_spec(raw, root_dir, read_cache = {})
           verdict, spec_or_reason = VerifySpec.normalize(raw)
           return [:unknown, spec_or_reason] unless verdict == :ok
 
@@ -88,7 +94,7 @@ module Rubik
           if spec_or_reason[:type] == "file_exists"
             File.exist?(expanded) ? [:ok, "file_exists"] : [:failed, "file_exists #{spec_or_reason[:path]}: missing"]
           else
-            needle_read(spec_or_reason, expanded)
+            needle_read(spec_or_reason, expanded, read_cache)
           end
         rescue Errno::EACCES, Errno::EPERM => e
           [:unknown, "#{e.class.name.delete_prefix('Errno::')}: not readable"]
@@ -98,7 +104,7 @@ module Rubik
 
         # Kesilmiş okumada needle yokluğu KANITLANAMAZ → unknown (tri-state
         # dürüstlüğünün kalbi); tam okumada yokluk gerçek yokluktur → failed.
-        def needle_read(spec, expanded)
+        def needle_read(spec, expanded, read_cache)
           # Missing path is a proven false (same contract as file_exists) — never
           # let Errno::ENOENT fall through to the generic :unknown rescue.
           return [:failed, "file_contains #{spec[:path]}: missing"] unless File.exist?(expanded)
@@ -108,9 +114,11 @@ module Rubik
           # Reject non-regular files up front so they report :unknown, never hang.
           return [:unknown, "file_contains #{spec[:path]}: not a regular file"] unless File.file?(expanded)
 
-          size = File.size(expanded)
-          body = File.open(expanded, "rb") { |f| f.read(VerifySpec::READ_CAP_BYTES) }.to_s
-          body = Rubik::Platform.safe_utf8(body)
+          size, body = read_cache[expanded] ||= begin
+            byte_size = File.size(expanded)
+            content = File.open(expanded, "rb") { |f| f.read(VerifySpec::READ_CAP_BYTES) }.to_s
+            [byte_size, Rubik::Platform.safe_utf8(content)]
+          end
           return [:ok, "file_contains"] if body.include?(spec[:needle])
           return [:unknown, "read truncated at #{VerifySpec::READ_CAP_BYTES} bytes — absence unprovable"] if size > body.bytesize
 

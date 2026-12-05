@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "deep_ops"
+require_relative "verify_annotations"
 
 module Rubik
   module Orchestrator
@@ -66,6 +67,7 @@ module Rubik
             # working copy'ye SICAK kopyası yerleşir — yoksa sonraki op'lar
             # frozen Hash'lere yazmaya çalışır (sequential-op semantiği).
             op = { **op, value: deep_dup(op[:value]) } if op[:value]
+            VerifyAnnotations.strip!(op)
             # Per-op rollback: a bad op is skipped, its mutation undone.
             snapshot = deep_dup(working)
             op_reasons = apply_op(op, schema, working)

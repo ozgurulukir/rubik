@@ -119,7 +119,7 @@ module Rubik
           # yeniden yükselir — kullanıcı mesajını execute_command basar.
           # Resume üstüne ^C = askıyı terk (terminal :stopped damgası).
           goal_state.stop!("Interrupted by user (^C)")
-          finalize_goal_ledger(goal_ledger, goal_state, :stopped)
+          finalize_goal_ledger(ctx, goal_ledger, goal_state, :stopped)
           forget_suspended_goal(ctx, goal_id)
           record_pair.call("[Goal attempt interrupted after #{goal_state.step_count} steps]")
           raise
@@ -152,11 +152,13 @@ module Rubik
                                     goal_id: goal_id, record_pair: record_pair)
       end
 
-      def finalize_goal_ledger(goal_ledger, goal_state, status)
+      def finalize_goal_ledger(ctx, goal_ledger, goal_state, status)
         return unless goal_ledger
 
         goal_ledger.finalize!(status)
         goal_state.ledger_id = goal_ledger.snapshot[:storage_id]
+        # Terminal revocation (issue #749): suspension keeps GOAL_LEDGER; terminal paths drop it.
+        ctx.runtime_manager&.unprovide(Rubik::Coeffects::GOAL_LEDGER)
       end
 
       def fail_goal_turn(ctx, goal_state:, goal_ledger:, goal_id:, record_pair:,
@@ -164,7 +166,7 @@ module Rubik
         sanitized = Rubik::Platform.safe_utf8(reason.to_s)
         steps_used = steps || goal_state.step_count
         goal_state.fail!(sanitized, tokens: tokens)
-        finalize_goal_ledger(goal_ledger, goal_state, :failed)
+        finalize_goal_ledger(ctx, goal_ledger, goal_state, :failed)
         forget_suspended_goal(ctx, goal_id)
         ctx.out.puts "\n❌ Goal could not be completed: #{sanitized}"
         record_pair.call("[Goal attempt ended after #{steps_used} steps: #{sanitized}]", tokens: tokens)
@@ -231,13 +233,13 @@ module Rubik
             # Behind the loop-level GoalWait guard: an honest stop beats a false "Goal Achieved".
             reason = "Goal loop concluded with #{active} active subagent(s) still running — not marked complete"
             goal_state.stop!(reason)
-            finalize_goal_ledger(goal_ledger, goal_state, :stopped)
+            finalize_goal_ledger(ctx, goal_ledger, goal_state, :stopped)
             forget_suspended_goal(ctx, goal_id) # terminal: never revive this as a no-op resume (issue #679)
             ctx.out.puts "\n⚠️ [Rubik::Goal] #{reason}."
             record_pair.call("[Goal attempt ended after #{goal_state.step_count} steps: #{reason}]", tokens: res[:tokens])
           else
             goal_state.complete!(res[:output].to_s, tokens: res[:tokens])
-            finalize_goal_ledger(goal_ledger, goal_state, :completed)
+            finalize_goal_ledger(ctx, goal_ledger, goal_state, :completed)
             forget_suspended_goal(ctx, goal_id)
             ctx.out.puts "\n🎉 Goal Achieved in #{res[:steps]} steps!"
             ctx.out.puts res[:output]
