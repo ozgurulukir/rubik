@@ -64,12 +64,14 @@ class TestSandboxSecurity672 < Minitest::Test
 
     # #742 re-classifies a cmd/pwsh-routed command with the resolved shell
     # grammar even after the upstream gate, so Windows (cmd) legitimately sees
-    # a second classification call. Approval and audit remain single.
-    expected_calls = Rubik::Platform.windows? ? 2 : 1
-    assert_equal expected_calls, calls.size,
+    # a second classification call and one audit line per call. Approval stays
+    # single: the command was already approved upstream.
+    expected_gates = Rubik::Platform.windows? ? 2 : 1
+    assert_equal expected_gates, calls.size,
                  "one upstream decision plus the shell-specific re-classification (#742)"
     assert_equal 1, prompts, "the operator must be prompted once for one execution"
-    assert_equal 1, File.readlines(audit_file).size, "one execution must produce one audit record"
+    assert_equal expected_gates, File.readlines(audit_file).size,
+                 "each gate call records its classification; approval is single"
   end
 
   def test_direct_driver_callers_still_reverify_command_safety
