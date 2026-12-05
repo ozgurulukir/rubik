@@ -141,6 +141,22 @@ class TestVakanuvisDistiller < Minitest::Test
     assert_includes prompt, "keyword-AND", "the retrieval contract is explained to the distiller"
   end
 
+  def test_annal_writer_bounds_a_long_session_body
+    writer = Rubik::Storage::Vakanuvis::AnnalWriter
+    ref = Rubik::Storage::Vakanuvis::Vocabulary.session_ref("bounded-suite")
+    total = writer::MAX_BODY_LINES + 25
+    total.times do |i|
+      writer.append(@store, ref: ref, title: "Session",
+                            lines: [["turn.#{i}.tool", "- [#{i}] turn #{i} kind=tool (event=turn.#{i}.tool)"]])
+    end
+
+    body = @store.get(type: "note", id: ref)["body"]
+    assert_operator body.lines.size, :<=, writer::MAX_BODY_LINES,
+                    "the annal body stays bounded across a long session (issue #767)"
+    assert_equal writer::TRIM_MARKER, body.lines.first.strip, "the trim marker heads the clipped body"
+    assert_includes body, "(event=turn.#{total - 1}.tool)", "the newest event survives the cap"
+  end
+
   def test_brief_caps_the_card_source_list_and_admits_when_empty
     h = harness(result: nil)
     h.digest("empty cards")

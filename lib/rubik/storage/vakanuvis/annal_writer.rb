@@ -12,6 +12,15 @@ module Rubik
       # sonundaki `(event=<anahtar>)` hem okunabilir hem yeniden teslim
       # tekilleştirme (dedup) anahtarıdır.
       module AnnalWriter
+        # Long-session bound (issue #767): append rewrites the note in full on
+        # every event, so an uncapped body makes each append O(n) and the
+        # flush-tick footprint re-read quadratic (2000 appends ≈ 130 KB).
+        MAX_BODY_LINES = 400
+        # Stable text — no counters — so a trim cannot churn the content hash;
+        # the gate's annal footprint excludes this line explicitly. It carries
+        # no "(event=...)" key so it can never poison the dedup scan.
+        TRIM_MARKER = "- earlier annal lines trimmed to keep this note bounded"
+
         module_function
 
         def session_title(slug) = "Vakanüvis session annal — #{slug}"
@@ -121,8 +130,18 @@ module Rubik
           return existing if existing && fresh.empty?
 
           merged = ([body] + fresh.map { |_key, line| line }).reject { |l| l.to_s.strip.empty? }.join("\n")
-          Vakanuvis.upsert(store, type: "note", ref: ref, title: title, body: merged,
+          Vakanuvis.upsert(store, type: "note", ref: ref, title: title, body: capped_body(merged),
                                   tags: tags, links: links, status: Vocabulary::STATUS_ACTIVE)
+        end
+
+        # Keep the LAST lines under MAX_BODY_LINES; the marker heads the note.
+        # Redelivered events whose dedup lines were trimmed may re-append —
+        # the cap then rolls the oldest out again, so growth stays bounded.
+        def capped_body(merged)
+          lines = merged.lines.map(&:rstrip)
+          return merged if lines.size <= MAX_BODY_LINES
+
+          ([TRIM_MARKER] + lines.last(MAX_BODY_LINES - 1)).join("\n")
         end
 
         # Çok satırlı/borulu metni tek satıra indirger (annal satırları
