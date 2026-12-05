@@ -51,6 +51,9 @@ class TestToolParam < Minitest::Test
     assert_equal 0, tool.param({ "offset" => true }, :offset, type: :integer)
     assert_equal 30, tool.param({ "limit" => false }, :limit, type: :integer, default: 30)
     assert_equal 5, tool.param({ "offset" => 5.9 }, :offset, type: :integer)
+    # A non-numeric default must not leak through as a non-integer value.
+    assert_equal 0, tool.param({ "limit" => [] }, :limit, type: :integer, default: true)
+    assert_equal 0, tool.param({ "limit" => {} }, :limit, type: :integer, default: {})
   end
 
   def test_string_and_stripped_string_types

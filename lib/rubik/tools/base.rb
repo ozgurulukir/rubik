@@ -85,9 +85,10 @@ module Rubik
       # default (nil keeps the historical absent-key zero).
       def coerce_integer(value, default)
         return value.to_i if value.is_a?(Numeric) || value.is_a?(String)
-        return default.to_i if default.is_a?(Numeric) || default.is_a?(String)
 
-        default.nil? ? 0 : default
+        # The result must always honour type: :integer. A non-numeric
+        # default (true/{}/[]) is not an integer, so fall back to 0.
+        default.is_a?(Numeric) || default.is_a?(String) ? default.to_i : 0
       end
       private :coerce_integer
 

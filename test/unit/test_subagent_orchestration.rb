@@ -52,8 +52,10 @@ class TestSubagentOrchestration < Minitest::Test
     inst = @supervisor.spawn(role: "Fast Worker", prompt: "Quick task")
     elapsed = Time.now - t0
 
-    # Must return immediately (< 0.1s)
-    assert elapsed < 0.1, "spawn must return asynchronously in < 100ms, took #{elapsed}s"
+    # Must return without waiting for the task. The old 100ms bound was too
+    # tight under loaded CI runners (macOS measured 134ms); 500ms still
+    # distinguishes a non-blocking spawn from a synchronous task run.
+    assert elapsed < 0.5, "spawn must return asynchronously in < 500ms, took #{elapsed}s"
     assert_includes [:running, :completed], inst.state
   end
 
