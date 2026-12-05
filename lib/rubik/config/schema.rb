@@ -23,6 +23,9 @@ module Rubik
         "llm.rate_limit_max_delay" => { type: :integer, min: 0 },
         "llm.thinking_budget_ratio" => { type: :float, min: 0.0, max: 0.8, nullable: true },
         "llm.reasoning_effort" => { type: :enum, allowed: ["low", "medium", "high"], nullable: true },
+        # Free-form header name => value map, credential-masked on display
+        # (Redactor) and merged over providers.<key>.headers (session_header).
+        "llm.headers" => { type: :hash },
         "agent.max_steps" => { type: :integer, min: 1 },
         "agent.goal_max_steps" => { type: :integer, min: 1 },
         "agent.plan_max_steps" => { type: :integer, min: 1 },
@@ -58,6 +61,10 @@ module Rubik
         "sandbox.shell" => { type: :enum, allowed: ["auto", "bash", "pwsh", "cmd", "sh"] },
         "security.allow_safe_probes" => { type: :boolean },
         "security.command_allowlist" => { type: :array },
+        # Storage redirect must stay a plain string (~ is expanded by
+        # Layout.storage_root); redirecting it into a Hash would silently
+        # .to_s into garbage (issue #808 operator-only coverage).
+        "storage.root" => { type: :string },
         # Escape hatch for SecretPolicy: plaintext provider secrets in the
         # PROJECT config are refused by default (leak vector via commits);
         # this opt-in restores the legacy behavior per workspace.
@@ -77,6 +84,17 @@ module Rubik
         "ui.prompt_grace_window_ms" => { type: :integer, min: 0 },
         "workspace.allow_external_writes" => { type: :boolean },
         "workspace.auto_index_additional" => { type: :boolean },
+        # Issue #808: the three workspace root lists were consumed (service
+        # catalog, sandbox runner, Buffer::Manager) and/or operator-protected
+        # (DeepOps) without a schema entry, so a scalar survived the write
+        # boundary and detonated mid-session at Array(...)/.each. element_type
+        # pins each member, not just the container. rw_allowed_dirs is
+        # nullable: nil means "unset" and keeps the legacy pre-#688 fallback
+        # (Buffer::Manager derives it from allowed_external_dirs); an explicit
+        # [] revokes.
+        "workspace.additional_roots" => { type: :array, element_type: :string },
+        "workspace.allowed_external_dirs" => { type: :array, element_type: :string },
+        "workspace.rw_allowed_dirs" => { type: :array, element_type: :string, nullable: true },
         "subagents.max_concurrency" => { type: :integer, min: 1 },
         "subagents.provider_concurrency" => { type: :integer, min: 1 },
         "subagents.max_depth" => { type: :integer, min: 1 },
@@ -105,6 +123,9 @@ module Rubik
         "ui.quiet_notices" => { type: :boolean },
         "plugins.autoload_dropin" => { type: :boolean },
         "skills.enabled" => { type: :boolean },
+        # Operator-only (DeepOps): extra discovery directories re-read on every
+        # reload! (skills/manager.rb); a scalar here would crash discovery.
+        "skills.paths" => { type: :array, element_type: :string },
         "subagents.auto_apply_buffer" => { type: :boolean },
         "subagents.maestro_gate" => { type: :boolean },
         "subagents.auto_pause_on_network_error" => { type: :boolean },
@@ -178,8 +199,37 @@ module Rubik
 
             return false
           end
+          if (el_type = spec[:element_type]) && (bad_idx = val.index { |el| !element_matches?(el_type, el) })
+            msg = "#{key}[#{bad_idx}] must be a #{el_type}, got #{val[bad_idx].inspect}"
+            raise ArgumentError, msg if strict
+
+            return false
+          end
+        when :hash
+          unless val.is_a?(Hash)
+            msg = "#{key} must be a Hash, got #{val.inspect}"
+            raise ArgumentError, msg if strict
+
+            return false
+          end
         end
         true
+      end
+
+      # Issue #808: element_type narrows an :array container to homogeneous
+      # members, naming the offending index in the error ("key[1] must be a
+      # string, got 42") so an operator can jump straight to the YAML line.
+      def element_matches?(type, val)
+        case type
+        when :string then val.is_a?(String)
+        when :integer then val.is_a?(Integer)
+        when :float then val.is_a?(Numeric)
+        when :boolean then [true, false].include?(val)
+        when :symbol then val.is_a?(Symbol)
+        when :hash then val.is_a?(Hash)
+        when :array then val.is_a?(Array)
+        else true
+        end
       end
 
       # Coerce schema-backed scalar leaves inside a whole-section Hash write
