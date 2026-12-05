@@ -386,10 +386,33 @@ class TestASTCacheStore < Minitest::Test
     File.write(file_path, "def current_name; end\n")
     symbol = Rubik::AST::Symbol.new(name: "current_name", kind: :function, file: file_path, line_start: 1, line_end: 1)
 
-    assert @store.save({ file_path => [symbol] }, digests: { file_path => Digest::SHA256.file(file_path).hexdigest })
+    # The extraction digest follows the text-mode source the extractor parsed
+    # (Extractor#read_content), not the raw bytes (Windows newline translation).
+    assert @store.save({ file_path => [symbol] }, digests: { file_path => Digest::SHA256.hexdigest(File.read(file_path)) })
 
     data = JSON.parse(File.read(@store.cache_path))
     assert_equal(["current_name"], data["files"]["current.rb"]["symbols"].map { |s| s["name"] })
+  end
+
+  def test_save_matches_extraction_digest_under_windows_newline_translation
+    file_path = File.join(@temp_root, "translated.rb")
+    # On Windows File.write emits CRLF, while File.read (used by the
+    # extractor) translates it back to LF. The cache writer must hash the same
+    # text-mode view instead of the raw bytes, or every entry is dropped.
+    File.binwrite(file_path, "def translated_name; end\r\n")
+    symbol = Rubik::AST::Symbol.new(name: "translated_name", kind: :function, file: file_path, line_start: 1, line_end: 1)
+    original_read = File.method(:read)
+    translated = lambda do |path, *args|
+      path == file_path ? "def translated_name; end\n" : original_read.call(path, *args)
+    end
+
+    File.stub(:read, translated) do
+      assert @store.save({ file_path => [symbol] }, digests: { file_path => Digest::SHA256.hexdigest("def translated_name; end\n") })
+    end
+
+    data = JSON.parse(File.read(@store.cache_path))
+    assert_equal(["translated_name"], data["files"]["translated.rb"]["symbols"].map { |s| s["name"] },
+                 "a text-mode digest must not disagree with the cache writer on Windows")
   end
 
   def test_graph_save_drops_symbols_for_content_edited_after_extraction

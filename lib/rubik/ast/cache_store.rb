@@ -190,8 +190,13 @@ module Rubik
         {}
       end
 
+      # Hash the same text-mode view of the file the extractor parsed. On
+      # Windows File.read translates CRLF to LF, so hashing the raw bytes
+      # (Digest::SHA256.file) would disagree with the digest Extractor
+      # recorded for the exact source it extracted, and every entry would be
+      # dropped as "changed after extraction" (issue #768 regression).
       def hash_file(path)
-        Digest::SHA256.file(path).hexdigest
+        Digest::SHA256.hexdigest(File.read(path))
       rescue Errno::ENOENT, Errno::EACCES
         nil
       end
