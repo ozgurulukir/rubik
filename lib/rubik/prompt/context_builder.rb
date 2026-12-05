@@ -361,7 +361,10 @@ module Rubik
         text = message.to_s
         return text if text.length <= MAX_DIAGNOSTIC_MESSAGE_CHARS
 
-        truncated = text[0, MAX_DIAGNOSTIC_MESSAGE_CHARS].sub(/&[a-zA-Z]*\z/, "")
+        # Do not cut an XML entity in half. CGI.escapeHTML emits named
+        # (&amp;), decimal (&#39;) and hex (&#x27;) forms; a dangling one
+        # makes the prompt XML malformed. Strip any partial entity at the cut.
+        truncated = text[0, MAX_DIAGNOSTIC_MESSAGE_CHARS].sub(/&(?:#[xX][0-9a-fA-F]*|#\d*|[a-zA-Z]*)\z/, "")
         "#{truncated}…"
       end
       private_class_method :truncate_diagnostic_message

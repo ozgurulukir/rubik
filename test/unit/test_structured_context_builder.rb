@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../test_helper"
+require "rexml/document"
 
 class TestStructuredContextBuilder < Minitest::Test
   def setup
@@ -356,6 +357,23 @@ class TestStructuredContextBuilder < Minitest::Test
 
     assert_includes row, "&lt;"
     assert_operator row.length, :<, 3000, "the cap must apply to escaped output"
+  end
+
+  def test_build_lsp_xml_does_not_truncate_mid_entity
+    fake_lsp = Object.new
+    def fake_lsp.enabled? = true
+    def fake_lsp.status_summary = { servers: { "ruby" => { running: true } } }
+    # The apostrophe escapes to "&#39;" and straddles the 2000-char cut.
+    message = "#{'a' * 1996}'#{'b' * 10}"
+    diags = { "a.rb" => [{ "severity" => 1, "message" => message, "range" => { "start" => { "line" => 0 } } }] }
+    fake_lsp.define_singleton_method(:all_diagnostics) { diags }
+
+    xml = Rubik::Prompt::ContextBuilder.build_lsp_xml(fake_lsp)
+    row = xml.lines.find { |line| line.include?("<diagnostic ") }
+
+    assert_includes row, "…", "the long message must be truncated"
+    refute_includes row, "&#39…", "truncation must not leave an unterminated entity"
+    REXML::Document.new("<root>#{row}</root>") # raises on a dangling reference
   end
 
   def test_build_lsp_xml_caps_total_diagnostics_section
