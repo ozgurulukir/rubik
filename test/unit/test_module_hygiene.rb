@@ -167,6 +167,11 @@ class TestModuleHygiene < Minitest::Test
   def test_subagent_module_hygiene
     assert line_count("orchestrator/subagent/budget.rb") < 150, "budget.rb must stay under 150 lines"
     assert line_count("orchestrator/subagent/supervisor.rb") < 350, "supervisor.rb must stay under 350 lines"
+    # branch_buffer.rb is the issue #828 branch-manager crash-durability
+    # wiring (per-instance snapshot store) — a leaf collaborator beside
+    # spawn_transaction.rb, extracted to keep supervisor.rb under its cap.
+    assert line_count("orchestrator/subagent/branch_buffer.rb") < 70,
+           "branch_buffer.rb must stay the branch store wiring under 70 lines"
     # 365 (was 350): the guarded-transition discipline (fail_run failure
     # drain, per-wake terminal guards) costs real lines after the state
     # vocabulary itself already moved to lifecycle.rb.

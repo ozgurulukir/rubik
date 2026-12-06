@@ -365,6 +365,14 @@ module Rubik
       # conflict semantics. `on_finish` runs even on a mid-run failure, so
       # the run report (last_conflicts / last_skipped / last_applied) is
       # recorded exactly as before.
+      #
+      # Crash durability rides the attached snapshot_store (issues #811/#828):
+      # a manager WITH a store takes a forced pre-apply snapshot and opens a
+      # crash-recoverable ApplyIntentLog, so a hard crash mid-apply is replayed
+      # by SnapshotStore#recover_interrupted_apply on the next boot. A manager
+      # WITHOUT a store (a host that never attaches one) still applies safely —
+      # it degrades to plain atomic per-file writes with no restore point and
+      # no recovery log.
       def apply!(target_paths = nil, policy: nil)
         @monitor.synchronize do
           # Issue #811 step 3: force a synchronous pre-apply snapshot, bypassing
