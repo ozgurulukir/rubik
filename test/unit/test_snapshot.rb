@@ -267,4 +267,34 @@ class TestSnapshot < Minitest::Test
     assert store.undo(@manager)
     assert_equal "v2", @manager.read("a.rb")
   end
+
+  # Issue #811 step 3: apply! must force a synchronous snapshot that bypasses
+  # the #589 debounce, so an interrupted apply still has a restore point.
+  def test_apply_forces_a_snapshot_bypassing_the_debounce
+    store = Rubik::Buffer::SnapshotStore.new(storage_dir: @snap_dir, min_interval: 999_999)
+    @manager.snapshot_store = store
+    @manager.write("a.rb", "v1")
+    store.create_snapshot(@manager) # first persist lands
+    @manager.write("a.rb", "v2")
+    store.create_snapshot(@manager) # debounced away
+    files_before = Dir.children(@snap_dir).size
+
+    @manager.apply!
+
+    assert_operator Dir.children(@snap_dir).size, :>, files_before,
+                    "apply! takes a synchronous pre-apply snapshot despite the active debounce window"
+  end
+
+  def test_pre_apply_snapshot_exists_even_when_apply_is_interrupted
+    store = Rubik::Buffer::SnapshotStore.new(storage_dir: @snap_dir, min_interval: 999_999)
+    @manager.snapshot_store = store
+    @manager.write("a.rb", "v1")
+
+    Rubik::Platform.stub(:atomic_write, ->(*_a, **_k) { raise IOError, "simulated crash" }) do
+      assert_raises(Rubik::Buffer::ApplyFailedError) { @manager.apply! }
+    end
+
+    refute_empty Dir.children(@snap_dir),
+                 "a pre-apply snapshot exists even though the apply was interrupted immediately"
+  end
 end

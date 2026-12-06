@@ -6,6 +6,7 @@ require "digest"
 require "pathname"
 require "monitor"
 require_relative "apply_transaction"
+require_relative "apply_intent_log"
 require_relative "path_validator"
 require_relative "../storage/layout"
 require_relative "diff"
@@ -366,6 +367,16 @@ module Rubik
       # recorded exactly as before.
       def apply!(target_paths = nil, policy: nil)
         @monitor.synchronize do
+          # Issue #811 step 3: force a synchronous pre-apply snapshot, bypassing
+          # the #589 debounce, so an interrupted apply always leaves a known-good
+          # restore point. A snapshot failure must not abort the apply itself.
+          pre_snapshot = begin
+            @snapshot_store&.create_snapshot(self, force: true)
+          rescue StandardError => e
+            Rubik::Log.warn(:buffer, "pre-apply snapshot failed: #{e.class}: #{e.message}")
+            nil
+          end
+
           keys_to_apply = if target_paths
                             Array(target_paths).map { |p| sanitize_path(p, for_write: true) }
                           else
@@ -373,14 +384,31 @@ module Rubik
                           end
           effective_policy = (policy || external_modification_policy).to_s.downcase
 
-          result = @apply_transaction.run(keys_to_apply, effective_policy) do |applied_paths, conflicts, skipped|
-            @last_conflicts = conflicts.dup.freeze
-            @last_skipped = skipped.dup.freeze
-            @last_applied = { at: Time.now.utc, paths: applied_paths.dup.freeze } unless applied_paths.empty?
-          end
+          # Issue #811 step 4: open a crash-recoverable intent log for this
+          # apply. A hard crash leaves it incomplete so boot can recover; a
+          # Ruby-level failure writes finish! in the ensure (no replay).
+          intent = @snapshot_store && Rubik::Buffer::ApplyIntentLog.new(@snapshot_store.storage_dir)
+          consistent_snapshot_id = persisted_snapshot_id(pre_snapshot)
+          log_apply_intent(intent, :begin!, keys_to_apply, root_dir: @root_dir, snapshot_id: consistent_snapshot_id)
 
-          @event_bus&.emit(:buffer_applied, paths: result.applied.dup.freeze) unless result.applied.empty?
-          result.applied
+          begin
+            result = @apply_transaction.run(keys_to_apply, effective_policy,
+                                            on_commit: ->(path) { log_apply_intent(intent, :commit!, path) },
+                                            on_skip: ->(path) { log_apply_intent(intent, :skip!, path) },
+                                            on_conflict: ->(path) { log_apply_intent(intent, :conflict!, path) }) do |applied_paths, conflicts, skipped|
+              @last_conflicts = conflicts.dup.freeze
+              @last_skipped = skipped.dup.freeze
+              @last_applied = { at: Time.now.utc, paths: applied_paths.dup.freeze } unless applied_paths.empty?
+            end
+
+            @event_bus&.emit(:buffer_applied, paths: result.applied.dup.freeze) unless result.applied.empty?
+            result.applied
+          ensure
+            # Any Ruby-level exit closes the log so the next boot cannot replay
+            # an apply this process survived (only SIGKILL/power loss skips the
+            # ensure and leaves the log recoverable).
+            log_apply_intent(intent, :finish!)
+          end
         end
       end
 
@@ -477,7 +505,49 @@ module Rubik
         nil
       end
 
+      # The hash of the content this buffer last read from disk for `rel_path`
+      # (the common ancestor a branch forked from). nil when the file was
+      # created in-buffer with no on-disk baseline. Issue #821: branch merge
+      # consults this to tell "only the branch moved" from "both moved".
+      def original_hash(rel_path)
+        @monitor.synchronize { @original_hashes[rel_path] }
+      end
+
+      # The hash of the manager's CURRENT content for `rel_path`: the buffered
+      # (unapplied) bytes if dirty, else the on-disk bytes. Issue #821: a branch
+      # merge must compare against this, not disk alone, so a file another
+      # branch already merged into the buffer is seen as "the manager moved".
+      def current_hash(rel_path)
+        @monitor.synchronize do
+          if @buffer.key?(rel_path)
+            Digest::SHA256.hexdigest(@buffer[rel_path].to_s)
+          else
+            full_path = File.expand_path(rel_path, @root_dir)
+            File.file?(full_path) ? Digest::SHA256.hexdigest(read_file_content(full_path)) : nil
+          end
+        end
+      end
+
       private
+
+      # Best-effort intent-log write: a durability artifact must never turn a
+      # successful apply into a raw IOError, nor mask the real write failure.
+      def log_apply_intent(intent, method_name, *, **)
+        intent&.public_send(method_name, *, **)
+      rescue StandardError => e
+        Rubik::Log.warn(:buffer, "apply intent log #{method_name} failed: #{e.class}: #{e.message}")
+        nil
+      end
+
+      # The id of the snapshot only when it actually reached disk; a failed
+      # persist (e.g. a >8 MB buffer that cannot compress) leaves no restore
+      # point, so recovery must not pretend it has one.
+      def persisted_snapshot_id(snapshot)
+        return nil unless snapshot && @snapshot_store
+
+        path = File.join(@snapshot_store.storage_dir, "#{snapshot.id}.zdeflate")
+        File.exist?(path) ? snapshot.id : nil
+      end
 
       # File.binread keeps raw bytes (text-mode File.read would normalize
       # CRLF on Windows, issue #544). Valid UTF-8 bytes are re-tagged as
