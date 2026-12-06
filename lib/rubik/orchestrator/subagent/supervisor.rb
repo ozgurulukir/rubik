@@ -20,6 +20,7 @@ require_relative "completion"
 require_relative "dependency"
 require_relative "messaging"
 require_relative "activation"
+require_relative "auto_resume"
 require_relative "lineage"
 require_relative "conversation_id"
 
@@ -44,7 +45,7 @@ module Rubik
         attr_accessor :tool_registry, :router, :init
         attr_reader :root_context, :type_registry, :instances, :max_depth, :max_concurrency, :default_max_steps,
                     :max_total_steps,
-                    :provider_gate, :result_archive
+                    :provider_gate, :result_archive, :auto_resume_thread
 
         include RedeploySupervisor
         include ReaperSupervisor
@@ -57,6 +58,8 @@ module Rubik
         include ExecutionReads
         include TaskOwnershipSupervisor
         include WaitSupervisor
+        # Explicit resume_all + the bounded auto-resume sweep/reaper (issue #800).
+        include AutoResumeSupervisor
 
         def initialize(root_context:, buffer_manager: nil, tool_registry: nil,
                        provider: nil, router: nil, config: nil, root_dir: Dir.pwd, event_bus: nil, init: nil)
@@ -97,6 +100,10 @@ module Rubik
           # Retained completed-run results (issue #122): session-scoped,
           # redacted, paginated — see ResultArchive.
           @result_archive = ResultArchive.new(config: @config)
+          # Arms the reaper thread ONLY when auto-resume is configured on
+          # (subagents.auto_resume_after > 0; default 0 = today's contract).
+          @auto_resume_thread = nil
+          start_auto_resume_reaper!
 
           if @event_bus.respond_to?(:subscribe)
             # A run parking in :budget_exhausted frees its concurrency slot
@@ -145,16 +152,6 @@ module Rubik
           res = inst.respond_to?(:resume!) ? inst.resume!(additional_steps: additional_steps) : false
           notify_wait! if res
           res
-        end
-
-        def resume_all
-          resumed = @monitor.synchronize do
-            @instances.values.select(&:parked?).map do |i|
-              i.resume! ? i.id : nil
-            end.compact
-          end
-          notify_wait! unless resumed.empty?
-          resumed
         end
 
         def list(parent_id: nil)
@@ -207,6 +204,7 @@ module Rubik
         end
 
         def shutdown_all
+          stop_auto_resume_reaper!
           targets = @monitor.synchronize do
             # maestro: orderly LIFO shutdown of all instances — collect under
             # the monitor, unwind their effects outside it (#680).

@@ -165,6 +165,8 @@ module Rubik
           "network_retry_count" => 3,
           "network_backoff_base" => 0.5,
           "error_wait_timeout" => 300,
+          "auto_resume_after" => 0,
+          "max_auto_resumes" => 3,
           "question_timeout" => 300,
           # reap_finished_after: grace (sn, 0 = kapalı); tombstone_limit: sorgulanabilir mezar taşı sınırı.
           "reap_finished_after" => 300,

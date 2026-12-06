@@ -132,22 +132,21 @@ module Rubik
             ceiling = inst.respond_to?(:max_total_steps) ? "/#{inst.max_total_steps}" : ""
             ctx.out.puts "Extended budget for #{id} by #{steps} steps (total: #{inst.max_steps}#{ceiling}, " \
                          "state: #{inst.state.to_s.upcase})."
+          elsif inst.respond_to?(:max_total_steps) && inst.max_steps >= inst.max_total_steps
+            ctx.out.puts "Could not extend budget for #{id}: lifetime step limit of #{inst.max_total_steps} reached."
           else
-            msg = if inst.respond_to?(:max_total_steps) && inst.max_steps >= inst.max_total_steps
-                    "Could not extend budget for #{id}: lifetime step limit of #{inst.max_total_steps} reached."
-                  else
-                    "Could not extend budget for #{id} (not found or inactive)."
-                  end
-            ctx.out.puts msg
+            ctx.out.puts "Could not extend budget for #{id} (not found or inactive)."
           end
         end
 
         def self.handle_resume(ctx, sup, id)
           if id.to_s.strip.empty?
-            resumed = sup.resume_all
-            return ctx.out.puts "No paused subagents to resume." if resumed.empty?
+            report = sup.resume_all
+            return ctx.out.puts "No paused subagents to resume." if report[:resumed].empty? && report[:expired].empty?
 
-            ctx.out.puts "Resumed #{resumed.size} subagent(s): #{resumed.join(', ')}."
+            msg = "Resumed #{report[:resumed].size} subagent(s): #{report[:resumed].join(', ')}."
+            msg += " #{report[:expired].size} paused subagent(s) had already expired to :failed and were not resumed." unless report[:expired].empty?
+            ctx.out.puts msg
           elsif sup.resume(id)
             inst = sup.get(id)
             ctx.out.puts "Resumed subagent '#{id}' (state: #{inst.state.to_s.upcase})."

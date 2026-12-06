@@ -12,6 +12,7 @@ require_relative "journal"
 require_relative "teardown"
 require_relative "operation_tracker"
 require_relative "budget"
+require_relative "error_pause"
 require_relative "questioner"
 require_relative "reuse"
 require_relative "notices"
@@ -36,6 +37,10 @@ module Rubik
         include Questioner
         include Redeploy
         include Reaper
+        # The park-and-wait plane (issue #800): pause_on_error!,
+        # pause_and_await_budget_expansion! and the auto-resume sweep
+        # vocabulary live in ErrorPause.
+        include ErrorPause
 
         attr_accessor :parent_id, :unit, :owner_task
         # `state`: the sanctioned raw reader — display/serialization/kernel
@@ -48,7 +53,7 @@ module Rubik
                     :state, :started_at, :ended_at, :result,
                     :last_error, :storage_id, :transcript_uri, :history,
                     :context_limit, :max_output_tokens, :config, :pause_facts, :prompt_reconstructible,
-                    :run_seq, :journal, :operations
+                    :run_seq, :journal, :operations, :parked_at, :auto_resumes
 
         # Grows the per-request output cap after a truncated turn (issue
         # #610) so reasoning + the final report can both fit. Monotonic and
@@ -94,6 +99,10 @@ module Rubik
           @max_output_tokens = Rubik::Storage::Layout.config_get(@config, "llm.default_max_output_tokens", 4_096).to_i
 
           @state = :pending
+          # Auto-resume sweep vocabulary (issue #800): parked-since (monotonic)
+          # while :paused_error, plus the per-instance auto-resume counter.
+          @parked_at = nil
+          @auto_resumes = 0
           @history = []
           @inbox = Queue.new
           @owner_task = owner_task # issue #125: nil = explicitly detached (survives ^C)
@@ -195,7 +204,11 @@ module Rubik
           notify_answer!
         end
 
-        def resume!(additional_steps: nil)
+        # `auto:` marks a sweep-driven resume (issue #800) so the per-instance
+        # auto-resume counter only counts reaper wakes, never operator ones.
+        # The return stays truthful-boolean: true = the unit was actually woken,
+        # false = terminal (e.g. expired) or otherwise refused.
+        def resume!(additional_steps: nil, auto: false)
           @monitor.synchronize do
             return false if terminal?
 
@@ -203,6 +216,9 @@ module Rubik
               transition!(:running)
               @last_error = nil
               @pause_facts = nil
+              # The park vocabulary retires with the resume.
+              @parked_at = nil
+              @auto_resumes += 1 if auto
               # Error-resume grants ride the same accounting as budget grants
               # (review B4): counted, noted to the subagent's own loop — the
               # halt message must not later claim no grant ever arrived.
@@ -282,110 +298,6 @@ module Rubik
             @error_cond.broadcast
             @unit&.sync_state!
             true
-          end
-        end
-
-        # Deadline for the budget-exhausted park, mirroring error_wait_timeout
-        # (issue #553). A non-positive configured value falls back to the
-        # resilience default so a parked worker can never wait unbounded.
-        def budget_exhausted_ttl
-          raw = Rubik::Storage::Layout.config_get(@config, "subagents.error_wait_timeout", nil)
-          ttl = raw.nil? ? Resilience::DEFAULT_ERROR_WAIT_TIMEOUT : raw.to_f
-          ttl.positive? ? ttl : Resilience::DEFAULT_ERROR_WAIT_TIMEOUT
-        end
-
-        def pause_and_await_budget_expansion!(wait_timeout = nil)
-          timeout = wait_timeout || Rubik::Storage::Layout.config_get(@config, "subagents.budget_wait_timeout", 180) || 180
-          payload = nil
-          @monitor.synchronize do
-            return false unless executing?
-
-            transition!(:waiting_budget)
-            @pause_facts = { timeout: timeout }.freeze
-            payload = { id: @id, role: @role, state: @state, max_steps: @budget.max_steps,
-                        grants: @grants_received, step: @budget.current_step }
-            @unit&.sync_state!
-          end
-
-          # The object that owns the fact emits it (outside the monitor, so
-          # subscribers never run under the instance lock).
-          Notices.emit(@event_bus, Notices::BUDGET_EXHAUSTED_EVENT, payload)
-
-          exhausted_payload = nil
-          @monitor.synchronize do
-            @budget_cond.wait(timeout) if @state == :waiting_budget
-            if @state == :waiting_budget
-              transition!(:budget_exhausted)
-              exhausted_payload = { id: @id, role: @role, state: @state, max_steps: @budget.max_steps,
-                                    grants: @grants_received, step: @budget.current_step }
-              @unit&.sync_state!
-            end
-          end
-
-          Notices.emit(@event_bus, Notices::COMPLETED_EVENT, exhausted_payload) if exhausted_payload
-
-          @monitor.synchronize do
-            # Bounded parked pool (#553): an exhausted worker used to wait with
-            # NO deadline. While parked, active? excluded it from concurrency
-            # accounting and terminal_and_settled? excluded it from reaping, so
-            # an unanswered grant request leaked a live thread forever. Mirror
-            # the error-pause expiry: after error_wait_timeout with no grant,
-            # fail the run so it becomes terminal and reapable.
-            exhausted_ttl = budget_exhausted_ttl
-            @budget_cond.wait(exhausted_ttl) if @state == :budget_exhausted
-            if @state == :budget_exhausted
-              transition!(:failed)
-              # The wait fact retires with its pause (issue #751): leaving it
-              # set made state_note(:failed) borrow the paused_error halt
-              # wording for a budget death. A plain :failed narrates through
-              # last_error — nothing is invented.
-              @pause_facts = nil
-              @last_error ||= "Budget exhausted and no grant arrived within #{exhausted_ttl}s"
-              @unit&.sync_state!
-              return false
-            end
-            return false if terminal?
-
-            transition!(:running)
-            @unit&.sync_state!
-            true
-          end
-        end
-
-        def pause_on_error!(error, wait_timeout = nil)
-          timeout = wait_timeout ||
-                    Rubik::Storage::Layout.config_get(@config, "subagents.error_wait_timeout", nil) ||
-                    Resilience::DEFAULT_ERROR_WAIT_TIMEOUT
-          payload = nil
-          @monitor.synchronize do
-            return false unless executing?
-
-            transition!(:paused_error)
-            @last_error = "#{error.class}: #{error.message}"
-            @pause_facts = { timeout: timeout }.freeze
-            payload = { id: @id, role: @role, state: @state, error: @last_error }
-            @unit&.sync_state!
-          end
-
-          # The pause IS the recovery: a raising emit degrades to warn (door fallback), never to a terminal failure.
-          Notices.emit(@event_bus, Notices::ERROR_PAUSED_EVENT, payload,
-                       fallback: "[Subagent] '#{@id}' error-paused notice emit failed (#{@last_error})")
-
-          @monitor.synchronize do
-            @error_cond.wait(timeout) if error_paused?
-            if error_paused?
-              transition!(:failed)
-              @unit&.sync_state!
-              false
-            else
-              # Symmetric with the budget wake: a kill that flipped us to
-              # :canceling while parked wins — the worker must not resurrect.
-              return false if terminal?
-
-              transition!(:running)
-              @unit&.sync_state!
-              true
-            end
           end
         end
       end
