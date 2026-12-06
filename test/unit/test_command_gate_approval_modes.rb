@@ -98,7 +98,7 @@ class TestCommandGateApprovalModes < Minitest::Test
 
     assert_empty broker_records, "deny mode must not produce broker records"
     blocked = read_audit.find { |e| e["action"] == "blocked_command" }
-    assert_equal "unknown_command", blocked.dig("details", "reason")
+    assert_equal "approval_unavailable", blocked.dig("details", "reason")
   end
 
   def test_default_deny_interactive_yes_allows_with_legacy_audit_reason
