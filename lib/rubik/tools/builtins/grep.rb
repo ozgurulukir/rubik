@@ -63,8 +63,12 @@ module Rubik
         path_filter = param(args, :path, type: :stripped_string)
         ext_filter = param(args, :extension, type: :stripped_string)
 
-        path_filter, outside_error = BaseTool.normalize_path_filter(path_filter, @root_dir)
-        return ToolOutput.error(BaseTool.traversal_blocked_message(param(args, :path), @root_dir, context_index)) if outside_error
+        # Granted additional roots are consulted here so an operator-granted
+        # root is listable/greppable (issue #806); acceptance stays read-only.
+        idx = context_index
+        path_filter, outside_error = BaseTool.normalize_path_filter(path_filter, @root_dir,
+                                                                    additional_roots: BaseTool.additional_traversal_roots(idx))
+        return ToolOutput.error(BaseTool.traversal_blocked_message(param(args, :path), @root_dir, idx)) if outside_error
 
         case_sensitive = param(args, :case_sensitive, type: :flag, default: false)
         max_results = param(args, :max_results, type: :integer, default: 50)
