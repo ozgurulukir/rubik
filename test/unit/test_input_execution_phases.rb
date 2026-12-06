@@ -407,6 +407,34 @@ class TestInputExecutionPhases < Minitest::Test
                     "exhaustion re-raises so the existing handler reports the failure"
   end
 
+  def test_transient_auto_continue_uses_the_full_cap
+    @config.set("llm.max_transient_auto_continues", 2)
+    first_error = transient_error
+    second_error = transient_error("still down")
+    success = { ok: true, output: "second resume answer", tokens: { input: 1, output: 1 }, streamed: false, loop_instance: nil }
+    calls = { run: 0, resume: 0 }
+
+    fake = Object.new
+    fake.define_singleton_method(:run) do |_text, **_kw|
+      calls[:run] += 1
+      raise first_error
+    end
+    fake.define_singleton_method(:resume_turn!) do |**_kw|
+      calls[:resume] += 1
+      raise second_error if calls[:resume] == 1
+
+      success
+    end
+    @shell.define_singleton_method(:orchestrator_loop) { |_opts| fake }
+
+    @shell.execute_free_text("flaky but recovers")
+
+    assert_equal 1, calls[:run], "run() must not be re-invoked"
+    assert_equal 2, calls[:resume], "a cap of 2 must allow two auto-continues, not one"
+    assert_includes @output.string, "auto-continuing (2/2)"
+    assert_equal "second resume answer", @shell.conversation_history.last[:content]
+  end
+
   # ------------------------------------------------------------------
   # Run phase: budget-exhausted continue prompt (run_free_text_loop)
   # ------------------------------------------------------------------

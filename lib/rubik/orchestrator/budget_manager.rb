@@ -80,11 +80,23 @@ module Rubik
       def track_token_usage!(res)
         return unless res.respond_to?(:usage) && res.usage
 
-        in_tokens = res.usage[:input_tokens] || res.usage["input_tokens"] || 0
+        usage = res.usage
+        # Provider-reported cached prompt tokens still occupy the context
+        # window; Anthropic's input_tokens excludes them, so sum them in
+        # (default-on prompt caching would otherwise undercount and silence
+        # the truncation warning).
+        in_tokens = usage_field(usage, :input_tokens) +
+                    usage_field(usage, :cache_read_input_tokens) +
+                    usage_field(usage, :cache_creation_input_tokens)
         @deps.total_tokens[:input] += in_tokens
-        @deps.total_tokens[:output] += res.usage[:output_tokens] || res.usage["output_tokens"] || 0
+        @deps.total_tokens[:output] += usage_field(usage, :output_tokens)
         warn_context_truncation!(in_tokens)
       end
+
+      def usage_field(usage, key)
+        (usage[key] || usage[key.to_s]).to_i
+      end
+      private :usage_field
 
       # Plan 61 D-1: usage input_tokens is the server's ground truth. When
       # it approaches the configured window the provider (not the compactor)

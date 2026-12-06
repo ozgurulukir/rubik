@@ -140,6 +140,48 @@ class TestGoalTransientAutoResume < Minitest::Test
     refute_nil @registry.latest, "exhaustion leaves the goal suspended, not silently dropped"
   end
 
+  # Fails the first resume with a transient error, succeeds on the next.
+  class FailThenSucceedLoop
+    attr_reader :resume_calls, :total_tokens
+
+    def initialize(success_result:)
+      @resume_calls = 0
+      @success_result = success_result
+      @total_tokens = { input: 0, output: 0 }
+    end
+
+    def resume!(*)
+      @resume_calls += 1
+      raise Rubik::LLM::ClientError.new("still down", transient: true) if @resume_calls == 1
+
+      @success_result
+    end
+  end
+
+  def test_auto_resume_allows_the_full_cap
+    ctx = build_ctx(cap: 2)
+    loop = FailThenSucceedLoop.new(success_result: { ok: true, output: "done", steps: 4, tokens: { input: 1, output: 1 } })
+
+    suspend(ctx, loop, transient: true)
+
+    assert_equal 2, loop.resume_calls, "a cap of 2 must allow two auto-resumes, not one"
+    assert_nil @registry.latest, "the successful resume completes the goal"
+  end
+
+  def test_non_transient_suspension_does_not_consume_the_auto_budget
+    ctx = build_ctx(cap: 1)
+    first = FakeLoop.new(resume_result: { ok: true, output: "done", steps: 4, tokens: { input: 1, output: 1 } })
+
+    suspend(ctx, first, transient: false)
+    assert_equal 0, first.resume_calls, "a non-transient suspension never auto-resumes"
+    assert_equal 0, @registry.latest.auto_attempt
+
+    second = FakeLoop.new(resume_result: { ok: true, output: "done", steps: 4, tokens: { input: 1, output: 1 } })
+    suspend(ctx, second, transient: true)
+
+    assert_equal 1, second.resume_calls, "the transient suspension still gets its full auto budget"
+  end
+
   def test_cap_zero_preserves_todays_operator_only_contract
     ctx = build_ctx(cap: 0)
     loop = FakeLoop.new(resume_result: { ok: true, output: "done", steps: 4, tokens: { input: 1, output: 1 } })

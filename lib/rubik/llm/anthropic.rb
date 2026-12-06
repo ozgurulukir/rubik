@@ -126,13 +126,18 @@ module Rubik
         end
 
         usage = res_json["usage"] || {}
+        usage_tokens = {
+          input_tokens: usage["input_tokens"] || 0,
+          output_tokens: usage["output_tokens"] || 0
+        }
+        # Prompt caching reports cached prompt tokens separately; keep them so
+        # budget accounting does not undercount a cached Anthropic response.
+        usage_tokens[:cache_read_input_tokens] = usage["cache_read_input_tokens"] if usage["cache_read_input_tokens"]
+        usage_tokens[:cache_creation_input_tokens] = usage["cache_creation_input_tokens"] if usage["cache_creation_input_tokens"]
 
         Response.new(
           text: text,
-          usage: {
-            input_tokens: usage["input_tokens"] || 0,
-            output_tokens: usage["output_tokens"] || 0
-          },
+          usage: usage_tokens,
           raw: res_json,
           tool_calls: parsed_tool_calls,
           thought: thought

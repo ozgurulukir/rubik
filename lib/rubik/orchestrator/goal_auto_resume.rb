@@ -8,8 +8,8 @@ module Rubik
     # Issue #820: bounded automatic re-entry for a goal run that suspended on
     # a transient provider error. Reuses GoalSession's in-process resume seam
     # (resume_in_process → Loop#resume!) rather than inventing a second path;
-    # the attempt counter is the hard ceiling, and exhaustion leaves the goal
-    # honestly suspended for `!goal resume`.
+    # `auto_attempt` is a dedicated ceiling (NOT the total suspension count),
+    # and exhaustion leaves the goal honestly suspended for `!goal resume`.
     module GoalAutoResume
       module_function
 
@@ -21,14 +21,23 @@ module Rubik
 
         registry = Rubik::Coeffects.get(ctx.runtime_manager&.context, Rubik::Coeffects::GOAL_REGISTRY)
         entry = registry&.fetch(goal_id)
-        return unless entry && entry.attempt <= max
+        # Gate on the dedicated auto-continue counter, not entry.attempt: a
+        # non-transient suspension (output truncation, manual re-suspend) must
+        # not consume a transient auto-continue allowance.
+        used = entry&.auto_attempt.to_i
+        return unless entry && used < max
 
+        entry.auto_attempt = used + 1
         Rubik::Log.info(:orchestrator,
                         "[rubik] transient goal suspension (#{entry.reason}); auto-resuming " \
-                        "#{entry.attempt}/#{max} without operator input")
+                        "#{entry.auto_attempt}/#{max} without operator input")
         ctx.out.puts "🤖 [Rubik::Goal] Transient provider error — auto-resuming " \
-                     "(#{entry.attempt}/#{max}) without `!goal resume`."
+                     "(#{entry.auto_attempt}/#{max}) without `!goal resume`."
         GoalSession.resume_in_process(ctx, entry)
+      rescue StandardError => e
+        # A failed auto-resume must leave the goal suspended for the operator
+        # instead of replacing the suspension path with a crash.
+        Rubik::Log.warn(:orchestrator, "goal auto-resume failed: #{e.class}: #{e.message}")
       end
     end
   end

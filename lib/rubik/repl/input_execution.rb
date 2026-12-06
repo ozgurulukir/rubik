@@ -325,18 +325,22 @@ module Rubik
       def run_free_text_loop_with_auto_continue!(orchestrator, text, renderer, md_stream)
         max_continues = Rubik::Storage::Layout.config_get(@config, "llm.max_transient_auto_continues", 0).to_i
         attempts = 0
-        begin
-          run_free_text_loop(orchestrator, text)
+        # The rescue lives INSIDE the loop so a transient error raised by a
+        # resumed turn is caught again and consumes the next allowance; a
+        # bare begin/rescue/resume only ever continues once, making the cap
+        # behave as a boolean.
+        loop do
+          return attempts.zero? ? run_free_text_loop(orchestrator, text) : resume_free_text_loop(orchestrator, renderer, md_stream)
         rescue Rubik::LLM::ClientError => e
           raise unless e.respond_to?(:transient?) && e.transient? && attempts < max_continues
 
           attempts += 1
+          message = Rubik::Platform.safe_utf8(e.message)
           Rubik::Log.info(:repl,
-                          "[rubik] transient LLM error on the main turn (#{e.class}: #{e.message}); " \
+                          "[rubik] transient LLM error on the main turn (#{e.class}: #{message}); " \
                           "auto-continuing #{attempts}/#{max_continues} without operator input")
           @output.puts "\n⚠️ [Rubik::LLM] Transient provider error — auto-continuing " \
                        "(#{attempts}/#{max_continues}) without a keystroke."
-          resume_free_text_loop(orchestrator, renderer, md_stream)
         end
       end
 

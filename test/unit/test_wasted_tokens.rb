@@ -35,6 +35,25 @@ class TestWastedTokens < Minitest::Test
     end
   end
 
+  # A provider whose first (overflow) attempt bills tokens then fails; the
+  # overflow recovery retries and the second attempt succeeds.
+  class OverflowThenSuccessProvider < Rubik::LLM::BaseProvider
+    def initialize
+      super
+      @calls = 0
+    end
+
+    def stream_chat(_messages, _opts = {}, &block)
+      @calls += 1
+      if @calls == 1
+        block.call(Rubik::LLM::Chunk.new(usage: { input_tokens: 111, output_tokens: 11 }))
+        raise Rubik::LLM::ClientError.new("prompt is too long", transient: false)
+      end
+      block.call(Rubik::LLM::Chunk.new(text_delta: "recovered", usage: { input_tokens: 5, output_tokens: 2 }))
+      []
+    end
+  end
+
   class ShellLedger
     include Rubik::REPL::WastedTokens
   end
@@ -59,6 +78,12 @@ class TestWastedTokens < Minitest::Test
       @max_output_tokens = 4_096
       @budget_manager = Object.new.tap { |o| o.define_singleton_method(:estimate_tokens_from_history) { 100 } }
     end
+
+    def mark_last_turn_streamed!(value)
+      @last_turn_streamed = value
+    end
+
+    def emergency_compact_and_notify!(_reason); end
   end
 
   def test_failed_stream_records_wasted_tokens_on_the_shell
@@ -70,6 +95,27 @@ class TestWastedTokens < Minitest::Test
 
     assert_equal({ input: 300, output: 20 }, shell.wasted_tokens,
                  "the discarded attempt's reported tokens are accounted as wasted")
+  end
+
+  def test_overflow_retry_records_the_discarded_first_attempt
+    shell = ShellLedger.new
+    loop_obj = LoopWithShell.new(provider: OverflowThenSuccessProvider.new, shell: shell)
+    manager = Rubik::Orchestrator::StreamManager.new(loop_obj)
+
+    manager.execute_streaming_request({})
+
+    assert_equal({ input: 111, output: 11 }, shell.wasted_tokens,
+                 "the first attempt's billed tokens survive the internal overflow retry")
+  end
+
+  def test_usage_of_folds_cache_tokens_into_input
+    chunks = [Rubik::LLM::Chunk.new(usage: { input_tokens: 10, cache_read_input_tokens: 90,
+                                             cache_creation_input_tokens: 5, output_tokens: 7 })]
+
+    usage = Rubik::LLM::ChunkAssembler.usage_of(chunks)
+
+    assert_equal 105, usage[:input_tokens], "cached prompt tokens count as billed input"
+    assert_equal 7, usage[:output_tokens]
   end
 
   def test_wasted_tokens_accumulate_across_failures

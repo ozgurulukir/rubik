@@ -177,15 +177,15 @@ module Rubik
                             goal_text:, goal_id:, record_pair:, reason:, tokens: nil, transient: false)
         reason = Rubik::Platform.safe_utf8(reason.to_s)
         attempt = suspended_attempt(ctx, goal_id) + 1
-        # Ledger id BEFORE suspend!: ledger.suspend! changes storage_id (resume_cross_process order).
+        registry = goal_registry_for(ctx)
+        # auto_attempt (not total attempt) gates the transient ceiling; ledger id BEFORE suspend! (suspend! changes storage_id).
         goal_state.ledger_id = goal_ledger.snapshot[:storage_id] if goal_ledger
         goal_state.suspend!(reason, tokens: tokens)
         goal_ledger&.suspend!(suspend_stamp_meta(goal_state, goal_id, reason, attempt))
-        registry = goal_registry_for(ctx)
         registry.register(Rubik::Orchestrator::GoalRegistry::Entry.new(
                             goal_id: goal_id, goal_text: goal_text, loop: orchestrator,
                             goal_state: goal_state, ledger: goal_ledger, reason: reason.to_s,
-                            suspended_at: Time.now, attempt: attempt
+                            suspended_at: Time.now, attempt: attempt, auto_attempt: registry.fetch(goal_id)&.auto_attempt.to_i
                           ))
         ctx.out.puts "\n⏸️ [Rubik::Goal] Suspended after #{goal_state.step_count} steps: #{reason}"
         ctx.out.puts "   Loop, counters and Σ ledger are preserved — resume with `!goal resume`."

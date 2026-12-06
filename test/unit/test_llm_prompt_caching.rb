@@ -52,9 +52,11 @@ class TestLLMPromptCaching < Minitest::Test
   end
 
   def test_config_default_is_auto
-    config = Rubik::Config.new(root_dir: Dir.mktmpdir("rubik_pc"), home_dir: Dir.mktmpdir("rubik_pc_home"))
+    home_dir = Dir.mktmpdir("rubik_pc_home")
+    config = Rubik::Config.new(root_dir: Dir.mktmpdir("rubik_pc"), home_dir: home_dir)
     assert_equal "auto", config.fetch("llm.prompt_caching")
   ensure
-    FileUtils.remove_entry(config.root_dir) if config&.root_dir && File.exist?(config.root_dir)
+    remove_temp_dir(config.root_dir) if config&.root_dir
+    remove_temp_dir(home_dir) if home_dir
   end
 end

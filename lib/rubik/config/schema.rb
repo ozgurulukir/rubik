@@ -16,7 +16,7 @@ module Rubik
         "llm.max_auto_continues" => { type: :integer, min: 0 },
         # Issue #820: hard ceiling on unattended main-turn auto-continues after
         # a transient provider error. 0 = today's operator-typed `continue`.
-        "llm.max_transient_auto_continues" => { type: :integer, min: 0 },
+        "llm.max_transient_auto_continues" => { type: :integer, min: 0, max: 10 },
         # HTTP transport retry budgets (llm/client.rb post_json). 0 disables
         # a budget; backoff_base is seconds; max_wall_clock bounds all retries.
         "llm.max_retries" => { type: :integer, min: 0 },
