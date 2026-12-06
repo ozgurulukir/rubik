@@ -4,12 +4,12 @@ require_relative "../../log"
 require_relative "../../events"
 require_relative "../../platform"
 require_relative "budget"
+require_relative "notices/conflicts"
 
 module Rubik
   module Orchestrator
     module Subagent
-      # THE single vocabulary home for subagent notices: event names and payloads
-      # enter, two channel renderings leave (user: REPL hints; model: tool-oriented).
+      # THE single vocabulary home for subagent notices: events enter, two channel renderings leave.
       module Notices
         module_function
 
@@ -94,6 +94,7 @@ module Rubik
           # Kanonik referanslar (#122/#129): sonuç + transcript okuma adresleri bildirimle taşınır.
           notice[:result_ref] = payload[:result_ref].to_s if payload[:result_ref]
           notice[:transcript_ref] = payload[:transcript_ref].to_s if payload[:transcript_ref]
+          notice[:conflicts] = Conflicts.hash_conflicts(payload[:conflicts]) if kind == :completed && Array(payload[:conflicts]).any?
           # B11: grant/step markers make repeated pauses distinguishable.
           notice[:grants] = payload[:grants].to_i if kind == :budget_exhausted && payload[:grants].to_i.positive?
           notice[:step] = payload[:step].to_i if kind == :budget_exhausted && payload[:step].to_i.positive?
@@ -129,9 +130,9 @@ module Rubik
             when "failed"
               "❌ [Subagent Failed] [#{notice[:id]}] '#{notice[:role]}' - FAILED. Call manage_subagents(action: 'status', conversation_id: '#{notice[:id]}') for the error."
             when "completed"
-              "⚡ [Subagent Completed] [#{notice[:id]}] '#{notice[:role]}' - COMPLETED"
+              "⚡ [Subagent Completed] [#{notice[:id]}] '#{notice[:role]}' - COMPLETED#{Conflicts.clause(notice)}"
             else
-              "🏁 [Subagent Finished] [#{notice[:id]}] '#{notice[:role]}' - #{notice[:state].to_s.upcase}"
+              "🏁 [Subagent Finished] [#{notice[:id]}] '#{notice[:role]}' - #{notice[:state].to_s.upcase}#{Conflicts.clause(notice)}"
             end
           end
         end
@@ -141,6 +142,7 @@ module Rubik
           attrs[:max_steps] = notice[:max_steps] if notice[:kind] == :budget_exhausted
           attrs[:result_ref] = notice[:result_ref] if notice[:result_ref]
           attrs[:transcript_ref] = notice[:transcript_ref] if notice[:transcript_ref]
+          attrs[:conflicts] = Conflicts.attr_value(notice[:conflicts]) if notice[:conflicts]
           reason_kinds = [:context_compacted, :auto_apply_failed, :error_paused, :message, :task, :question]
           attrs[:reason] = notice[:reason] if reason_kinds.include?(notice[:kind]) && !notice[:reason].to_s.empty?
           attrs[:timeout] = notice[:timeout] if notice[:kind] == :question && notice[:timeout]
@@ -183,7 +185,7 @@ module Rubik
             elsif notice[:state] == "cancelled"
               "The task was cancelled (^C): this execution will produce no result. Spawn a fresh subagent if the work is still needed."
             else
-              "Retrieve the full result with #{notice[:result_ref].to_s.empty? ? wait_hint(notice[:id]) : "read_file(path: '#{notice[:result_ref]}')"}."
+              Conflicts.completed_guidance(notice)
             end
           end
         end

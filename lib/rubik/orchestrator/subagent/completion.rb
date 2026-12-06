@@ -90,8 +90,7 @@ module Rubik
         def merge_branch_buffer(inst)
           return unless inst.buffer_manager && @buffer_manager && inst.buffer_manager != @buffer_manager
 
-          result = BranchMerge.merge_and_report(inst.buffer_manager, @buffer_manager, event_bus: @event_bus, id: inst.id)
-          (@branch_merge_conflicts ||= {})[inst.id] = result.conflicts unless result.conflicts.empty?
+          (@branch_merge_conflicts ||= {})[inst.id] = ConflictSidecars.merge_and_retain(inst.buffer_manager, @buffer_manager, @config, inst.id, event_bus: @event_bus)
         end
       end
     end
