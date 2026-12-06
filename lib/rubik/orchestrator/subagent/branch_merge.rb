@@ -22,6 +22,14 @@ module Rubik
       #
       # The merge stays non-transactional (the #146 partial-progress contract):
       # conflicts are reported per-file and the rest of the branch still merges.
+      #
+      # Issue #826: a conflict must not discard the losing branch content. The
+      # completion choreography (CompletionSupervisor#merge_branch_buffer)
+      # retains BOTH sides of each conflict as crash-durable sidecar files
+      # under ~/.rubik/conflicts/<project-slug>/<instance-id>/ (written via
+      # Rubik::Platform.atomic_write) and the completion notice carries the
+      # absolute sidecar ref per conflict, so the model can read the losing
+      # branch content back and re-apply the intended edit manually.
       module BranchMerge
         Conflict = Struct.new(:path, :branch_digest, :manager_digest, keyword_init: true)
         Result = Struct.new(:written, :conflicts, :superseded, keyword_init: true)
