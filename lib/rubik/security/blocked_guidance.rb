@@ -61,6 +61,17 @@ module Rubik
                     "If genuinely required and safe, the operator can allowlist it once:",
                     "  !allow-cmd add #{quoted}"
                   ]
+                elsif kind == :approval_unavailable
+                  # Issue #805: same fail-closed unknown verdict, but this
+                  # session has no interactive approval channel — nobody could
+                  # be asked. Guidance stays operator-side; the requester can
+                  # only surface the request.
+                  [
+                    "Security blocked: #{message}",
+                    "No interactive operator approval is available in this session, so nobody could be asked.",
+                    "If genuinely required and safe, ask the operator to allowlist it once:",
+                    "  !allow-cmd add #{quoted}"
+                  ]
                 elsif kind == :classifier_error
                   # AST walk crashed (fail-closed): the command was never
                   # classified, so no rule matched — blame-free guidance

@@ -89,7 +89,11 @@ class TestCommandGateApprovalModes < Minitest::Test
         g.verify_command_safety!(UNKNOWN_CMD, shell: non_interactive_shell)
       end
 
-      assert_equal :unknown_command, error.kind
+      # Issue #805 (merged before #809): a non-interactive session has no
+      # approval channel, so the deny-mode verdict is :approval_unavailable
+      # ("nobody could be asked") — the broker-record-free static behaviour
+      # this test pins is unchanged.
+      assert_equal :approval_unavailable, error.kind
     end
 
     assert_empty broker_records, "deny mode must not produce broker records"

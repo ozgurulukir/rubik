@@ -2,8 +2,26 @@
 
 require "securerandom"
 
+require_relative "../errors"
+require_relative "../log"
+
 module Rubik
   module Platform
+    # Issue #811 (fail-closed durability): a data fsync that fails means the
+    # write's durability cannot be established, so atomic_write must report
+    # failure instead of returning success. `path` names the file that was
+    # being written; the original fsync failure rides Exception#cause (the
+    # error is raised from inside the fsync rescue, like Buffer's
+    # ApplyFailedError convention).
+    class DurabilityError < Rubik::Error
+      attr_reader :path
+
+      def initialize(path, cause)
+        @path = path
+        super("durability could not be established for #{path} (fsync failed: #{cause.class}: #{cause.message})")
+      end
+    end
+
     # File system operations (atomic writes, newline normalization).
     # Extracted from lib/rubik/platform.rb (Plan 86 D-4).
     module FileSystem
@@ -40,8 +58,14 @@ module Rubik
             f.flush
             begin
               f.fsync
-            rescue StandardError, ScriptError
-              nil
+            rescue StandardError, ScriptError => e
+              # Issue #811 step 2 (fail-closed): the old swallow reported a
+              # successful atomic write on filesystems that cannot fsync.
+              # The target is untouched here (the rename has not run) and
+              # the ensure block below still removes our temp file; callers
+              # now see DurabilityError and choose to abort or to log and
+              # continue.
+              raise DurabilityError.new(target_path, e)
             end
           end
 
@@ -61,6 +85,14 @@ module Rubik
             debug_warn("atomic_write failed for #{target_path}: #{e.class}: #{e.message}")
             raise
           end
+
+          # Issue #811 step 1: a rename is atomic but not durable — ext4/btrfs
+          # reorder can roll the directory entry back after this call returned
+          # successfully. Force the containing directory to disk BEFORE the
+          # ensure below unlinks the temp file. Best-effort by design (see
+          # fsync_parent_directory): only the data fsync above carries the
+          # fail-closed contract.
+          fsync_parent_directory(target_path)
         ensure
           # Only remove the temp file we created; never delete a pre-placed
           # path (e.g. an attacker's symlink) that made O_EXCL fail.
@@ -72,6 +104,29 @@ module Rubik
             end
           end
         end
+      end
+
+      # Best-effort parent-directory fsync for atomic_write (issue #811).
+      # POSIX: a directory opened read-only can be fsynced to make the
+      # rename's directory entry durable. Windows cannot File.open a
+      # directory, so the platform guard skips it there; unsupported
+      # answers (EINVAL/ENOSYS/EBADF/ENOENT, NotImplementedError) and any
+      # other failure are tolerated quietly with a debug log — never a
+      # raise, never Kernel#warn. Unlike the data fsync this is explicitly
+      # NOT fail-closed: the issue licenses best-effort for the directory
+      # fsync only.
+      def fsync_parent_directory(target_path)
+        return if windows?
+
+        File.open(File.dirname(target_path), File::RDONLY, &:fsync)
+      rescue Errno::EINVAL, Errno::ENOSYS, Errno::EBADF, Errno::ENOENT, NotImplementedError => e
+        Rubik::Log.debug(:platform,
+                         "atomic_write: parent-directory fsync unsupported for #{target_path} (#{e.class}); " \
+                         "rename entry not forced durable")
+      rescue StandardError, ScriptError => e
+        Rubik::Log.debug(:platform,
+                         "atomic_write: parent-directory fsync failed for #{target_path} " \
+                         "(#{e.class}: #{e.message}); rename entry not forced durable")
       end
 
       def normalize_newlines(content)

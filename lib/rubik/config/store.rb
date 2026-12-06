@@ -38,6 +38,7 @@ module Rubik
         end
       end
 
+      # Compatibility/test seam only: since #772 production saves end in atomic_write (PStore's in-place save is not crash-durable; see #807).
       def transaction(scope = :project, read_only: false, &)
         store = store_for(scope)
         store.transaction(read_only, &)

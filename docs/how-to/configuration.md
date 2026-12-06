@@ -651,6 +651,8 @@ repair:
 
 > ℹ️ **Honest Network Policy:** In direct host execution (`sandbox.enabled: false`), Rubik does not inject deceptive `127.0.0.1:9999` proxy environment variables. Real hardware/kernel-level network isolation is provided only while the sandbox is active (`--unshare-net` with `bwrap`, `--network none` with `docker`/`podman`).
 
+> ⚠️ **`run_command` scope (chdir fence):** the command sandbox — in direct host execution AND under drivers — validates only the *starting directory* (`chdir`) against the allowed roots; it does not parse or contain absolute paths named inside command arguments, so `touch /tmp/x` executes even though the edit tools refuse `write_file /tmp/x` for the same path. The sanctioned writable area for throwaway agent files is `workspace.scratch_dir` (see the workspace block below): one session-scoped directory granted to BOTH the edit tools and the shell by construction. Any path outside the workspace and that scratch area needs an explicit operator grant (`!workspace add`, `!allow-dir`).
+
 
 # ------------------------------------------------------------------------------
 # 📁 8. Context Scanning and Smart Compaction (Context Engine & Compactor)
@@ -729,8 +731,20 @@ workspace:
   additional_roots: []
   # External directories the model may read via sandbox commands (e.g.: /tmp, C:/temp)
   allowed_external_dirs: []
+  # External directories the model may WRITE without approval (operator-only).
+  # null = unset: every configured allowed_external_dirs entry keeps its legacy
+  # read-write default; an explicit [] revokes write access everywhere outside
+  # the workspace roots; an explicit list is exact.
+  rw_allowed_dirs: null
   # Should writes to the additional root directories be allowed? (false: read-only, true: read-write)
   allow_external_writes: false
+  # Session scratch root for throwaway agent files (issue #805). null (default):
+  # a unique per-session temp dir is derived under the OS temp dir (created 0700,
+  # deleted at session shutdown) and granted to BOTH the edit tools (write_file /
+  # replace_file_content) and run_command, so the two guardrails agree. ""
+  # (empty string) disables scratch entirely; an explicit path is used as the
+  # scratch root as-is (created if missing). Operator-only: agents cannot change it.
+  scratch_dir: null
   # Should the additional root directories be included in the AST semantic graph and context index?
   auto_index_additional: true
 
@@ -895,6 +909,14 @@ subagents:
   # Automatic wait duration for an error-paused subagent (s) —
   # if no resume arrives within this window, it finalizes as failed:
   error_wait_timeout: 300
+  # Auto-resume sweep (issue #800): a subagent parked on a provider error is
+  # automatically resumed once it has been parked for at least this many
+  # seconds (0 = disabled — only an explicit resume wakes a parked unit,
+  # today's behavior). The per-instance resume counter may not exceed
+  # max_auto_resumes, so a permanently broken provider cannot spin, and a
+  # unit with no budget left for another step is never auto-resumed:
+  auto_resume_after: 0
+  max_auto_resumes: 3
   # On a network error, put the subagent into an error pause (true); false = drop it outright:
   auto_pause_on_network_error: true
   # Vakanuvis background chronicler (plan 2026-10-04 K1-K9 + v2 2026-10-06) —
