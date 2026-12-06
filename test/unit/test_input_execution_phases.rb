@@ -436,6 +436,68 @@ class TestInputExecutionPhases < Minitest::Test
   end
 
   # ------------------------------------------------------------------
+  # Issue #827 item 2: an operator-resumed turn rides the same bounded
+  # auto-continue wrapper (resume_first: — attempt one is already a
+  # Loop#resume_turn!, never a fresh run()).
+  # ------------------------------------------------------------------
+
+  def stub_resumed_loop_for_auto_continue(resume_error: nil, resume_result: nil)
+    fake, calls = stub_resumable_loop(resume_error: resume_error, resume_result: resume_result)
+    # execute_resumed_turn! reads the loop's own budget for the display phase;
+    # the resume stash announcement reads its progress, and the settle phase
+    # merges the loop's tool history.
+    fake.define_singleton_method(:max_steps) { 50 }
+    fake.define_singleton_method(:step_count) { 12 }
+    fake.define_singleton_method(:history) { [] }
+    fake.define_singleton_method(:buffer_manager) { nil }
+    [fake, calls]
+  end
+
+  def test_transient_error_on_operator_resumed_turn_auto_continues
+    @config.set("llm.max_transient_auto_continues", 2)
+    first_error = transient_error
+    success = { ok: true, output: "resumed recovery", tokens: { input: 1, output: 1 }, streamed: false, loop_instance: nil }
+    calls = { run: 0, resume: 0 }
+    fake = Object.new
+    fake.define_singleton_method(:run) { |_text, **_kw| calls[:run] += 1 }
+    fake.define_singleton_method(:resume_turn!) do |**_kw|
+      calls[:resume] += 1
+      raise first_error if calls[:resume] == 1
+
+      success
+    end
+    # execute_resumed_turn! reads the loop's own budget for the display phase;
+    # the resume stash announcement reads its progress, and the settle phase
+    # merges the loop's tool history.
+    fake.define_singleton_method(:max_steps) { 50 }
+    fake.define_singleton_method(:step_count) { 12 }
+    fake.define_singleton_method(:history) { [] }
+    fake.define_singleton_method(:buffer_manager) { nil }
+    @shell.stash_resumable_turn!(fake)
+
+    assert @shell.execute_resumed_turn!
+
+    assert_equal 0, calls[:run], "a resumed turn never re-invokes run() (duplicate-suppression contract)"
+    assert_equal 2, calls[:resume], "the transient error is caught and recovery re-enters the resume seam"
+    assert_includes @output.string, "auto-continuing"
+    assert_equal "resumed recovery", @shell.conversation_history.last[:content]
+    refute @shell.resumable_turn?, "a settled resumed turn leaves no stale stash behind"
+  end
+
+  def test_non_transient_error_on_operator_resumed_turn_still_surfaces
+    @config.set("llm.max_transient_auto_continues", 2)
+    fake, calls = stub_resumed_loop_for_auto_continue(resume_error: Rubik::LLM::ClientError.new("bad request shape", transient: false))
+    @shell.stash_resumable_turn!(fake)
+
+    @shell.execute_resumed_turn!
+
+    assert_equal 1, calls[:resume], "a non-transient error must never auto-continue"
+    assert_includes @output.string, "[Rubik::LLM Error] bad request shape"
+    refute_includes @output.string, "auto-continuing"
+    assert @shell.resumable_turn?, "the surfaced error re-stashes the turn for the operator"
+  end
+
+  # ------------------------------------------------------------------
   # Run phase: budget-exhausted continue prompt (run_free_text_loop)
   # ------------------------------------------------------------------
 
