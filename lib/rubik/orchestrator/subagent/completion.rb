@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "notices"
+require_relative "branch_merge"
 require_relative "../auto_apply"
 
 module Rubik
@@ -50,7 +51,7 @@ module Rubik
           Notices.emit(@event_bus, Notices::COMPLETED_EVENT,
                        { id: inst.id, role: inst.role, state: inst.state, max_steps: inst.max_steps,
                          storage_id: inst.storage_id, result_ref: (inst.result_ref if inst.settled?),
-                         transcript_ref: inst.transcript_ref })
+                         transcript_ref: inst.transcript_ref, conflicts: (@branch_merge_conflicts && @branch_merge_conflicts[inst.id]) || [] })
         end
 
         # The result archive's single write site (issue #122): a settled run
@@ -86,12 +87,12 @@ module Rubik
           end
         end
 
+        # Issue #821: conflict-aware merge; conflicts ride the completion notice (#146).
         def merge_branch_buffer(inst)
           return unless inst.buffer_manager && @buffer_manager && inst.buffer_manager != @buffer_manager
 
-          inst.buffer_manager.dirty_files.each_key do |path|
-            @buffer_manager.write(path, inst.buffer_manager.read(path))
-          end
+          result = BranchMerge.merge_and_report(inst.buffer_manager, @buffer_manager, event_bus: @event_bus, id: inst.id)
+          (@branch_merge_conflicts ||= {})[inst.id] = result.conflicts unless result.conflicts.empty?
         end
       end
     end

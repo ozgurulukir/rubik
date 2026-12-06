@@ -50,7 +50,7 @@ module Rubik
       # @return [Result] applied/conflicts/skipped for a completed run
       # @raise [ApplyFailedError] on the first failed write, with the
       #   structured partial-progress report attached
-      def run(keys_to_apply, effective_policy, &on_finish)
+      def run(keys_to_apply, effective_policy, on_commit: nil, &on_finish)
         applied_paths = []
         conflicts = []
         skipped = []
@@ -72,6 +72,9 @@ module Rubik
 
             apply_single_entry(rel_path, index: index, keys_to_apply: keys_to_apply,
                                          applied_paths: applied_paths, conflicts: conflicts, skipped: skipped)
+            # Issue #811 step 4: record the completed write as it happens so a
+            # crash mid-loop leaves a durable per-file trail.
+            on_commit&.call(rel_path)
           end
         ensure
           on_finish.call(applied_paths, conflicts, skipped)

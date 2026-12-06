@@ -7,6 +7,7 @@ require "securerandom"
 require "monitor"
 require_relative "../log"
 require_relative "../platform"
+require_relative "apply_intent_log"
 
 module Rubik
   module Buffer
@@ -197,11 +198,13 @@ module Rubik
           @loaded_paths = entries.to_h { |path, snapshot| [snapshot.id, path] }
           @snapshots = entries.map { |_path, snapshot| snapshot }
           @current_index = @snapshots.empty? ? -1 : @snapshots.size - 1
+          # Issue #811 step 4: boot replay — recover an apply interrupted by a crash.
+          recover_interrupted_apply
           @snapshots.size
         end
       end
 
-      def create_snapshot(buffer_manager)
+      def create_snapshot(buffer_manager, force: false)
         @monitor.synchronize do
           return nil unless buffer_manager.dirty?
 
@@ -211,7 +214,9 @@ module Rubik
           # disk write must leave the in-memory snapshot list untouched.
           # Persistence is debounced (issue #589) — a skip inside the window
           # costs only crash-durability granularity, never an undo step.
-          persist_snapshot(snapshot)
+          # Issue #811 step 3: `force` bypasses the debounce for the pre-apply
+          # snapshot, so a crash mid-apply always has a known-good restore point.
+          persist_snapshot(snapshot, force: force)
 
           # Clamp the redo truncation: with @current_index == -1 the range
           # [0..-1] is the WHOLE array, so a fresh snapshot after undoing
@@ -233,9 +238,9 @@ module Rubik
       # interval. Undo/rollback run from the in-memory snapshot list, so a
       # skipped persist costs only crash-durability granularity, never an
       # undo step.
-      def persist_snapshot(snapshot)
+      def persist_snapshot(snapshot, force: false)
         now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-        return false if @min_interval.positive? && @last_file_write_at && now - @last_file_write_at < @min_interval
+        return false if !force && @min_interval.positive? && @last_file_write_at && now - @last_file_write_at < @min_interval
 
         # Naming reflects the actual codec: this is Zlib::Deflate (RFC 1951),
         # NOT Zstandard despite the "z" prefix. "zst" was misleading and could
@@ -295,6 +300,32 @@ module Rubik
           @current_index = target_idx
           true
         end
+      end
+
+      # Issue #811 step 4: boot recovery for an interrupted multi-file apply.
+      # If the apply intent log is incomplete (a crash or mid-loop raise left a
+      # "begin" with no "finish"), roll the pre-apply snapshot FORWARD to a
+      # consistent on-disk state (the snapshot holds the intended buffer bytes)
+      # and clear the log. Returns true when a recovery was performed.
+      def recover_interrupted_apply
+        log = ApplyIntentLog.new(@storage_dir)
+        return false unless log.incomplete?
+
+        snapshot = @snapshots.last
+        root_dir = log.root_dir
+        if snapshot.nil? || root_dir.nil?
+          log.clear!
+          return false
+        end
+
+        snapshot.files.each do |rel_path, content|
+          Rubik::Platform.atomic_write(File.expand_path(rel_path, root_dir), content)
+        end
+        log.clear!
+        true
+      rescue StandardError => e
+        Rubik::Log.warn(:buffer, "interrupted-apply recovery failed: #{e.class}: #{e.message}")
+        false
       end
 
       private

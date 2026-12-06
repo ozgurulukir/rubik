@@ -148,6 +148,16 @@ module Rubik
             # entity row. A crash between the two writes then costs a row number
             # (harmless gap) instead of leaving a row on disk with a stale
             # next_row — which the next put would reallocate and silently evict.
+            #
+            # Crash-recovery rule (issue #811 step 5), per seam:
+            #   • meta -> records: counts/next_row in meta may be ahead of the
+            #     rows on disk. The next put re-derives counts from the record
+            #     set (SSOT, issue #764) and allocate_row refuses to reuse a
+            #     live row, so the gap heals without data loss.
+            #   • records -> index: the index is a best-effort read hint
+            #     (touch_index rescues); readers (list/get/search) go through
+            #     load_records, so a stale index never changes correctness and
+            #     the next write re-touches it.
             save_meta(meta)
             write_records(type, records.sort_by { |r| r["row"].to_i })
             touch_index(meta)

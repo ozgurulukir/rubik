@@ -6,6 +6,7 @@ require "digest"
 require "pathname"
 require "monitor"
 require_relative "apply_transaction"
+require_relative "apply_intent_log"
 require_relative "path_validator"
 require_relative "../storage/layout"
 require_relative "diff"
@@ -366,6 +367,15 @@ module Rubik
       # recorded exactly as before.
       def apply!(target_paths = nil, policy: nil)
         @monitor.synchronize do
+          # Issue #811 step 3: force a synchronous pre-apply snapshot, bypassing
+          # the #589 debounce, so an interrupted apply always leaves a known-good
+          # restore point. A snapshot failure must not abort the apply itself.
+          begin
+            @snapshot_store&.create_snapshot(self, force: true)
+          rescue StandardError => e
+            Rubik::Log.warn(:buffer, "pre-apply snapshot failed: #{e.class}: #{e.message}")
+          end
+
           keys_to_apply = if target_paths
                             Array(target_paths).map { |p| sanitize_path(p, for_write: true) }
                           else
@@ -373,11 +383,20 @@ module Rubik
                           end
           effective_policy = (policy || external_modification_policy).to_s.downcase
 
-          result = @apply_transaction.run(keys_to_apply, effective_policy) do |applied_paths, conflicts, skipped|
+          # Issue #811 step 4: open a crash-recoverable intent log for this
+          # apply. A mid-loop crash leaves it incomplete so boot can recover.
+          intent = @snapshot_store && Rubik::Buffer::ApplyIntentLog.new(@snapshot_store.storage_dir)
+          intent&.begin!(keys_to_apply, root_dir: @root_dir)
+
+          result = @apply_transaction.run(keys_to_apply, effective_policy,
+                                          on_commit: ->(path) { intent&.commit!(path) }) do |applied_paths, conflicts, skipped|
             @last_conflicts = conflicts.dup.freeze
             @last_skipped = skipped.dup.freeze
             @last_applied = { at: Time.now.utc, paths: applied_paths.dup.freeze } unless applied_paths.empty?
           end
+          # Only a completed loop marks the log finished; an exception above
+          # leaves it incomplete for SnapshotStore#recover_interrupted_apply.
+          intent&.finish!
 
           @event_bus&.emit(:buffer_applied, paths: result.applied.dup.freeze) unless result.applied.empty?
           result.applied
@@ -475,6 +494,29 @@ module Rubik
         Digest::SHA256.hexdigest(read_file_content(full_path))
       rescue Errno::ENOENT, Errno::EACCES, Errno::EISDIR
         nil
+      end
+
+      # The hash of the content this buffer last read from disk for `rel_path`
+      # (the common ancestor a branch forked from). nil when the file was
+      # created in-buffer with no on-disk baseline. Issue #821: branch merge
+      # consults this to tell "only the branch moved" from "both moved".
+      def original_hash(rel_path)
+        @monitor.synchronize { @original_hashes[rel_path] }
+      end
+
+      # The hash of the manager's CURRENT content for `rel_path`: the buffered
+      # (unapplied) bytes if dirty, else the on-disk bytes. Issue #821: a branch
+      # merge must compare against this, not disk alone, so a file another
+      # branch already merged into the buffer is seen as "the manager moved".
+      def current_hash(rel_path)
+        @monitor.synchronize do
+          if @buffer.key?(rel_path)
+            Digest::SHA256.hexdigest(@buffer[rel_path].to_s)
+          else
+            full_path = File.expand_path(rel_path, @root_dir)
+            File.file?(full_path) ? Digest::SHA256.hexdigest(read_file_content(full_path)) : nil
+          end
+        end
       end
 
       private

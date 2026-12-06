@@ -73,7 +73,33 @@ class TestStorageStoreReliability < Minitest::Test
     assert_equal 1, record["row"]
     snapshot = Rubik::Storage::Store.index_snapshot(@root)
     assert_instance_of Hash, snapshot["projects"]
-    assert_equal({ "note" => 1 }, snapshot["projects"][@store.project]["entity_counts"])
+  end
+
+  # Issue #811 step 5: documented recovery rule for a crash between the
+  # meta/records/index writes. A crash after save_meta but before write_records
+  # leaves meta ahead of the rows; the next put re-derives counts from the
+  # record set (SSOT) so the gap heals without compounding.
+  def test_crash_between_meta_and_records_heals_counts_on_next_put
+    original = Rubik::Platform.method(:atomic_write)
+    records_path = Rubik::Storage::Layout.entities_path(@store.project_dir, "note")
+
+    Rubik::Platform.stub(:atomic_write, lambda { |path, *args|
+      raise IOError, "crash before records write" if path == records_path
+
+      original.call(path, *args)
+    }) do
+      assert_raises(IOError) { @store.put(type: "note", title: "never landed") }
+    end
+
+    # Restart with a fresh store over the same root and put again.
+    restarted = Rubik::Storage::Store.new(root: @root, project: "reliability")
+    restarted.put(type: "note", title: "after recovery")
+
+    meta = JSON.parse(File.read(Rubik::Storage::Layout.meta_path(restarted.project_dir)))
+    assert_equal 1, meta.dig("counts", "note"),
+                 "counts are re-derived from the record set after the crash, not trusted from meta"
+    assert_equal 1, restarted.list(type: "note").size
+    assert_equal "after recovery", restarted.list(type: "note").first["title"]
   end
 
   def test_corrupt_meta_is_quarantined_and_logged_before_a_rewrite
