@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative "../../llm/backoff"
 require_relative "../../storage/layout"
 
 module Rubik
@@ -86,7 +87,7 @@ module Rubik
           rescue StandardError => e
             raise e unless attempt <= retries_limit.to_i && transient_error?(e)
 
-            delay = base_delay.to_f * (2**(attempt - 1)) * (0.8 + (0.4 * rand))
+            delay = Rubik::LLM::Backoff.delay(base: base_delay.to_f, attempt: attempt - 1)
             on_retry&.call(attempt, retries_limit.to_i, delay, e)
             sleep(delay)
             retry

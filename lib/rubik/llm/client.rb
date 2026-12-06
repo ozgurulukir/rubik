@@ -7,6 +7,7 @@ require "uri"
 require_relative "../errors"
 require_relative "../platform"
 require_relative "../security/redactor"
+require_relative "backoff"
 require_relative "sse_parser"
 require_relative "connection_pool"
 
@@ -153,14 +154,11 @@ module Rubik
       # when present (honored exactly — the server knows its own window);
       # otherwise exponential backoff with ±20% jitter to de-synchronize
       # concurrent clients hammering the same endpoint. Both capped.
+      # Arithmetic delegated to Backoff; the one-based `retries` counter
+      # maps to the zero-based exponent index as `retries - 1` (issue #810).
       def self.retry_delay_after(res, retries, backoff_base, max_delay: RATE_LIMIT_MAX_DELAY_S)
         hint = parse_retry_after(header_value(res, "Retry-After"))
-        delay = hint
-        unless delay
-          delay = backoff_base * (2**(retries - 1))
-          delay *= (0.8 + (0.4 * rand))
-        end
-        delay.clamp(0, max_delay)
+        Backoff.delay(base: backoff_base, attempt: retries - 1, max_delay: max_delay, retry_after: hint)
       end
 
       # Bounded, redacted representation of a provider error body for an
@@ -240,10 +238,10 @@ module Rubik
       # one 429 burst cannot exhaust the transport-failure budget.
       def self.handle_429_retry(res, rate_limit_retries:, max_429_retries:, start_time:, backoff_base:, max_wall_clock:, on_retry:,
                                 rate_limit_max_delay: RATE_LIMIT_MAX_DELAY_S, body: nil)
-        if rate_limit_retries < max_429_retries
-          elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - start_time
+        unless Backoff.attempts_exhausted?(retries: rate_limit_retries, max_retries: max_429_retries)
+          elapsed = Backoff.elapsed_since(start_time)
           delay = retry_delay_after(res, rate_limit_retries + 1, backoff_base, max_delay: rate_limit_max_delay)
-          if elapsed + delay <= max_wall_clock
+          unless Backoff.over_budget?(elapsed: elapsed, delay: delay, max_wall_clock: max_wall_clock)
             rate_limit_retries += 1
             on_retry&.call(rate_limit_retries, max_429_retries, "HTTP 429")
             sleep(delay)
@@ -253,12 +251,17 @@ module Rubik
         raise rate_limit_error(res, rate_limit_retries, body)
       end
 
+      # Transport-failure retry gate: one attempt budget (max_retries) plus
+      # a monotonic wall-clock budget. Gating order is preserved through the
+      # Backoff primitives (issue #810): attempts → elapsed → delay →
+      # budget; the exponent stays the ZERO-based `2**retries` (unlike the
+      # 429 path's one-based `2**(retries - 1)` — deliberate asymmetry).
       def self.attempt_backoff_retry(retries:, max_retries:, start_time:, backoff_base:, max_wall_clock:, reason:, on_retry:)
-        return nil unless retries < max_retries
+        return nil if Backoff.attempts_exhausted?(retries: retries, max_retries: max_retries)
 
-        elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - start_time
-        delay = backoff_base * (2**retries) * (0.8 + (0.4 * rand))
-        return nil if elapsed + delay > max_wall_clock
+        elapsed = Backoff.elapsed_since(start_time)
+        delay = Backoff.delay(base: backoff_base, attempt: retries)
+        return nil if Backoff.over_budget?(elapsed: elapsed, delay: delay, max_wall_clock: max_wall_clock)
 
         retries += 1
         on_retry&.call(retries, max_retries, reason)
