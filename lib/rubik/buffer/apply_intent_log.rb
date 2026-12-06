@@ -1,6 +1,9 @@
 # frozen_string_literal: true
 
 require "json"
+require "fileutils"
+require "time"
+require_relative "../log"
 
 module Rubik
   module Buffer
@@ -11,68 +14,143 @@ module Rubik
     # under the snapshot storage dir (same validated per-project root as the
     # snapshots):
     #
-    #   {"op":"begin","paths":[...]}   intended path set, written before the loop
-    #   {"op":"commit","path":"..."}   one line per completed atomic write
-    #   {"op":"finish"}                the loop completed
+    #   {"op":"begin","paths":[...],"snapshot_id":"...","pid":123}
+    #   {"op":"commit","path":"..."}    one line per completed atomic write
+    #   {"op":"skip"/"conflict","path":"..."}  not written (external change)
+    #   {"op":"finish"}                 the apply exited at the Ruby level
     #
-    # On boot, an incomplete log (a "begin" with no later "finish") signals an
-    # interrupted apply; SnapshotStore#recover_interrupted_apply rolls the
-    # pre-apply snapshot forward to a consistent on-disk state and clears it.
+    # Only a hard crash (SIGKILL/power loss — no `ensure` runs) leaves the log
+    # without a trailing "finish". SnapshotStore#recover_interrupted_apply then
+    # replays the recorded pre-apply snapshot's intended, unsettled paths.
     class ApplyIntentLog
       FILE = "apply-intent.jsonl"
+      SETTLED_OPS = ["commit", "skip", "conflict"].freeze
 
       def initialize(storage_dir)
         @path = File.join(storage_dir, FILE)
       end
 
-      def begin!(paths, root_dir:)
-        record = JSON.generate({ "op" => "begin", "paths" => paths,
-                                 "root_dir" => root_dir, "ts" => Time.now.utc.iso8601 })
-        File.binwrite(@path, "#{record}\n")
+      def begin!(paths, root_dir:, snapshot_id: nil)
+        record = JSON.generate({ "op" => "begin", "paths" => Array(paths).map(&:to_s),
+                                 "root_dir" => root_dir, "snapshot_id" => snapshot_id,
+                                 "pid" => Process.pid, "ts" => Time.now.utc.iso8601 })
+        File.open(@path, "wb") do |f|
+          f.write("#{record}\n")
+          sync(f)
+        end
       end
 
       # The workspace root recorded at begin! — recovery restores the snapshot
       # files relative to it. nil when no begin record exists.
       def root_dir
-        return nil unless File.exist?(@path)
+        first_record&.dig("root_dir")
+      end
 
-        record = File.readlines(@path).find { |line| !line.strip.empty? }
-        record ? JSON.parse(record)["root_dir"] : nil
-      rescue JSON::ParserError
-        nil
+      # The pre-apply snapshot id recorded at begin!. Recovery must restore
+      # exactly this snapshot; a missing id means no known-good restore point.
+      def snapshot_id
+        first_record&.dig("snapshot_id")
+      end
+
+      # The intended path set (the apply target), used to avoid replaying
+      # dirty files the caller never asked to apply.
+      def intended_paths
+        Array(first_record&.dig("paths"))
       end
 
       def commit!(path)
-        File.open(@path, "a") do |f|
-          f.write("#{JSON.generate({ 'op' => 'commit', 'path' => path })}\n")
-          f.flush
+        append("commit", "path" => path)
+      end
+
+      def skip!(path)
+        append("skip", "path" => path)
+      end
+
+      def conflict!(path)
+        append("conflict", "path" => path)
+      end
+
+      def finish!
+        append("finish", "ts" => Time.now.utc.iso8601)
+      end
+
+      # Paths the apply already disposed of (written, skipped or conflicted).
+      # Recovery must never rewrite these: a skip/conflict preserved an
+      # external modification that a replay would clobber.
+      def settled_paths
+        records.filter_map { |record| record["path"] if SETTLED_OPS.include?(record["op"]) }
+      end
+
+      # True when the log's last record is not "finish" — an apply began but
+      # never completed (a hard crash; Ruby-level failures write finish!).
+      def incomplete?
+        return false unless File.exist?(@path)
+
+        last = records.last
+        return false unless last
+
+        last["op"] != "finish"
+      rescue JSON::ParserError
+        true
+      end
+
+      # Recover only when the log is incomplete AND its owning process is gone.
+      # A live peer process (or another manager in this process) may be
+      # mid-apply; replaying under it would corrupt its writes.
+      def recoverable?
+        return false unless incomplete?
+
+        pid = first_record&.dig("pid")
+        return true if pid.nil? || pid == Process.pid
+
+        !process_alive?(pid)
+      end
+
+      def clear!
+        FileUtils.rm_f(@path)
+      end
+
+      private
+
+      def records
+        return [] unless File.exist?(@path)
+
+        File.readlines(@path).filter_map do |line|
+          next if line.strip.empty?
+
           begin
-            f.fsync
-          rescue StandardError, ScriptError
+            JSON.parse(line)
+          rescue JSON::ParserError
             nil
           end
         end
       end
 
-      def finish!
-        File.open(@path, "a") { |f| f.write("#{JSON.generate({ 'op' => 'finish', 'ts' => Time.now.utc.iso8601 })}\n") }
+      def first_record
+        records.find { |record| record["op"] == "begin" }
       end
 
-      # True when the log's last record is not "finish" — an apply began but
-      # never completed (a crash or a mid-loop raise).
-      def incomplete?
-        return false unless File.exist?(@path)
+      def append(op, fields)
+        File.open(@path, "a") do |f|
+          f.write("#{JSON.generate({ 'op' => op }.merge(fields))}\n")
+          sync(f)
+        end
+      end
 
-        last = File.readlines(@path).reverse.find { |line| !line.strip.empty? }
-        return false unless last
+      def sync(file)
+        file.flush
+        file.fsync
+      rescue StandardError, ScriptError
+        nil
+      end
 
-        JSON.parse(last)["op"] != "finish"
-      rescue JSON::ParserError
+      def process_alive?(pid)
+        Process.kill(0, pid)
         true
-      end
-
-      def clear!
-        FileUtils.rm_f(@path)
+      rescue Errno::ESRCH
+        false
+      rescue Errno::EPERM
+        true
       end
     end
   end

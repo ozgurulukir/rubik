@@ -73,6 +73,7 @@ class TestStorageStoreReliability < Minitest::Test
     assert_equal 1, record["row"]
     snapshot = Rubik::Storage::Store.index_snapshot(@root)
     assert_instance_of Hash, snapshot["projects"]
+    assert_equal({ "note" => 1 }, snapshot["projects"][@store.project]["entity_counts"])
   end
 
   # Issue #811 step 5: documented recovery rule for a crash between the

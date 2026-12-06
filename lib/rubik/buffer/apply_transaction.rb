@@ -50,7 +50,7 @@ module Rubik
       # @return [Result] applied/conflicts/skipped for a completed run
       # @raise [ApplyFailedError] on the first failed write, with the
       #   structured partial-progress report attached
-      def run(keys_to_apply, effective_policy, on_commit: nil, &on_finish)
+      def run(keys_to_apply, effective_policy, on_commit: nil, on_skip: nil, on_conflict: nil, &on_finish)
         applied_paths = []
         conflicts = []
         skipped = []
@@ -61,11 +61,13 @@ module Rubik
 
             unless validate_and_clean_garbage(rel_path)
               skipped << { path: rel_path, reason: :path_validator_rejected }
+              on_skip&.call(rel_path)
               next
             end
 
             if external_conflict?(rel_path) && effective_policy != "overwrite"
               conflicts << rel_path
+              on_conflict&.call(rel_path)
               @event_bus&.emit(:buffer_apply_conflict, paths: conflicts.dup.freeze, path: rel_path)
               next
             end

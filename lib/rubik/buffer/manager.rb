@@ -370,10 +370,11 @@ module Rubik
           # Issue #811 step 3: force a synchronous pre-apply snapshot, bypassing
           # the #589 debounce, so an interrupted apply always leaves a known-good
           # restore point. A snapshot failure must not abort the apply itself.
-          begin
+          pre_snapshot = begin
             @snapshot_store&.create_snapshot(self, force: true)
           rescue StandardError => e
             Rubik::Log.warn(:buffer, "pre-apply snapshot failed: #{e.class}: #{e.message}")
+            nil
           end
 
           keys_to_apply = if target_paths
@@ -384,22 +385,30 @@ module Rubik
           effective_policy = (policy || external_modification_policy).to_s.downcase
 
           # Issue #811 step 4: open a crash-recoverable intent log for this
-          # apply. A mid-loop crash leaves it incomplete so boot can recover.
+          # apply. A hard crash leaves it incomplete so boot can recover; a
+          # Ruby-level failure writes finish! in the ensure (no replay).
           intent = @snapshot_store && Rubik::Buffer::ApplyIntentLog.new(@snapshot_store.storage_dir)
-          intent&.begin!(keys_to_apply, root_dir: @root_dir)
+          consistent_snapshot_id = persisted_snapshot_id(pre_snapshot)
+          log_apply_intent(intent, :begin!, keys_to_apply, root_dir: @root_dir, snapshot_id: consistent_snapshot_id)
 
-          result = @apply_transaction.run(keys_to_apply, effective_policy,
-                                          on_commit: ->(path) { intent&.commit!(path) }) do |applied_paths, conflicts, skipped|
-            @last_conflicts = conflicts.dup.freeze
-            @last_skipped = skipped.dup.freeze
-            @last_applied = { at: Time.now.utc, paths: applied_paths.dup.freeze } unless applied_paths.empty?
+          begin
+            result = @apply_transaction.run(keys_to_apply, effective_policy,
+                                            on_commit: ->(path) { log_apply_intent(intent, :commit!, path) },
+                                            on_skip: ->(path) { log_apply_intent(intent, :skip!, path) },
+                                            on_conflict: ->(path) { log_apply_intent(intent, :conflict!, path) }) do |applied_paths, conflicts, skipped|
+              @last_conflicts = conflicts.dup.freeze
+              @last_skipped = skipped.dup.freeze
+              @last_applied = { at: Time.now.utc, paths: applied_paths.dup.freeze } unless applied_paths.empty?
+            end
+
+            @event_bus&.emit(:buffer_applied, paths: result.applied.dup.freeze) unless result.applied.empty?
+            result.applied
+          ensure
+            # Any Ruby-level exit closes the log so the next boot cannot replay
+            # an apply this process survived (only SIGKILL/power loss skips the
+            # ensure and leaves the log recoverable).
+            log_apply_intent(intent, :finish!)
           end
-          # Only a completed loop marks the log finished; an exception above
-          # leaves it incomplete for SnapshotStore#recover_interrupted_apply.
-          intent&.finish!
-
-          @event_bus&.emit(:buffer_applied, paths: result.applied.dup.freeze) unless result.applied.empty?
-          result.applied
         end
       end
 
@@ -520,6 +529,25 @@ module Rubik
       end
 
       private
+
+      # Best-effort intent-log write: a durability artifact must never turn a
+      # successful apply into a raw IOError, nor mask the real write failure.
+      def log_apply_intent(intent, method_name, *, **)
+        intent&.public_send(method_name, *, **)
+      rescue StandardError => e
+        Rubik::Log.warn(:buffer, "apply intent log #{method_name} failed: #{e.class}: #{e.message}")
+        nil
+      end
+
+      # The id of the snapshot only when it actually reached disk; a failed
+      # persist (e.g. a >8 MB buffer that cannot compress) leaves no restore
+      # point, so recovery must not pretend it has one.
+      def persisted_snapshot_id(snapshot)
+        return nil unless snapshot && @snapshot_store
+
+        path = File.join(@snapshot_store.storage_dir, "#{snapshot.id}.zdeflate")
+        File.exist?(path) ? snapshot.id : nil
+      end
 
       # File.binread keeps raw bytes (text-mode File.read would normalize
       # CRLF on Windows, issue #544). Valid UTF-8 bytes are re-tagged as

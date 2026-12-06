@@ -303,22 +303,31 @@ module Rubik
       end
 
       # Issue #811 step 4: boot recovery for an interrupted multi-file apply.
-      # If the apply intent log is incomplete (a crash or mid-loop raise left a
-      # "begin" with no "finish"), roll the pre-apply snapshot FORWARD to a
-      # consistent on-disk state (the snapshot holds the intended buffer bytes)
-      # and clear the log. Returns true when a recovery was performed.
+      # Only a HARD crash (the owning process is gone) leaves an incomplete
+      # log; Ruby-level failures write finish!. Recovery replays exactly the
+      # recorded pre-apply snapshot's intended, not-yet-settled paths, so it
+      # never overwrites an external modification (skip/conflict) or a dirty
+      # file the caller did not target. Returns true when a recovery ran.
       def recover_interrupted_apply
         log = ApplyIntentLog.new(@storage_dir)
-        return false unless log.incomplete?
+        return false unless log.recoverable?
 
-        snapshot = @snapshots.last
         root_dir = log.root_dir
-        if snapshot.nil? || root_dir.nil?
+        snapshot = snapshot_for_recovery(log.snapshot_id)
+        if snapshot.nil? || root_dir.nil? || !File.directory?(root_dir)
+          Rubik::Log.warn(:buffer,
+                          "interrupted apply found but no usable pre-apply snapshot/root; leaving files as-is")
           log.clear!
           return false
         end
 
-        snapshot.files.each do |rel_path, content|
+        settled = log.settled_paths
+        intended = log.intended_paths.empty? ? snapshot.files.keys : log.intended_paths
+        (intended - settled).each do |rel_path|
+          content = snapshot.files[rel_path]
+          next if content.nil?
+          next unless safe_recovery_path?(rel_path, root_dir)
+
           Rubik::Platform.atomic_write(File.expand_path(rel_path, root_dir), content)
         end
         log.clear!
@@ -329,6 +338,28 @@ module Rubik
       end
 
       private
+
+      # Recover only the exact snapshot recorded at apply start. A missing id
+      # (or a failed persist) means there is no known-good restore point — do
+      # not fall back to @snapshots.last, which could be stale.
+      def snapshot_for_recovery(id)
+        return nil if id.nil?
+
+        @snapshots.find { |snapshot| snapshot.id == id }
+      end
+
+      # Recovery writes to the workspace root recorded in the log, so re-verify
+      # containment: reject absolute paths, parent traversal, and anything that
+      # resolves outside the root (a symlinked intermediate dir included).
+      def safe_recovery_path?(rel_path, root_dir)
+        rel = rel_path.to_s
+        return false if rel.empty? || File.absolute_path?(rel)
+        return false if rel.split(%r{[/\\]}).include?("..")
+
+        Rubik::Platform.resolved_path_under?(File.expand_path(rel, root_dir), root_dir)
+      rescue StandardError
+        false
+      end
 
       # Issue #715: legacy bare-basename snapshot dirs are still readable.
       # nil when absent or identical to the canonical dir.
