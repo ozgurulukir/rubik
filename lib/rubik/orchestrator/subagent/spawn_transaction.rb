@@ -153,7 +153,9 @@ module Rubik
         def build_subagent_instance(subagent_id:, parent_id:, role_str:, prompt_str:,
                                     profile_snapshot:, workspace:, model:, max_steps:,
                                     provider:, owner:, prompt_reconstructible:, child_ctx:)
-          effective_buffer = branch_or_inherit_buffer(workspace)
+          # Issue #828: the instance id scopes the branch manager's snapshot
+          # store (crash-durable apply artifacts live per instance).
+          effective_buffer = branch_or_inherit_buffer(workspace, instance_id: subagent_id)
           scoped_registry = build_scoped_registry(profile_snapshot, child_ctx, effective_buffer)
           prov, effective_model = resolve_provider_and_model(model)
           prov = provider if provider

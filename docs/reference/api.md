@@ -38,6 +38,15 @@ spec = config.model_spec(:default)   # => {"provider"=>..., "name"=>..., "endpoi
 
 # Buffer: in-memory edits over the workspace, applied to disk atomically.
 buffer_manager = Rubik::Buffer::Manager.new(root_dir: root_dir)
+# Crash-durable apply! is opt-in for headless embedders: with a snapshot_store
+# attached, apply! takes a forced pre-apply snapshot and writes an intent log,
+# so a hard crash mid-apply is replayed on the next boot (issue #811/#828).
+# The REPL/embedded shell (ServiceCatalog) and subagent branch managers
+# (Supervisor) attach their own; without one, apply! still works and degrades
+# to plain atomic per-file writes with no crash-recovery log.
+buffer_manager.snapshot_store = Rubik::Buffer::SnapshotStore.new(
+  storage_dir: File.join(Rubik::Platform.home_dir, ".rubik", "snapshots", "default")
+)
 context_index  = Rubik::Context::Index.new(root_dir: root_dir)
 
 # Toolbelt: built-in tools. Service kwargs resolve explicitly; anything you

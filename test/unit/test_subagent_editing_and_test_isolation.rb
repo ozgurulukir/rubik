@@ -145,6 +145,49 @@ class TestSubagentEditingAndTestIsolation < Minitest::Test
                  "completion must honor buffer.auto_apply=on_finish even with the subagents flag off"
   end
 
+  # Issue #828: branch managers must carry a snapshot store so apply! is
+  # crash-durable (forced pre-apply snapshot + intent log), scoped per
+  # instance under "<home>/.rubik/snapshots/<slug>/branches/<id>".
+  def test_branch_buffer_manager_gets_per_instance_snapshot_store
+    home = Dir.mktmpdir("rubik_branch_home")
+    Rubik::Platform.stub(:home_dir, home) do
+      mgr = @supervisor.send(:branch_or_inherit_buffer, "branch", instance_id: "subagent-7")
+
+      refute_nil mgr.snapshot_store, "issue #828: branch managers need a store for crash-durable apply!"
+      expected = File.join(home, ".rubik", "snapshots",
+                           Rubik::Storage::Layout.project_slug(@tmpdir, @config), "branches", "subagent-7")
+      assert_equal File.expand_path(expected), File.expand_path(mgr.snapshot_store.storage_dir)
+
+      sibling = @supervisor.send(:branch_or_inherit_buffer, "branch", instance_id: "subagent-8")
+      refute_equal File.expand_path(mgr.snapshot_store.storage_dir),
+                   File.expand_path(sibling.snapshot_store.storage_dir),
+                   "each branch instance scopes its own store directory"
+    end
+
+    inherited = @supervisor.send(:branch_or_inherit_buffer, "inherit", instance_id: "subagent-7")
+    assert_same @buffer_manager, inherited, "inherit/share workspaces still share the root manager"
+  ensure
+    remove_temp_dir(home) if home
+  end
+
+  # Issue #828: a snapshot-store construction failure must never prevent the
+  # branch manager from working — the store degrades to nil and apply! falls
+  # back to plain atomic writes (the same tolerance apply! has for a nil store).
+  def test_branch_snapshot_store_failure_degrades_to_a_working_manager
+    Rubik::Buffer::SnapshotStore.stub(:new, ->(*) { raise IOError, "snapshot dir unwritable" }) do
+      mgr = @supervisor.send(:branch_or_inherit_buffer, "branch", instance_id: "subagent-9")
+
+      refute_nil mgr, "a store failure must never prevent the branch manager"
+      assert_nil mgr.snapshot_store, "store construction failure degrades to a nil store"
+
+      target = File.join(@tmpdir, "degraded_apply.rb")
+      File.write(target, "old\n")
+      mgr.write("degraded_apply.rb", "new\n")
+      assert_equal ["degraded_apply.rb"], mgr.apply!, "the degraded manager still applies"
+      assert_equal "new\n", File.read(target)
+    end
+  end
+
   # Drives an Instance DIRECTLY (no supervisor completion handler): with the
   # supervisor wired, a regressed finish-tool apply would be masked by the
   # completion-time apply — this isolation pins the finish-tool site alone.

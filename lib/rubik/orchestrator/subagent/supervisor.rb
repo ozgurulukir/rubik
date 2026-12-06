@@ -4,6 +4,7 @@ require "monitor"
 require_relative "../../errors"
 require_relative "../../platform"
 require_relative "../task_cancellation"
+require_relative "branch_buffer"
 require_relative "type_registry"
 require_relative "profile_snapshot"
 require_relative "spawn_transaction"
@@ -55,6 +56,7 @@ module Rubik
         include MessagingSupervisor
         include ActivationSupervisor
         include SpawnSupervisor
+        include BranchBufferSupervisor
         include ExecutionReads
         include TaskOwnershipSupervisor
         include WaitSupervisor
@@ -271,19 +273,6 @@ module Rubik
 
           raise ConcurrencyExceededError,
                 "Max subagent concurrency limit reached (#{@max_concurrency}). Please wait for active subagents to finish or kill idle tasks."
-        end
-
-        def branch_or_inherit_buffer(workspace)
-          return @buffer_manager unless workspace == "branch" && @buffer_manager
-
-          Rubik::Buffer::Manager.new(
-            root_dir: @buffer_manager.root_dir,
-            additional_roots: @buffer_manager.additional_roots,
-            allowed_external_dirs: @buffer_manager.allowed_external_dirs,
-            allow_external_writes: @buffer_manager.allow_external_writes,
-            guard: @buffer_manager.guard,
-            config: @buffer_manager.config
-          )
         end
 
         def effective_tool_registry

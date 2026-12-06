@@ -167,6 +167,49 @@ class TestApplyIntentLog < Minitest::Test
     refute File.exist?(intent_path), "the unrecoverable log is cleared"
   end
 
+  # Issue #828: a branch manager's store is scoped per instance under
+  # ".../snapshots/<slug>/branches/<id>" (supervisor wiring). The recovery
+  # contract is the root manager's: a hard crash mid-apply is replayed by the
+  # boot-path load_snapshots of a fresh store over the same directory.
+  def test_branch_scoped_manager_crash_is_recovered_via_boot_load
+    branch_dir = File.join(@snap_dir, "branches", "subagent-1")
+    @manager.snapshot_store = Rubik::Buffer::SnapshotStore.new(storage_dir: branch_dir, min_interval: 999_999)
+
+    @manager.write("a.rb", "new-a")
+    @manager.write("b.rb", "new-b")
+
+    crash_apply_after(2) { @manager.apply! } # a.rb lands, crash before b.rb
+
+    log = Log.new(branch_dir)
+    assert log.incomplete?, "the hard crash left the branch intent log incomplete"
+    assert_equal "new-a", File.binread(File.join(@root, "a.rb"))
+    refute File.exist?(File.join(@root, "b.rb")), "the second file never landed"
+
+    Rubik::Buffer::SnapshotStore.new(storage_dir: branch_dir).tap(&:load_snapshots)
+
+    assert_equal "new-b", File.binread(File.join(@root, "b.rb")),
+                 "load_snapshots completes the interrupted branch apply to a consistent state"
+    refute log.incomplete?, "recovery clears the branch log"
+
+    @manager.write("c.rb", "new-c")
+    @manager.apply!
+    refute log.incomplete?, "the next branch apply! leaves a clean (finished) log"
+  end
+
+  # Issue #828 degrade path: a manager constructed with NO snapshot_store
+  # (fully headless embedders) still applies — plain atomic writes, no
+  # intent log, nothing to recover.
+  def test_manager_without_snapshot_store_applies_plainly
+    bare = BM.new(root_dir: @root)
+    assert_nil bare.snapshot_store
+
+    bare.write("plain.rb", "plain-content")
+    assert_equal ["plain.rb"], bare.apply!
+    assert_equal "plain-content", File.binread(File.join(@root, "plain.rb")),
+                 "a manager without a store still applies"
+    refute File.exist?(File.join(@snap_dir, Log::FILE)), "no intent log is written without a store"
+  end
+
   private
 
   def write_disk(path, content)
