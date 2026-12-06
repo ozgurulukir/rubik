@@ -120,6 +120,13 @@ module Rubik
         @shell.agent_caller
       end
 
+      # Session-scoped log of agent path-access requests (issue #806):
+      # !request-dir appends, !requests lists. Owned by the Shell so both
+      # handlers share one instance per session; handlers only read/append.
+      def pending_path_requests
+        @shell.pending_path_requests
+      end
+
       def current_model_spec
         @shell.current_model_spec
       end
