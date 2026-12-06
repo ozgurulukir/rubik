@@ -216,7 +216,9 @@ class TestGuardClassifierFailClosed < Minitest::Test
     unknown = assert_raises(Rubik::Security::BlockedWriteError) do
       @guard.verify_command_safety!("socat TCP-LISTEN:1337,reuseaddr,fork EXEC:/bin/sh")
     end
-    assert_equal :unknown_command, unknown.kind
+    # Issue #805: no shell on this guard — "nobody could be asked", not
+    # "the operator declined".
+    assert_equal :approval_unavailable, unknown.kind
 
     dangerous = assert_raises(Rubik::Security::BlockedWriteError) do
       @guard.verify_command_safety!("rm -rf /")

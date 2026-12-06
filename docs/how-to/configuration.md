@@ -632,6 +632,8 @@ repair:
 
 > ℹ️ **Honest Network Policy:** In direct host execution (`sandbox.enabled: false`), Rubik does not inject deceptive `127.0.0.1:9999` proxy environment variables. Real hardware/kernel-level network isolation is provided only while the sandbox is active (`--unshare-net` with `bwrap`, `--network none` with `docker`/`podman`).
 
+> ⚠️ **`run_command` scope (chdir fence):** the command sandbox — in direct host execution AND under drivers — validates only the *starting directory* (`chdir`) against the allowed roots; it does not parse or contain absolute paths named inside command arguments, so `touch /tmp/x` executes even though the edit tools refuse `write_file /tmp/x` for the same path. The sanctioned writable area for throwaway agent files is `workspace.scratch_dir` (see the workspace block below): one session-scoped directory granted to BOTH the edit tools and the shell by construction. Any path outside the workspace and that scratch area needs an explicit operator grant (`!workspace add`, `!allow-dir`).
+
 
 # ------------------------------------------------------------------------------
 # 📁 8. Context Scanning and Smart Compaction (Context Engine & Compactor)
@@ -717,6 +719,13 @@ workspace:
   rw_allowed_dirs: null
   # Should writes to the additional root directories be allowed? (false: read-only, true: read-write)
   allow_external_writes: false
+  # Session scratch root for throwaway agent files (issue #805). null (default):
+  # a unique per-session temp dir is derived under the OS temp dir (created 0700,
+  # deleted at session shutdown) and granted to BOTH the edit tools (write_file /
+  # replace_file_content) and run_command, so the two guardrails agree. ""
+  # (empty string) disables scratch entirely; an explicit path is used as the
+  # scratch root as-is (created if missing). Operator-only: agents cannot change it.
+  scratch_dir: null
   # Should the additional root directories be included in the AST semantic graph and context index?
   auto_index_additional: true
 

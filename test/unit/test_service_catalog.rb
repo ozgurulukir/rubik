@@ -12,7 +12,7 @@ class TestServiceCatalog < Minitest::Test
 
   EXPECTED_MEMBER_NAMES = [
     :config, :dmesg, :dispatcher, :event_bus, :extra_roots, :allowed_ext_dirs, :allow_ext_writes,
-    :guard, :buffer_manager, :snapshot_store, :cache_store, :ast_graph,
+    :scratch_root, :guard, :buffer_manager, :snapshot_store, :cache_store, :ast_graph,
     :context_index, :recorder, :adapter_registry, :llm_registry, :router,
     :runtime_manager, :overlay_storage, :lsp_manager, :mcp_manager,
     :skill_manager, :sandbox_runner, :plugin_manager, :plugin_storage,
@@ -140,11 +140,21 @@ class TestServiceCatalog < Minitest::Test
   end
 
   def test_fold_builds_every_part_with_shared_guard_identity
-    parts = Rubik::REPL::Composition.build(config: nil, root_dir: @temp_dir)
+    # scratch_root derives nothing under RUBIK_TEST=1 (test isolation), so
+    # this fold pins the constructed-not-nil contract with an explicit grant.
+    cfg = Rubik::Config.new(root_dir: @temp_dir)
+    cfg.set("workspace.scratch_dir", File.join(@temp_dir, "scratch"), persist: false)
+    parts = nil
+    parts = Rubik::REPL::Composition.build(config: cfg, root_dir: @temp_dir)
 
     EXPECTED_MEMBER_NAMES.each { |member| refute_nil parts[member], "expected #{member} to be constructed" }
     assert_same parts.guard, parts.task_manager.guard
     assert_same parts.guard, parts.buffer_manager.guard
+    assert_includes parts.sandbox_runner.allowed_paths, parts.scratch_root,
+                    "the scratch grant must reach the sandbox runner at the composition root (issue #805)"
+  ensure
+    runtime_manager = parts&.runtime_manager
+    runtime_manager&.context&.dispose
   end
 
   # --- Stage 3 locks: derivation of readers, injection and wire rows ---

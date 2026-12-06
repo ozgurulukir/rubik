@@ -48,9 +48,8 @@ module Rubik
           "max_output_lines" => 300,
           "truncation_strategy" => "head_tail",
           "timeout_seconds" => 30,
-          # Dispatcher-level call budget in seconds; nil = off (inline execution,
-          # current behavior). RUBIK_TOOLS_CALL_TIMEOUT env overrides the file.
-          # A timed-out call is abandoned, not killed — bounds turn latency.
+          # Dispatcher-level call budget (seconds); nil = off (inline execution).
+          # RUBIK_TOOLS_CALL_TIMEOUT env overrides; a timed-out call is abandoned, not killed.
           "call_timeout" => nil,
           # Grace-then-kill reaper (issue #449): seconds an abandoned worker may
           # run past call_timeout before the reaper kills it; the value IS the grace. nil = off.
@@ -143,6 +142,9 @@ module Rubik
           # rw_allowed_dirs (#808): nil = unset (Buffer::Manager keeps the legacy pre-#688 fallback); [] revokes.
           "rw_allowed_dirs" => nil,
           "allow_external_writes" => false,
+          # Session scratch root (issue #805): nil = derived per-session temp
+          # dir (0700; derived-off under RUBIK_TEST), "" = off, explicit path.
+          "scratch_dir" => nil,
           "auto_index_additional" => true
         },
         "plugins" => {

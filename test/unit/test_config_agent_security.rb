@@ -34,6 +34,7 @@ class TestConfigAgentSecurity < Minitest::Test
       "plugins.load",
       "lsp.servers.ruby.command",
       "workspace.allow_external_writes",
+      "workspace.scratch_dir",
       "workspace.additional_roots",
       "workspace.allowed_external_dirs",
       "workspace.rw_allowed_dirs",

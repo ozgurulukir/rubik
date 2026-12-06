@@ -1,0 +1,103 @@
+# frozen_string_literal: true
+
+require "json"
+require_relative "../test_helper"
+
+# Issue #805: the unknown-command gate must let callers distinguish "the
+# operator was asked and declined" (kind :unknown_command, unchanged) from
+# "nobody could be asked" (kind :approval_unavailable) — a non-interactive
+# session has no approval channel, so dead-end operator guidance gets its own
+# kind. The fail-closed UNKNOWN classification itself is untouched.
+class TestCommandGateApprovalUnavailable < Minitest::Test
+  UNKNOWN_CMD = "nmap -sS 10.0.0.1"
+
+  def setup
+    @temp_dir = Dir.mktmpdir("rubik_gate_approval")
+    @audit_file = File.join(@temp_dir, "audit.log")
+    @guard = Rubik::Security::Guard.new(audit_log_path: @audit_file)
+  end
+
+  def teardown
+    FileUtils.remove_entry(@temp_dir)
+  end
+
+  def audit_reasons
+    return [] unless File.exist?(@audit_file)
+
+    File.readlines(@audit_file).filter_map do |line|
+      entry = JSON.parse(line)
+      entry["action"] == "blocked_command" ? entry.dig("details", "reason") : nil
+    end
+  end
+
+  def test_non_interactive_session_raises_approval_unavailable
+    error = assert_raises(Rubik::Security::BlockedWriteError, "non-interactive unknown must stay blocked") do
+      @guard.verify_command_safety!(UNKNOWN_CMD)
+    end
+
+    assert_equal :approval_unavailable, error.kind
+    assert_equal "approval_unavailable", error.rule_name
+    assert_equal UNKNOWN_CMD, error.blocked_command, "the command string must stay on the error for escalation"
+  end
+
+  def test_non_interactive_message_names_operator_remedies_only
+    error = assert_raises(Rubik::Security::BlockedWriteError) do
+      @guard.verify_command_safety!(UNKNOWN_CMD)
+    end
+
+    assert_includes error.message, "!allow-cmd"
+    assert_includes error.message, "!allow-dir"
+    assert_includes error.message, "!workspace add"
+    assert_includes error.message, "no interactive approval"
+    assert_includes error.message, "Surface the request to the operator"
+    assert_includes error.message, "cannot run these commands"
+    refute_includes error.message, "you can run",
+                    "guidance must never imply the agent itself can run operator commands"
+  end
+
+  def test_non_interactive_block_is_audit_logged
+    assert_raises(Rubik::Security::BlockedWriteError) do
+      @guard.verify_command_safety!(UNKNOWN_CMD)
+    end
+
+    assert_includes audit_reasons, "approval_unavailable", "the block must stay on the audit record"
+  end
+
+  def test_interactive_denial_keeps_unknown_command_semantics
+    fake_shell = Object.new
+    fake_shell.define_singleton_method(:interactive_input?) { true }
+
+    error = nil
+    Rubik::UI::Approvals.stub(:keypress_yes_no, ->(*) { "n" }) do
+      error = assert_raises(Rubik::Security::BlockedWriteError) do
+        @guard.verify_command_safety!(UNKNOWN_CMD, shell: fake_shell)
+      end
+    end
+
+    assert_equal :unknown_command, error.kind, "an operator who SAW the prompt and declined keeps the legacy kind"
+    assert_equal "unknown_command", error.rule_name
+    assert_includes audit_reasons, "unknown_command"
+  end
+
+  def test_interactive_approval_still_admits_the_command
+    fake_shell = Object.new
+    fake_shell.define_singleton_method(:interactive_input?) { true }
+
+    Rubik::UI::Approvals.stub(:keypress_yes_no, ->(*) { "y" }) do
+      assert @guard.verify_command_safety!(UNKNOWN_CMD, shell: fake_shell),
+             "the interactive approval valve itself must remain functional"
+    end
+  end
+
+  def test_guidance_renders_approval_unavailable_variant
+    error = assert_raises(Rubik::Security::BlockedWriteError) do
+      @guard.verify_command_safety!(UNKNOWN_CMD)
+    end
+
+    rendered = Rubik::Tools::RunCommandTool.blocked_guidance(error)
+    assert_includes rendered, "Security blocked:"
+    assert_includes rendered, "nobody could be asked"
+    assert_includes rendered, "ask the operator"
+    assert_includes rendered, %(!allow-cmd add "#{UNKNOWN_CMD}")
+  end
+end

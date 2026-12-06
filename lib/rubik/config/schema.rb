@@ -83,6 +83,9 @@ module Rubik
         "ui.statusline" => { type: :boolean },
         "ui.prompt_grace_window_ms" => { type: :integer, min: 0 },
         "workspace.allow_external_writes" => { type: :boolean },
+        # Session scratch root (issue #805): nil = derived temp dir, "" =
+        # disabled, otherwise the scratch root path (workspace/scratch_root.rb).
+        "workspace.scratch_dir" => { type: :string, nullable: true },
         "workspace.auto_index_additional" => { type: :boolean },
         # Issue #808: the three workspace root lists were consumed (service
         # catalog, sandbox runner, Buffer::Manager) and/or operator-protected
