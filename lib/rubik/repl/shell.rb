@@ -41,7 +41,7 @@ module Rubik
                     :active_loop, :agent_caller, :terminal_guard
       # Shell-owned readers (lifecycle state, not composed services).
       attr_reader :commands, :hooks, :tool_registry, :input, :reline, :ui_theme,
-                  :ui_renderer, :config_cleanups, :indexer_thread
+                  :ui_renderer, :config_cleanups, :indexer_thread, :pending_path_requests
       # Composed-service readers derive from the ServiceCatalog SSOT
       # (Candidate 05): adding a service = Coeffects key + catalog entry,
       # and the reader follows the entry. Guarded by test_service_catalog.
@@ -65,6 +65,11 @@ module Rubik
         )
         @hooks = Hooks.new
         @commands = {}
+        # Issue #806: session-scoped log the !request-dir command appends to
+        # (agents) and the !requests command reads (operators). Owned here so
+        # the two command handlers share one instance per session without
+        # ambient globals.
+        @pending_path_requests = Rubik::REPL::Commands::PathRequestLog.new
         @running = false
         @dirty_turns = 0
         # Plan 91 — set by the !paste command, consumed once by

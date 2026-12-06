@@ -881,6 +881,14 @@ subagents:
   # Automatic wait duration for an error-paused subagent (s) —
   # if no resume arrives within this window, it finalizes as failed:
   error_wait_timeout: 300
+  # Auto-resume sweep (issue #800): a subagent parked on a provider error is
+  # automatically resumed once it has been parked for at least this many
+  # seconds (0 = disabled — only an explicit resume wakes a parked unit,
+  # today's behavior). The per-instance resume counter may not exceed
+  # max_auto_resumes, so a permanently broken provider cannot spin, and a
+  # unit with no budget left for another step is never auto-resumed:
+  auto_resume_after: 0
+  max_auto_resumes: 3
   # On a network error, put the subagent into an error pause (true); false = drop it outright:
   auto_pause_on_network_error: true
   # Vakanuvis background chronicler (plan 2026-10-04 K1-K9 + v2 2026-10-06) —
