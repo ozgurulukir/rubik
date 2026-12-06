@@ -2,7 +2,6 @@
 
 require "fileutils"
 require "tty-prompt"
-require "yaml/store"
 require_relative "../security/workspace_trust_store"
 
 module Rubik
@@ -57,24 +56,29 @@ module Rubik
           Rubik::Security::WorkspaceTrustStore.trusted?(workspace, store_path: store_path)
         end
 
+        # Issue #807: the write itself is delegated to
+        # Rubik::Security::WorkspaceTrustStore.add_trusted_workspace, which
+        # merges the path and lands the document through
+        # Platform.atomic_write — YAML::Store's in-place truncating save left
+        # a crash window that tore the store and silently reset trust. The
+        # store is pre-created at 0600 below and atomic_write preserves the
+        # existing mode onto its temp file, so the trailing chmod only
+        # re-asserts the discipline.
         def trust!(workspace, store_path: default_store_path)
           FileUtils.mkdir_p(File.dirname(store_path), mode: 0o700)
           workspace_path = File.realpath(workspace)
           ensure_owner_only_store!(store_path)
-          store = YAML::Store.new(store_path, true)
-          store.transaction do
-            paths = Array(store[TRUSTED_WORKSPACES_KEY])
-            store[TRUSTED_WORKSPACES_KEY] = (paths + [workspace_path]).uniq
-          end
+          Rubik::Security::WorkspaceTrustStore.add_trusted_workspace(workspace_path, store_path: store_path)
           File.chmod(0o600, store_path)
         end
 
         private
 
-        # YAML::Store creates a missing file with the process umask
-        # (typically 0644); the trust store must be owner-only from the first
-        # byte on disk, so it is pre-created at 0600 before the transaction
-        # opens it. Failure keeps the legacy best-effort chmod behavior.
+        # The trust store must be owner-only from the first byte on disk;
+        # pre-creating at 0600 pins the mode before the atomic write captures
+        # it (atomic_write copies the target's existing mode onto its temp
+        # file before the rename). Failure keeps the legacy best-effort chmod
+        # behavior.
         def ensure_owner_only_store!(path)
           FileUtils.touch(path) unless File.exist?(path)
           File.chmod(0o600, path)

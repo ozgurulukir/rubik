@@ -109,6 +109,11 @@ module Rubik
         "subagents.maestro_gate" => { type: :boolean },
         "subagents.auto_pause_on_network_error" => { type: :boolean },
         "subagents.reactive_wakeup" => { type: :boolean },
+        # Auto-resume sweep (issue #800): delay before a parked-on-error unit
+        # is auto-resumed (0 = off, today's explicit-only contract) and the
+        # per-instance automatic-resume cap.
+        "subagents.auto_resume_after" => { type: :float, min: 0.0 },
+        "subagents.max_auto_resumes" => { type: :integer, min: 0 },
         "subagents.vakanuvis.enabled" => { type: :boolean },
         "subagents.vakanuvis.distiller" => { type: :boolean },
         "subagents.vakanuvis.auto_digest" => { type: :boolean },
