@@ -59,4 +59,86 @@ class TestLLMPromptCaching < Minitest::Test
     remove_temp_dir(config.root_dir) if config&.root_dir
     remove_temp_dir(home_dir) if home_dir
   end
+
+  # ------------------------------------------------------------------
+  # Issue #827 item 1: a gateway/proxy that does not implement Anthropic's
+  # `cache_control` field rejects the whole request with a 4xx naming the
+  # field. The provider falls back ONCE without the breakpoints instead of
+  # losing the turn; unrelated 4xxs and transient errors keep failing loud.
+  # ------------------------------------------------------------------
+
+  CACHE_REJECTION_400 = "HTTP Request failed with code 400: " \
+                        '{"type":"error","error":{"type":"invalid_request_error",' \
+                        '"message":"extra_forbidden: cache_control"}}'
+
+  def test_complete_falls_back_once_without_cache_control_on_rejection
+    calls = []
+    impl = lambda do |_endpoint, payload:, **_kw|
+      calls << payload
+      raise Rubik::LLM::ClientError, CACHE_REJECTION_400 if calls.size == 1
+
+      { "content" => [{ "type" => "text", "text" => "ok" }], "usage" => {} }
+    end
+
+    response = Rubik::LLM::HTTPClient.stub :post_json, impl do
+      anthropic.complete([{ role: "user", content: "hello" }],
+                         api_key: "k", endpoint: "https://gateway.example/v1/messages")
+    end
+
+    assert_equal 2, calls.size, "exactly one fallback attempt after the rejected request"
+    assert_includes JSON.generate(calls.first), "cache_control", "the first attempt keeps caching on"
+    refute_includes JSON.generate(calls.last), "cache_control", "the fallback drops every breakpoint"
+    assert_equal "ok", response.text
+  end
+
+  def test_complete_does_not_fallback_on_an_unrelated_4xx
+    calls = 0
+    impl = lambda do |_endpoint, **_kw|
+      calls += 1
+      raise Rubik::LLM::ClientError, 'HTTP Request failed with code 400: {"error":"model not found"}'
+    end
+
+    assert_raises(Rubik::LLM::ClientError) do
+      Rubik::LLM::HTTPClient.stub :post_json, impl do
+        anthropic.complete([{ role: "user", content: "hello" }], api_key: "k")
+      end
+    end
+    assert_equal 1, calls, "an unrelated 4xx must not consume the fallback"
+  end
+
+  def test_complete_does_not_fallback_on_a_transient_error_mentioning_cache_control
+    calls = 0
+    impl = lambda do |_endpoint, **_kw|
+      calls += 1
+      raise Rubik::LLM::ClientError.new("HTTP Request failed with code 503: upstream cache_control hiccup", transient: true)
+    end
+
+    assert_raises(Rubik::LLM::ClientError) do
+      Rubik::LLM::HTTPClient.stub :post_json, impl do
+        anthropic.complete([{ role: "user", content: "hello" }], api_key: "k")
+      end
+    end
+    assert_equal 1, calls, "transient errors ride the transport retry budget, not the payload fallback"
+  end
+
+  def test_stream_chat_falls_back_once_without_cache_control_on_rejection
+    calls = []
+    stop = Class.new(StandardError)
+    impl = lambda do |_endpoint, payload:, **_kw|
+      calls << payload
+      raise Rubik::LLM::ClientError, CACHE_REJECTION_400 if calls.size == 1
+
+      raise stop, "second attempt reached"
+    end
+
+    assert_raises(stop) do
+      Rubik::LLM::HTTPClient.stub :post_stream_json, impl do
+        anthropic.stream_chat([{ role: "user", content: "hello" }], api_key: "k") { |_chunk| nil }
+      end
+    end
+
+    assert_equal 2, calls.size, "the stream re-opens once without the breakpoints"
+    assert_includes JSON.generate(calls.first), "cache_control"
+    refute_includes JSON.generate(calls.last), "cache_control", "the fallback stream payload drops every breakpoint"
+  end
 end
