@@ -30,7 +30,13 @@ class TestSessionScratchRoot < Minitest::Test
 
     assert_equal @scratch, Rubik::Workspace::ScratchRoot.prepare(config: cfg, root_dir: @root)
     assert File.directory?(@scratch)
-    assert_equal 0o700, File.stat(@scratch).mode & 0o777, "scratch dir must be private to the owner"
+    # POSIX mode enforcement is unavailable on Windows (FileUtils.mkdir_p's
+    # mode: is ignored there, so the stat reads 0755) — the 0700 contract is
+    # a POSIX-only assertion, like the trust-store atomicity suite's skip.
+    return if Rubik::Platform.windows?
+
+    assert_equal 0o700, File.stat(@scratch).mode & 0o777,
+                 "scratch dir must be private to the owner"
   end
 
   def test_nil_default_derives_unique_dir_when_not_under_rubik_test
@@ -48,7 +54,8 @@ class TestSessionScratchRoot < Minitest::Test
     assert File.directory?(first), "derived scratch dir must be created"
     assert File.directory?(second)
     refute_equal first, second, "each session must get its own scratch dir"
-    assert_equal 0o700, File.stat(first).mode & 0o777
+    # POSIX-only assertion (Windows ignores mkdir_p mode:, see above).
+    assert_equal 0o700, File.stat(first).mode & 0o777 unless Rubik::Platform.windows?
     assert File.basename(first).start_with?("rubik-scratch-")
   ensure
     FileUtils.rm_rf(first)
