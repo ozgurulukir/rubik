@@ -9,6 +9,7 @@ require_relative "../platform"
 require_relative "goal_state"
 require_relative "goal_registry"
 require_relative "goal_ledger"
+require_relative "goal_auto_resume"
 
 module Rubik
   module Orchestrator
@@ -134,7 +135,7 @@ module Rubik
           if e.respond_to?(:transient?) && e.transient?
             suspend_goal_turn(ctx, orchestrator: orchestrator, goal_state: goal_state, goal_ledger: goal_ledger,
                                    goal_text: goal_text, goal_id: goal_id, record_pair: record_pair, reason: e.message,
-                                   tokens: orchestrator.total_tokens)
+                                   tokens: orchestrator.total_tokens, transient: true)
           else
             fail_goal_turn(ctx, goal_state: goal_state, goal_ledger: goal_ledger, goal_id: goal_id,
                                 record_pair: record_pair, reason: e.message)
@@ -173,11 +174,10 @@ module Rubik
       end
 
       def suspend_goal_turn(ctx, orchestrator:, goal_state:, goal_ledger:,
-                            goal_text:, goal_id:, record_pair:, reason:, tokens: nil)
+                            goal_text:, goal_id:, record_pair:, reason:, tokens: nil, transient: false)
         reason = Rubik::Platform.safe_utf8(reason.to_s)
         attempt = suspended_attempt(ctx, goal_id) + 1
-        # Ledger id must be read BEFORE suspend!: ledger.suspend! changes
-        # storage_id, so a later id misses SUSPEND_EVENT (resume_cross_process order).
+        # Ledger id BEFORE suspend!: ledger.suspend! changes storage_id (resume_cross_process order).
         goal_state.ledger_id = goal_ledger.snapshot[:storage_id] if goal_ledger
         goal_state.suspend!(reason, tokens: tokens)
         goal_ledger&.suspend!(suspend_stamp_meta(goal_state, goal_id, reason, attempt))
@@ -190,6 +190,7 @@ module Rubik
         ctx.out.puts "\n⏸️ [Rubik::Goal] Suspended after #{goal_state.step_count} steps: #{reason}"
         ctx.out.puts "   Loop, counters and Σ ledger are preserved — resume with `!goal resume`."
         record_pair.call("[Goal suspended after #{goal_state.step_count} steps: #{reason}]", tokens: tokens)
+        GoalAutoResume.maybe_resume!(ctx, goal_id, transient: transient)
       end
 
       def handle_goal_budget_extensions(ctx, orchestrator:, goal_state:, res:)
@@ -357,8 +358,7 @@ module Rubik
       # coeffect'leri sağlar?" sorusunun TEK cevabı. Bilinçli asimetri
       # arayan tarafta kalır (erken birleştirme yok): kaynaklama, dürüst
       # süreklilik cümleleri ve döngü — süreç-içi yolda canlı entry.loop,
-      # çapraz-süreç yolda build_goal_orchestrator; start callable'ı yolu
-      # seçer (loop.resume! vs loop.resume_from).
+      # çapraz-süreç yolda build_goal_orchestrator; start callable'ı yolu seçer.
       def resume_drive(ctx, orchestrator:, goal_state:, ledger:, goal_text:, goal_id:, start:)
         ctx.runtime_manager.provide(Rubik::Coeffects::GOAL_STATE, goal_state)
         ctx.runtime_manager.provide(Rubik::Coeffects::GOAL_LEDGER, ledger) if ledger

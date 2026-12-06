@@ -14,6 +14,9 @@ module Rubik
         "llm.capture_reasoning" => { type: :boolean },
         "llm.auto_continue_on_length" => { type: :boolean },
         "llm.max_auto_continues" => { type: :integer, min: 0 },
+        # Issue #820: hard ceiling on unattended main-turn auto-continues after
+        # a transient provider error. 0 = today's operator-typed `continue`.
+        "llm.max_transient_auto_continues" => { type: :integer, min: 0 },
         # HTTP transport retry budgets (llm/client.rb post_json). 0 disables
         # a budget; backoff_base is seconds; max_wall_clock bounds all retries.
         "llm.max_retries" => { type: :integer, min: 0 },
@@ -23,6 +26,9 @@ module Rubik
         "llm.rate_limit_max_delay" => { type: :integer, min: 0 },
         "llm.thinking_budget_ratio" => { type: :float, min: 0.0, max: 0.8, nullable: true },
         "llm.reasoning_effort" => { type: :enum, allowed: ["low", "medium", "high"], nullable: true },
+        # Issue #810 item 5: prompt-cache breakpoints (Anthropic cache_control).
+        # "auto" = emit where the provider supports it; "off" = never.
+        "llm.prompt_caching" => { type: :enum, allowed: ["auto", "off"] },
         # Free-form header name => value map, credential-masked on display
         # (Redactor) and merged over providers.<key>.headers (session_header).
         "llm.headers" => { type: :hash },

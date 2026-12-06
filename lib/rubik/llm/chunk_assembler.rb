@@ -291,6 +291,21 @@ module Rubik
           on_malformed_args: on_malformed_args
         )
       end
+
+      # Issue #810 item 6: provider-reported usage from a (possibly partial)
+      # chunk list, with NO estimate fallback. Used to account for the tokens
+      # already billed on a stream that failed mid-flight and was discarded —
+      # estimates would inflate the wasted figure, so only real counts count.
+      def usage_of(chunks)
+        merged = {}
+        Array(chunks).each do |chunk|
+          usage = chunk.respond_to?(:usage) ? chunk.usage : nil
+          next if usage.nil? || usage.empty?
+
+          usage.each { |key, value| merged[key.to_sym] = value }
+        end
+        { input_tokens: merged[:input_tokens] || 0, output_tokens: merged[:output_tokens] || 0 }
+      end
     end
   end
 end

@@ -25,27 +25,35 @@ module Rubik
         # attempt's accumulated chunks can never pollute the retried
         # response (the Candidate 03 fix). The config guard mirrors
         # #process_stream_chunk: bare test doubles may not expose config.
-        ProviderRecovery.with_recovery(
-          config: @deps.respond_to?(:config) ? @deps.config : nil,
-          compact: ->(reason) { @deps.emergency_compact_and_notify!(reason) }
-        ) do
-          accumulated_chunks = []
-          streamed_text = false
-          res = @deps.provider.stream_chat(@deps.history, opts) do |chunk|
-            accumulated_chunks << chunk
-            streamed_text = true if process_stream_chunk(chunk)
-          end
-
-          if res.is_a?(Enumerator) && accumulated_chunks.empty?
-            res.each do |chunk|
-              accumulated_chunks << chunk
+        # `attempt_chunks` is hoisted so the rescue can account for the tokens
+        # billed on a stream that failed mid-flight (issue #810 item 6).
+        attempt_chunks = []
+        begin
+          ProviderRecovery.with_recovery(
+            config: @deps.respond_to?(:config) ? @deps.config : nil,
+            compact: ->(reason) { @deps.emergency_compact_and_notify!(reason) }
+          ) do
+            attempt_chunks = []
+            streamed_text = false
+            res = @deps.provider.stream_chat(@deps.history, opts) do |chunk|
+              attempt_chunks << chunk
               streamed_text = true if process_stream_chunk(chunk)
             end
-          end
 
-          @deps.on_step&.call(type: :chunk_end, step: @deps.step_count, max_steps: @deps.max_steps) if streamed_text
-          @deps.mark_last_turn_streamed!(streamed_text)
-          build_response_from_chunks(accumulated_chunks, streamed_text: streamed_text)
+            if res.is_a?(Enumerator) && attempt_chunks.empty?
+              res.each do |chunk|
+                attempt_chunks << chunk
+                streamed_text = true if process_stream_chunk(chunk)
+              end
+            end
+
+            @deps.on_step&.call(type: :chunk_end, step: @deps.step_count, max_steps: @deps.max_steps) if streamed_text
+            @deps.mark_last_turn_streamed!(streamed_text)
+            build_response_from_chunks(attempt_chunks, streamed_text: streamed_text)
+          end
+        rescue StandardError
+          record_wasted_stream_usage!(attempt_chunks)
+          raise
         end
       end
 
@@ -80,6 +88,22 @@ module Rubik
       end
 
       private
+
+      # Issue #810 item 6: account for the provider-reported tokens on a
+      # discarded partial stream so a retry storm is visible in the usage
+      # report. No-op when the shell has no ledger (bare test doubles).
+      def record_wasted_stream_usage!(chunks)
+        return if chunks.nil? || chunks.empty?
+        return unless @deps.respond_to?(:shell)
+
+        shell = @deps.shell
+        return unless shell.respond_to?(:record_wasted_tokens!)
+
+        usage = Rubik::LLM::ChunkAssembler.usage_of(chunks)
+        return if usage[:input_tokens].zero? && usage[:output_tokens].zero?
+
+        shell.record_wasted_tokens!(usage)
+      end
 
       # One chunk, both delivery forms (stream block + Enumerator replay):
       # resolve the reasoning-capture knob, forward deltas as step events,

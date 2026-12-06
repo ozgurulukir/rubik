@@ -159,6 +159,11 @@ module Rubik
           ctx.out.puts "  • Indexed Files    : #{summary[:file_count]} files"
           ctx.out.puts "  • Index State      : PARTIAL — last scan aborted (#{summary[:last_scan_error]})" if summary[:last_scan_aborted]
           ctx.out.puts "  • AST Symbol Count : #{ast_symbols_count} symbols"
+          wasted = ctx.wasted_tokens
+          if wasted[:input].positive? || wasted[:output].positive?
+            ctx.out.puts "  • Wasted Tokens    : #{wasted[:input]} input / #{wasted[:output]} output " \
+                         "(discarded partial streams)"
+          end
           ctx.out.puts "=================================="
           guidance = Rubik::Tools::DiagnosticReporter.render_context_status_guidance(
             { model: "#{p_name}/#{m_name}", consumed_tokens: est_tokens, context_limit: ceiling },

@@ -15,11 +15,12 @@ module Rubik
       DEFAULT_CONFIG = {
         "llm" => {
           "stream" => true, "stream_timeout" => 120, "open_timeout" => 15, "default_max_output_tokens" => 4096,
-          "capture_reasoning" => true, "auto_continue_on_length" => true, "max_auto_continues" => 3,
+          "capture_reasoning" => true, "auto_continue_on_length" => true, "max_auto_continues" => 3, "max_transient_auto_continues" => 0,
+          # #820 max_transient_auto_continues: unattended main-turn/goal auto-continue cap (0 = operator-typed). #810 prompt_caching: auto|off.
           # Plan 90 bridge (loop.rb): nil = not sent; non-nil reasoning_effort also flips reasoning_model?.
           "thinking_budget_ratio" => nil, # Anthropic thinking budget share (0.0-0.8) -> opts[:thinking_budget_ratio]
           "reasoning_effort" => nil,      # OpenAI reasoning effort "low"|"medium"|"high" -> opts[:reasoning_effort]
-          "headers" => {},
+          "prompt_caching" => "auto", "headers" => {},
           **LLM_RETRY_DEFAULTS
         },
         "model" => { "provider" => "ollama", "name" => "qwen2.5-coder:7b", "endpoint" => "http://localhost:11434" },

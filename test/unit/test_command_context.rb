@@ -114,7 +114,7 @@ class TestCommandContext < Minitest::Test
   def test_effect_and_reader_surface_is_frozen
     expected = [
       "out", "output", "puts", "print", "flush",
-      "indexer_thread", "input", "commands",
+      "indexer_thread", "input", "commands", "wasted_tokens",
       "config", "event_bus", "guard", "buffer_manager", "snapshot_store", "cache_store", "ast_graph",
       "context_index", "recorder", "adapter_registry", "llm_registry", "router", "runtime_manager",
       "overlay_storage", "lsp_manager", "mcp_manager", "skill_manager", "sandbox_runner",

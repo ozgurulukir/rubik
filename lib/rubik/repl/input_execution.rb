@@ -198,7 +198,7 @@ module Rubik
         renderer, md_stream, md_enabled = build_turn_display(theme, max_steps)
         orchestrator = build_turn_orchestrator(routed, max_steps, warn_ratio, renderer, md_stream)
 
-        res = run_free_text_loop(orchestrator, text)
+        res = run_free_text_loop_with_auto_continue!(orchestrator, text, renderer, md_stream)
         settle_free_text_result!(text, res, orchestrator: orchestrator, theme: theme, md_enabled: md_enabled)
       rescue Interrupt
         interrupted = true
@@ -311,6 +311,33 @@ module Rubik
         @active_loop = orchestrator
         res = orchestrator.run(text, conversation_history: @conversation_history)
         drive_budget_continuations!(orchestrator, res)
+      end
+
+      # Issue #820: bounded auto-continue for a transient provider error on
+      # the main turn. A transient ClientError (429/5xx/network/stream-abort)
+      # normally ends the turn and waits for a typed `continue`; unattended
+      # runs have no human, so re-enter through the SAME resume seam the
+      # typed continue uses (Loop#resume_turn! — run() is never re-called, so
+      # already-completed tool calls are not re-executed). The cap is a hard
+      # ceiling; exhaustion re-raises so the existing handler stashes a
+      # resumable turn for the operator. Non-transient errors never
+      # auto-continue.
+      def run_free_text_loop_with_auto_continue!(orchestrator, text, renderer, md_stream)
+        max_continues = Rubik::Storage::Layout.config_get(@config, "llm.max_transient_auto_continues", 0).to_i
+        attempts = 0
+        begin
+          run_free_text_loop(orchestrator, text)
+        rescue Rubik::LLM::ClientError => e
+          raise unless e.respond_to?(:transient?) && e.transient? && attempts < max_continues
+
+          attempts += 1
+          Rubik::Log.info(:repl,
+                          "[rubik] transient LLM error on the main turn (#{e.class}: #{e.message}); " \
+                          "auto-continuing #{attempts}/#{max_continues} without operator input")
+          @output.puts "\n⚠️ [Rubik::LLM] Transient provider error — auto-continuing " \
+                       "(#{attempts}/#{max_continues}) without a keystroke."
+          resume_free_text_loop(orchestrator, renderer, md_stream)
+        end
       end
 
       # Resume koşusu: ölü turn'in Loop örneği @active_loop olarak
