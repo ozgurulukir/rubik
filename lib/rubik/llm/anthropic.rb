@@ -4,6 +4,7 @@ require_relative "provider"
 require_relative "client"
 require_relative "formatter"
 require_relative "message_sanitizer"
+require_relative "../log"
 
 module Rubik
   module LLM
@@ -99,15 +100,29 @@ module Rubik
         timeout = opts[:timeout] || opts[:stream_timeout] || 120
         open_timeout = opts[:open_timeout] || 15
 
-        res_json = HTTPClient.post_json(
-          endpoint,
-          headers: headers,
-          payload: payload,
-          timeout: timeout,
-          open_timeout: open_timeout,
-          on_retry: opts[:on_retry],
-          **HTTPClient.retry_opts_from(opts)
-        )
+        begin
+          res_json = HTTPClient.post_json(
+            endpoint,
+            headers: headers,
+            payload: payload,
+            timeout: timeout,
+            open_timeout: open_timeout,
+            on_retry: opts[:on_retry],
+            **HTTPClient.retry_opts_from(opts)
+          )
+        rescue ClientError => e
+          # Issue #827 item 1: a gateway/proxy endpoint that does not
+          # implement Anthropic's `cache_control` field rejects the whole
+          # request with a 4xx naming the field, losing the turn. First-party
+          # requests never hit this path (the field is accepted), so the
+          # fallback rebuilds the payload once without the breakpoints and
+          # resends — caching stays on for endpoints that support it.
+          raise unless cache_control_rejected?(e)
+
+          log_cache_control_fallback(e)
+          payload = build_payload(target_model, user_msgs, system_text, opts.merge(prompt_caching: false), stream: false)
+          retry
+        end
 
         content_blocks = res_json["content"] || []
         text_blocks = content_blocks.select { |b| b["type"] == "text" }.map { |b| b["text"] }
@@ -179,20 +194,31 @@ module Rubik
         timeout = opts[:idle_timeout] || opts[:timeout] || opts[:stream_timeout] || 120
         open_timeout = opts[:open_timeout] || 15
 
-        HTTPClient.post_stream_json(
-          endpoint,
-          headers: headers,
-          payload: payload,
-          timeout: timeout,
-          open_timeout: open_timeout,
-          idle_timeout: opts[:idle_timeout],
-          on_retry: opts[:on_retry],
-          **HTTPClient.retry_opts_from(opts)
-        ) do |event|
-          chunk = @formatter.parse_stream_event(event)
-          next if chunk.nil?
+        begin
+          HTTPClient.post_stream_json(
+            endpoint,
+            headers: headers,
+            payload: payload,
+            timeout: timeout,
+            open_timeout: open_timeout,
+            idle_timeout: opts[:idle_timeout],
+            on_retry: opts[:on_retry],
+            **HTTPClient.retry_opts_from(opts)
+          ) do |event|
+            chunk = @formatter.parse_stream_event(event)
+            next if chunk.nil?
 
-          block.call(chunk)
+            block.call(chunk)
+          end
+        rescue ClientError => e
+          # Stream parity with #complete (issue #827 item 1): a 4xx arrives
+          # before the first event (nothing has reached the consumer yet), so
+          # the same one-shot fallback is safe and keeps proxied streams alive.
+          raise unless cache_control_rejected?(e)
+
+          log_cache_control_fallback(e)
+          payload = build_payload(target_model, user_msgs, system_text, opts.merge(prompt_caching: false), stream: true)
+          retry
         end
       end
 
@@ -290,6 +316,31 @@ module Rubik
         return false unless supports_prompt_caching?
 
         opts[:prompt_caching] != false
+      end
+
+      # Issue #827 item 1: detect the one 4xx shape that a payload change can
+      # fix — a gateway/proxy endpoint that does not implement Anthropic's
+      # `cache_control` field, rejecting the request while naming the field.
+      # Tight on purpose: the surfaced 4xx message shape is exactly
+      # "HTTP Request failed with code NNN: <body detail>" (client.rb
+      # parse_json_response), the error must be permanent-class (transient
+      # errors go through the transport retry budget), and the body must name
+      # the offending field. Mid-stream errors, JSON parse failures and
+      # unrelated 4xxs never match, so they keep failing loud instead of
+      # silently dropping caching.
+      def cache_control_rejected?(error)
+        return false unless error.is_a?(ClientError) && !error.transient?
+
+        error.message.match?(/\AHTTP Request failed with code 4\d\d: /m) && error.message.include?("cache_control")
+      end
+
+      # The fallback must be observable: an operator pointing a provider at a
+      # caching-incapable gateway should learn from the log (or console
+      # message) that every request costs one rejected attempt, rather than
+      # silently eating a 4xx on every turn.
+      def log_cache_control_fallback(error)
+        detail = Rubik::Platform.safe_utf8(error.message.to_s)[0, 160]
+        Rubik::Log.warn(:llm, "[rubik] endpoint rejected cache_control (#{detail}); retrying once without prompt caching")
       end
 
       # Stamp a single ephemeral cache breakpoint on the last content block of
