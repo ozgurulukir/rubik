@@ -74,6 +74,10 @@ module Rubik
           command_allowlist: Array(Rubik::Storage::Layout.config_get(config, "security.command_allowlist", [])),
           # Stringy "false" from persisted config must disable probes too.
           allow_safe_probes: Rubik::Storage::Layout.config_get(config, "security.allow_safe_probes", true).to_s.downcase != "false",
+          # Issue #809 selectable permission gate + operator envelope; the
+          # broker fails an unrecognized mode closed to deny.
+          approval_mode: Rubik::Storage::Layout.config_get(config, "security.approval_mode", "deny"),
+          auto_approve: Array(Rubik::Storage::Layout.config_get(config, "security.auto_approve", [])),
           root_dir: effective_root,
           shell: shell
         )
@@ -92,9 +96,11 @@ module Rubik
 
       # Composition root: one shared AuditLog leaf, one Allowlist, one
       # PathPolicy, and the gates that consume them. The kwarg surface is
-      # frozen (8 call sites + for_config).
+      # frozen (8 call sites + for_config; the #809 approval kwargs default
+      # to today's deny behaviour so existing call sites stay untouched).
       def initialize(custom_patterns: [], command_allowlist: [], allow_safe_probes: true,
-                     audit_log_path: Guard.default_audit_log_path, root_dir: nil, shell: nil)
+                     audit_log_path: Guard.default_audit_log_path, root_dir: nil, shell: nil,
+                     approval_mode: "deny", auto_approve: [], approval_broker: nil)
         @audit = AuditLog.new(audit_log_path)
         @allowlist = Allowlist.new(command_allowlist)
         @path_policy = PathPolicy.new(custom_patterns: custom_patterns, audit: @audit)
@@ -104,7 +110,10 @@ module Rubik
           path_policy: @path_policy,
           allow_safe_probes: allow_safe_probes,
           root_dir: root_dir,
-          shell: shell
+          shell: shell,
+          approval_mode: approval_mode,
+          auto_approve: auto_approve,
+          approval_broker: approval_broker
         )
         @synthesis_gate = SynthesisGate.new(audit: @audit)
       end
@@ -172,6 +181,27 @@ module Rubik
 
       def allow_safe_probes=(val)
         @command_gate.allow_safe_probes = val
+      end
+
+      # ── ApprovalBroker (issue #809, lives on CommandGate) ────────────────
+      def approval_mode
+        @command_gate.approval_mode
+      end
+
+      def approval_mode=(val)
+        @command_gate.approval_mode = val
+      end
+
+      def auto_approve
+        @command_gate.auto_approve
+      end
+
+      def auto_approve=(val)
+        @command_gate.auto_approve = val
+      end
+
+      def approval_broker
+        @command_gate.approval_broker
       end
 
       def verify_command_safety!(cmd, shell: nil)

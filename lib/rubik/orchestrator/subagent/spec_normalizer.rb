@@ -34,11 +34,24 @@ module Rubik
                  we\s+(?:should|need\s+to)|let['’]s)\b[\s,:]*)+
         /ix
 
+        # The batch and single shapes are disjoint (#812). A blended call used
+        # to drop the outer keys silently: outer role/prompt vanished (the
+        # item's missing role then crashed validation) and — quieter, worse —
+        # an outer type_name was discarded, turning a write-capable coder
+        # request into a read-only research agent. Reject the blend instead.
+        AMBIGUOUS_BATCH_MESSAGE = "Ambiguous invoke_subagent call: provide either `subagents:` (each item carries " \
+                                  "its own role and prompt) or the single form (role + prompt [+ type_name]), not both."
+
         private
 
         def extract_subagent_specs(args)
           list = args["subagents"] || args[:subagents]
-          return list.map { |item| normalize_spec(symbolize_keys(item)) } if list.is_a?(Array) && !list.empty?
+
+          if list.is_a?(Array) && !list.empty?
+            return spec_contract_error(AMBIGUOUS_BATCH_MESSAGE) if blended_single_keys?(args)
+
+            return normalize_batch_specs(list)
+          end
 
           role = args["role"] || args[:role]
           prompt = args["prompt"] || args[:prompt]
@@ -51,6 +64,42 @@ module Rubik
             detach: args["detach"] || args[:detach],
             depends_on: args["depends_on"] || args[:depends_on]
           )]
+        end
+
+        # The batch and single shapes are disjoint (#812): see AMBIGUOUS_BATCH_MESSAGE.
+        def blended_single_keys?(args)
+          [:role, :prompt, :type_name].any? do |key|
+            (args[key.to_s] || args[key]).to_s.strip != ""
+          end
+        end
+
+        # Validate first, then normalize: valid input keeps returning the
+        # Array contract (callers pin it), violations return a per-index
+        # error naming the offending item.
+        def normalize_batch_specs(list)
+          list.each_with_index do |item, index|
+            return spec_contract_error("subagents[#{index}] must be an object with `role` and `prompt`.") unless item.is_a?(Hash)
+
+            spec = symbolize_keys(item)
+            return spec_contract_error("subagents[#{index}].role is missing or empty (2-5 word job title).") if spec[:role].to_s.strip.empty?
+
+            return spec_contract_error("subagents[#{index}].prompt is missing or empty.") if spec[:prompt].to_s.strip.empty?
+          end
+          list.map { |item| normalize_spec(symbolize_keys(item)) }
+        end
+
+        # Contract violations RETURN an error instead of raising (#812): the
+        # call site (invoke_subagent) sits outside the tool's begin/rescue,
+        # so a raise would escape as a step-executor exception instead of a
+        # friendly tool error. The constant resolves lazily so this module
+        # stays loadable standalone; without the tool plane, an error-shaped
+        # Hash carries the same message.
+        def spec_contract_error(message)
+          if defined?(Rubik::Tools::ToolOutput)
+            Rubik::Tools::ToolOutput.error(message)
+          else
+            { error: message }
+          end
         end
 
         def normalize_spec(spec)

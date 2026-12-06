@@ -16,10 +16,17 @@ module Rubik
         # A bare 5\d{2} matched any number in the 500s ("512 tokens",
         # "line 550", "claude-500"); a bare `timeout` matched paths like
         # timeout.conf. Anchor both to real error shapes and let the typed
-        # exception classes below carry the rest (#681).
+        # exception classes below carry the rest (#681). The widened arms
+        # (#799) stay unambiguous the same way: a bare 5xx number is only
+        # transient next to a 5xx reason phrase ("502 Bad Gateway"), never
+        # next to an unrelated noun ("512 tokens"), and the new word arms
+        # name provider-side conditions a caller cannot mean literally.
         TRANSIENT_PATTERN = Regexp.union(
           /\b(?:status|code|http)[^0-9]{0,10}5\d{2}\b/i,
-          /server_error|engine[-_]core error|rate[-_]limit|too many requests/i,
+          /\b5\d{2}\s*[:\- ]?\s*(?:bad gateway|gateway (?:timeout|timed out))\b/i,
+          /server_error|engine[-_]core error|rate[-_]limit|too many requests|service unavailable|internal server error|overload(?:ed|ing)?|\bthrottl/i,
+          /upstream\b.*(?:disconnect|reset before headers)/i,
+          /empty stream/i,
           /\b(?:read|open|write|connect|connection|request|network)\s+timeout\b/i,
           /\btimeout\s+(?:after|of|while|during)\b/i,
           /Net::(?:Read|Open|Write)?Timeout/i,
@@ -35,8 +42,16 @@ module Rubik
           msg = err.message.to_s
           return true if defined?(Rubik::LLM::RateLimitError) && err.is_a?(Rubik::LLM::RateLimitError)
           # An error that explicitly declares itself permanent wins over the
-          # status-shaped fallback ("exit code 502 not transient", #681).
+          # typed flag and the status-shaped fallback ("exit code 502 not
+          # transient", #681).
           return false if msg.match?(/\bnot transient\b/i)
+          # Typed-flag parity (issue #799): the LLM client decides
+          # transient-vs-permanent AT THE RAISE POINT (ClientError#transient?,
+          # set by RateLimitError and the network-exhaustion paths). The goal
+          # session already consumes the flag (goal_session.rb), so the
+          # subagent plane must not downgrade a typed-transient error back to
+          # permanent just because its wording misses the message regex.
+          return true if err.respond_to?(:transient?) && err.transient?
           return true if msg.match?(TRANSIENT_PATTERN)
           return true if defined?(Rubik::LLM::ClientError) && err.is_a?(Rubik::LLM::ClientError) && msg.match?(TRANSIENT_PATTERN)
 

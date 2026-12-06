@@ -127,22 +127,44 @@ module Rubik
       # Models habitually pass absolute paths (read_file accepts them), so
       # filters must not silently fail on them.
       #
+      # Operator-granted additional roots (workspace.additional_roots, as
+      # exposed by the context index) are accepted too (issue #806): the same
+      # exact-or-prefix dialect applies, and the returned filter is expressed
+      # in the scanner's key namespace for the matched root (relative to the
+      # primary root — dot-dot climbing for unrelated roots) so downstream
+      # index lookups keep working. The primary root is checked first and its
+      # handling is byte-identical with the historical behaviour; this only
+      # widens READ/list acceptance — write containment stays owned by
+      # Buffer::Manager#sanitize_path.
+      #
       # @return [Array(String, String, nil)] [filter, error] — filter "" means
       #   no filter (the root itself); error is a user-facing message for a
       #   path outside the workspace, in which case filter is nil.
-      def self.normalize_path_filter(raw, root_dir)
+      def self.normalize_path_filter(raw, root_dir, additional_roots: [])
         return [nil, "Path '#{raw}' contains a null byte."] if raw.to_s.include?("\0")
 
         filter = raw.to_s.strip.tr("\\", "/").sub(%r{^\./}, "")
         return ["", nil] if filter.empty? || filter == "." || filter == "/"
 
-        norm_root = root_dir.to_s.tr("\\", "/")
-        norm_root = norm_root.delete_suffix("/") while norm_root.end_with?("/")
+        norm_root = normalize_root(root_dir)
         if filter.downcase == norm_root.downcase
           return ["", nil]
         elsif filter.downcase.start_with?("#{norm_root.downcase}/")
           sub_path = filter[(norm_root.length + 1)..]
           return [sub_path, nil]
+        end
+
+        additional_roots.each do |root|
+          norm = normalize_root(root)
+          next if norm.empty?
+
+          if filter.downcase == norm.downcase
+            return [index_key_prefix(root_dir, norm), nil]
+          elsif filter.downcase.start_with?("#{norm.downcase}/")
+            sub_path = filter[(norm.length + 1)..]
+            prefix = index_key_prefix(root_dir, norm)
+            return [sub_path.to_s.empty? ? prefix : "#{prefix}/#{sub_path}", nil]
+          end
         end
 
         # Handle Windows drive letters portably across Linux, macOS and Windows
@@ -179,6 +201,29 @@ module Rubik
         [rel, nil]
       end
 
+      # Shared root-shape normalization for the matcher above: forward
+      # slashes, no trailing slash.
+      def self.normalize_root(root)
+        norm = root.to_s.tr("\\", "/")
+        norm = norm.delete_suffix("/") while norm.end_with?("/")
+        norm
+      end
+      private_class_method :normalize_root
+
+      # The key namespace the context scanner uses for `root`'s files
+      # (mirrors Context::Scanner#relative_prefix): the path relative to the
+      # primary root — dot-dot climbing for unrelated roots — falling back to
+      # the absolute root when the two cannot be related at all (Windows
+      # drives). Additional-root filters must be expressed in this namespace,
+      # otherwise list/grep pass-path filtering would silently miss every
+      # granted file.
+      def self.index_key_prefix(root_dir, root)
+        Pathname.new(root).relative_path_from(Pathname.new(root_dir)).to_s.tr("\\", "/")
+      rescue ArgumentError
+        normalize_root(root)
+      end
+      private_class_method :index_key_prefix
+
       # Friendly no-match message that echoes the filter and states the
       # relative-path convention, so the model corrects itself instead of
       # retrying the same failing call.
@@ -186,6 +231,17 @@ module Rubik
         hint = " Tip: 'path' is relative to the project root (e.g. 'lib', 'src/main.go'); " \
                "absolute paths are converted automatically."
         "No matching files found for '#{filter}'.#{hint}"
+      end
+
+      # One home for the granted read-only traversal roots the index filter
+      # tools (list_files, grep_search) may accept (issue #806): the context
+      # index's additional roots, when the index (or a duck-typed double)
+      # exposes them. Read/list acceptance only — the WRITE containment keeps
+      # its single owner in Buffer::Manager#sanitize_path.
+      def self.additional_traversal_roots(context_index)
+        return [] unless context_index.respond_to?(:additional_roots)
+
+        Array(context_index.additional_roots)
       end
 
       # One home for the traversal-refusal disclosure used by the index

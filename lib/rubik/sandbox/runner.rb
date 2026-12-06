@@ -10,7 +10,7 @@ require_relative "../storage/layout"
 module Rubik
   module Sandbox
     class Runner
-      attr_reader :root_dir, :driver, :allowed_external_dirs, :config, :guard, :context
+      attr_reader :root_dir, :driver, :allowed_external_dirs, :config, :guard, :context, :scratch_dir
 
       # Honest description of what sandboxing actually guarantees. The drivers
       # restrict writes/network and strip credential-shaped env vars, but they
@@ -25,6 +25,7 @@ module Rubik
         @root_dir = File.expand_path(root_dir)
         @config = config
         @context = context
+        @scratch_dir = nil # set via register_scratch_dir (issue #805 composition wiring)
         @preferred_driver = driver
         # Shared session guard (Composition provides it). Injected into every
         # driver_opts rebuild below so reconfigure! cycles never strand a
@@ -153,9 +154,20 @@ module Rubik
         expanded
       end
 
+      # Session scratch root (issue #805): grants the dir like any allowed
+      # external dir AND remembers it so the per-run isolation note can name
+      # the sanctioned writable area. Added AFTER construction, so it lands
+      # in the runtime-added set and survives config-touched reconfigure!.
+      def register_scratch_dir(path)
+        expanded = add_allowed_dir(path)
+        @scratch_dir = expanded
+        expanded
+      end
+
       def remove_allowed_dir(path)
         expanded = File.expand_path(path.to_s, @root_dir)
         @allowed_external_dirs.delete(expanded)
+        @scratch_dir = nil if @scratch_dir == expanded
         expanded
       end
 
@@ -264,11 +276,12 @@ module Rubik
                  "direct host execution refused"
         end
 
+        scratch_note = @scratch_dir ? " Sanctioned scratch area for throwaway files: #{@scratch_dir}." : ""
         if sandbox_enabled? && @driver
           net_status = allow_network? ? "allowed" : "none"
-          "🔍 Isolation: sandbox (#{@driver.name}, network=#{net_status}) — #{INTEGRITY_ONLY_NOTE}"
+          "🔍 Isolation: sandbox (#{@driver.name}, network=#{net_status}) — #{INTEGRITY_ONLY_NOTE}#{scratch_note}"
         else
-          "🔍 Execution: direct (safe execution guardrails active; sandbox disabled)"
+          "🔍 Execution: direct (safe execution guardrails active; sandbox disabled)#{scratch_note}"
         end
       end
 

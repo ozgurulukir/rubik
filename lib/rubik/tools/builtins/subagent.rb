@@ -100,6 +100,11 @@ module Rubik
         return ToolOutput.error("SubagentSupervisor is not available in runtime context.") unless sup
 
         specs = extract_subagent_specs(args)
+        # Shape-contract violations come back pre-formatted (#812) — a raise
+        # here would escape the rescue below, since extraction sits outside it.
+        return specs if specs.is_a?(ToolOutput)
+        return ToolOutput.error(specs[:error]) if specs.is_a?(Hash) && specs[:error]
+
         return ToolOutput.error("No valid subagents specified to invoke.") if specs.empty?
 
         # Task ownership (issue #125): the spawning context's token owns the new
@@ -263,8 +268,18 @@ module Rubik
         when "resume"
           id = resolve_id(args)
           if id.empty?
-            resumed = sup.resume_all
-            return resumed.empty? ? "No paused subagents to resume." : "Resumed subagent(s): #{resumed.join(', ')}."
+            report = sup.resume_all
+            return "No paused subagents to resume." if report[:resumed].empty? && report[:expired].empty?
+
+            lines = []
+            lines << "Resumed subagent(s): #{report[:resumed].join(', ')}." unless report[:resumed].empty?
+            # Honest resume report (#810 item 3 / #800): a park that expired
+            # to :failed mid-report is disclosed, never counted as resumed.
+            unless report[:expired].empty?
+              lines << "#{report[:expired].size} paused subagent(s) had already expired to :failed and were not " \
+                       "resumed (#{report[:expired].join(', ')})."
+            end
+            return lines.join(" ")
           end
 
           if sup.resume(id, additional_steps: args["steps"] || args[:steps])
