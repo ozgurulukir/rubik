@@ -87,7 +87,6 @@ module Rubik
           end
         end
 
-        # Issue #821: conflict-aware merge; conflicts ride the completion notice (#146).
         def merge_branch_buffer(inst)
           return unless inst.buffer_manager && @buffer_manager && inst.buffer_manager != @buffer_manager
 
