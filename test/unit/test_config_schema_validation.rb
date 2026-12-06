@@ -51,6 +51,143 @@ class TestConfigSchemaValidation < Minitest::Test
     assert Rubik::Config::Schema.validate_value!("security.command_allowlist", ["ls", "cat"], strict: true)
   end
 
+  # Issue #808: element_type narrows the container to homogeneous members and
+  # the error names the offending index so an operator can jump to the line.
+  def test_array_element_type_validation_names_the_offending_index
+    assert Rubik::Config::Schema.validate_value!("workspace.additional_roots", ["/valid"], strict: true)
+
+    err = assert_raises(ArgumentError) do
+      Rubik::Config::Schema.validate_value!("workspace.additional_roots", ["/valid", 42], strict: true)
+    end
+    assert_includes err.message, "workspace.additional_roots[1]"
+    assert_includes err.message, "must be a string"
+
+    # Fail-soft variant (boot/env/sanitize path) refuses without raising.
+    refute Rubik::Config::Schema.validate_value!("workspace.allowed_external_dirs", ["/ok", nil], strict: false)
+  end
+
+  def test_workspace_root_keys_reject_non_array_containers_at_the_write_boundary
+    temp_dir = Dir.mktmpdir
+    temp_home = Dir.mktmpdir
+    config = Rubik::Config.new(root_dir: temp_dir, home_dir: temp_home)
+    defaults = {
+      "workspace.additional_roots" => [],
+      "workspace.allowed_external_dirs" => [],
+      "workspace.rw_allowed_dirs" => nil
+    }
+
+    defaults.each do |key, pristine|
+      [42, { "a" => 1 }, true].each do |bad|
+        err = assert_raises(ArgumentError) { config.set(key, bad, persist: false) }
+        assert_includes err.message, "must be an Array"
+        assert_includes err.message, key
+        if pristine.nil?
+          assert_nil config.fetch(key), "a rejected write must leave the key untouched"
+        else
+          assert_equal pristine, config.fetch(key), "a rejected write must leave the key untouched"
+        end
+      end
+    end
+  ensure
+    FileUtils.remove_entry(temp_dir)
+    FileUtils.remove_entry(temp_home)
+  end
+
+  def test_workspace_root_string_scalars_follow_the_generic_comma_coercion
+    temp_dir = Dir.mktmpdir
+    temp_home = Dir.mktmpdir
+    config = Rubik::Config.new(root_dir: temp_dir, home_dir: temp_home)
+
+    # A String scalar is normalized by the same comma coercion every :array
+    # key uses (security.command_allowlist); only NON-string scalars and
+    # non-string elements are schema errors. The mid-session detonation the
+    # issue describes is unreachable because no malformed value survives the
+    # write boundary or the file-layer sanitizer.
+    config.set("workspace.additional_roots", "lib,ext", persist: false)
+    assert_equal ["lib", "ext"], config.fetch("workspace.additional_roots")
+  ensure
+    FileUtils.remove_entry(temp_dir)
+    FileUtils.remove_entry(temp_home)
+  end
+
+  def test_rw_allowed_dirs_is_nullable_and_keeps_the_issue_688_legacy_fallback
+    temp_dir = Dir.mktmpdir
+    temp_home = Dir.mktmpdir
+    ext = Dir.mktmpdir("rubik-ext-legacy-")
+    config = Rubik::Config.new(root_dir: temp_dir, home_dir: temp_home)
+
+    assert Rubik::Config::Schema.validate_value!("workspace.rw_allowed_dirs", nil, strict: true)
+
+    # Unset (nil default): Buffer::Manager falls back to the legacy pre-#688
+    # default — configured external dirs stay read-write.
+    manager = Rubik::Buffer::Manager.new(root_dir: temp_dir, config: config, allowed_external_dirs: [ext])
+    assert_equal [File.expand_path(ext)], manager.rw_allowed_dirs.to_a
+
+    # Explicit [] revokes; an explicit list is exact.
+    config.set("workspace.rw_allowed_dirs", [], persist: false)
+    revoked = Rubik::Buffer::Manager.new(root_dir: temp_dir, config: config, allowed_external_dirs: [ext])
+    assert_empty revoked.rw_allowed_dirs.to_a
+
+    config.set("workspace.rw_allowed_dirs", [ext], persist: false)
+    exact = Rubik::Buffer::Manager.new(root_dir: temp_dir, config: config, allowed_external_dirs: [ext])
+    assert_equal [File.expand_path(ext)], exact.rw_allowed_dirs.to_a
+  ensure
+    FileUtils.remove_entry(temp_dir)
+    FileUtils.remove_entry(temp_home)
+    FileUtils.remove_entry(ext)
+  end
+
+  def test_persisting_rw_allowed_dirs_no_longer_warns_unknown_key
+    temp_dir = Dir.mktmpdir
+    temp_home = Dir.mktmpdir
+    config = Rubik::Config.new(root_dir: temp_dir, home_dir: temp_home)
+
+    res = config.set("workspace.rw_allowed_dirs", ["/tmp/rubik-rw"], persist: :global)
+    assert res[:ok]
+    assert_empty config.warnings.grep(/Unknown config key/),
+                 "a declared key must not emit 'Unknown config key' on every !allow approval save"
+  ensure
+    FileUtils.remove_entry(temp_dir)
+    FileUtils.remove_entry(temp_home)
+  end
+
+  def test_hash_typed_llm_headers_validated
+    temp_dir = Dir.mktmpdir
+    temp_home = Dir.mktmpdir
+    config = Rubik::Config.new(root_dir: temp_dir, home_dir: temp_home)
+
+    config.set("llm.headers", { "X-Trace" => "t" }, persist: false)
+    assert_equal({ "X-Trace" => "t" }, config.fetch("llm.headers"))
+
+    err = assert_raises(ArgumentError) { config.set("llm.headers", "Bearer x", persist: false) }
+    assert_includes err.message, "must be a Hash"
+  ensure
+    FileUtils.remove_entry(temp_dir)
+    FileUtils.remove_entry(temp_home)
+  end
+
+  def test_save_aborts_fail_closed_when_disk_config_holds_a_schema_violation
+    temp_dir = Dir.mktmpdir
+    temp_home = Dir.mktmpdir
+    global_path = File.join(temp_home, ".rubik", "config.yml")
+    FileUtils.mkdir_p(File.dirname(global_path))
+    File.binwrite(global_path, "ui:\n  color: auto\n")
+    config = Rubik::Config.new(root_dir: temp_dir, home_dir: temp_home)
+
+    # An external hand-edit between boot and save plants a typed violation;
+    # the save (store.rb) must abort instead of persisting warn-and-drop.
+    File.binwrite(global_path, "workspace:\n  additional_roots:\n    - /ok\n    - 42\n")
+    res = config.set("ui.color", "never", persist: :global)
+
+    refute res[:ok], "a schema violation on disk must abort the save"
+    assert_includes res[:error], "workspace.additional_roots[1]"
+    assert_includes File.read(global_path), "42", "the aborted save must not touch the file"
+    assert_equal "never", config.fetch("ui.color"), "the session layer keeps the value; only the disk write aborts"
+  ensure
+    FileUtils.remove_entry(temp_dir)
+    FileUtils.remove_entry(temp_home)
+  end
+
   def test_float_coercion_accepts_leading_dot_and_exponent_forms
     assert_equal 0.2, Rubik::Config::Schema.coerce("llm.backoff_base", ".2")
     assert_equal 0.001, Rubik::Config::Schema.coerce("llm.backoff_base", "1e-3")

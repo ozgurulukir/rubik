@@ -139,6 +139,8 @@ module Rubik
         "workspace" => {
           "additional_roots" => [],
           "allowed_external_dirs" => [],
+          # rw_allowed_dirs (#808): nil = unset (Buffer::Manager keeps the legacy pre-#688 fallback); [] revokes.
+          "rw_allowed_dirs" => nil,
           "allow_external_writes" => false,
           # Session scratch root (issue #805): nil = derived per-session temp
           # dir (0700; derived-off under RUBIK_TEST), "" = off, explicit path.

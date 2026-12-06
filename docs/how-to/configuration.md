@@ -712,6 +712,11 @@ workspace:
   additional_roots: []
   # External directories the model may read via sandbox commands (e.g.: /tmp, C:/temp)
   allowed_external_dirs: []
+  # External directories the model may WRITE without approval (operator-only).
+  # null = unset: every configured allowed_external_dirs entry keeps its legacy
+  # read-write default; an explicit [] revokes write access everywhere outside
+  # the workspace roots; an explicit list is exact.
+  rw_allowed_dirs: null
   # Should writes to the additional root directories be allowed? (false: read-only, true: read-write)
   allow_external_writes: false
   # Session scratch root for throwaway agent files (issue #805). null (default):
