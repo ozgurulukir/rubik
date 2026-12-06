@@ -3,6 +3,7 @@
 require "shellwords"
 require_relative "../log"
 require_relative "allowlist"
+require_relative "approval_broker"
 require_relative "classifier"
 require_relative "errors"
 require_relative "segment_report"
@@ -72,15 +73,41 @@ module Rubik
       SHELL_METACHAR_PATTERN = /[;&|`$<>(){}\n\r]/
 
       attr_accessor :shell, :root_dir
+      attr_reader :approval_broker
 
       def initialize(allowlist:, audit:, path_policy:, allow_safe_probes: true,
-                     root_dir: nil, shell: nil)
+                     root_dir: nil, shell: nil, approval_mode: "deny", auto_approve: [],
+                     approval_broker: nil)
         @allowlist = allowlist
         @audit = audit
         @path_policy = path_policy
         @allow_safe_probes = allow_safe_probes == true
         @root_dir = root_dir
         @shell = shell
+        # Issue #809: mode-aware approval broker (injectable for tests and
+        # composition roots; default built from the security.approval_mode /
+        # security.auto_approve operator config that Guard.for_config reads).
+        @approval_broker = approval_broker ||
+                           ApprovalBroker.new(mode: approval_mode, envelope: auto_approve, audit: audit)
+      end
+
+      # Live-reconfigurable approval policy (ConfigWiring applies config
+      # changes in place — zero restart). Unknown mode values fail closed to
+      # deny inside the broker.
+      def approval_mode
+        @approval_broker.mode
+      end
+
+      def approval_mode=(val)
+        @approval_broker.mode = val
+      end
+
+      def auto_approve
+        @approval_broker.envelope
+      end
+
+      def auto_approve=(val)
+        @approval_broker.envelope = val
       end
 
       def workspace_trust_candidate_allowed?(cmd_str, ast = nil)
@@ -390,25 +417,54 @@ module Rubik
         effective_shell.respond_to?(:interactive_input?) && effective_shell.interactive_input?
       end
 
-      # Interactive operator approval gate (Antigravity-style single keypress):
-      # true (audited) when the operator approves, false when there is no
-      # interactive input or the answer is not yes.
+      # Interactive operator approval gate (Antigravity-style single keypress),
+      # mode-aware since issue #809. Only reached from the UNKNOWN
+      # classification phase — the catastrophic checks (critical_path_write,
+      # dangerous classification, un-bypassable fallback regex) have already
+      # denied upstream, and the fallback regex runs again below BEFORE any
+      # broker consultation, so an approval can narrow the unknown/not-yet-
+      # listed class only and can NEVER re-admit a catastrophic denial
+      # (invariant b).
+      #
+      # · deny (and any unrecognized mode — fail-closed): today's path
+      #   unchanged; no brokering.
+      # · ask: interactive operator prompt; a session with no human present
+      #   denies (audited).
+      # · auto / allow: unattended envelope decision by the broker —
+      #   no human, no prompt.
       def operator_interactive_approval?(cmd_str, shell)
-        return false unless interactive_input_available?(shell)
+        mode = @approval_broker.mode
+
+        if ["auto", "allow"].include?(mode)
+          # Defense-in-depth: the un-bypassable catastrophic fallback regex
+          # MUST run before the broker — a catastrophic hit raises here and
+          # is never brokered.
+          verify_command_fallback_regex!(cmd_str)
+          return @approval_broker.admit?(cmd_str)
+        end
+
+        effective_shell = shell || @shell
+        interactive = interactive_input_available?(shell)
+
+        if mode == "ask"
+          verify_command_fallback_regex!(cmd_str)
+          return @approval_broker.ask(
+            cmd_str,
+            interactive: interactive,
+            question: "Allow unclassified command execution: '#{display_command(cmd_str)}'?",
+            prompt: ApprovalBroker.keypress_prompt(effective_shell)
+          )
+        end
+
+        # deny: exactly the pre-#809 behaviour (the #805 non-interactive
+        # verdict rides the caller's block branch), bit for bit.
+        return false unless interactive
 
         # Defense-in-depth: Un-bypassable catastrophic fallback regex MUST pass before prompt
         verify_command_fallback_regex!(cmd_str)
 
-        effective_shell = shell || @shell
-        theme = (effective_shell.respond_to?(:ui_theme) && effective_shell.ui_theme) ||
-                (defined?(Rubik::UI::Theme) ? Rubik::UI::Theme.new : nil)
-
         question = "Allow unclassified command execution: '#{display_command(cmd_str)}'?"
-        answer = if defined?(Rubik::UI::Approvals)
-                   Rubik::UI::Approvals.keypress_yes_no(effective_shell, question, theme: theme, default: "n")
-                 else
-                   "n"
-                 end
+        answer = ApprovalBroker.keypress_prompt(effective_shell).call(question)
 
         return false unless ["y", "yes"].include?(answer.to_s.downcase)
 

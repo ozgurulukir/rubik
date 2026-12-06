@@ -76,7 +76,9 @@ module Rubik
           # NOTE: no audit_log_path default — Guard.default_audit_log_path is the single source; call-time resolution avoids pinning require-time HOME.
           "command_allowlist" => [], # operator-managed token-prefix entries (e.g. "node .gitnexus/run.cjs")
           "allow_safe_probes" => true, # `bash --version`-style version/help probes bypass the blocklist
-          "allow_project_secrets" => false # SecretPolicy: project plaintext refused by default; true = legacy
+          "allow_project_secrets" => false, # SecretPolicy: project plaintext refused by default; true = legacy
+          "approval_mode" => "deny", # #809 gate: deny|ask|auto|allow (unknown value -> deny)
+          "auto_approve" => [] # #809 envelope: operator-authored capability prefixes (Security::ApprovalBroker)
         },
         "buffer" => {
           "auto_apply" => "manual",
