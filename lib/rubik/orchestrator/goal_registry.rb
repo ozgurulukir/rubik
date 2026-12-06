@@ -21,7 +21,7 @@ module Rubik
       # (goal.ledger.enabled=false koşuları — süreç içi resume çalışır,
       # çapraz-süreç resume dürüstçe reddedilir).
       Entry = Struct.new(:goal_id, :goal_text, :loop, :goal_state, :ledger,
-                         :reason, :suspended_at, :attempt, keyword_init: true)
+                         :reason, :suspended_at, :attempt, :auto_attempt, keyword_init: true)
 
       def initialize
         @monitor = Monitor.new

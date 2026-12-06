@@ -33,7 +33,7 @@ module Rubik
     # a command sees is exactly this list.
     class CommandContext
       # Shell-owned readers outside the catalog (lifecycle state, table, IO).
-      SHELL_READERS = [:indexer_thread, :input, :commands].freeze
+      SHELL_READERS = [:indexer_thread, :input, :commands, :wasted_tokens].freeze
 
       # Derived from the SSOT at load time; frozen so the surface cannot
       # grow ad hoc.

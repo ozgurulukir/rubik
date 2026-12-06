@@ -67,6 +67,17 @@ llm:
   # Safety fuse for auto-continuation (maximum continuation count, preventing an infinite loop):
   max_auto_continues: 3
 
+  # Bounded automatic re-entry when a TRANSIENT provider error (429 / 5xx / network /
+  # stream-abort) kills the main turn or suspends a goal run. 0 = today's operator-typed
+  # `continue` / `!goal resume` contract (no unattended recovery); a positive value is a
+  # hard ceiling on auto-continues. Non-transient errors (4xx, moderation) never auto-continue.
+  max_transient_auto_continues: 0
+
+  # Prompt-cache breakpoints (Anthropic `cache_control`). 'auto' emits breakpoints on the
+  # stable prefix (system + tools) and the newest turn where the provider supports it;
+  # 'off' disables cleanly. Providers without support (OpenAI, Ollama) ignore this.
+  prompt_caching: auto
+
   # Reasoning budget ratio for Anthropic extended-thinking models (0.0 - 0.8).
   # Wrapped up on 2026-10-05 after a dropped connection: the value is now
   # bridged into the request opts. null = not sent, the adapter falls back to its own default

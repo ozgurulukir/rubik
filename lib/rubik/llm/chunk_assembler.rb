@@ -229,17 +229,23 @@ module Rubik
         end
 
         def resolve_usage(text, estimate_history, estimate_text)
-          in_tokens = @last_usage && (@last_usage[:input_tokens] || @last_usage["input_tokens"])
-          out_tokens = @last_usage && (@last_usage[:output_tokens] || @last_usage["output_tokens"])
+          usage = @last_usage || {}
+          in_tokens = usage[:input_tokens] || usage["input_tokens"]
+          out_tokens = usage[:output_tokens] || usage["output_tokens"]
 
           in_tokens ||= estimate_history.respond_to?(:call) ? estimate_history.call : nil
           out_tokens = estimate_text.call(text) || (text.length / 4.0).ceil if out_tokens.nil? && estimate_text.respond_to?(:call)
 
-          if in_tokens || out_tokens
-            { input_tokens: in_tokens || 0, output_tokens: out_tokens || 0 }
-          else
-            {}
-          end
+          return {} unless in_tokens || out_tokens
+
+          resolved = { input_tokens: in_tokens || 0, output_tokens: out_tokens || 0 }
+          # Anthropic reports cached prompt tokens separately from
+          # input_tokens; carry them so budget accounting can sum them.
+          cache_read = usage[:cache_read_input_tokens] || usage["cache_read_input_tokens"]
+          cache_creation = usage[:cache_creation_input_tokens] || usage["cache_creation_input_tokens"]
+          resolved[:cache_read_input_tokens] = cache_read if cache_read
+          resolved[:cache_creation_input_tokens] = cache_creation if cache_creation
+          resolved
         end
 
         def promoted_raw
@@ -290,6 +296,28 @@ module Rubik
           estimate_text: estimate_text,
           on_malformed_args: on_malformed_args
         )
+      end
+
+      # Issue #810 item 6: provider-reported usage from a (possibly partial)
+      # chunk list, with NO estimate fallback. Used to account for the tokens
+      # already billed on a stream that failed mid-flight and was discarded —
+      # estimates would inflate the wasted figure, so only real counts count.
+      def usage_of(chunks)
+        merged = {}
+        Array(chunks).each do |chunk|
+          usage = chunk.respond_to?(:usage) ? chunk.usage : nil
+          next if usage.nil? || usage.empty?
+
+          # Ignore nil so a later usage-bearing chunk cannot blank a field an
+          # earlier chunk already reported.
+          usage.each { |key, value| merged[key.to_sym] = value unless value.nil? }
+        end
+        # Anthropic's `input_tokens` EXCLUDES cached content; the cached counts
+        # are billed input too, so fold them into the reported input total.
+        input = merged[:input_tokens].to_i +
+                merged[:cache_read_input_tokens].to_i +
+                merged[:cache_creation_input_tokens].to_i
+        { input_tokens: input, output_tokens: merged[:output_tokens].to_i }
       end
     end
   end

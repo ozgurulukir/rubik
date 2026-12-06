@@ -25,27 +25,49 @@ module Rubik
         # attempt's accumulated chunks can never pollute the retried
         # response (the Candidate 03 fix). The config guard mirrors
         # #process_stream_chunk: bare test doubles may not expose config.
-        ProviderRecovery.with_recovery(
-          config: @deps.respond_to?(:config) ? @deps.config : nil,
-          compact: ->(reason) { @deps.emergency_compact_and_notify!(reason) }
-        ) do
-          accumulated_chunks = []
-          streamed_text = false
-          res = @deps.provider.stream_chat(@deps.history, opts) do |chunk|
-            accumulated_chunks << chunk
-            streamed_text = true if process_stream_chunk(chunk)
-          end
-
-          if res.is_a?(Enumerator) && accumulated_chunks.empty?
-            res.each do |chunk|
-              accumulated_chunks << chunk
+        # `attempt_chunks` and `wasted_usage` are hoisted so the rescue can
+        # account for the tokens billed on streams that failed mid-flight
+        # (issue #810 item 6). with_recovery `retry`s the block on an overflow,
+        # so a failed attempt's chunks must be folded into `wasted_usage` at
+        # the start of the next yield — resetting alone would lose them.
+        attempt_chunks = []
+        wasted_usage = { input_tokens: 0, output_tokens: 0 }
+        merge_attempt_usage = lambda do
+          usage = Rubik::LLM::ChunkAssembler.usage_of(attempt_chunks)
+          wasted_usage[:input_tokens] += usage[:input_tokens]
+          wasted_usage[:output_tokens] += usage[:output_tokens]
+        end
+        begin
+          result = ProviderRecovery.with_recovery(
+            config: @deps.respond_to?(:config) ? @deps.config : nil,
+            compact: ->(reason) { @deps.emergency_compact_and_notify!(reason) }
+          ) do
+            merge_attempt_usage.call unless attempt_chunks.empty? # prior failed attempt
+            attempt_chunks = []
+            streamed_text = false
+            res = @deps.provider.stream_chat(@deps.history, opts) do |chunk|
+              attempt_chunks << chunk
               streamed_text = true if process_stream_chunk(chunk)
             end
-          end
 
-          @deps.on_step&.call(type: :chunk_end, step: @deps.step_count, max_steps: @deps.max_steps) if streamed_text
-          @deps.mark_last_turn_streamed!(streamed_text)
-          build_response_from_chunks(accumulated_chunks, streamed_text: streamed_text)
+            if res.is_a?(Enumerator) && attempt_chunks.empty?
+              res.each do |chunk|
+                attempt_chunks << chunk
+                streamed_text = true if process_stream_chunk(chunk)
+              end
+            end
+
+            @deps.on_step&.call(type: :chunk_end, step: @deps.step_count, max_steps: @deps.max_steps) if streamed_text
+            @deps.mark_last_turn_streamed!(streamed_text)
+            build_response_from_chunks(attempt_chunks, streamed_text: streamed_text)
+          end
+          # A successful retry still discarded the earlier attempt's stream.
+          record_wasted_stream_usage!(wasted_usage)
+          result
+        rescue StandardError
+          merge_attempt_usage.call unless attempt_chunks.empty? # the final failed attempt
+          record_wasted_stream_usage!(wasted_usage)
+          raise
         end
       end
 
@@ -80,6 +102,20 @@ module Rubik
       end
 
       private
+
+      # Issue #810 item 6: account for the provider-reported tokens on a
+      # discarded partial stream so a retry storm is visible in the usage
+      # report. No-op when the shell has no ledger (bare test doubles).
+      def record_wasted_stream_usage!(usage)
+        return if usage.nil?
+        return unless usage[:input_tokens].to_i.positive? || usage[:output_tokens].to_i.positive?
+        return unless @deps.respond_to?(:shell)
+
+        shell = @deps.shell
+        return unless shell.respond_to?(:record_wasted_tokens!)
+
+        shell.record_wasted_tokens!(usage)
+      end
 
       # One chunk, both delivery forms (stream block + Enumerator replay):
       # resolve the reasoning-capture knob, forward deltas as step events,

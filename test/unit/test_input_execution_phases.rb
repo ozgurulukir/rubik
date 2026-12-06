@@ -338,6 +338,104 @@ class TestInputExecutionPhases < Minitest::Test
   end
 
   # ------------------------------------------------------------------
+  # Issue #820: bounded auto-continue on a transient main-turn error
+  # ------------------------------------------------------------------
+
+  # Installs a fake loop whose #run raises `run_error` (or returns `run_result`)
+  # and whose #resume_turn! raises `resume_error` (or returns `resume_result`).
+  # Counts calls so a test can pin that run() is never re-invoked.
+  def stub_resumable_loop(run_error: nil, run_result: nil, resume_error: nil, resume_result: nil)
+    calls = { run: 0, resume: 0 }
+    fake = Object.new
+    fake.define_singleton_method(:run) do |_text, **_kw|
+      calls[:run] += 1
+      raise run_error if run_error
+
+      run_result
+    end
+    fake.define_singleton_method(:resume_turn!) do |**_kw|
+      calls[:resume] += 1
+      raise resume_error if resume_error
+
+      resume_result
+    end
+    @shell.define_singleton_method(:orchestrator_loop) { |_opts| fake }
+    [fake, calls]
+  end
+
+  def transient_error(msg = "503 provider hiccup")
+    Rubik::LLM::ClientError.new(msg, transient: true)
+  end
+
+  def test_transient_main_turn_error_auto_continues_without_a_keystroke
+    @config.set("llm.max_transient_auto_continues", 2)
+    _fake, calls = stub_resumable_loop(
+      run_error: transient_error,
+      resume_result: { ok: true, output: "recovered answer", tokens: { input: 1, output: 1 }, streamed: false, loop_instance: nil }
+    )
+
+    @shell.execute_free_text("do the thing")
+
+    assert_equal 1, calls[:run], "run() must not be re-invoked (duplicate-suppression contract)"
+    assert_equal 1, calls[:resume], "recovery re-enters through the resume seam"
+    assert_includes @output.string, "auto-continuing"
+    assert_equal "recovered answer", @shell.conversation_history.last[:content]
+    assert_nil @shell.active_loop
+  end
+
+  def test_non_transient_main_turn_error_still_surfaces_to_the_human
+    @config.set("llm.max_transient_auto_continues", 2)
+    _fake, calls = stub_resumable_loop(run_error: Rubik::LLM::ClientError.new("content policy", transient: false))
+
+    @shell.execute_free_text("blocked task")
+
+    assert_equal 0, calls[:resume], "a non-transient error must never auto-continue"
+    assert_includes @output.string, "[Rubik::LLM Error] content policy"
+    refute_includes @output.string, "auto-continuing"
+  end
+
+  def test_transient_auto_continue_is_bounded_and_exhaustion_stops_human_visible
+    @config.set("llm.max_transient_auto_continues", 1)
+    _fake, calls = stub_resumable_loop(run_error: transient_error, resume_error: transient_error("still down"))
+
+    @shell.execute_free_text("flaky task")
+
+    assert_equal 1, calls[:run]
+    assert_equal 1, calls[:resume], "exactly one auto-continue under a cap of 1"
+    assert_includes @output.string, "auto-continuing (1/1)"
+    assert_includes @output.string, "[Rubik::LLM Error] still down",
+                    "exhaustion re-raises so the existing handler reports the failure"
+  end
+
+  def test_transient_auto_continue_uses_the_full_cap
+    @config.set("llm.max_transient_auto_continues", 2)
+    first_error = transient_error
+    second_error = transient_error("still down")
+    success = { ok: true, output: "second resume answer", tokens: { input: 1, output: 1 }, streamed: false, loop_instance: nil }
+    calls = { run: 0, resume: 0 }
+
+    fake = Object.new
+    fake.define_singleton_method(:run) do |_text, **_kw|
+      calls[:run] += 1
+      raise first_error
+    end
+    fake.define_singleton_method(:resume_turn!) do |**_kw|
+      calls[:resume] += 1
+      raise second_error if calls[:resume] == 1
+
+      success
+    end
+    @shell.define_singleton_method(:orchestrator_loop) { |_opts| fake }
+
+    @shell.execute_free_text("flaky but recovers")
+
+    assert_equal 1, calls[:run], "run() must not be re-invoked"
+    assert_equal 2, calls[:resume], "a cap of 2 must allow two auto-continues, not one"
+    assert_includes @output.string, "auto-continuing (2/2)"
+    assert_equal "second resume answer", @shell.conversation_history.last[:content]
+  end
+
+  # ------------------------------------------------------------------
   # Run phase: budget-exhausted continue prompt (run_free_text_loop)
   # ------------------------------------------------------------------
 

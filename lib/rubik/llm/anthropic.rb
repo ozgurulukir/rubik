@@ -64,6 +64,11 @@ module Rubik
         ENV.fetch(env_name.to_s, nil)
       end
 
+      # Anthropic supports `cache_control` breakpoints (issue #810 item 5).
+      def supports_prompt_caching?
+        true
+      end
+
       def complete(messages, opts = {})
         api_key = resolve_api_key(opts)
         unless api_key && !api_key.to_s.empty?
@@ -121,13 +126,18 @@ module Rubik
         end
 
         usage = res_json["usage"] || {}
+        usage_tokens = {
+          input_tokens: usage["input_tokens"] || 0,
+          output_tokens: usage["output_tokens"] || 0
+        }
+        # Prompt caching reports cached prompt tokens separately; keep them so
+        # budget accounting does not undercount a cached Anthropic response.
+        usage_tokens[:cache_read_input_tokens] = usage["cache_read_input_tokens"] if usage["cache_read_input_tokens"]
+        usage_tokens[:cache_creation_input_tokens] = usage["cache_creation_input_tokens"] if usage["cache_creation_input_tokens"]
 
         Response.new(
           text: text,
-          usage: {
-            input_tokens: usage["input_tokens"] || 0,
-            output_tokens: usage["output_tokens"] || 0
-          },
+          usage: usage_tokens,
           raw: res_json,
           tool_calls: parsed_tool_calls,
           thought: thought
@@ -190,14 +200,36 @@ module Rubik
 
       def build_payload(target_model, user_msgs, system_text, opts, stream: false)
         max_tokens = (opts[:max_tokens] || 1024).to_i
+        caching = prompt_caching_enabled?(opts)
         payload = {
           model: target_model,
           messages: format_messages(user_msgs),
           max_tokens: max_tokens
         }
         payload[:stream] = true if stream
-        payload[:system] = system_text unless system_text.to_s.empty?
-        payload[:tools] = format_tools(opts[:tools]) if opts[:tools] && !opts[:tools].empty?
+        unless system_text.to_s.empty?
+          # Issue #810 item 5: a cache breakpoint on the system prompt turns
+          # the stable prefix into a content block; the bare string form is
+          # kept when caching is off so non-caching requests are byte-identical.
+          payload[:system] = caching ? [{ type: "text", text: system_text, cache_control: { type: "ephemeral" } }] : system_text
+        end
+        if opts[:tools] && !opts[:tools].empty?
+          payload[:tools] = format_tools(opts[:tools])
+          # Cache the tool definitions (a large, stable prefix) via a
+          # breakpoint on the LAST tool — Anthropic's documented position.
+          # Dup before stamping: format_tools may return the caller's own tool
+          # hashes, and mutating them would leak cache_control into the shared
+          # tool registry schemas.
+          if caching && !payload[:tools].empty?
+            tools = payload[:tools].dup
+            tools[-1] = tools.last.dup
+            tools[-1][:cache_control] = { type: "ephemeral" }
+            payload[:tools] = tools
+          end
+        end
+        # Incremental breakpoint on the newest turn so a retry reuses the
+        # cached conversation prefix instead of re-billing full history.
+        stamp_last_message_cache_control!(payload[:messages]) if caching
 
         thinking_opt = opts[:thinking]
         thinking_disabled = [false, :disabled].include?(thinking_opt)
@@ -250,6 +282,35 @@ module Rubik
 
       def format_tools(tools)
         @formatter.format_tools(tools)
+      end
+
+      # Issue #810 item 5: caching is on when the provider supports it and the
+      # caller has not explicitly disabled it (opts[:prompt_caching] == false).
+      def prompt_caching_enabled?(opts)
+        return false unless supports_prompt_caching?
+
+        opts[:prompt_caching] != false
+      end
+
+      # Stamp a single ephemeral cache breakpoint on the last content block of
+      # the newest message. A plain-string body is promoted to a one-block
+      # array; an array body gets the flag on its last block.
+      def stamp_last_message_cache_control!(messages)
+        last = messages.last
+        return unless last.is_a?(Hash)
+
+        content = last["content"]
+        case content
+        when Array
+          return if content.empty?
+
+          last_block = content.last
+          last_block["cache_control"] = { "type" => "ephemeral" } if last_block.is_a?(Hash)
+        when String
+          return if content.empty?
+
+          last["content"] = [{ "type" => "text", "text" => content, "cache_control" => { "type" => "ephemeral" } }]
+        end
       end
     end
   end

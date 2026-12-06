@@ -120,6 +120,7 @@ module Rubik
           resolver = Rubik::Orchestrator::ProviderResolver.new(provider: @provider, config: @config)
           resolver.apply_retry_defaults(effective_opts)
           resolver.apply_session_header!(effective_opts, Rubik::LLM::SessionHeader.session_key_from_context(@context))
+          effective_opts[:prompt_caching] = false if Rubik::Storage::Layout.config_get(@config, "llm.prompt_caching", "auto").to_s == "off" # #810: honor `off` here too
 
           # Operation telemetry (issue #126): the model wait is observable
           # while it lasts (status shows kind/name/elapsed) and its duration

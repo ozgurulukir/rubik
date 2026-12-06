@@ -393,6 +393,7 @@ module Rubik
       end
 
       def execute_steps(opts:, plan_only: false)
+        opts[:prompt_caching] = false if safe_config("llm.prompt_caching", "auto").to_s == "off" # #810 item 5: prompt-cache toggle
         @invalid_tool_count = 0
         turn_executor.reset!
         warned = false

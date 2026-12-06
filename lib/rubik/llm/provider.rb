@@ -111,6 +111,13 @@ module Rubik
         "<user_input>#{prompt}</user_input>"
       end
 
+      # Issue #810 item 5: whether this provider can emit prompt-cache
+      # breakpoints (Anthropic `cache_control`). Default false so a provider
+      # that has not opted in never emits a field the API would reject.
+      def supports_prompt_caching?
+        false
+      end
+
       # Token estimator: 3.8 chars/token matches Rubik::Prompt::TokenEstimator
       # (CHARS_PER_TOKEN). Both live in the context-budget path; keeping them in
       # agreement prevents one side from over- or under-counting against the

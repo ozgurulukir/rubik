@@ -22,6 +22,7 @@ require_relative "input_execution"
 require_relative "paste_support"
 require_relative "setup_factories"
 require_relative "ast_warmup"
+require_relative "wasted_tokens"
 require_relative "../runtime"
 
 module Rubik
@@ -36,6 +37,7 @@ module Rubik
       include PasteSupport
       include SetupFactories
       include AstWarmup
+      include WastedTokens
 
       attr_accessor :output, :conversation_history, :conversation_route_stamp,
                     :active_loop, :agent_caller, :terminal_guard
