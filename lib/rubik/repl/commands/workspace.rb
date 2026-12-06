@@ -28,6 +28,14 @@ module Rubik
                            "Use '!request-dir <path> [--ro|--rw]' to file an approval request — " \
                            "no access is granted until an operator runs '!allow-dir'."
 
+        # Same veto for the command-allowlist surface (!allow-cmd add/remove,
+        # issue #806 review): unlike path grants there is NO agent-visible
+        # request door — only the operator may admit a command prefix, so the
+        # agent can only report the request in its response.
+        AGENT_CMD_ALLOW_VETO = "Security Error: command allowlist changes are operator-only. " \
+                               "Report the command to the operator — only an operator-run " \
+                               "'!allow-cmd add \"<prefix>\"' can admit it. Stop retrying."
+
         def self.register(shell)
           register_workspace_command(shell)
           register_allow_command(shell)
@@ -52,8 +60,12 @@ module Rubik
             when "list", "status"
               handle_allow_cmd_list(ctx)
             when "add"
+              next if agent_grant_veto?(ctx, AGENT_CMD_ALLOW_VETO)
+
               handle_allow_cmd_add(ctx, clean_args[1..], scope)
             when "remove", "rm", "delete"
+              next if agent_grant_veto?(ctx, AGENT_CMD_ALLOW_VETO)
+
               handle_allow_cmd_remove(ctx, clean_args, scope)
             when "help", "-h", "--help"
               ctx.out.puts USAGE_ALLOW_CMD
@@ -304,12 +316,15 @@ module Rubik
         # exec_repl_command already keeps these grant commands off the agent's
         # tool surface (audience defaults to :human), but a dispatch that
         # reaches the handler with ctx.agent_caller set must ALSO mutate
-        # nothing — an agent may never widen (or retract) its own roots. The
-        # only agent-visible door is `!request-dir`, which files a request.
-        private_class_method def self.agent_grant_veto?(ctx)
+        # nothing — an agent may never widen (or retract) its own roots or its
+        # own command allowlist. The only agent-visible door is `!request-dir`,
+        # which files a request. `message` lets each surface name its own
+        # operator-side remedy (path grants steer to !request-dir; the command
+        # allowlist has no agent door at all).
+        private_class_method def self.agent_grant_veto?(ctx, message = AGENT_GRANT_VETO)
           return false unless ctx.agent_caller
 
-          ctx.out.puts AGENT_GRANT_VETO
+          ctx.out.puts message
           true
         end
 

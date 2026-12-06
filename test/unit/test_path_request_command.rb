@@ -33,7 +33,7 @@ class TestPathRequestCommand < Minitest::Test
     bm = @shell.buffer_manager
     [bm.additional_roots.dup, bm.rw_roots.dup, bm.allowed_external_dirs.dup, bm.rw_allowed_dirs.dup,
      @cfg.fetch("workspace.additional_roots"), @cfg.fetch("workspace.allowed_external_dirs"),
-     @cfg.fetch("workspace.rw_allowed_dirs")]
+     @cfg.fetch("workspace.rw_allowed_dirs"), @cfg.fetch("security.command_allowlist")]
   end
 
   def as_agent
@@ -142,6 +142,38 @@ class TestPathRequestCommand < Minitest::Test
 
     assert_includes @out.string, "Security Error"
     assert_equal before, grant_state
+  end
+
+  # Issue #806 review: the command-allowlist surface is as sensitive as the
+  # path grants — an agent must never admit (or retract) its own executable
+  # prefixes, and unlike path grants there is no request door for it.
+  def test_agent_caller_allow_cmd_add_makes_no_mutation
+    before = grant_state
+
+    as_agent { @shell.execute_input(%(!allow-cmd add "evil-binary --flag")) }
+
+    assert_includes @out.string, "Security Error"
+    assert_includes @out.string, "command allowlist changes are operator-only"
+    assert_equal before, grant_state, "agent_caller must not widen the command allowlist"
+    assert @shell.pending_path_requests.empty?, "the allowlist veto must not file a path request either"
+  end
+
+  def test_agent_caller_allow_cmd_remove_makes_no_mutation
+    @shell.execute_input(%(!allow-cmd add "operator-owned-tool" --project))
+    before = grant_state
+    @out.reopen
+
+    as_agent { @shell.execute_input(%(!allow-cmd remove "operator-owned-tool")) }
+
+    assert_includes @out.string, "Security Error"
+    assert_equal before, grant_state, "agent_caller must not retract an operator allowlist entry"
+    assert_includes @cfg.fetch("security.command_allowlist"), "operator-owned-tool"
+  end
+
+  def test_human_allow_cmd_still_works
+    @shell.execute_input(%(!allow-cmd add "human-tool --status" --project))
+
+    assert_includes @cfg.fetch("security.command_allowlist"), "human-tool --status"
   end
 
   def test_human_allow_dir_grant_still_works
