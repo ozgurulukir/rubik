@@ -34,8 +34,8 @@ module Rubik
           "warn_at_ratio" => 0.75, "ask_continue_on_limit" => true,
           "goal_auto_continue_limit" => 0, "goal_wait_timeout" => 300
         },
-        # rubik://storage sanal FS-DB (Rubik::Storage): hedef/plan/bellek/wiki/transcript varlıkları
-        # + worktree'yi temiz tutan artifact absorb'u. root "~" içerebilir; project nil ise slug türetilir.
+        # rubik://storage sanal FS-DB (Rubik::Storage): hedef/plan/bellek/wiki/transcript varlıkları + worktree'yi
+        # temiz tutan artifact absorb'u. root "~" içerebilir; project nil ise slug türetilir.
         "storage" => {
           "enabled" => true,
           "root" => "~/.rubik/rubikstorage",
@@ -178,10 +178,9 @@ module Rubik
           "maestro_gate" => true,
           "auto_pause_on_network_error" => true,
           "reactive_wakeup" => true,
-          # Vakanüvis arka plan kronikçisi (plan 2026-10-04 K1-K9): deterministik
-          # annal + wiki derleyicisi. enabled: harness kur/kurulama; distiller:
-          # Düzlem 2 LLM doğumu (bütçe: flush_events x max_steps); model: nil =
-          # root provider; retention: supersede|purge; root_turns: kök-turn annal'ı.
+          # Vakanüvis arka plan kronikçisi (plan 2026-10-04 K1-K9): deterministik annal + wiki derleyicisi.
+          # enabled: harness kur/kurulama; distiller: Düzlem 2 LLM doğumu (bütçe: flush_events x max_steps);
+          # model: nil = root provider; retention: supersede|purge; root_turns: kök-turn annal'ı;
           # auto_digest: goal bitişinde/kapanışta dokunulan konuların hedefli damıtımı (issue #341).
           "vakanuvis" => {
             "enabled" => true,
@@ -193,17 +192,14 @@ module Rubik
             "model" => nil,
             "retention" => "supersede",
             "root_turns" => true,
-            # Soğuk-başlangıç ve sıkıştırma sonrası yönelim enjeksiyonu (issue #340):
-            # sistem istemi şişirilmeden kök oturuma kısa mem.* özeti eklenir.
+            # Soğuk-başlangıç ve sıkıştırma sonrası yönelim enjeksiyonu (#340): sistem istemi şişirilmeden kök oturuma kısa mem.* özeti eklenir.
             "orientation" => true,
             "orientation_max_topics" => 10
           },
-          # Pruner (repl/pruner): yarı deterministik KÖK pencere temizleyicisi,
-          # DEFAULT ON (kullanıcı kararı 2026-10-10; kill-switch: enabled=false).
-          # trigger_ratio: tahmini girdi tavanının bu oranında LLM budayıcı doğar
-          # (kör trim'den ÖNCE anlamsal sıkıştırma); target_ratio: plan sadece
-          # sonuca sığıyorsa uygulanır; max_steps/model: budayıcı bütçesi (nil =
-          # root provider); min_turns_between: otomatik doğum oranı sınırlayıcısı.
+          # Pruner (repl/pruner): yarı deterministik KÖK pencere temizleyicisi, DEFAULT ON (kullanıcı kararı
+          # 2026-10-10; kill-switch: enabled=false). trigger_ratio: tahmini girdi tavanının bu oranında LLM
+          # budayıcı doğar (kör trim'den ÖNCE anlamsal sıkıştırma); target_ratio: plan sadece sonuca sığıyorsa
+          # uygulanır; max_steps/model: budayıcı bütçesi (nil = root provider); min_turns_between: doğum sınırlayıcısı.
           "pruner" => {
             "enabled" => true,
             "trigger_ratio" => 0.6,
@@ -213,11 +209,10 @@ module Rubik
             "min_turns_between" => 5
           }
         },
-        # Goal ledger (SKILL.state ailesi, plan A): !goal'nun yapılandırılmış
-        # ΔΣ defteri — DEFAULT ON (kullanıcı kararı 2026-10-10; opt-out:
-        # enabled=false, o zaman araç/prompt/storage yüzü tamamen sessiz).
-        # max_patch_retries: ardışık reddedilen update_goal_ledger bütçesi.
-        # B/D anahtarları (verify / observe_projection) aynı hash'e eklenir.
+        # Goal ledger (SKILL.state ailesi, plan A): !goal'nun yapılandırılmış ΔΣ defteri — DEFAULT ON (kullanıcı
+        # kararı 2026-10-10; opt-out: enabled=false, o zaman araç/prompt/storage yüzü tamamen sessiz).
+        # max_patch_retries: ardışık reddedilen update_goal_ledger bütçesi; B/D anahtarları (verify /
+        # observe_projection) aynı hash'e eklenir.
         "goal" => {
           "ledger" => { "enabled" => true, "verify" => true, "observe_projection" => true,
                         "observe_window" => 5, "max_patch_retries" => 2 }
@@ -227,8 +222,8 @@ module Rubik
         "adapter" => {}
       }.freeze
 
-      # Retired config keys (dotted key => guidance): validate_schema emits the
-      # tailored deprecation at boot; runtime set() keeps its own warn (config_wiring.rb).
+      # Retired config keys (dotted key => guidance): validate_schema emits the tailored deprecation at boot;
+      # runtime set() keeps its own warn (config_wiring.rb).
       RETIRED_KEYS = {
         "network.allow" => "[DEPRECATION] Config key 'network.allow' is deprecated and has no effect. Use 'sandbox.allow_network' instead."
       }.freeze
@@ -240,8 +235,7 @@ module Rubik
 
         config.each do |key, val|
           current_key = prefix.empty? ? key.to_s : "#{prefix}.#{key}"
-          # strict:false returns false for a bad typed value; re-validate
-          # strictly so callers still receive the actionable message.
+          # strict:false returns false for a bad typed value; re-validate strictly so callers still receive the actionable message.
           validate_typed_value!(current_key, val, strict: strict) ||
             validate_typed_value!(current_key, val, strict: true)
           if schema.is_a?(Hash) && !schema.key?(key.to_s)
@@ -268,9 +262,8 @@ module Rubik
         end
       end
 
-      # Tailored deprecation for a retired key (RETIRED_KEYS): an exact dotted
-      # hit, or a config-file section whose subtree carries a retired leaf
-      # ("network: {allow: true}" lands on unknown top-level 'network').
+      # Tailored deprecation for a retired key (RETIRED_KEYS): an exact dotted hit, or a config-file section whose
+      # subtree carries a retired leaf ("network: {allow: true}" lands on unknown top-level 'network').
       # nil falls through to the generic unknown-key line.
       def retired_key_warning(current_key, val)
         return RETIRED_KEYS[current_key] if RETIRED_KEYS.key?(current_key)
