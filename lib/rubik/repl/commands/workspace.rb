@@ -1,7 +1,10 @@
 # frozen_string_literal: true
 
+require "time"
+
 require_relative "base"
 require_relative "../../storage/layout"
+require_relative "path_requests"
 require_relative "workspace_approval"
 
 module Rubik
@@ -17,11 +20,28 @@ module Rubik
         USAGE_ALLOW = "Usage: !%<cmd>s <path> [--rw|--ro] | !%<cmd>s <list|remove <path>> [--project|--global]"
         USAGE_ALLOW_CMD = "Usage: !allow-cmd <add \"<prefix>\" [--force]|list|remove \"<prefix>\"> [--project|--global]"
         USAGE_CONFIG = "Usage: !config <get <key> | set <key> <val> | list [filter] | path> [--project|--global]"
+        USAGE_REQUEST_DIR = "Usage: !request-dir <path> [--ro|--rw]"
+
+        # Caller veto message (issue #806 AC): printed INSTEAD of mutating
+        # when the caller is the agent, steering to the request verb.
+        AGENT_GRANT_VETO = "Security Error: workspace and directory grants are operator-only. " \
+                           "Use '!request-dir <path> [--ro|--rw]' to file an approval request — " \
+                           "no access is granted until an operator runs '!allow-dir'."
+
+        # Same veto for the command-allowlist surface (!allow-cmd add/remove,
+        # issue #806 review): unlike path grants there is NO agent-visible
+        # request door — only the operator may admit a command prefix, so the
+        # agent can only report the request in its response.
+        AGENT_CMD_ALLOW_VETO = "Security Error: command allowlist changes are operator-only. " \
+                               "Report the command to the operator — only an operator-run " \
+                               "'!allow-cmd add \"<prefix>\"' can admit it. Stop retrying."
 
         def self.register(shell)
           register_workspace_command(shell)
           register_allow_command(shell)
           register_allow_cmd_command(shell)
+          register_request_dir_command(shell)
+          register_requests_command(shell)
           register_config_command(shell)
         end
 
@@ -40,8 +60,12 @@ module Rubik
             when "list", "status"
               handle_allow_cmd_list(ctx)
             when "add"
+              next if agent_grant_veto?(ctx, AGENT_CMD_ALLOW_VETO)
+
               handle_allow_cmd_add(ctx, clean_args[1..], scope)
             when "remove", "rm", "delete"
+              next if agent_grant_veto?(ctx, AGENT_CMD_ALLOW_VETO)
+
               handle_allow_cmd_remove(ctx, clean_args, scope)
             when "help", "-h", "--help"
               ctx.out.puts USAGE_ALLOW_CMD
@@ -152,6 +176,8 @@ module Rubik
             return
           end
 
+          return if agent_grant_veto?(ctx)
+
           approval = build_workspace_approval(target_path, ctx, read_write: !is_ro, scope: scope)
           approval.allow_dir! if approval.trusted?
         end
@@ -164,6 +190,8 @@ module Rubik
             return
           end
 
+          return if agent_grant_veto?(ctx)
+
           approval = build_workspace_approval(target_path, ctx, read_write: is_rw, scope: scope)
           approval.add_root! if approval.trusted?
         end
@@ -174,6 +202,8 @@ module Rubik
             ctx.out.puts "Usage: !workspace remove <path> [--project|--global]"
             return
           end
+
+          return if agent_grant_veto?(ctx)
 
           approval = build_workspace_approval(target_path, ctx, read_write: false, scope: scope, effective_root: effective_root)
           approval.remove_root!
@@ -262,6 +292,8 @@ module Rubik
             return
           end
 
+          return if agent_grant_veto?(ctx)
+
           approval = build_workspace_approval(target_path, ctx, read_write: false, scope: scope, effective_root: effective_root)
           approval.remove_allowed_dir!
         end
@@ -274,8 +306,91 @@ module Rubik
             return
           end
 
+          return if agent_grant_veto?(ctx)
+
           approval = build_workspace_approval(target_path, ctx, read_write: mode_rw, scope: scope)
           approval.allow_dir! if approval.trusted?
+        end
+
+        # Defense-in-depth caller veto (issue #806 AC): the audience gate in
+        # exec_repl_command already keeps these grant commands off the agent's
+        # tool surface (audience defaults to :human), but a dispatch that
+        # reaches the handler with ctx.agent_caller set must ALSO mutate
+        # nothing — an agent may never widen (or retract) its own roots or its
+        # own command allowlist. The only agent-visible door is `!request-dir`,
+        # which files a request. `message` lets each surface name its own
+        # operator-side remedy (path grants steer to !request-dir; the command
+        # allowlist has no agent door at all).
+        private_class_method def self.agent_grant_veto?(ctx, message = AGENT_GRANT_VETO)
+          return false unless ctx.agent_caller
+
+          ctx.out.puts message
+          true
+        end
+
+        # Agent-visible path-request verb (issue #806 defect 1). audience
+        # :both publishes it in build_agent_commands_xml / exec_repl_command,
+        # but the handler is asymmetric by caller: for ctx.agent_caller it
+        # performs NO mutation whatsoever (no buffer-manager root set, no
+        # config, no sandbox) — it files a structured entry in the session
+        # PathRequestLog (ctx.pending_path_requests) for the operator to act
+        # on via !requests / !allow-dir. The human operator gets a hint to
+        # grant directly instead.
+        private_class_method def self.register_request_dir_command(shell)
+          shell.register_command(
+            "request-dir",
+            description: "File an operator-approval request for a path outside the workspace " \
+                         "(files a request only — grants NO access until an operator runs !allow-dir)",
+            usage: USAGE_REQUEST_DIR, audience: :both
+          ) do |args, ctx|
+            _scope, clean_args = Base.parse_scope(args)
+            is_ro = clean_args.include?("--ro") || clean_args.include?("-r")
+            is_rw = clean_args.include?("--rw") || clean_args.include?("-w")
+            target = clean_args.reject { |a| ["--rw", "-w", "--ro", "-r"].include?(a) }.first
+
+            if target.nil? || target.empty?
+              ctx.out.puts USAGE_REQUEST_DIR
+            elsif ctx.agent_caller
+              handle_request_dir_filing(target, ctx, write_mode: is_rw && !is_ro)
+            else
+              ctx.out.puts "[Rubik::RequestDir] Operator hint: no request needed — grant directly with " \
+                           "'!allow-dir <path> [--rw|--ro]' (or '!workspace add <path> [--rw]')."
+            end
+          end
+        end
+
+        private_class_method def self.handle_request_dir_filing(target, ctx, write_mode:)
+          expanded = File.expand_path(target, ctx.buffer_manager&.root_dir || Dir.pwd)
+          scope = write_mode ? "rw" : "ro"
+          entry = ctx.pending_path_requests.file!(path: expanded, scope: scope, requested_by: "agent", at: Time.now.utc.iso8601)
+          Rubik::Log.info(:workspace, "path access request filed: #{entry.path} (scope: #{entry.scope}, requested_by: agent)")
+          ctx.out.puts "[Rubik::RequestDir] Request filed: #{entry.path} (scope: #{entry.scope}) — status: #{entry.status}."
+          ctx.out.puts "You have NO new access to this path until an operator grants it " \
+                       "(the operator can run '!allow-dir #{entry.path} #{write_mode ? '--rw' : '--ro'}'). " \
+                       "Continue your task without this path and do not retry it."
+        end
+
+        # Operator surface for the requests filed by !request-dir: list, then
+        # grant with !allow-dir. Default audience (:human) — the agent sees
+        # request-dir, the operator sees the queue.
+        private_class_method def self.register_requests_command(shell)
+          shell.register_command(
+            "requests",
+            description: "List pending agent path-access requests filed via !request-dir",
+            usage: "Usage: !requests"
+          ) do |_args, ctx|
+            pending = ctx.pending_path_requests.pending
+            if pending.empty?
+              ctx.out.puts "(No pending path access requests)"
+            else
+              ctx.out.puts "=== Pending Path Access Requests ==="
+              pending.each_with_index do |entry, idx|
+                ctx.out.puts "  • [#{idx + 1}] #{entry.path} (scope: #{entry.scope}, requested by #{entry.requested_by} " \
+                             "at #{entry.at}) — #{entry.status}"
+              end
+              ctx.out.puts "Grant with: !allow-dir <path> [--rw|--ro]"
+            end
+          end
         end
 
         # SSOT lives in Config so the REPL gate and the untrusted-project
