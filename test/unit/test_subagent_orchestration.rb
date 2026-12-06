@@ -549,6 +549,163 @@ class TestSubagentOrchestration < Minitest::Test
     refute @buffer_manager.dirty?(test_file), "Failed branch workspace changes must not merge into parent buffer"
   end
 
+  # Issue #826: a refused overwrite must retain BOTH sides as sidecar files
+  # under the temp home's ~/.rubik/conflicts/<project-slug>/<instance-id>/
+  # and the completion notice must carry the absolute ref per conflict, so
+  # the losing branch content is never silently discarded.
+  def test_branch_merge_conflict_retains_both_sides_and_notice_carries_refs
+    temp_home = Dir.mktmpdir("rubik_conflict_home")
+    env_snapshot = snapshot_env("HOME")
+    ENV["HOME"] = temp_home
+    notices = Queue.new
+    bus = Object.new
+    # Dual-shape emit: Notices.emit passes a positional payload hash, while the
+    # raw BranchMerge event rides keywords — the bus must accept both.
+    bus.define_singleton_method(:emit) { |event, payload = nil, **kw| notices << [event, payload || kw] }
+    gate = Queue.new
+    provider = Object.new
+    provider.define_singleton_method(:complete) do |_h, _o = {}|
+      gate.pop
+      Struct.new(:content, :tool_calls).new("divergent", [])
+    end
+    supervisor = Rubik::Orchestrator::Subagent::Supervisor.new(
+      root_context: @root_context, buffer_manager: @buffer_manager,
+      tool_registry: @tool_registry, event_bus: bus, provider: provider, root_dir: @ws_root
+    )
+    conflict_path = "tmp_conflict_target.rb"
+    inst = supervisor.spawn(type_name: "coder", role: "Conflict Worker", prompt: "Diverge",
+                            workspace: "branch", provider: provider)
+    assert wait_until { inst.executing? }, "gated worker must reach its provider call"
+
+    @buffer_manager.write(conflict_path, "manager edit")
+    inst.buffer_manager.write(conflict_path, "branch edit")
+    gate << :go
+
+    assert wait_until { inst.terminal_and_settled? }, "the worker must settle through the completion choreography"
+
+    slug = Rubik::Storage::Layout.project_slug(@buffer_manager.root_dir, nil)
+    base = File.join(temp_home, ".rubik", "conflicts", slug, inst.id)
+    branch_sidecar = File.join(base, "#{conflict_path}.branch")
+    manager_sidecar = File.join(base, "#{conflict_path}.manager")
+    assert File.file?(branch_sidecar), "the losing branch content must be retained"
+    assert_equal "branch edit", File.read(branch_sidecar)
+    assert File.file?(manager_sidecar), "the manager side is retained too"
+    assert_equal "manager edit", File.read(manager_sidecar)
+
+    completed_payload = nil
+    Timeout.timeout(5) do
+      loop do
+        event, payload = notices.pop
+        next unless event == Rubik::Orchestrator::Subagent::Notices::COMPLETED_EVENT && Array(payload[:conflicts]).any?
+
+        completed_payload = payload
+        break
+      end
+    end
+    conflicts = completed_payload[:conflicts]
+    assert_equal 1, conflicts.size
+    assert_equal conflict_path, conflicts.first["path"]
+    assert_equal branch_sidecar, conflicts.first["ref"]
+    assert_equal Digest::SHA256.hexdigest("branch edit"), conflicts.first["branch_digest"]
+    assert_equal Digest::SHA256.hexdigest("manager edit"), conflicts.first["manager_digest"]
+
+    normalized = Rubik::Orchestrator::Subagent::Notices.normalize(
+      Rubik::Orchestrator::Subagent::Notices::COMPLETED_EVENT, completed_payload
+    )
+    assert_includes Rubik::Orchestrator::Subagent::Notices.user_line(normalized),
+                    "1 file(s) had branch-merge conflicts (not applied): #{conflict_path}"
+  ensure
+    @buffer_manager.dirty_files.delete(conflict_path)
+    restore_env(env_snapshot) if env_snapshot
+    remove_temp_dir(temp_home) if temp_home
+    supervisor&.shutdown_all
+  end
+
+  # A sidecar write failure must degrade to a nil ref — the completion notice
+  # still carries the digests and the choreography must not stall (issue #826).
+  def test_branch_merge_conflict_sidecar_failure_degrades_to_nil_ref
+    temp_home = Dir.mktmpdir("rubik_conflict_home")
+    env_snapshot = snapshot_env("HOME")
+    ENV["HOME"] = temp_home
+    notices = Queue.new
+    bus = Object.new
+    # Dual-shape emit: see test_branch_merge_conflict_retains_both_sides_and_notice_carries_refs.
+    bus.define_singleton_method(:emit) { |event, payload = nil, **kw| notices << [event, payload || kw] }
+    gate = Queue.new
+    provider = Object.new
+    provider.define_singleton_method(:complete) do |_h, _o = {}|
+      gate.pop
+      Struct.new(:content, :tool_calls).new("divergent", [])
+    end
+    supervisor = Rubik::Orchestrator::Subagent::Supervisor.new(
+      root_context: @root_context, buffer_manager: @buffer_manager,
+      tool_registry: @tool_registry, event_bus: bus, provider: provider, root_dir: @ws_root
+    )
+    conflict_path = "tmp_conflict_blocked.rb"
+    inst = supervisor.spawn(type_name: "coder", role: "Blocked Sidecar Worker", prompt: "Diverge",
+                            workspace: "branch", provider: provider)
+    assert wait_until { inst.executing? }, "gated worker must reach its provider call"
+
+    # Block the sidecar dir: a regular file where the instance directory belongs.
+    slug = Rubik::Storage::Layout.project_slug(@buffer_manager.root_dir, nil)
+    instance_dir = File.join(temp_home, ".rubik", "conflicts", slug, inst.id)
+    FileUtils.mkdir_p(File.dirname(instance_dir))
+    File.write(instance_dir, "not a directory")
+    @buffer_manager.write(conflict_path, "manager edit")
+    inst.buffer_manager.write(conflict_path, "branch edit")
+    gate << :go
+
+    assert wait_until { inst.terminal_and_settled? }, "the worker must settle through the completion choreography"
+
+    completed_payload = nil
+    Timeout.timeout(5) do
+      loop do
+        event, payload = notices.pop
+        next unless event == Rubik::Orchestrator::Subagent::Notices::COMPLETED_EVENT
+
+        completed_payload = payload
+        break
+      end
+    end
+    conflicts = Array(completed_payload[:conflicts])
+    assert_equal 1, conflicts.size
+    assert_equal conflict_path, conflicts.first["path"]
+    assert_nil conflicts.first["ref"], "the failed sidecar degrades to a nil ref"
+
+    normalized = Rubik::Orchestrator::Subagent::Notices.normalize(
+      Rubik::Orchestrator::Subagent::Notices::COMPLETED_EVENT, completed_payload
+    )
+    user = Rubik::Orchestrator::Subagent::Notices.user_line(normalized)
+    assert_includes user, "branch-merge conflicts (not applied)"
+    refute_includes user, "preserved at", "no ref, no preserved clause"
+  ensure
+    @buffer_manager.dirty_files.delete(conflict_path)
+    restore_env(env_snapshot) if env_snapshot
+    remove_temp_dir(temp_home) if temp_home
+    supervisor&.shutdown_all
+  end
+
+  # The happy path (conflict-free merge) must not create the conflicts dir.
+  def test_branch_merge_without_conflict_writes_no_conflict_sidecars
+    temp_home = Dir.mktmpdir("rubik_conflict_home")
+    env_snapshot = snapshot_env("HOME")
+    ENV["HOME"] = temp_home
+    test_file = File.join(Dir.pwd, "tmp_test_clean_branch.txt")
+    inst = @supervisor.spawn(type_name: "coder", role: "Clean Branch Worker", prompt: "Clean merge", workspace: "branch")
+    assert wait_until(3.0, step: 0.01) { !inst.running? }
+    inst.buffer_manager.write(test_file, "branch content")
+
+    @supervisor.send(:handle_subagent_completion, inst)
+
+    assert_equal "branch content", @buffer_manager.read(test_file)
+    refute File.exist?(File.join(temp_home, ".rubik", "conflicts")),
+           "a clean merge must not create the conflicts dir"
+  ensure
+    @buffer_manager.dirty_files.delete(test_file)
+    restore_env(env_snapshot) if env_snapshot
+    remove_temp_dir(temp_home) if temp_home
+  end
+
   def test_orphan_reaping_and_reparenting_to_init0
     # Both workers must stay active until this test drives the kill. The
     # default (nil) provider completes synchronously, so the parent's

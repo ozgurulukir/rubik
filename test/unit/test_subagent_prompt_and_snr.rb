@@ -286,6 +286,87 @@ class TestSubagentPromptAndSnr < Minitest::Test
     assert_nil Rubik::Orchestrator::Subagent::Notices.normalize(:something_else, { id: "x" })
   end
 
+  # Issue #826: branch-merge conflicts ride the :completed notice only, as
+  # serializable string-keyed Hashes; the key stays absent when the payload
+  # omits (or empties) the conflicts list.
+  def test_notices_normalize_carries_conflicts_for_completed_only
+    notices = Rubik::Orchestrator::Subagent::Notices
+    conflicts = [{ "path" => "a.rb", "branch_digest" => "aaaa11111111", "manager_digest" => "bbbb22222222", "ref" => "/tmp/a.rb.branch" }]
+
+    notice = notices.normalize(notices::COMPLETED_EVENT, { id: "subagent-5", role: "Merger", state: :completed, conflicts: conflicts })
+    assert_equal conflicts, notice[:conflicts]
+
+    bare = notices.normalize(notices::COMPLETED_EVENT, { id: "subagent-5", role: "Merger", state: :completed })
+    refute bare.key?(:conflicts), "no conflicts key when the payload omits it"
+
+    empty = notices.normalize(notices::COMPLETED_EVENT, { id: "subagent-5", role: "Merger", state: :completed, conflicts: [] })
+    refute empty.key?(:conflicts), "no conflicts key for an empty conflicts list"
+  end
+
+  def test_notices_normalize_coerces_conflict_structs_to_hashes_and_drops_other_kinds
+    notices = Rubik::Orchestrator::Subagent::Notices
+    conflict = Rubik::Orchestrator::Subagent::BranchMerge::Conflict.new(
+      path: "a.rb", branch_digest: "aaaa11111111", manager_digest: "bbbb22222222"
+    )
+
+    notice = notices.normalize(notices::COMPLETED_EVENT, { id: "x", role: "R", state: :completed, conflicts: [conflict] })
+    assert_equal [{ "path" => "a.rb", "branch_digest" => "aaaa11111111",
+                    "manager_digest" => "bbbb22222222", "ref" => nil }], notice[:conflicts]
+
+    paused = notices.normalize(notices::BUDGET_EXHAUSTED_EVENT,
+                               { id: "x", role: "R", state: :waiting_budget, max_steps: 5, conflicts: [conflict] })
+    refute paused.key?(:conflicts), "conflicts ride the :completed kind only"
+  end
+
+  def test_notices_completed_user_line_and_model_attr_render_conflicts
+    notices = Rubik::Orchestrator::Subagent::Notices
+    notice = notices.normalize(
+      notices::COMPLETED_EVENT,
+      { id: "subagent-7", role: "Coder", state: :completed,
+        conflicts: [{ "path" => "a.rb", "branch_digest" => "aaaa11111111", "manager_digest" => "bbbb22222222",
+                      "ref" => "/home/t/.rubik/conflicts/p/i/a.rb.branch" },
+                    { "path" => "b.rb", "branch_digest" => "cccc33333333", "manager_digest" => "dddd44444444", "ref" => nil }] }
+    )
+
+    user = notices.user_line(notice)
+    assert_includes user, "⚡ [Subagent Completed] [subagent-7] 'Coder' - COMPLETED"
+    assert_includes user, "2 file(s) had branch-merge conflicts (not applied): a.rb, b.rb"
+    assert_includes user, "the losing branch content is preserved at /home/t/.rubik/conflicts/p/i/a.rb.branch"
+
+    model = notices.model_element(notice)
+    assert_includes model,
+                    'conflicts="a.rb:aaaa11111111:bbbb22222222:/home/t/.rubik/conflicts/p/i/a.rb.branch|b.rb:cccc33333333:dddd44444444"'
+    refute_includes model, "⚡"
+  end
+
+  def test_notices_finished_state_user_line_renders_conflicts_too
+    notices = Rubik::Orchestrator::Subagent::Notices
+    notice = { kind: :completed, id: "subagent-8", role: "Finisher", state: "settling",
+               conflicts: [{ "path" => "c.rb", "branch_digest" => "aaaa11111111", "manager_digest" => "bbbb22222222",
+                             "ref" => "/tmp/c.rb.branch" }] }
+
+    user = notices.user_line(notice)
+    assert_includes user, "🏁 [Subagent Finished] [subagent-8] 'Finisher' - SETTLING"
+    assert_includes user, "1 file(s) had branch-merge conflicts (not applied): c.rb"
+    assert_includes user, "preserved at /tmp/c.rb.branch"
+  end
+
+  def test_notices_completed_guidance_with_conflicts_points_at_preserved_ref
+    notices = Rubik::Orchestrator::Subagent::Notices
+    notice = notices.normalize(
+      notices::COMPLETED_EVENT,
+      { id: "subagent-9", role: "Reconciler", state: :completed, result_ref: "rubik://storage/result",
+        conflicts: [{ "path" => "a.rb", "branch_digest" => "aaaa11111111", "manager_digest" => "bbbb22222222",
+                      "ref" => "/tmp/a.rb.branch" }] }
+    )
+
+    guidance = notices.guidance_for(notice)
+    assert_includes guidance, "Branch-merge conflicts: 1 file(s) were NOT applied during the merge."
+    assert_includes guidance, "The losing branch content is preserved at /tmp/a.rb.branch."
+    assert_includes guidance, "re-apply the intended edit manually if still needed."
+    assert_includes guidance, "read_file(path: 'rubik://storage/result')"
+  end
+
   def test_lifecycle_routes_structured_notice_to_active_loop_and_buffers_user_line
     received = []
     mock_loop = Object.new
