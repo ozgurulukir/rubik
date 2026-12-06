@@ -38,11 +38,8 @@ module Rubik
           disposed: []
         }.transform_values(&:freeze).freeze
 
-        # Attention vocabulary (the tool plane's "needs attention" set,
-        # derived here so a rename can never silently desync it).
-        # PARKED_STATES is the condvar-parked set; ATTENTION_STATES rides
-        # :waiting_input on top. Owned constants — no clean derivation
-        # from the TRANSITIONS edges exists.
+        # Attention vocabulary ("needs attention" set). Owned constants — no clean
+        # derivation from TRANSITIONS exists (PARKED condvar-parks; ATTENTION adds :waiting_input).
         PARKED_STATES = [:paused_error, :waiting_budget, :budget_exhausted].freeze
         ATTENTION_STATES = (PARKED_STATES + [:waiting_input]).freeze
 
@@ -121,6 +118,9 @@ module Rubik
             raise StateError, "illegal subagent transition #{@id}: #{@state} -> #{target}" unless TRANSITIONS.fetch(@state, []).include?(target)
 
             @state = target
+            # Parked-since (issue #800): the error park records when; others retire the stamp.
+            @parked_at = @state == :paused_error ? Process.clock_gettime(Process::CLOCK_MONOTONIC) : nil
+            @state
           end
         end
       end
