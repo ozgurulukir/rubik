@@ -77,6 +77,17 @@ behavior.
    whose arguments are exclusively `--version`, `-v`, `--help`, or `-h` is exempted — the
    fallback regex still runs. Unknown binaries get no probe exemption: their `--version`
    still executes an unvetted binary; the allowlist is the valve.
+6. **Operator approval envelope.** `security.approval_mode` (`deny` / `ask` / `auto` /
+   `allow`, both operator-only keys) can narrow the unknown-command denial through the
+   `security.auto_approve` envelope. Envelope entries match **whole words**, case
+   sensitively: an entry admits exactly the capability string it spells, or that string
+   followed by a space — `git status` covers `git status -s` but not `git statusx`, and
+   `fd` covers `fd .` but not `fdisk -l` or `fdupes -dN`. Raw string-prefix matching is
+   deliberately not used: it would admit any attacker-planted binary whose name merely
+   starts with an envelope entry. The one prefix form is a config-key-style entry ending
+   in `.`, which covers the whole subtree of a dotted key (`buffer.` covers
+   `buffer.prompt_indicator`). The envelope is consulted only after the catastrophic
+   checks above, so it can never re-admit a dangerous shape.
 
 If the classifier itself crashes, the shell gate fails closed: the command is blocked with a structured
 `classifier_error` reason (the audit log records the crash and the decision), the catastrophic fallback

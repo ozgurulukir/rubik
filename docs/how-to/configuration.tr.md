@@ -330,6 +330,12 @@ storage:
   # Dikkat: değer yapılandırmada YOKSA legacy davranış korunur.
   absorb_artifacts: true
 
+  # true: yalın taban adlı eski proje, ilk yüklemede kanonik digest ekli
+  # projeye otomatik olarak birleştirilir; satır satır (satır id üzerinden
+  # birleşim) böylece hiçbir legacy satır kaybolmaz. Etkisizdir (idempotent);
+  # taşımadan sonra da legacy okuma fallback'i güvenlik ağı olarak kalır.
+  auto_migrate_legacy: true
+
 # ------------------------------------------------------------------------------
 # 🛠️ 4. Tool Girdi / Çıktı ve Akıllı Bağlam Kırpma (Tool I/O & Truncation)
 # ------------------------------------------------------------------------------
@@ -525,7 +531,7 @@ security:
   # !config set ile canlı değiştirilebilir (Plan: guard-policy-unification).
   audit_log_path: ~/.rubik/audit.log
 
-  # Operatörün yönettiği izin listesi: Guard'ın 191 kuralı ötesinde kabul
+  # Operatörün yönettiği izin listesi: Guard'ın 200 kuralı ötesinde kabul
   # edilen token-önek girdileri:
   command_allowlist: []
 
@@ -563,8 +569,8 @@ repair:
 1. **Safe Execution (Her Zaman Aktif Evrensel Politika — Tree-Sitter AST + Fail-Safe Regex):**
    - **Tree-Sitter AST Birincil Güvenlik Kalkanı:**
      Bash (`tree-sitter-bash`) ve PowerShell (`tree-sitter-powershell`) komutları çalıştırılmadan önce tam soyut sözdizim ağacı (AST) düzeyinde taranır.
-   - **191 CLI YAML Kural Veritabanı:**
-     191 popüler CLI aracı (`lib/rubik/security/classifier/commands/*.yaml`) için tanımlanmış kurallarla alt komutlar, argümanlar ve bayraklar semantik kategorilere (`read`, `write`, `execute`, `network`, `destructive`, `elevated` vb.) ayrılır.
+   - **200 CLI YAML Kural Veritabanı:**
+     200 popüler CLI aracı (`lib/rubik/security/classifier/commands/*.yaml`) için tanımlanmış kurallarla alt komutlar, argümanlar ve bayraklar semantik kategorilere (`read`, `write`, `execute`, `network`, `destructive`, `elevated` vb.) ayrılır.
    - **Yol Normalizasyonu & Kök Dizin Koruması:**
      AST düğümlerindeki dosya ve dizin argümanları normalize edilerek tehlikeli sistem kökleri (`/`, `C:\`, `~`, `/etc`, `/dev` vb.) ve `../` path traversal kaçışları yakalanır.
    - **Boru Hattı Zehirleme (Pipeline Poisoning) Kalkanı:**
@@ -828,6 +834,60 @@ kalır: okumalar `<root>/<basename>` dizinine düşer, yazmalar ise her zaman
 kanonik `<basename>-<digest>` dizinine gider. İlk yazma legacy meta'yı ve
 yazılan tipi taşır; diğer tipler fallback üzerinden okunmaya devam eder.
 Okumalar asla taşıma yapmaz. Eski dizini açıkça temizlemek için ya taşıyın:
+
+```bash
+mv ~/.rubik/rubikstorage/<basename> ~/.rubik/rubikstorage/<basename>-<digest>
+```
+
+ya da konsoldan `Rubik::Storage::Layout.migrate_legacy_project(root, root_dir, config)`
+çağırın. Kanonik proje dizini yoksa yardımcı legacy dizini bütün olarak taşır.
+Dizin zaten varsa (örneğin ilk açılışta session recorder `sessions/`
+oluşturduysa) alt girişleri özyinelemeli birleştirir ve kanonik dosyaların
+üzerine asla yazmaz; çakışan legacy dosyalar okuma fallback'i için geride
+kalır. Birleştirme tamamlandıktan sonra ikinci çağrı etkisizdir. Kanonik
+dizin hâlihazırda var olabileceğinden `mv` yerine yardımcıyı tercih edin.
+
+### Otomatik legacy taşıma
+
+`storage.auto_migrate_legacy` `true` olduğunda (varsayılan), storage servisi
+kurulurken yalın taban adlı eski proje, depo ilk okuma veya özet için
+kullanılmadan önce kanonik digest ekli projeye taşınır. Taşıma **dosya değil
+satır farkındadır** (row aware):
+
+- Eski `store/` altındaki her `<type>.jsonl` için, kanonik dosyası olmayan tür
+  olduğu gibi taşınır (baytlar korunur). İkisi de varsa, iki dosya satır `id`
+  anahtarıyla ayrıştırılıp birleştirilir: kanonik satırlar sırasını korur ve
+  alan alan kazanır, yalnızca legacy'de olan her satır ise özgün sırasıyla
+  sona eklenir. Ardından kanonik dosya atomik olarak yeniden yazılır ve legacy
+  dosya silinmeden önce tüm id'lerin bulunduğu doğrulamak için yeniden
+  okunur. En ufak kuşkuda hiçbir şey silinmez.
+- `store/meta.json` içinde `refs` birleştirilir (ref adı başına kanonik
+  kazanır) ve `counts` / `next_row` anahtar başına maksimum olarak
+  birleştirilir; böylece hâlihazırda dağıtılmış bir satır numarası ikinci kez
+  verilmez. Kanonik `created_at` korunur, `updated_at` tazelenir.
+- Proje altındaki diğer her şey (`sessions/`, `subagents/`, öteki girdiler)
+  dosya granülündeki `Layout.merge_legacy_tree` semantiğini korur: yalnızca
+  hedef yoksa taşınır, kanonik dosyaların üzerine asla yazılmaz ve symlink'ler
+  asla izlenmez.
+- İşlem boyunca kanonik projenin `store/.lock` kilidi tutulur, böylece eşzamanlı
+  bir yazıcı birleştirmeye araya giremez.
+
+Taşıma etkisizdir (idempotent): ikinci yükleme yeniden tarar, yapacak iş
+bulamaz ve mtime'lara dokunmadan sıfır iş bildirir. Taşınacak bir şey yoksa
+sessizdir, bir şey taşındığında `storage` logger'ı üzerinden tek bir özet
+satırı yazar. Hatalar loglanır ve **her iki** dizini de sağlam bırakır —
+legacy satırlar fallback üzerinden okunabilir kalır — böylece yarıda kalan bir
+taşıma hiçbir veri kaybetmez. Eski salt-okunur fallback davranışını korumak
+için `storage.auto_migrate_legacy: false` ayarlayın; açıkça sabitlenmiş bir
+`storage.project`, devre dışı bir `storage.enabled` ve çıplak bir `Store.new`
+taşımayı asla tetiklemez.
+
+Legacy okuma fallback'i taşımadan sonra da **korunur**. Bu bir güvenlik ağıdır,
+ölü kod değildir: planlanmış bir sunset veya kaldırma yoktur; otomatik taşıma
+onu yalnızca pratikte ulaşılamaz hâle getirir, çünkü birleşim tamamlandığında
+her kanonik tür dosyası mevcuttur.
+
+Eski dizini bunun yerine elle temizlemek için ya taşıyın:
 
 ```bash
 mv ~/.rubik/rubikstorage/<basename> ~/.rubik/rubikstorage/<basename>-<digest>

@@ -38,10 +38,8 @@ module Rubik
         # rubik://storage sanal FS-DB (Rubik::Storage): hedef/plan/bellek/wiki/transcript varlıkları + worktree'yi
         # temiz tutan artifact absorb'u. root "~" içerebilir; project nil ise slug türetilir.
         "storage" => {
-          "enabled" => true,
-          "root" => "~/.rubik/rubikstorage",
-          "project" => nil,
-          "absorb_artifacts" => true
+          "enabled" => true, "root" => "~/.rubik/rubikstorage", "project" => nil,
+          "absorb_artifacts" => true, "auto_migrate_legacy" => true
         },
         "tools" => {
           "circuit_breaker" => { "enabled" => false, "threshold" => 5, "cooldown_seconds" => 60 },
@@ -79,7 +77,7 @@ module Rubik
           "allow_safe_probes" => true, # `bash --version`-style version/help probes bypass the blocklist
           "allow_project_secrets" => false, # SecretPolicy: project plaintext refused by default; true = legacy
           "approval_mode" => "deny", # #809 gate: deny|ask|auto|allow (unknown value -> deny)
-          "auto_approve" => [] # #809 envelope: operator-authored capability prefixes (Security::ApprovalBroker)
+          "auto_approve" => [] # #809 envelope: operator-authored whole-word capabilities (Security::ApprovalBroker)
         },
         "buffer" => {
           "auto_apply" => "manual",
