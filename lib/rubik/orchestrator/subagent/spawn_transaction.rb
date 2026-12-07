@@ -157,12 +157,12 @@ module Rubik
           # Issue #828: the instance id scopes the branch manager's snapshot
           # store (crash-durable apply artifacts live per instance).
           effective_buffer = branch_or_inherit_buffer(workspace, instance_id: subagent_id)
-          # Workspace "inherit" shares the ROOT manager object by design; the
-          # staging token is what keeps this agent's flush from being global
-          # (incident 2026-12-06).
+          # Workspace "inherit" shares the ROOT manager object by design; a
+          # ScopedView binds this agent's fixed scope token at the tool
+          # boundary without mutating the shared manager (incident 2026-12-06).
           buffer_scope = "subagent:#{subagent_id}"
-          effective_buffer.staging_scope = buffer_scope if effective_buffer.respond_to?(:staging_scope=)
-          scoped_registry = build_scoped_registry(profile_snapshot, child_ctx, effective_buffer)
+          scoped_registry = build_scoped_registry(profile_snapshot, child_ctx, effective_buffer,
+                                                  buffer_scope: buffer_scope)
           prov, effective_model = resolve_provider_and_model(model)
           prov = provider if provider
 

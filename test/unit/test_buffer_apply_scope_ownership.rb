@@ -71,4 +71,23 @@ class TestBufferApplyScopeOwnership < Minitest::Test
     assert @manager.dirty?
     assert @manager.dirty?("a.rb")
   end
+
+  def test_scoped_view_isolates_concurrent_writers_without_mutating_root_scope
+    view_a = Rubik::Buffer::ScopedView.new(@manager, scope: "subagent:subagent-1")
+    view_b = Rubik::Buffer::ScopedView.new(@manager, scope: "subagent:subagent-2")
+
+    view_a.write("a.rb", "a\n")
+    view_b.write("b.rb", "b\n")
+
+    assert_nil @manager.staging_scope, "root manager staging_scope must remain nil"
+    assert view_a.dirty?
+    assert view_b.dirty?
+
+    applied = view_b.apply!
+    assert_equal ["b.rb"], applied
+    assert File.exist?(File.join(@tmpdir, "b.rb"))
+    refute File.exist?(File.join(@tmpdir, "a.rb")), "view B's apply! must not flush view A's file"
+    assert view_a.dirty?
+    refute view_b.dirty?
+  end
 end

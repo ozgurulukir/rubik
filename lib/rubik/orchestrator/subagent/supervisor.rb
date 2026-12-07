@@ -305,9 +305,14 @@ module Rubik
           [prov, req == "inherit" ? nil : req]
         end
 
-        def build_scoped_registry(type_def, child_ctx, buffer)
+        def build_scoped_registry(type_def, child_ctx, buffer, buffer_scope: nil)
+          tool_buffer = if buffer_scope && buffer.respond_to?(:write_for_scope)
+                          Rubik::Buffer::ScopedView.new(buffer, scope: buffer_scope)
+                        else
+                          buffer
+                        end
           ScopedRegistry.build(source_registry: effective_tool_registry, type_def: type_def,
-                               child_ctx: child_ctx, buffer: buffer, parent_buffer: @buffer_manager)
+                               child_ctx: child_ctx, buffer: tool_buffer, parent_buffer: @buffer_manager)
         end
 
         # Storage (rubik://storage FS-DB) KULLANIM ANINDA çözülür — ctor

@@ -119,7 +119,8 @@ module Rubik
               child_ctx = extend_root_context!(:redeploy)
               profile = inst.profile_snapshot || @type_registry.get(inst.type_name)
               preflight_redeploy_coeffects!(profile, type_name: inst.type_name)
-              scoped_registry = build_scoped_registry(profile, child_ctx, inst.buffer_manager)
+              scoped_registry = build_scoped_registry(profile, child_ctx, inst.buffer_manager,
+                                                      buffer_scope: inst.buffer_scope)
               lost_race = !inst.redeploy_for!(prompt: prompt_str,
                                               max_steps: Budget.normalize_max_steps(max_steps, default: @default_max_steps),
                                               context: child_ctx, tool_registry: scoped_registry,
