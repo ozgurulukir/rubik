@@ -6,6 +6,25 @@ commits, 2026-08-23 → 2026-10-09, see `git log`).
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Security
+
+- Approval envelope: entries now match **whole words** instead of raw string
+  prefixes. `Security::ApprovalBroker#envelope_match` admits a capability only
+  when it equals an envelope entry exactly or continues it after a space
+  (`git status` still covers `git status -s`), and only config-key-style
+  entries ending in `.` keep prefix semantics (`buffer.` still covers
+  `buffer.prompt_indicator`). The previous `String#start_with?` rule let any
+  attacker-planted binary whose name shared a prefix of an envelope entry run
+  unchecked: with the documented `[uuidgen, base64, xxd, od, mktemp, tree, fd,
+  lsof]` envelope in `auto` mode, `fdisk -l` and `fdupes -dN` matched `fd` and
+  `xxdemos -rf` matched `xxd`. Envelope normalization is unchanged, and the
+  catastrophic checks still run before the broker. Behaviour change: entries
+  that relied on raw-prefix bleed (e.g. `git status` admitting `git statusx`)
+  no longer match — spell the entry out or use a trailing `.` for key
+  subtrees.
+
 ## [0.16.1] - 2026-12-05
 
 The hardening patch: security classification and credential redaction
