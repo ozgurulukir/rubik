@@ -6,24 +6,66 @@ commits, 2026-08-23 → 2026-10-09, see `git log`).
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.18.0] - 2026-12-07
 
-### Security
+The migration minor: legacy storage project directories now migrate into the
+canonical layout on first read, subagent branch-workspace edits are no longer
+silently dropped by buffer apply ownership, and the approval envelope matches
+whole words while nine read-only commands gained classifier rules.
 
-- Approval envelope: entries now match **whole words** instead of raw string
-  prefixes. `Security::ApprovalBroker#envelope_match` admits a capability only
-  when it equals an envelope entry exactly or continues it after a space
-  (`git status` still covers `git status -s`), and only config-key-style
-  entries ending in `.` keep prefix semantics (`buffer.` still covers
+### Added
+
+- **Legacy storage migration (PR #844):** `Storage::LegacyMigration` merges
+  the legacy bare-basename project directory (`<root>/<project>/store`) into
+  the canonical digest-suffixed one before the first `Store` read or summary.
+  The merge is row aware, not file aware: a type whose canonical file is
+  absent moves as-is with bytes preserved; when both exist, both files are
+  parsed into rows and merged so old and new stores stop forking the project
+  in two.
+- **`!storage migrate` command (PR #847):** dry-run by default, `--apply` to
+  commit, with `index.json` superseded marking; dead `Layout.migrate_legacy_project`
+  removed in favor of `LegacyMigration`. `Layout.absorb_artifacts?`,
+  `Layout.sessions_dir_for`, and `Storage::Service.build` now require an
+  explicit `legacy: true` when config is nil, replacing the implicit fallback.
+- **Read-only classifier entries (PR #842):** nine common read-only commands
+  had no classifier rule, so every use fell through to the unknown-command
+  denial and forced an operator approval — teaching operators to widen the
+  approval envelope for commands that cannot change state. New rules take the
+  database from 191 to 200.
+- **WorkspaceMode extraction (PR #845):** subagent workspace selection is now
+  an explicit mode object and the default coder workspace inherits, instead
+  of ad-hoc branch-workspace plumbing.
+
+### Fixed
+
+- **Approval envelope whole-word matching (PR #841):** entries now match
+  **whole words** instead of raw string prefixes.
+  `Security::ApprovalBroker#envelope_match` admits a capability only when it
+  equals an envelope entry exactly or continues it after a space (`git
+  status` still covers `git status -s`), and only config-key-style entries
+  ending in `.` keep prefix semantics (`buffer.` still covers
   `buffer.prompt_indicator`). The previous `String#start_with?` rule let any
   attacker-planted binary whose name shared a prefix of an envelope entry run
-  unchecked: with the documented `[uuidgen, base64, xxd, od, mktemp, tree, fd,
-  lsof]` envelope in `auto` mode, `fdisk -l` and `fdupes -dN` matched `fd` and
-  `xxdemos -rf` matched `xxd`. Envelope normalization is unchanged, and the
-  catastrophic checks still run before the broker. Behaviour change: entries
-  that relied on raw-prefix bleed (e.g. `git status` admitting `git statusx`)
-  no longer match — spell the entry out or use a trailing `.` for key
-  subtrees.
+  unchecked: with the documented `[uuidgen, base64, xxd, od, mktemp, tree,
+  fd, lsof]` envelope in `auto` mode, `fdisk -l` and `fdupes -dN` matched
+  `fd` and `xxdemos -rf` matched `xxd`. Envelope normalization is unchanged,
+  and the catastrophic checks still run before the broker. Behaviour change:
+  entries that relied on raw-prefix bleed (e.g. `git status` admitting `git
+  statusx`) no longer match — spell the entry out or use a trailing `.` for
+  key subtrees.
+- **Buffer apply ownership (PR #839):** at completion, a branch-workspace
+  subagent's buffer was flushed into the ROOT `Manager` via a plain `write`,
+  which stamped each staged path with the root manager's nil `staging_scope`;
+  the `apply_and_sync(scope: "subagent:<id>")` that followed matched no
+  staged path, committed nothing, and returned success — the subagent's
+  edits vanished with no error. Ownership is now explicit end to end, so
+  subagent branch-workspace edits survive apply.
+- **Storage observability (PR #846):** one-shot legacy read fallback warnings
+  across `Store`, `Session::Manager`, `TranscriptFormatter`, and
+  `SnapshotStore`; `SnapshotStore` legacy directory scans and dedupe drops
+  are logged; canonical meta/index no longer inherit stale counts/next_row
+  for missing canonical files; and legacy fallback plus `!storage doctor`
+  are surfaced in the REPL.
 
 ## [0.17.0] - 2026-12-06
 
@@ -2266,7 +2308,8 @@ installation section.
 - Context: serialized index mutations, snapshot-outside-lock reconcile,
   streaming-first truncation.
 
-[Unreleased]: https://github.com/ozgurulukir/rubik/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/ozgurulukir/rubik/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/ozgurulukir/rubik/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/ozgurulukir/rubik/compare/v0.16.1...v0.17.0
 [0.16.1]: https://github.com/ozgurulukir/rubik/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/ozgurulukir/rubik/compare/v0.15.5...v0.16.0
