@@ -609,7 +609,7 @@ security:
   #         plus the legacy interactive prompt for unknown commands.
   #   ask    escalate the denial to the operator interactively; a session
   #         with no human present denies.
-  #   auto   the maestro may approve only what an auto_approve prefix
+  #   auto   the maestro may approve only what an auto_approve entry
   #         covers; outside the envelope it denies unconditionally.
   #   allow  only auto_approve-listed capabilities run at all; no prompts.
   # Every brokered decision is audit-logged with the approver identity
@@ -617,10 +617,15 @@ security:
   # unrecognised value evaluates to deny.
   approval_mode: deny
 
-  # The envelope: operator-authored capability prefixes (case-sensitive
-  # prefix match on the capability string) Security::ApprovalBroker may
-  # admit in auto/allow mode. Operator-only key — agents can never write
-  # security.approval_mode or security.auto_approve.
+  # The envelope: operator-authored capabilities Security::ApprovalBroker
+  # may admit in auto/allow mode. Entries match CASE-SENSITIVELY on whole
+  # words — an entry admits exactly the same capability string, or the
+  # entry followed by a space ("git status" covers "git status -s" but
+  # not "git statusx"; "fd" covers "fd ." but not "fdisk -l"). The one
+  # prefix form is a config-key-style entry ending in ".", which covers
+  # every key under it ("buffer." covers "buffer.prompt_indicator").
+  # Operator-only key — agents can never write security.approval_mode or
+  # security.auto_approve.
   auto_approve: []
 
 # `sandbox.shell` — which shell run_command commands run under.
