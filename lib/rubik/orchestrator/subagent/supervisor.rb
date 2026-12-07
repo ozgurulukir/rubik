@@ -327,7 +327,7 @@ module Rubik
 
         def absorb_storage
           store = storage_store
-          store && Rubik::Storage::Layout.absorb_artifacts?(@config) ? store : nil
+          store && Rubik::Storage::Layout.absorb_artifacts?(@config, legacy: @config.nil?) ? store : nil
         end
       end
     end

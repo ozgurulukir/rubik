@@ -152,7 +152,8 @@ class TestStorageAbsorb < Minitest::Test
 
   def test_absorb_flag_requires_explicit_config
     layout = Rubik::Storage::Layout
-    refute layout.absorb_artifacts?(nil), "bare constructions must stay legacy (DI doctrine)"
+    assert_raises(ArgumentError) { layout.absorb_artifacts?(nil) }
+    refute layout.absorb_artifacts?(nil, legacy: true), "explicit legacy opt-in stays legacy"
     refute layout.absorb_artifacts?({})
     assert layout.absorb_artifacts?(@absorb_config)
     refute layout.absorb_artifacts?({ "storage" => { "absorb_artifacts" => false } })
@@ -162,8 +163,15 @@ class TestStorageAbsorb < Minitest::Test
     layout = Rubik::Storage::Layout
     assert_equal File.join(@root, "absorbproj", "sessions"),
                  layout.sessions_dir_for(@workdir, @absorb_config.merge("storage" => { "absorb_artifacts" => true, "root" => @root, "project" => "absorbproj" }))
-    legacy = layout.sessions_dir_for(@workdir, nil)
+    assert_raises(ArgumentError) { layout.sessions_dir_for(@workdir, nil) }
+    legacy = layout.sessions_dir_for(@workdir, nil, legacy: true)
     assert_equal File.join(File.expand_path(@workdir), ".rubik", "sessions"), legacy
+  end
+
+  def test_service_build_requires_config_unless_legacy
+    assert_raises(ArgumentError) { Rubik::Storage::Service.build(config: nil, root_dir: @workdir) }
+    store = Rubik::Storage::Service.build(config: nil, root_dir: @workdir, legacy: true)
+    assert_instance_of Rubik::Storage::Store, store
   end
 
   def test_transcript_mint_and_resolve_prefer_absorbed_root

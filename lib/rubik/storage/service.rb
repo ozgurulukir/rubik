@@ -22,7 +22,8 @@ module Rubik
         Layout.config_get(config, "storage.enabled", true)
       end
 
-      def build(config: nil, root_dir: Dir.pwd)
+      def build(config: nil, root_dir: Dir.pwd, legacy: false)
+        raise ArgumentError, "config is required for Storage::Service.build unless legacy: true is explicitly passed" if config.nil? && !legacy
         return nil unless enabled?(config)
 
         store = Store.new(

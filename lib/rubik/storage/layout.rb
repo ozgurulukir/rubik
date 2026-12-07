@@ -74,31 +74,9 @@ module Rubik
         slugify(File.basename(expanded_root(root_dir)))
       end
 
-      # Belgelendirilmiş opt-in temizlik yolu. Kanonik dizin yoksa legacy
-      # dizini bütün olarak taşır. Kanonik dizin zaten varsa (örneğin ilk
-      # çalıştırmada session recorder `sessions/` oluşturduysa) alt girişleri
-      # özyinelemeli birleştirir ve kanonik dosyaların ÜZERİNE YAZMAZ.
-      # Çakışan girişler legacy dizinde bırakılır (okuma fallback'i çalışır).
-      def migrate_legacy_project(root, root_dir = Dir.pwd, config = nil)
-        legacy = legacy_project_slug(root_dir, config)
-        current = project_slug(root_dir, config)
-        return nil if legacy.nil? || legacy == current
-
-        legacy_dir = project_dir(root, legacy)
-        current_dir = project_dir(root, current)
-        return nil unless File.directory?(legacy_dir)
-
-        if File.exist?(current_dir)
-          merge_legacy_tree(legacy_dir, current_dir)
-        else
-          FileUtils.mv(legacy_dir, current_dir)
-        end
-        current_dir
-      end
-
       # Canonical-wins merge: move `from` only when `to` is absent; recurse
       # into shared directories. Never overwrites and never nests the legacy
-      # directory inside the canonical one.
+      # directory inside the canonical one. Used by LegacyMigration.
       def merge_legacy_tree(from, to)
         unless File.exist?(to)
           FileUtils.mv(from, to)
@@ -162,20 +140,23 @@ module Rubik
       # Absorb (storage.absorb_artifacts): yeni oturum dosyaları ve subagent
       # transcriptları worktree'deki .rubik/ yerine proje storage köküne
       # yazılır; okuyucular önce absorbe yolu, sonra eski yolu tarar.
-      # Dikkat (DI doktrini): config yoksa veya anahtar eksikse LEGACY kalır
-      # — defaults.yaml'daki true değeri üretimde absorb'u açar; bare
-      # construction'lar (testler) davranış değişikliği görmez.
-      def absorb_artifacts?(config = nil)
-        return false if config.nil?
+      # nil config requires explicit `legacy: true` opt-in so callers cannot
+      # silently fall back to legacy identity by forgetting config (issue #837).
+      def absorb_artifacts?(config = nil, legacy: false)
+        if config.nil?
+          return false if legacy
+
+          raise ArgumentError, "config is required for Layout.absorb_artifacts? unless legacy: true is explicitly passed"
+        end
 
         config_get(config, "storage.absorb_artifacts", false)
       end
 
       # Recorder'ın kullanacağı oturum dizini: absorb açıksa proje storage
       # kökü, değilse worktree'deki klasik .rubik/sessions.
-      def sessions_dir_for(root_dir, config = nil)
+      def sessions_dir_for(root_dir, config = nil, legacy: false)
         clean_root = root_dir.to_s.strip.empty? ? Dir.pwd : root_dir
-        return File.join(File.expand_path(clean_root), ".rubik", "sessions") unless absorb_artifacts?(config)
+        return File.join(File.expand_path(clean_root), ".rubik", "sessions") unless absorb_artifacts?(config, legacy: legacy)
 
         absorbed_sessions_dir(storage_root(config), project_slug(clean_root, config))
       end

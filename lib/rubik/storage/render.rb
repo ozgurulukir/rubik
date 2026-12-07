@@ -98,7 +98,7 @@ module Rubik
       def index(snapshot)
         out = +"# Rubik storage central index\n\n"
         out << "**Root updated:** #{snapshot['updated_at'] || '(never written)'}\n\n"
-        projects = snapshot["projects"].to_h
+        projects = snapshot["projects"].to_h.reject { |_name, entry| entry.is_a?(Hash) && entry["superseded"] }
         return out << "_(no projects registered yet)_\n" if projects.empty?
 
         out << "| project | entities | updated |\n|---|---|---|\n"
@@ -106,6 +106,34 @@ module Rubik
           total = entry["entity_counts"].to_h.values.sum
           out << "| #{name} | #{total} (#{entry['entity_counts'].to_h.map { |t, n| "#{t}=#{n}" }.join(' ')}) | #{entry['updated_at']} |\n"
         end
+        out
+      end
+
+      def migration(result, dry_run:)
+        mode = dry_run ? "dry-run" : "apply"
+        out = "# Storage legacy migration (#{mode})\n\n"
+        out << "**Canonical:** #{result.canonical_dir}\n"
+        out << "**Legacy:** #{result.legacy_dir || '(none)'}\n"
+        out << "**Status:** #{result.status}\n"
+        if result.noop?
+          out << "**Detail:** #{result.error}\n"
+          return out
+        end
+        if result.failed?
+          out << "**Error:** #{result.error}\n"
+          return out
+        end
+
+        out << "**Moved types:** #{result.moved_types.empty? ? '(none)' : "#{result.moved_types.join(', ')} (#{result.moved_rows} rows)"}\n"
+        merged_summary = if result.merged_types.empty?
+                           "(none)"
+                         else
+                           "#{result.merged_types.join(', ')} (#{result.merged_rows} rows, " \
+                             "#{result.skipped_rows} duplicate(s) skipped)"
+                         end
+        out << "**Merged types:** #{merged_summary}\n"
+        out << "**Conflicts left in place:** #{result.conflicts.empty? ? '(none)' : result.conflicts.join(', ')}\n"
+        out << "\nRun `!storage migrate --apply` to apply.\n" if dry_run && result.changed?
         out
       end
 

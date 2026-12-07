@@ -1084,14 +1084,13 @@ To clean up the old directory by hand instead, either move it:
 mv ~/.rubik/rubikstorage/<basename> ~/.rubik/rubikstorage/<basename>-<digest>
 ```
 
-or call `Rubik::Storage::Layout.migrate_legacy_project(root, root_dir, config)`
-from a console. If the canonical project directory does not exist, the helper
-moves the legacy directory wholesale. If it already exists (for example, the
-session recorder created `sessions/` on first launch), the helper merges the
-children recursively and never overwrites canonical files; conflicting legacy
-files stay behind for the read fallback. A second call is a no-op once the
-merge is complete. Prefer the helper over `mv` when the canonical directory
-may already exist.
+or run `!storage migrate --apply` in the REPL (or `!storage migrate` first for a
+dry-run preview). It merges `<type>.jsonl` rows by `id`, merges `meta.json`
+refs/counters, moves remaining non-conflicting files into the canonical project
+directory, and marks the legacy key as superseded in `index.json`. Conflicting
+non-store files stay behind for the read fallback. A second call is a no-op
+once the merge is complete. Prefer `!storage migrate --apply` over `mv` when
+the canonical directory may already exist.
 
 Legacy files are never deleted by the fallback. The central `index.json` is a
 best-effort secondary view, so its old bare-basename entry can remain until

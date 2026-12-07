@@ -69,8 +69,8 @@ module Rubik
         Layout.project_dir(@root, @project)
       end
 
-      # Legacy bare-basename store (issue #715): read-only fallback until an
-      # opt-in Layout.migrate_legacy_project moves it. nil when absent/same.
+      # Legacy bare-basename store (issue #715): read-only fallback until
+      # LegacyMigration / `!storage migrate --apply` moves it. nil when absent/same.
       # The legacy key carries no root identity, so a NEW checkout sharing the
       # basename can see this data until the legacy dir is migrated/removed.
       def legacy_project_dir

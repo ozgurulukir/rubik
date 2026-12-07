@@ -109,4 +109,25 @@ class TestReplStorageCommand < Minitest::Test
     assert_includes doctor_out, "| note | 1 | 0 | 0 | canonical |"
     assert_equal g1["id"], store.get(type: "goal", id: g1["id"])["id"]
   end
+
+  def test_migrate_dry_run_and_apply
+    legacy_store = Rubik::Storage::Store.new(root: @root, project: "legacyproj")
+    legacy_store.put(type: "goal", title: "Legacy goal")
+    store = Rubik::Storage::Store.new(root: @root, project: "cmdproj", legacy_project: "legacyproj")
+    @ctx.provide(Rubik::Coeffects::STORAGE_STORE, store)
+
+    dry_out = run_cmd("migrate")
+    assert_includes dry_out, "# Storage legacy migration (dry-run)"
+    assert_includes dry_out, "**Moved types:** goal (1 rows)"
+    assert_includes dry_out, "!storage migrate --apply"
+    assert File.exist?(Rubik::Storage::Layout.entities_path(store.legacy_project_dir, "goal"))
+
+    @out.truncate(0)
+    @out.rewind
+    apply_out = run_cmd("migrate", "--apply")
+    assert_includes apply_out, "# Storage legacy migration (apply)"
+    assert_includes apply_out, "**Status:** migrated"
+    refute File.exist?(Rubik::Storage::Layout.entities_path(store.legacy_project_dir, "goal"))
+    assert_equal true, Rubik::Storage::Store.index_snapshot(@root).dig("projects", "legacyproj", "superseded")
+  end
 end

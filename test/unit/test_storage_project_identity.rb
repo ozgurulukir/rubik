@@ -111,71 +111,7 @@ class TestStorageProjectIdentity < Minitest::Test
     assert_equal legacy_record["id"], fresh.get(type: "goal", id: legacy_record["id"])["id"]
   end
 
-  def test_migrate_legacy_project_moves_only_when_canonical_is_absent
-    root_dir = make_dir("workspace", "app")
-    legacy_slug = Layout.legacy_project_slug(root_dir)
-    canonical_slug = Layout.project_slug(root_dir)
-    legacy_dir = Layout.project_dir(@root, legacy_slug)
-    FileUtils.mkdir_p(File.join(legacy_dir, "store"))
-    File.write(File.join(legacy_dir, "store", "meta.json"), "{}")
-
-    moved = Layout.migrate_legacy_project(@root, root_dir)
-
-    assert_equal Layout.project_dir(@root, canonical_slug), moved
-    refute Dir.exist?(legacy_dir), "the legacy directory is moved, not copied"
-    assert File.exist?(File.join(moved, "store", "meta.json"))
-    assert_nil Layout.migrate_legacy_project(@root, root_dir), "a second migration is a no-op"
-  end
-
-  def test_migrate_legacy_project_merges_into_a_canonical_dir_created_by_sessions
-    root_dir = make_dir("workspace", "app")
-    legacy_slug = Layout.legacy_project_slug(root_dir)
-    canonical_slug = Layout.project_slug(root_dir)
-    legacy_dir = Layout.project_dir(@root, legacy_slug)
-    canonical_dir = Layout.project_dir(@root, canonical_slug)
-    # First run with absorb_artifacts: the recorder creates sessions/ before
-    # the user can run the opt-in migration.
-    FileUtils.mkdir_p(File.join(canonical_dir, "sessions"))
-    File.write(File.join(canonical_dir, "sessions", "new.jsonl"), "new")
-    FileUtils.mkdir_p(File.join(legacy_dir, "store"))
-    File.write(File.join(legacy_dir, "store", "meta.json"), "{}")
-    FileUtils.mkdir_p(File.join(legacy_dir, "sessions"))
-    File.write(File.join(legacy_dir, "sessions", "old.jsonl"), "old")
-
-    assert_equal canonical_dir, Layout.migrate_legacy_project(@root, root_dir)
-
-    assert File.exist?(File.join(canonical_dir, "store", "meta.json")), "legacy store is merged into the existing canonical dir"
-    assert File.exist?(File.join(canonical_dir, "sessions", "old.jsonl"))
-    assert File.exist?(File.join(canonical_dir, "sessions", "new.jsonl"))
-    refute Dir.exist?(File.join(canonical_dir, legacy_slug)), "the legacy dir must not be nested inside canonical"
-    refute Dir.exist?(legacy_dir), "a fully merged legacy dir is removed"
-    assert_nil Layout.migrate_legacy_project(@root, root_dir), "a second migration is a no-op"
-  end
-
-  def test_migrate_legacy_project_keeps_canonical_files_on_conflict
-    root_dir = make_dir("workspace", "app")
-    legacy_slug = Layout.legacy_project_slug(root_dir)
-    canonical_slug = Layout.project_slug(root_dir)
-    legacy_dir = Layout.project_dir(@root, legacy_slug)
-    canonical_dir = Layout.project_dir(@root, canonical_slug)
-    FileUtils.mkdir_p(File.join(legacy_dir, "store"))
-    FileUtils.mkdir_p(File.join(canonical_dir, "store"))
-    File.write(File.join(legacy_dir, "legacy.txt"), "old")
-    File.write(File.join(legacy_dir, "store", "meta.json"), '{"legacy":true}')
-    File.write(File.join(canonical_dir, "canonical.txt"), "keep")
-    File.write(File.join(canonical_dir, "store", "meta.json"), '{"canonical":true}')
-
-    assert_equal canonical_dir, Layout.migrate_legacy_project(@root, root_dir)
-
-    assert_equal '{"canonical":true}', File.read(File.join(canonical_dir, "store", "meta.json")),
-                 "canonical files win a conflict"
-    assert File.exist?(File.join(canonical_dir, "legacy.txt")), "non-conflicting legacy files still move"
-    assert File.exist?(File.join(legacy_dir, "store", "meta.json")),
-           "conflicting legacy files stay behind for the read fallback"
-    refute File.exist?(File.join(legacy_dir, "legacy.txt"))
-  end
-
-  def test_migrate_legacy_project_never_writes_through_a_child_symlink
+  def test_merge_legacy_tree_never_writes_through_a_child_symlink
     root_dir = make_dir("workspace", "app")
     legacy_dir = Layout.project_dir(@root, Layout.legacy_project_slug(root_dir))
     canonical_dir = Layout.project_dir(@root, Layout.project_slug(root_dir))
@@ -189,17 +125,10 @@ class TestStorageProjectIdentity < Minitest::Test
       skip "File.symlink not supported on this platform/privilege level"
     end
 
-    Layout.migrate_legacy_project(@root, root_dir)
+    Layout.merge_legacy_tree(legacy_dir, canonical_dir)
 
     refute File.exist?(File.join(outside, "meta.json")), "the symlink target must not receive legacy files"
     assert File.exist?(File.join(legacy_dir, "store", "meta.json")), "the legacy file stays put"
-  end
-
-  def test_migrate_legacy_project_is_inert_for_an_explicit_project
-    root_dir = make_dir("workspace", "app")
-    config = { "storage" => { "project" => "pinned" } }
-
-    assert_nil Layout.migrate_legacy_project(@root, root_dir, config)
   end
 
   def test_snapshot_store_loads_legacy_files_and_writes_new_to_canonical
