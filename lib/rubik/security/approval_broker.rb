@@ -19,16 +19,22 @@ module Rubik
     #   (audited) — the prompt seam has no auto-select branch, so permission
     #   questions must never route through AskQuestionTool#auto_select_fallback.
     # · auto  — the maestro decides, but ONLY inside the operator-authored
-    #   envelope: an envelope prefix hit allows (approver "maestro"),
+    #   envelope: an envelope hit allows (approver "maestro"),
     #   anything outside denies unconditionally (approver "envelope").
     # · allow — only envelope-listed capabilities are statically permitted
     #   (approver "policy"); everything else denies with no prompts.
     #
-    # Envelope matching rule (pinned): CASE-SENSITIVE exact prefix on the
-    # capability string (String#start_with?), entries trimmed of surrounding
-    # whitespace, empty entries dropped. "git status" matches "git status -s"
-    # but not "Git status". For config-key capabilities the same rule applies
-    # to the dotted key ("buffer." matches "buffer.prompt_indicator").
+    # Envelope matching rule (pinned): CASE-SENSITIVE WHOLE-WORD matching on
+    # the capability string — an entry matches only when the capability is
+    # exactly the entry, or the entry is followed by a space. Entries are
+    # trimmed of surrounding whitespace and empty entries are dropped.
+    # "fd" matches "fd" and "fd ." but NOT "fdisk -l" or "fdupes -dN", and
+    # "git status" matches "git status -s" but not "git statusx" or
+    # "Git status". Raw String#start_with? is deliberately NOT used: any
+    # attacker-planted sibling binary sharing an entry's prefix would slip
+    # through. Dotted config-key entries are the one documented prefix form:
+    # an entry ending in "." also matches by plain prefix, so "buffer."
+    # covers "buffer.prompt_indicator" (and "bufferx." never does).
     #
     # Invariants (#809, enforced structurally by the callers and re-stated
     # here because the broker sits at the blast radius):
@@ -124,12 +130,17 @@ module Rubik
         approved
       end
 
-      # Case-sensitive exact prefix match against the operator envelope
-      # (pinned rule, see the class doc). Returns the matching entry, nil
-      # when nothing matches.
+      # Case-sensitive whole-word match against the operator envelope (pinned
+      # rule, see the class doc). Returns the matching entry, nil when
+      # nothing matches. An entry admits only itself or a space-delimited
+      # continuation of itself — never a longer word that merely starts with
+      # it ("fd" must not admit "fdisk -l"). Entries ending in "." are the
+      # explicit config-key prefix form ("buffer." -> "buffer.x").
       def envelope_match(capability)
         cap = capability.to_s
-        @envelope.find { |entry| cap.start_with?(entry) }
+        @envelope.find do |entry|
+          cap == entry || cap.start_with?("#{entry} ") || (entry.end_with?(".") && cap.start_with?(entry))
+        end
       end
 
       # Builds a broker from live operator config (the REPL operator-only
@@ -187,8 +198,9 @@ module Rubik
       end
 
       # One audit record per brokered request+decision: capability, decision,
-      # mode, approver identity, and the matching envelope prefix — so "who
-      # let this through?" is always answerable from the audit log.
+      # mode, approver identity, and the matching envelope entry (audited under
+      # the historical field name `envelope_prefix`) — so "who let this
+      # through?" is always answerable from the audit log.
       def record(capability, allowed:, approver:, prefix:)
         return unless @audit.respond_to?(:log_audit)
 
