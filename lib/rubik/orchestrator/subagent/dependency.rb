@@ -4,6 +4,7 @@ require_relative "budget"
 require_relative "notices"
 require_relative "conversation_id"
 require_relative "deferred_spec"
+require_relative "workspace_mode"
 
 module Rubik
   module Orchestrator
@@ -288,7 +289,7 @@ module Rubik
           DeferredSpec.new(
             id: "subagent-#{provisional_id}", role: role, prompt: prompt,
             type_name: (raw[:type_name] || "research").to_s.strip, deps: DependencyGraph.normalize_deps(raw[:depends_on]),
-            system_prompt: raw[:system_prompt], workspace: normalize_workspace!(raw[:workspace] || "inherit"),
+            system_prompt: raw[:system_prompt], workspace: normalize_workspace!(raw[:workspace] || WorkspaceMode::DEFAULT),
             model: (raw[:model] || "inherit").to_s,
             max_steps: Budget.normalize_max_steps(raw[:max_steps], default: @default_max_steps),
             provider: raw[:provider], parent_id: (raw[:parent_id] || ConversationId::ROOT_ID).to_s,

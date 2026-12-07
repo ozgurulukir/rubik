@@ -2,6 +2,7 @@
 
 require_relative "../../errors"
 require_relative "../../storage/layout"
+require_relative "workspace_mode"
 
 module Rubik
   module Orchestrator
@@ -14,7 +15,7 @@ module Rubik
           "context pruner" => "pruner"
         }.freeze
 
-        VALID_WORKSPACES = ["inherit", "branch", "share"].freeze
+        VALID_WORKSPACES = WorkspaceMode::VALID
 
         CHILD_CONTEXT_COEFFECTS = [
           Rubik::Coeffects::SUBAGENT_QUESTION_ASKER,
@@ -129,7 +130,7 @@ module Rubik
         end
 
         def normalize_workspace!(workspace)
-          value = (workspace || "inherit").to_s.downcase.strip
+          value = (workspace || WorkspaceMode::DEFAULT).to_s.downcase.strip
           unless VALID_WORKSPACES.include?(value)
             raise ArgumentError, "Unknown subagent workspace '#{workspace}' " \
                                  "(expected one of: #{VALID_WORKSPACES.join(', ')})"
@@ -156,7 +157,12 @@ module Rubik
           # Issue #828: the instance id scopes the branch manager's snapshot
           # store (crash-durable apply artifacts live per instance).
           effective_buffer = branch_or_inherit_buffer(workspace, instance_id: subagent_id)
-          scoped_registry = build_scoped_registry(profile_snapshot, child_ctx, effective_buffer)
+          # Workspace "inherit" shares the ROOT manager object by design; a
+          # ScopedView binds this agent's fixed scope token at the tool
+          # boundary without mutating the shared manager (incident 2026-12-06).
+          buffer_scope = "subagent:#{subagent_id}"
+          scoped_registry = build_scoped_registry(profile_snapshot, child_ctx, effective_buffer,
+                                                  buffer_scope: buffer_scope)
           prov, effective_model = resolve_provider_and_model(model)
           prov = provider if provider
 
@@ -180,7 +186,8 @@ module Rubik
             provider_gate: @provider_gate, root_dir: @root_dir, config: child_config,
             context_limit: context_limit, event_bus: @event_bus,
             transcript_storage: absorb_storage, owner_task: owner,
-            prompt_reconstructible: prompt_reconstructible, profile_snapshot: profile_snapshot
+            prompt_reconstructible: prompt_reconstructible, profile_snapshot: profile_snapshot,
+            buffer_scope: buffer_scope
           )
         end
 

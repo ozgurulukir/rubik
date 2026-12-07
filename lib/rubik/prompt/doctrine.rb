@@ -106,8 +106,10 @@ module Rubik
           "automatically wake you with a notification-evaluation turn while you are idle. Call " \
           "`#{Rubik::Orchestrator::Subagent::Notices.wait_hint_template}` only if you have an immediate blocking " \
           "dependency within the current turn. Do NOT poll 'status' in a loop.",
-          "Workspace isolation: 'inherit' shares project workspace directly; 'branch' isolates edits in a virtual " \
-          "buffer merged atomically upon completion.",
+          "Workspace isolation: 'inherit' (the default) is the SAME mutable buffer as the root and every other " \
+          "concurrently running subagent — an apply by one can flush another's staged (unfinished) files to disk. " \
+          "'branch' = a private buffer, merged conflict-aware at completion: non-conflicting paths are written, " \
+          "conflicting paths are reported (never overwritten) and both sides retained for recovery.",
           "Budget escalation: A subagent paused at its step budget (WAITING_BUDGET) is NOT terminal: " \
           "`#{Rubik::Orchestrator::Subagent::Notices.extend_budget_hint('[...]')}` resumes it with context intact. " \
           "Extend BEFORE absorbing the task yourself; allocate sufficient steps (e.g. max_steps: 100-140) up front " \
@@ -121,6 +123,11 @@ module Rubik
           "fresh one.",
           "Staged dispatch (dependencies): A spec may declare `depends_on` — an array of predecessor ids (strings ⇒ " \
           "FS: launches when the predecessor completes) or `{'id': ..., 'type': 'SS'}` (launches when it starts). " \
+          "depends_on is ALSO the buffer-contention tool, not just scheduling: agents that would run concurrently " \
+          "against a shared ('inherit') buffer should be staged FS so the predecessor's work is applied before the " \
+          "successor starts — independent FILE SURFACES do not imply independent BUFFERS. SS does NOT protect: the " \
+          "successor starts while the predecessor is still running, so both stay live on one buffer (SS orders " \
+          "launch, FS orders completion; only FS serializes buffer access). " \
           "Queued specs hold no slot and cost nothing; `list`/`status` show them as QUEUED with their unmet deps, " \
           "and `wait` accepts queued ids (blocks until the whole chain settles). A failed/killed predecessor " \
           "CANCELS its dependents — re-dispatch with the new information; a budget- or error-paused predecessor " \

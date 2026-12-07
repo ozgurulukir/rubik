@@ -12,7 +12,9 @@ class TestSubagentPromptAndSnr < Minitest::Test
 
     assert_includes xml, '<subagents count="5">'
     assert_includes xml, '<subagent name="research" tools="read_only" default_workspace="inherit">'
-    assert_includes xml, '<subagent name="coder" tools="read_write_test" default_workspace="branch">'
+    # Must equal the real spawn resolution (WorkspaceMode::DEFAULT), NOT a
+    # per-archetype preference: coder is NOT given a private buffer today.
+    assert_includes xml, '<subagent name="coder" tools="read_write_test" default_workspace="inherit">'
     assert_includes xml, '<subagent name="self" tools="full_clone" default_workspace="inherit">'
     assert_includes xml, "<orchestration_guidance>"
     assert_includes xml, "MUST use 'coder' for code changes/bug fixes"
