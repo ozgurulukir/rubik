@@ -36,7 +36,12 @@ module Rubik
 
         module_function
 
-        def merge(branch_buffer, manager_buffer)
+        # `scope:` (incident 2026-12-06) is the owner the merged paths are
+        # attributed to in the DESTINATION manager. Without it the write would
+        # inherit the manager's incidental `staging_scope` (nil on the root
+        # manager) and a scoped completion flush would classify its own merged
+        # work as foreign and never commit it.
+        def merge(branch_buffer, manager_buffer, scope: nil)
           result = Result.new(written: [], conflicts: [], superseded: [])
           return result unless branch_buffer && manager_buffer && branch_buffer != manager_buffer
 
@@ -54,7 +59,7 @@ module Rubik
 
             if manager_current == branch_base || manager_current == branch_new
               # Only the branch moved, or both sides converged on the same bytes.
-              manager_buffer.write(path, branch_buffer.read(path))
+              write_merged(manager_buffer, path, branch_buffer.read(path), scope)
               result.written << path
             else
               # Both moved differently — refuse the silent overwrite.
@@ -63,6 +68,14 @@ module Rubik
             end
           end
           result
+        end
+
+        # Attribution seam: managers expose write_for_scope; anything else
+        # (older embedder, test double) keeps the historical plain write.
+        def write_merged(manager_buffer, path, content, scope)
+          return manager_buffer.write(path, content) unless scope && manager_buffer.respond_to?(:write_for_scope)
+
+          manager_buffer.write_for_scope(path, content, scope)
         end
 
         def base_hash(buffer, path)
@@ -75,8 +88,8 @@ module Rubik
 
         # Merge and surface each conflict on the event bus (structured, per
         # file) so the maestro never sees a silent last-writer-wins overwrite.
-        def merge_and_report(branch_buffer, manager_buffer, event_bus:, id:)
-          result = merge(branch_buffer, manager_buffer)
+        def merge_and_report(branch_buffer, manager_buffer, event_bus:, id:, scope: nil)
+          result = merge(branch_buffer, manager_buffer, scope: scope)
           result.conflicts.each do |conflict|
             Rubik::Log.warn(:orchestrator,
                             "branch merge conflict for #{id}: #{conflict.path} " \

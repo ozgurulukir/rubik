@@ -20,8 +20,8 @@ module Rubik
       # and the completion choreography never stalls (guard_completion_step
       # spirit).
       class ConflictSidecars
-        def self.merge_and_retain(branch_buffer, manager_buffer, config, instance_id, event_bus:)
-          result = BranchMerge.merge_and_report(branch_buffer, manager_buffer, event_bus: event_bus, id: instance_id)
+        def self.merge_and_retain(branch_buffer, manager_buffer, config, instance_id, event_bus:, scope: nil)
+          result = BranchMerge.merge_and_report(branch_buffer, manager_buffer, event_bus: event_bus, id: instance_id, scope: scope)
           return [] if result.conflicts.empty?
 
           new(branch_buffer, manager_buffer, config, instance_id).entries_for(result.conflicts)
