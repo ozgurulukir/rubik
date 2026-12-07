@@ -10,6 +10,7 @@ require_relative "../../orchestrator/subagent/notices"
 require_relative "../../orchestrator/subagent/narration"
 require_relative "../../orchestrator/subagent/conversation_id"
 require_relative "../../orchestrator/subagent/spec_normalizer"
+require_relative "../../orchestrator/subagent/workspace_mode"
 
 module Rubik
   module Tools
@@ -49,13 +50,18 @@ module Rubik
                   role: { type: "string", description: "2-5 word job title" },
                   prompt: { type: "string", description: "Actionable task description" },
                   system_prompt: { type: "string", description: "Optional custom system prompt" },
-                  workspace: { type: "string", enum: ["inherit", "branch", "share"], description: "Isolation mode" },
+                  workspace: { type: "string", enum: Rubik::Orchestrator::Subagent::WorkspaceMode::VALID,
+                               description: "'inherit' (default) = the SAME mutable buffer as the root and every concurrently " \
+                                            "running subagent — an apply by one can flush another's staged files; 'branch' = " \
+                                            "private buffer, merged conflict-aware at completion (conflicts reported, not overwritten)" },
                   model: { type: "string", enum: ["inherit", "flash_lite", "flash", "pro"], description: "Model tier" },
                   max_steps: { type: "integer", description: "Step budget for subagent execution (default: #{steps_default})" },
                   detach: { type: "boolean", description: "true = this subagent is NOT owned by the current task: a foreground " \
                                                           "interrupt (^C) will not stop it (default: false)" },
                   depends_on: { type: "array", description: "Dispatch constraints: ['subagent-1'] = FS (launch after it completes); " \
-                                                            "{'id': 'subagent-1', 'type': 'SS'} = launch when it starts. Queued specs hold no slot until released." }
+                                                            "{'id': 'subagent-1', 'type': 'SS'} = launch when it starts. FS also serializes buffer " \
+                                                            "access for shared-'inherit' agents; SS does NOT (successor runs concurrently). " \
+                                                            "Queued specs hold no slot until released." }
                 },
                 required: ["role", "prompt"]
               }

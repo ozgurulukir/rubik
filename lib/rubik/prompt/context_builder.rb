@@ -9,6 +9,12 @@ require_relative "doctrine"
 require_relative "services"
 require_relative "../tools/builtins/lsp"
 require_relative "../buffer/path_validator"
+# Sanctioned prompt→orchestrator reverse edge (see
+# TestArchitecturalBoundaries::SANCTIONED_PROMPT_LEAVES): WorkspaceMode is a
+# vocabulary leaf carrying no logic, and its DEFAULT constant is shared
+# deliberately so the rendered `default_workspace` and the spawn path's
+# resolution cannot drift apart.
+require_relative "../orchestrator/subagent/workspace_mode"
 
 module Rubik
   module Prompt
@@ -210,7 +216,12 @@ module Rubik
         tags = types.map do |t|
           name = esc.call(t.name.to_s)
           tools_mode = Rubik::Orchestrator::Subagent::AdmissionPolicy.capability_label(t)
-          workspace = t.name.to_s == "coder" ? "branch" : "inherit"
+          # Must equal what the spawn path resolves when `workspace` is omitted
+          # (SpecNormalizer/DependencyGraph/SpawnSupervisor all read
+          # WorkspaceMode::DEFAULT). A per-archetype hardcode here once told the
+          # model coder was isolated while the spawn path gave it the root's
+          # shared mutable buffer.
+          workspace = Rubik::Orchestrator::Subagent::WorkspaceMode::DEFAULT
           desc = esc.call(t.description.to_s)
           "  <subagent name=\"#{name}\" tools=\"#{tools_mode}\" default_workspace=\"#{workspace}\">#{desc}</subagent>"
         end.join("\n")

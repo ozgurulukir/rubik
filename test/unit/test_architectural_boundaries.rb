@@ -183,12 +183,24 @@ class TestArchitecturalBoundaries < Minitest::Test
   # Architectural invariant (wait-hint family, Candidate 03 follow-up): the
   # prompt layer sits BELOW orchestrator (four orchestrator files require
   # ../prompt), so a prompt→orchestrator require is a reverse edge. It is
-  # sanctioned ONLY against the platform-pure vocabulary leaf
-  # orchestrator/subagent/notices.rb (the *_hint snippet templates);
-  # requiring the orchestrator barrel from prompt would risk load-order
-  # cycles. The require-site comment documents the edge; this scan enforces it.
-  def test_prompt_requires_into_orchestrator_only_the_notices_leaf
-    sanctioned_leaf = File.join("orchestrator", "subagent", "notices.rb")
+  # sanctioned ONLY against platform-pure vocabulary leaves — dependency-free
+  # files holding shared constants/strings and nothing else:
+  #   * orchestrator/subagent/notices.rb      — the *_hint snippet templates
+  #   * orchestrator/subagent/workspace_mode.rb — the workspace vocabulary
+  # The workspace one is load-bearing for correctness: the archetype XML's
+  # `default_workspace` must equal the spawn path's resolution, so the render
+  # site and the resolve site have to read one constant. Hardcoding it here
+  # instead is what told the maestro that coder was isolated when it was not.
+  # Requiring the orchestrator barrel from prompt would risk load-order
+  # cycles, hence leaves only. The require-site comment documents the edge;
+  # this scan enforces it, and #test_sanctioned_prompt_leaves_are_dependency_free
+  # keeps the "leaf" claim honest as files change.
+  SANCTIONED_PROMPT_LEAVES = [
+    File.join("orchestrator", "subagent", "notices.rb"),
+    File.join("orchestrator", "subagent", "workspace_mode.rb")
+  ].freeze
+
+  def test_prompt_requires_into_orchestrator_only_sanctioned_leaves
     violations = []
 
     Dir.glob(File.join(LIB, "prompt", "**", "*.rb")).each do |file|
@@ -200,13 +212,59 @@ class TestArchitecturalBoundaries < Minitest::Test
         resolved = File.expand_path("#{m[1]}.rb", File.dirname(file))
         next unless resolved.start_with?(File.join(LIB, "orchestrator") + File::SEPARATOR)
 
-        violations << "#{file}:#{idx + 1}: #{line.strip}" unless resolved.end_with?(sanctioned_leaf)
+        violations << "#{file}:#{idx + 1}: #{line.strip}" unless SANCTIONED_PROMPT_LEAVES.any? do |leaf|
+          resolved.end_with?(leaf)
+        end
       end
     end
 
     assert_empty violations,
-                 "prompt may require into orchestrator ONLY the subagent/notices.rb vocabulary leaf:\n" \
-                 "#{violations.join("\n")}"
+                 "prompt may require into orchestrator ONLY a sanctioned vocabulary leaf " \
+                 "(#{SANCTIONED_PROMPT_LEAVES.join(', ')}):\n#{violations.join("\n")}"
+  end
+
+  # A sanctioned leaf earns its exemption by never reaching BACK into the
+  # prompt layer: its whole require closure must stay clear of prompt/, so the
+  # prompt→orchestrator edge can never close into a load-order cycle. Leaves
+  # may import downward (log/events/platform); what they may not do is acquire
+  # a transitive path home. This is the assertion that keeps the allowlist
+  # above honest as the leaves grow.
+  def test_sanctioned_prompt_leaves_never_require_back_into_prompt
+    prompt_dir = File.join(LIB, "prompt") + File::SEPARATOR
+
+    SANCTIONED_PROMPT_LEAVES.each do |leaf|
+      root = File.join(LIB, leaf)
+      assert File.file?(root), "sanctioned prompt leaf is missing: #{leaf}"
+
+      # Breadth-first walk of the leaf's require closure, noting the path that
+      # first reached each file so a violation can be reported as a chain.
+      seen = {}
+      queue = [[root, [root]]]
+      until queue.empty?
+        path, chain = queue.shift
+        next if seen.key?(path)
+
+        seen[path] = chain
+
+        File.readlines(path).each do |line|
+          next unless (m = line.match(/^\s*require_relative\s+["'](.+?)["']/))
+
+          resolved = File.expand_path("#{m[1]}.rb", File.dirname(path))
+          queue << [resolved, chain + [resolved]] if File.file?(resolved)
+        end
+      end
+
+      offenders = seen.filter_map do |path, chain|
+        next unless path.start_with?(prompt_dir)
+
+        "#{path}\n    via #{chain.join(' -> ')}"
+      end
+
+      assert_empty offenders,
+                   "sanctioned prompt leaf #{leaf} must not reach back into the prompt layer " \
+                   "(that closes the prompt→orchestrator reverse edge into a cycle):\n" \
+                   "#{offenders.join("\n")}"
+    end
   end
 
   # Architectural invariant (architecture-review Candidate 04): the

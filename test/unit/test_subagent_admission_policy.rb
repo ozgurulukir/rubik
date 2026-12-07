@@ -162,7 +162,7 @@ class TestSubagentAdmissionPolicy < Minitest::Test
     xml = Rubik::Prompt::ContextBuilder.build_subagents_xml(@type_registry)
 
     assert_includes xml, '<subagent name="research" tools="read_only" default_workspace="inherit">'
-    assert_includes xml, '<subagent name="coder" tools="read_write_test" default_workspace="branch">'
+    assert_includes xml, '<subagent name="coder" tools="read_write_test" default_workspace="inherit">'
     assert_includes xml, '<subagent name="self" tools="full_clone" default_workspace="inherit">'
     assert_includes xml, '<subagent name="vakanuvis" tools="read_write_test" default_workspace="inherit">'
     assert_includes xml, '<subagent name="pruner" tools="read_only" default_workspace="inherit">'
