@@ -511,8 +511,8 @@ Harici dizin ve komut önekleri için operatör-onaylı güvenlik beyaz listesi.
 !allow-dir list                              # Onaylı harici dizinleri listeler
 !allow-dir remove ../shared-assets           # Dizini listeden çıkarır
 !allow-cmd list                              # Onaylı komut öneklerini listeler
-!allow-cmd add "node .gitnexus/run.cjs"      # Dar komut öneki beyaz listeye alınır (--project/--global ile kapsam)
-!allow-cmd remove "node .gitnexus/run.cjs"   # Öneki listeden çıkarır
+!allow-cmd add "node scripts/lint.js"      # Dar komut öneki beyaz listeye alınır (--project/--global ile kapsam)
+!allow-cmd remove "node scripts/lint.js"   # Öneki listeden çıkarır
 ```
 > ℹ️ Güvenlik kuralları: ① Tek başına geniş ve tehlikeli sınıflandırılan token'lar (`node`, `python`, `bash`) **`--force` ile bile her koşulda reddedilir** — beyaz liste girişi mutlaka dar bir önek içermelidir (örn. `node <script>`); yıkıcı zincirler (`rm -rf /` tarzı) aynı şekilde asla allowlist'e eklenemez. ② En az yetki ilkesi gereği `!allow-dir` varsayılanı **Salt-Okunur (Read-Only)**'dur; yazma izni vermek için (`--ro` olmadan) `--rw`/`-w` ekleyin. İlgili yapılandırma: `security.command_allowlist`.
 

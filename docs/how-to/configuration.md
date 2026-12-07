@@ -587,7 +587,7 @@ security:
   # still merged and read at call time.
   audit_log_path: ~/.rubik/audit.log
 
-  # Operator-managed allowlist: token-prefix entries (e.g. "node .gitnexus/run.cjs")
+  # Operator-managed allowlist: token-prefix entries (e.g. "node scripts/lint.js")
   # that Guard admits beyond the 200-rule classifier:
   command_allowlist: []
 

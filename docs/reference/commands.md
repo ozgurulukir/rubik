@@ -534,8 +534,8 @@ Operator-approved security allowlist for external directories and command prefix
 !allow-dir list                              # Lists the approved external directories
 !allow-dir remove ../shared-assets           # Removes the directory from the list
 !allow-cmd list                              # Lists the approved command prefixes
-!allow-cmd add "node .gitnexus/run.cjs"      # Allowlists a narrow command prefix (scope with --project/--global)
-!allow-cmd remove "node .gitnexus/run.cjs"   # Removes the prefix from the list
+!allow-cmd add "node scripts/lint.js"      # Allowlists a narrow command prefix (scope with --project/--global)
+!allow-cmd remove "node scripts/lint.js"   # Removes the prefix from the list
 ```
 > ℹ️ Security rules: ① Broad, dangerous stand-alone tokens (`node`, `python`, `bash`) **are rejected in all circumstances, even with `--force`** — an allowlist entry must contain a narrow prefix (e.g. `node <script>`); destructive chains (`rm -rf /`-style) can likewise never be added to the allowlist. ② Under least privilege, `!allow-dir` defaults to **Read-Only**; pass `--rw` / `-w` (without `--ro`) to grant write access. Related configuration: `security.command_allowlist`.
 

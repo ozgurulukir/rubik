@@ -68,7 +68,7 @@ behavior.
    operator valve. The only sanctioned `allow_unknown: true` call site is the internal
    synthesis pre-check (see Synthesis Gates).
 4. **Operator allowlist.** `security.command_allowlist` holds token-prefix entries, e.g.
-   `node` (broad) or `node .gitnexus/run.cjs` (narrow — preferred). An entry rescues a
+   `node` (broad) or `node scripts/lint.js` (narrow — preferred). An entry rescues a
    blocked command only if it covers EVERY segment recursively — pipeline inners, wrapper
    inners, and safe sibling segments included. The dangerous builtins `source` and `.` are
    never rescuable. Allowlist evaluation itself fails closed on error, and the
