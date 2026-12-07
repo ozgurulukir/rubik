@@ -360,6 +360,12 @@ storage:
   # Note: if the key is ABSENT from the configuration, legacy behavior is preserved.
   absorb_artifacts: true
 
+  # true: the legacy bare-basename project is automatically merged into the
+  # canonical digest-suffixed project on the first load, row by row (union on
+  # row id) so no legacy row can be lost. Idempotent; the legacy read fallback
+  # remains as a safety net after migration.
+  auto_migrate_legacy: true
+
 # ------------------------------------------------------------------------------
 # 🛠️ 4. Tool Input / Output and Smart Context Truncation (Tool I/O & Truncation)
 # ------------------------------------------------------------------------------
@@ -1026,8 +1032,48 @@ Stores written by older Rubik versions under the bare basename remain
 readable: reads fall back to `<root>/<basename>`, while writes always land in
 the canonical `<basename>-<digest>` directory. The first write carries the
 legacy meta and the written type over; other types keep reading through the
-fallback. Reads never migrate. To clean up the old directory explicitly,
-either move it:
+fallback. Reads never migrate.
+
+### Automatic legacy migration
+
+When `storage.auto_migrate_legacy` is `true` (the default), building the
+storage service also migrates the legacy bare-basename project into the
+canonical digest-suffixed project before the store is used for its first read
+or summary. The migration is **row aware**, not file aware:
+
+- For every `<type>.jsonl` in the legacy `store/`, a type whose canonical file
+  is absent is moved as-is (bytes preserved). When both exist, both files are
+  parsed into rows keyed by the row `id` and unioned: canonical rows keep their
+  order and win field by field, and every legacy-only row is appended in its
+  original order. The canonical file is then rewritten atomically and re-read
+  to confirm all ids are present before the legacy file is deleted. On any
+  doubt nothing is deleted.
+- `store/meta.json` merges `refs` (canonical wins per ref name) and merges
+  `counts` / `next_row` as the maximum per key, so an already allocated row
+  number is never handed out twice. The canonical `created_at` is preserved and
+  `updated_at` is refreshed.
+- Everything else under the project (`sessions/`, `subagents/`, other entries)
+  keeps the file-granular `Layout.merge_legacy_tree` semantics: moved only when
+  the target is absent, never overwriting canonical files, and never following
+  symlinks.
+- The canonical project's `store/.lock` is held for the whole operation, so a
+  concurrent writer cannot interleave with the merge.
+
+The migration is idempotent: a second load re-scans, finds nothing left to do
+and reports zero work without touching mtimes. It is silent when there is
+nothing to migrate, and logs one summary line through the `storage` logger when
+something moved. Failures are logged and leave **both** directories intact —
+the legacy rows stay readable through the fallback — so an interrupted
+migration loses no data. Set `storage.auto_migrate_legacy: false` to keep the
+old read-only fallback behavior; an explicitly pinned `storage.project`, a
+disabled `storage.enabled`, and a bare `Store.new` never trigger migration.
+
+The legacy read fallback is **kept** after migration. It is a safety net, not
+dead code: there is no sunset or removal planned, and automatic migration
+simply makes it unreachable in practice because every canonical type file
+exists once the union completes.
+
+To clean up the old directory by hand instead, either move it:
 
 ```bash
 mv ~/.rubik/rubikstorage/<basename> ~/.rubik/rubikstorage/<basename>-<digest>
