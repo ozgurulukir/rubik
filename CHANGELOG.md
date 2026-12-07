@@ -6,6 +6,62 @@ commits, 2026-08-23 → 2026-10-09, see `git log`).
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Security
+
+- Approval envelope: entries now match **whole words** instead of raw string
+  prefixes. `Security::ApprovalBroker#envelope_match` admits a capability only
+  when it equals an envelope entry exactly or continues it after a space
+  (`git status` still covers `git status -s`), and only config-key-style
+  entries ending in `.` keep prefix semantics (`buffer.` still covers
+  `buffer.prompt_indicator`). The previous `String#start_with?` rule let any
+  attacker-planted binary whose name shared a prefix of an envelope entry run
+  unchecked: with the documented `[uuidgen, base64, xxd, od, mktemp, tree, fd,
+  lsof]` envelope in `auto` mode, `fdisk -l` and `fdupes -dN` matched `fd` and
+  `xxdemos -rf` matched `xxd`. Envelope normalization is unchanged, and the
+  catastrophic checks still run before the broker. Behaviour change: entries
+  that relied on raw-prefix bleed (e.g. `git status` admitting `git statusx`)
+  no longer match — spell the entry out or use a trailing `.` for key
+  subtrees.
+
+## [0.17.0] - 2026-12-06
+
+The resilience minor: the permission gate learned selectable deny/ask/auto/allow
+postures, the LLM layer auto-continues transient errors and reports wasted
+tokens, and platform writes became crash-durable with conflict-aware merges
+and an apply intent log, while subagents learned transient classification
+with bounded auto-resume and surface branch-merge conflicts instead of
+losing content.
+
+### Added
+
+- **Selectable permission gate (PR #819):** deny/ask/auto/allow postures
+  are selectable per session, so operators choose the enforcement level
+  instead of a single fixed gate.
+
+### Fixed
+
+- **LLM resilience (PR #824/#829/#822):** transient errors auto-continue
+  with a wasted-token report, prompt caching with cache_control falls back
+  on 4xx, resumed turns get auto-continue parity, and retry backoff is
+  unified behind `Rubik::LLM::Backoff`.
+- **Crash durability (PR #825/#818/#831):** platform writes are
+  crash-durable with fsync of parent dirs and surfaced data-fsync
+  failures, buffer apply gained a crash-recovery intent log, and the
+  recovery extends to buffer branch managers.
+- **Subagent resilience (PR #814/#830):** transient failures get their
+  own classification with bounded auto-resume and a tightened invoke
+  contract, and branch-merge conflicts surface with the losing content
+  retained.
+- **Security & trust (PR #813/#816/#817):** the workspace trust store is
+  written atomically, the agent-visible path grant works for workspace
+  roots, and session scratch roots plus approval-unavailable denials are
+  corrected.
+- **Config (PR #815/#823):** workspace root keys are typed and the
+  phantom key is removed (local audit reports are no longer tracked in
+  the repo).
+
 ## [0.16.1] - 2026-12-05
 
 The hardening patch: security classification and credential redaction
@@ -2210,7 +2266,8 @@ installation section.
 - Context: serialized index mutations, snapshot-outside-lock reconcile,
   streaming-first truncation.
 
-[Unreleased]: https://github.com/ozgurulukir/rubik/compare/v0.16.1...HEAD
+[Unreleased]: https://github.com/ozgurulukir/rubik/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/ozgurulukir/rubik/compare/v0.16.1...v0.17.0
 [0.16.1]: https://github.com/ozgurulukir/rubik/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/ozgurulukir/rubik/compare/v0.15.5...v0.16.0
 [0.15.5]: https://github.com/ozgurulukir/rubik/compare/v0.15.4...v0.15.5

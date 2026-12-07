@@ -1,0 +1,30 @@
+# $schema: ../../../schemas/command.schema.json
+command: od
+description: "Dump files in octal and other formats"
+classification: READONLY
+strict: false
+global_options:
+  --help: {overrides: READONLY}
+options:
+  -A: {takes_value: true}
+  --address-radix: {takes_value: true, aliases: [-A]}
+  -j: {takes_value: true}
+  --skip-bytes: {takes_value: true, aliases: [-j]}
+  -N: {takes_value: true}
+  --read-bytes: {takes_value: true, aliases: [-N]}
+  -t: {takes_value: true}
+  --format: {takes_value: true, aliases: [-t]}
+  -S: {takes_value: true}
+  --strings: {takes_value: true, aliases: [-S]}
+  -v: {}
+  --output-duplicates: {aliases: [-v]}
+  -a: {}
+  -b: {}
+  -c: {}
+  -d: {}
+  -f: {}
+  -i: {}
+  -l: {}
+  -o: {}
+  -s: {}
+  -x: {}

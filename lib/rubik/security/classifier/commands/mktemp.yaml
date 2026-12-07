@@ -1,0 +1,18 @@
+# $schema: ../../../schemas/command.schema.json
+command: mktemp
+description: "Create a temporary file or directory"
+classification: LOCAL_EFFECTS
+strict: false
+global_options:
+  --help: {overrides: READONLY}
+options:
+  -d: {}
+  --directory: {aliases: [-d]}
+  -p: {takes_value: true, captures_directory: true}
+  --tmpdir: {takes_value: true, captures_directory: true, aliases: [-p]}
+  -t: {takes_value: true}
+  -q: {}
+  --quiet: {aliases: [-q]}
+  -u: {overrides: READONLY}
+  --dry-run: {overrides: READONLY, aliases: [-u]}
+  --suffix: {takes_value: true}

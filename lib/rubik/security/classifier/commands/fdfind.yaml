@@ -1,0 +1,4 @@
+# $schema: ../../../schemas/command.schema.json
+command: fdfind
+description: "Debian/Ubuntu alias for fd (find entries in the filesystem)"
+alias_of: fd

@@ -14,7 +14,7 @@ class TestBufferApplyScopeOwnership < Minitest::Test
   end
 
   def teardown
-    FileUtils.remove_entry(@tmpdir) if @tmpdir && File.exist?(@tmpdir)
+    remove_temp_dir(@tmpdir)
   end
 
   def test_an_agents_apply_must_never_flush_another_agents_staged_files
