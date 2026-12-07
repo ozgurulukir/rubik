@@ -289,4 +289,85 @@ class TestStorageProjectIdentity < Minitest::Test
     assert_equal Layout.absorbed_transcript_path(storage_root, canonical_slug, "subagent-1"),
                  Rubik::Orchestrator::Subagent::TranscriptFormatter.mint_path(project_root, "subagent-1", storage: store)
   end
+
+  def test_legacy_store_reads_warn_once_per_path
+    root = make_dir("storage")
+    legacy_store = Rubik::Storage::Store.new(root: root, project: "app")
+    legacy_store.put(type: "goal", title: "Legacy goal", body: "body")
+    canonical = Rubik::Storage::Store.new(root: root, project: "app-deadbeefcafe", legacy_project: "app")
+
+    warnings = capture_stderr do
+      2.times { canonical.list(type: "goal") }
+      2.times { canonical.project_summary }
+    end
+
+    record_warns = warnings.lines.select { |l| l.include?("reading legacy goal records") }
+    meta_warns = warnings.lines.select { |l| l.include?("reading legacy meta") }
+    assert_equal 1, record_warns.size
+    assert_equal 1, meta_warns.size
+  end
+
+  def test_canonical_meta_and_index_do_not_inherit_counts_for_missing_files
+    root = make_dir("storage")
+    legacy_dir = Layout.project_dir(root, "app")
+    FileUtils.mkdir_p(Layout.store_dir(legacy_dir))
+    legacy_goal = {
+      "id" => "goal.1.aaaaaaaaaaaaaaaa", "type" => "goal", "project" => "app",
+      "row" => 1, "hash" => "aaaaaaaaaaaaaaaa", "title" => "G1", "body" => "",
+      "tags" => [], "links" => {}, "status" => "active", "version" => 1,
+      "created_at" => "2025-01-01T00:00:00Z", "updated_at" => "2025-01-01T00:00:00Z"
+    }
+    File.binwrite(Layout.entities_path(legacy_dir, "goal"), "#{JSON.generate(legacy_goal)}\n")
+    File.binwrite(Layout.meta_path(legacy_dir), JSON.pretty_generate({
+                                                                       "counts" => { "goal" => 99, "plan" => 12 },
+                                                                       "next_row" => { "goal" => 100, "plan" => 15 },
+                                                                       "refs" => {}
+                                                                     }))
+
+    canonical = Rubik::Storage::Store.new(root: root, project: "app-deadbeefcafe", legacy_project: "app")
+    canonical.put(type: "note", title: "Canonical note", body: "hello")
+
+    meta = JSON.parse(File.read(Layout.meta_path(Layout.project_dir(root, "app-deadbeefcafe"))))
+    assert_equal({ "note" => 1 }, meta["counts"])
+    assert_equal({ "note" => 1 }, meta["next_row"])
+
+    index = Rubik::Storage::Store.index_snapshot(root)
+    assert_equal({ "note" => 1 }, index.dig("projects", "app-deadbeefcafe", "entity_counts"))
+
+    # Effective summary reflects actual legacy rows (1 goal, not stale 99) and omits missing plan.
+    assert_equal({ "goal" => 1, "note" => 1 }, canonical.project_summary["entity_counts"])
+  end
+
+  def test_snapshot_store_logs_legacy_scan_and_dedupe_when_debug_enabled
+    env = snapshot_env("RUBIK_LOG_LEVEL")
+    ENV["RUBIK_LOG_LEVEL"] = "debug"
+    canonical_dir = make_dir("snapshots", "app-deadbeefcafe")
+    legacy_dir = make_dir("snapshots", "app")
+    id = "d" * 12
+    older = Rubik::Buffer::Snapshot.new(id: id, timestamp: 1, created_at: 1.0, files: { "a.rb" => "older" })
+    newer = Rubik::Buffer::Snapshot.new(id: id, timestamp: 2, created_at: 2.0, files: { "a.rb" => "newer" })
+    File.binwrite(File.join(legacy_dir, "#{id}.zdeflate"), older.compress)
+    File.binwrite(File.join(canonical_dir, "#{id}.zdeflate"), newer.compress)
+
+    store = Rubik::Buffer::SnapshotStore.new(storage_dir: canonical_dir, legacy_storage_dir: legacy_dir)
+    logs = capture_stderr { store.load_snapshots }
+
+    assert_includes logs, "snapshot scan: canonical=#{canonical_dir} (1), legacy=#{legacy_dir} (1)"
+    assert_includes logs, "reading 1 snapshot(s) from legacy dir #{legacy_dir}"
+    assert_includes logs, "snapshot dedupe: dropped #{File.join(legacy_dir, "#{id}.zdeflate")} in favor of #{File.join(canonical_dir, "#{id}.zdeflate")}"
+  ensure
+    restore_env(env) if env
+  end
+
+  private
+
+  def capture_stderr
+    old_stderr = $stderr
+    io = StringIO.new
+    $stderr = io
+    yield
+    io.string
+  ensure
+    $stderr = old_stderr
+  end
 end

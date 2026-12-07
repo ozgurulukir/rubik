@@ -64,7 +64,7 @@ module Rubik
       def project(project_name, summary)
         counts = summary["entity_counts"].to_h.map { |t, n| "#{t}: #{n}" }.join(", ")
         refs = summary["refs"].to_h.map { |k, v| "#{k} → #{v}" }.join("; ")
-        <<~MD
+        out = <<~MD
           # Storage project: #{project_name}
 
           **Path:** #{summary['path']}
@@ -72,6 +72,27 @@ module Rubik
           **Created:** #{summary['created_at']} · **Updated:** #{summary['updated_at']}
           **Refs:** #{refs.empty? ? '(none)' : refs}
         MD
+        if summary["legacy_project"]
+          fallback_types = Array(summary["legacy_fallback_types"])
+          serving = fallback_types.empty? ? "none active" : "serving: #{fallback_types.join(', ')}"
+          out << "**Legacy fallback:** #{summary['legacy_project']} (#{serving})\n"
+        end
+        out
+      end
+
+      def doctor(report)
+        out = "# Storage doctor: #{report['project']}\n\n"
+        out << "**Canonical path:** #{report['path']}\n"
+        out << if report["legacy_project"]
+                 "**Legacy project:** #{report['legacy_project']} (#{report['legacy_path']})\n\n"
+               else
+                 "**Legacy project:** (none)\n\n"
+               end
+        out << "| type | canonical rows | legacy rows | overlapping ids | active source |\n|---|---|---|---|---|\n"
+        report.fetch("types", {}).each do |type, stats|
+          out << "| #{type} | #{stats['canonical_rows']} | #{stats['legacy_rows']} | #{stats['overlapping_ids']} | #{stats['active_source']} |\n"
+        end
+        out
       end
 
       def index(snapshot)

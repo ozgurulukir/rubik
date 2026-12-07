@@ -34,7 +34,11 @@ module Rubik
           legacy = storage.respond_to?(:legacy_project) ? storage.legacy_project : nil
           if legacy
             legacy_absorbed = Rubik::Storage::Layout.absorbed_transcript_path(storage.root, legacy, id)
-            return legacy_absorbed if File.exist?(legacy_absorbed)
+            if File.exist?(legacy_absorbed)
+              Rubik::Log.warn_once([:transcript_legacy, legacy_absorbed], :subagent,
+                                   "reading legacy subagent transcript #{legacy_absorbed} (canonical #{absorbed} missing)")
+              return legacy_absorbed
+            end
           end
 
           transcript_path_for(root_dir, id)

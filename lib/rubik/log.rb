@@ -14,6 +14,8 @@
 module Rubik
   module Log
     LEVELS = { debug: 0, info: 1, warn: 2, error: 3 }.freeze
+    WARN_ONCE_MUTEX = Mutex.new
+    @warned_keys = {}
 
     module_function
 
@@ -25,6 +27,16 @@ module Rubik
     def info(subsystem, message) = emit(:info, subsystem, message)
     def warn(subsystem, message) = emit(:warn, subsystem, message)
     def error(subsystem, message) = emit(:error, subsystem, message)
+
+    def warn_once(key, subsystem, message)
+      should_emit = WARN_ONCE_MUTEX.synchronize do
+        next false if @warned_keys[key]
+
+        @warned_keys[key] = true
+        true
+      end
+      warn(subsystem, message) if should_emit
+    end
 
     def emit(level_name, subsystem, message)
       return if LEVELS.fetch(level_name) < level

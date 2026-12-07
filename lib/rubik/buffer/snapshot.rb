@@ -173,7 +173,19 @@ module Rubik
         @monitor.synchronize do
           return @snapshots.size if @snapshots.any?
 
-          entries = snapshot_paths.filter_map do |path|
+          canonical_paths = glob_snapshots(@storage_dir)
+          legacy_paths = @legacy_storage_dir ? glob_snapshots(@legacy_storage_dir) : []
+          if @legacy_storage_dir
+            Rubik::Log.debug(:buffer,
+                             "snapshot scan: canonical=#{@storage_dir} (#{canonical_paths.size}), " \
+                             "legacy=#{@legacy_storage_dir} (#{legacy_paths.size})")
+            if legacy_paths.any?
+              Rubik::Log.warn_once([:snapshot_legacy, @legacy_storage_dir], :buffer,
+                                   "reading #{legacy_paths.size} snapshot(s) from legacy dir #{@legacy_storage_dir} " \
+                                   "(canonical #{@storage_dir})")
+            end
+          end
+          entries = (canonical_paths + legacy_paths).filter_map do |path|
             snapshot = load_snapshot_file(path)
             [path, snapshot] if snapshot
           end
@@ -371,9 +383,11 @@ module Rubik
       end
 
       def snapshot_paths
-        [@storage_dir, @legacy_storage_dir].compact.flat_map do |dir|
-          Dir.exist?(dir) ? Dir.glob(File.join(dir, "*.zdeflate")) : []
-        end
+        [@storage_dir, @legacy_storage_dir].compact.flat_map { |dir| glob_snapshots(dir) }
+      end
+
+      def glob_snapshots(dir)
+        Dir.exist?(dir) ? Dir.glob(File.join(dir, "*.zdeflate")) : []
       end
 
       # The same snapshot id can exist in both dirs. Keep the newest
@@ -382,7 +396,13 @@ module Rubik
         by_id = {}
         entries.each do |path, snapshot|
           current = by_id[snapshot.id]
-          next if current && current[1].created_at >= snapshot.created_at
+          if current
+            if current[1].created_at >= snapshot.created_at
+              Rubik::Log.debug(:buffer, "snapshot dedupe: dropped #{path} in favor of #{current[0]} (id #{snapshot.id})")
+              next
+            end
+            Rubik::Log.debug(:buffer, "snapshot dedupe: dropped #{current[0]} in favor of #{path} (id #{snapshot.id})")
+          end
 
           by_id[snapshot.id] = [path, snapshot]
         end
