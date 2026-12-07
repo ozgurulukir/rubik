@@ -58,8 +58,9 @@ class TestCommandClassifierSafeTools < Minitest::Test
       "base64 -d archive.b64" => :readonly,
       "base64 -w 0 archive.bin" => :readonly,
       "xxd -l 16 dump.bin" => :readonly,
-      # -r reads hex back into a file but the dump itself is a read
+      # -r reads hex back into binary on stdout (boolean flag, does not take a value)
       "xxd -r dump.hex" => :readonly,
+      "xxd -r -p dump.hex" => :readonly,
       "od -An -t x1 dump.bin" => :readonly,
       "mktemp -p /tmp -t foo.XXXX" => :local_effects,
       "tree -L 2" => :readonly,

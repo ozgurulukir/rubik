@@ -6,8 +6,8 @@ strict: false
 global_options:
   --help: {overrides: READONLY}
 options:
-  -r: {takes_value: true}
-  --revert: {takes_value: true, aliases: [-r]}
+  -r: {}
+  --revert: {aliases: [-r]}
   -p: {}
   --ps: {aliases: [-p]}
   -b: {}
