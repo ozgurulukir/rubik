@@ -22,6 +22,7 @@ end
 
 require_relative "storage/layout"
 require_relative "storage/store"
+require_relative "storage/legacy_migration"
 require_relative "storage/render"
 require_relative "storage/service"
 require_relative "storage/uri_reader"
