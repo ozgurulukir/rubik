@@ -582,7 +582,7 @@ security:
   audit_log_path: ~/.rubik/audit.log
 
   # Operator-managed allowlist: token-prefix entries (e.g. "node .gitnexus/run.cjs")
-  # that Guard admits beyond the 191-rule classifier:
+  # that Guard admits beyond the 200-rule classifier:
   command_allowlist: []
 
   # `bash --version`-style version/help probes bypass the blocklist:
@@ -638,8 +638,8 @@ repair:
 1. **Safe Execution (Always-On Universal Policy — Tree-Sitter AST + Fail-Safe Regex):**
    - **Tree-Sitter AST Primary Security Shield:**
      Bash (`tree-sitter-bash`) and PowerShell (`tree-sitter-powershell`) commands are scanned at the full abstract syntax tree (AST) level before execution.
-   - **191 CLI YAML Rule Database:**
-     With the rules defined for 191 popular CLI tools (`lib/rubik/security/classifier/commands/*.yaml`), subcommands, arguments, and flags are sorted into semantic categories (`read`, `write`, `execute`, `network`, `destructive`, `elevated`, etc.).
+   - **200 CLI YAML Rule Database:**
+     With the rules defined for 200 popular CLI tools (`lib/rubik/security/classifier/commands/*.yaml`), subcommands, arguments, and flags are sorted into semantic categories (`read`, `write`, `execute`, `network`, `destructive`, `elevated`, etc.).
    - **Path Normalization & Root Directory Protection:**
      File and directory arguments in AST nodes are normalized so dangerous system roots (`/`, `C:\`, `~`, `/etc`, `/dev`, etc.) and `../` path traversal escapes are caught.
    - **Pipeline Poisoning Shield:**

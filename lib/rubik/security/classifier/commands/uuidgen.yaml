@@ -1,0 +1,18 @@
+# $schema: ../../../schemas/command.schema.json
+command: uuidgen
+description: "Generate a universally unique identifier (UUID)"
+classification: READONLY
+strict: false
+global_options:
+  --help: {overrides: READONLY}
+options:
+  -r: {}
+  --random: {aliases: [-r]}
+  -t: {}
+  --time: {aliases: [-t]}
+  -n: {takes_value: true}
+  --count: {takes_value: true, aliases: [-n]}
+  -o: {takes_value: true, overrides: LOCAL_EFFECTS}
+  --output: {takes_value: true, overrides: LOCAL_EFFECTS, aliases: [-o]}
+  -V: {}
+  --version: {}
