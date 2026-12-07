@@ -4,7 +4,7 @@ require "json"
 require_relative "../test_helper"
 
 # Issue #809: unit coverage for Security::ApprovalBroker — mode
-# normalization (fail-closed to deny), the pinned case-sensitive prefix
+# normalization (fail-closed to deny), the pinned case-sensitive whole-word
 # envelope rule, per-mode decisions, and the audit record shape (approver
 # identity + mode + matching envelope prefix on every record).
 class TestApprovalBroker < Minitest::Test
@@ -56,13 +56,30 @@ class TestApprovalBroker < Minitest::Test
     assert_equal ["git status", "mytool"], b.envelope
   end
 
-  def test_envelope_matching_is_case_sensitive_exact_prefix
+  def test_envelope_matching_is_case_sensitive_whole_word
     b = broker(envelope: ["git status"])
-    assert_equal "git status", b.envelope_match("git status -s"), "exact prefix hit"
-    assert_equal "git status", b.envelope_match("git statusx"), "raw prefix semantics: the entry IS a string prefix"
+    assert_equal "git status", b.envelope_match("git status"), "bare entry matches itself"
+    assert_equal "git status", b.envelope_match("git status -s"), "entry followed by a space -> match"
+    assert_nil b.envelope_match("git statusx"), "whole-word: a longer word sharing the prefix must NOT match"
     assert_nil b.envelope_match("Git status"), "case differs -> no match"
     assert_nil b.envelope_match("git"), "capability shorter than entry -> no match"
     assert_nil b.envelope_match("git stash"), "different subcommand -> no match"
+  end
+
+  # Regression: the raw String#start_with? rule admitted any binary sharing an
+  # envelope entry's prefix (fd -> fdisk/fdupes, xxd -> xxdemos). Measured on
+  # the live envelope [uuidgen, base64, xxd, od, mktemp, tree, fd, lsof].
+  def test_envelope_matching_does_not_admit_prefix_sharing_binaries
+    b = broker(envelope: ["fd"])
+    assert_nil b.envelope_match("fdisk -l"), "'fd' must not admit 'fdisk -l'"
+    assert_nil b.envelope_match("fdupes /tmp/a"), "'fd' must not admit 'fdupes /tmp/a'"
+    assert_nil b.admit?("fdisk -l"), "admit? must deny the prefix-sharing impostor"
+    assert_equal "fd", b.envelope_match("fd"), "the bare entry still matches"
+    assert_equal "fd", b.envelope_match("fd ."), "entry followed by a space still matches"
+
+    x = broker(envelope: ["xxd"])
+    assert_nil x.envelope_match("xxdemos -rf /tmp/x"), "'xxd' must not admit 'xxdemos -rf /tmp/x'"
+    assert_equal "xxd", x.envelope_match("xxd file.bin"), "the real tool still matches"
   end
 
   def test_envelope_prefix_covers_dotted_config_keys

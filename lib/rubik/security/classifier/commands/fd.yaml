@@ -1,0 +1,65 @@
+# $schema: ../../../schemas/command.schema.json
+command: fd
+description: "Find entries in the filesystem"
+classification: READONLY
+strict: false
+global_options:
+  --help: {overrides: READONLY}
+options:
+  -e: {takes_value: true}
+  --extension: {takes_value: true, aliases: [-e]}
+  -t: {takes_value: true}
+  --type: {takes_value: true, aliases: [-t]}
+  -d: {takes_value: true}
+  --max-depth: {takes_value: true, aliases: [-d]}
+  --min-depth: {takes_value: true}
+  --exact-depth: {takes_value: true}
+  -E: {takes_value: true}
+  --exclude: {takes_value: true, aliases: [-E]}
+  --base-directory: {takes_value: true, captures_directory: true}
+  -c: {takes_value: true}
+  --color: {takes_value: true, aliases: [-c]}
+  -j: {takes_value: true}
+  --threads: {takes_value: true, aliases: [-j]}
+  -S: {takes_value: true}
+  --size: {takes_value: true, aliases: [-S]}
+  -o: {takes_value: true}
+  --owner: {takes_value: true, aliases: [-o]}
+  -x:
+    delegates_to:
+      mode: terminated_argv
+      terminator: ";"
+  --exec:
+    delegates_to:
+      mode: terminated_argv
+      terminator: ";"
+  -X:
+    delegates_to:
+      mode: terminated_argv
+      terminator: ";"
+  --exec-batch:
+    delegates_to:
+      mode: terminated_argv
+      terminator: ";"
+  -0: {}
+  --print0: {aliases: [-0]}
+  -H: {}
+  --hidden: {aliases: [-H]}
+  -I: {}
+  --no-ignore: {aliases: [-I]}
+  -u: {}
+  --unrestricted: {aliases: [-u]}
+  -a: {}
+  --absolute-path: {aliases: [-a]}
+  -l: {}
+  --list-details: {aliases: [-l]}
+  -L: {}
+  --follow: {aliases: [-L]}
+  -p: {}
+  --full-path: {aliases: [-p]}
+  -s: {}
+  --case-sensitive: {aliases: [-s]}
+  --no-ignore-vcs: {}
+  --no-ignore-parent: {}
+  --no-ignore-dot: {}
+  --max-results: {takes_value: true}

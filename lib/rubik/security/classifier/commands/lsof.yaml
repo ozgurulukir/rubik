@@ -1,0 +1,28 @@
+# $schema: ../../../schemas/command.schema.json
+command: lsof
+description: "List open files"
+classification: READONLY
+strict: false
+global_options:
+  --help: {overrides: READONLY}
+options:
+  -p: {takes_value: true}
+  -t: {}
+  -n: {}
+  -P: {}
+  -l: {}
+  -u: {takes_value: true}
+  -c: {takes_value: true}
+  -g: {takes_value: true}
+  -i: {takes_value: true}
+  -d: {takes_value: true}
+  -s: {takes_value: true}
+  -F: {takes_value: true}
+  -w: {}
+  -V: {}
+  -b: {}
+  -r: {takes_value: true}
+  +D: {takes_value: true, captures_directory: true}
+  +d: {takes_value: true, captures_directory: true}
+  +L: {}
+  +c: {takes_value: true}
