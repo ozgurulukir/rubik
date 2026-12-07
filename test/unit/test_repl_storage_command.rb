@@ -89,4 +89,24 @@ class TestReplStorageCommand < Minitest::Test
     @shell.instance_variable_get(:@handler).call([], ctx)
     assert_includes @out.string, "not available"
   end
+
+  def test_summary_and_doctor_surface_legacy_fallback
+    legacy_store = Rubik::Storage::Store.new(root: @root, project: "legacyproj")
+    g1 = legacy_store.put(type: "goal", title: "Legacy goal")
+    store = Rubik::Storage::Store.new(root: @root, project: "cmdproj", legacy_project: "legacyproj")
+    store.put(type: "note", title: "Canonical note")
+    @ctx.provide(Rubik::Coeffects::STORAGE_STORE, store)
+
+    summary_out = run_cmd
+    assert_includes summary_out, "**Legacy fallback:** legacyproj (serving: goal)"
+
+    @out.truncate(0)
+    @out.rewind
+    doctor_out = run_cmd("doctor")
+    assert_includes doctor_out, "# Storage doctor: cmdproj"
+    assert_includes doctor_out, "**Legacy project:** legacyproj"
+    assert_includes doctor_out, "| goal | 0 | 1 | 0 | legacy |"
+    assert_includes doctor_out, "| note | 1 | 0 | 0 | canonical |"
+    assert_equal g1["id"], store.get(type: "goal", id: g1["id"])["id"]
+  end
 end

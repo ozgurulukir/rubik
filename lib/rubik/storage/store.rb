@@ -144,6 +144,7 @@ module Rubik
             # (issue #764). Delete already derives the same way.
             meta["counts"] = (meta["counts"] || {}).merge(type => records.size)
             meta_set_ref(meta, ref, record["id"]) if ref
+            reconcile_canonical_meta!(meta, written_type: type, written_count: records.size)
             # Journal order (issue #562): commit the allocator state BEFORE the
             # entity row. A crash between the two writes then costs a row number
             # (harmless gap) instead of leaving a row on disk with a stale
@@ -285,6 +286,7 @@ module Rubik
             # -1 on top of stale state (issue #764).
             meta["counts"] = (meta["counts"] || {}).then { |c| c.merge(type => remaining.size) }
             meta["refs"] = meta.fetch("refs", {}).reject { |_k, v| v == target["id"] }
+            reconcile_canonical_meta!(meta, written_type: type, written_count: remaining.size)
             # Journal order mirrors put (issue #562): commit the meta state
             # BEFORE the entity row disappears. A crash in between then costs
             # a stale count on a still-readable row — the next write of the
@@ -302,10 +304,57 @@ module Rubik
       def project_summary
         @monitor.synchronize do
           meta = load_meta
-          { "project" => @project, "path" => project_dir,
-            "entity_counts" => meta.fetch("counts", {}).dup,
+          summary = {
+            "project" => @project, "path" => project_dir,
+            "entity_counts" => effective_counts,
             "created_at" => meta["created_at"], "updated_at" => meta["updated_at"],
-            "refs" => meta.fetch("refs", {}).dup }
+            "refs" => meta.fetch("refs", {}).dup
+          }
+          if legacy_project_dir
+            summary["legacy_project"] = @legacy_project
+            summary["legacy_path"] = legacy_project_dir
+            summary["legacy_fallback_types"] = legacy_fallback_types
+          end
+          summary
+        end
+      end
+
+      # Read-only diagnostics for !storage doctor (issue #833): compares
+      # canonical and legacy row counts and overlapping ids per type.
+      def doctor
+        @monitor.synchronize do
+          legacy_dir = legacy_project_dir
+          types = TYPES.each_with_object({}) do |type, acc|
+            canonical_path = Layout.entities_path(project_dir, type)
+            canonical_exists = File.exist?(canonical_path)
+            canonical_rows = canonical_exists ? parse_records_file(canonical_path).first : []
+
+            legacy_path = legacy_dir ? Layout.entities_path(legacy_dir, type) : nil
+            legacy_exists = legacy_path && File.exist?(legacy_path)
+            legacy_rows = legacy_exists ? parse_records_file(legacy_path).first : []
+
+            overlap = canonical_rows.map { |r| r["id"] } & legacy_rows.map { |r| r["id"] }
+            source = if canonical_exists
+                       :canonical
+                     elsif legacy_exists
+                       :legacy
+                     else
+                       :none
+                     end
+            acc[type] = {
+              "canonical_rows" => canonical_rows.size,
+              "legacy_rows" => legacy_rows.size,
+              "overlapping_ids" => overlap.size,
+              "active_source" => source
+            }
+          end
+          {
+            "project" => @project,
+            "path" => project_dir,
+            "legacy_project" => @legacy_project,
+            "legacy_path" => legacy_dir,
+            "types" => types
+          }
         end
       end
 
@@ -498,7 +547,11 @@ module Rubik
         return nil unless legacy
 
         legacy_meta = Layout.meta_path(legacy)
-        File.exist?(legacy_meta) ? legacy_meta : nil
+        return nil unless File.exist?(legacy_meta)
+
+        Rubik::Log.warn_once([:store_meta, legacy_meta], :storage,
+                             "reading legacy meta #{legacy_meta} (canonical #{canonical} missing)")
+        legacy_meta
       end
 
       def quarantine_corrupt_meta(path)
@@ -563,6 +616,25 @@ module Rubik
         # Bozuk/Hash-olmayan satır atlanır ve SAYILIR (review: sessiz
         # kısmi-okuma gözlemlenebilir olsun); Hash olmayan JSON değeri
         # (elle düzenleme: "42", ["x"]) tüm tipi zehirlemesin.
+        records, skipped = parse_records_file(path)
+        Rubik::Log.warn(:storage, "#{path}: skipped #{skipped.size} malformed row(s)") if skipped.any?
+        # Paylaşılan cache girdisi dondurulur: dizi + her kayıt hash'i +
+        # kayıtların iç koleksiyonları (tags/links — shallow freeze yeterli
+        # değildi, en çok uzatılan alanlar sessiz bozulabilirdi).
+        # Haystack'ler ilk memoize'da donar (haystacks_for). Paylaşım
+        # korunur; kazara mutasyon fail-loud olur.
+        records.freeze
+        records.each do |record|
+          record.each_value { |v| v.freeze if v.is_a?(Array) || v.is_a?(Hash) }
+          record.freeze
+        end
+        @records_cache[type] = { mtime: mtime, path: path, records: records, corrupt: skipped.freeze }
+        records
+      rescue Errno::ENOENT
+        []
+      end
+
+      def parse_records_file(path)
         records = []
         skipped = []
         File.foreach(path, encoding: "UTF-8") do |line|
@@ -582,21 +654,54 @@ module Rubik
             skipped << stripped
           end
         end
-        Rubik::Log.warn(:storage, "#{path}: skipped #{skipped.size} malformed row(s)") if skipped.any?
-        # Paylaşılan cache girdisi dondurulur: dizi + her kayıt hash'i +
-        # kayıtların iç koleksiyonları (tags/links — shallow freeze yeterli
-        # değildi, en çok uzatılan alanlar sessiz bozulabilirdi).
-        # Haystack'ler ilk memoize'da donar (haystacks_for). Paylaşım
-        # korunur; kazara mutasyon fail-loud olur.
-        records.freeze
-        records.each do |record|
-          record.each_value { |v| v.freeze if v.is_a?(Array) || v.is_a?(Hash) }
-          record.freeze
+        [records, skipped]
+      end
+
+      def reconcile_canonical_meta!(meta, written_type:, written_count:)
+        counts = {}
+        next_row = {}
+        existing_next_row = meta.fetch("next_row", {})
+        TYPES.each do |t|
+          canonical = Layout.entities_path(project_dir, t)
+          if t == written_type
+            counts[t] = written_count
+            next_row[t] = existing_next_row[t] if existing_next_row.key?(t)
+          elsif File.exist?(canonical)
+            counts[t] = count_records_at(t, canonical)
+            next_row[t] = existing_next_row[t] if existing_next_row.key?(t)
+          end
         end
-        @records_cache[type] = { mtime: mtime, path: path, records: records, corrupt: skipped.freeze }
-        records
+        meta["counts"] = counts
+        meta["next_row"] = next_row
+      end
+
+      def count_records_at(type, path)
+        cached = @records_cache[type]
+        mtime = File.mtime(path)
+        return cached[:records].size if cached && cached[:path] == path && cached[:mtime] == mtime
+
+        parse_records_file(path).first.size
       rescue Errno::ENOENT
-        []
+        0
+      end
+
+      def effective_counts
+        TYPES.each_with_object({}) do |t, acc|
+          path = readable_records_path(t)
+          next unless path && File.exist?(path)
+
+          acc[t] = load_records(t).size
+        end
+      end
+
+      def legacy_fallback_types
+        legacy = legacy_project_dir
+        return [] unless legacy
+
+        TYPES.select do |t|
+          !File.exist?(Layout.entities_path(project_dir, t)) &&
+            File.exist?(Layout.entities_path(legacy, t))
+        end
       end
 
       # Canonical <type>.jsonl wins; otherwise the legacy file is read (issue
@@ -609,7 +714,11 @@ module Rubik
         return nil unless legacy
 
         legacy_records = Layout.entities_path(legacy, type)
-        File.exist?(legacy_records) ? legacy_records : nil
+        return nil unless File.exist?(legacy_records)
+
+        Rubik::Log.warn_once([:store_records, legacy_records], :storage,
+                             "reading legacy #{type} records #{legacy_records} (canonical #{canonical} missing)")
+        legacy_records
       end
 
       def write_records(type, records)

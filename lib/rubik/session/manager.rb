@@ -51,11 +51,19 @@ module Rubik
 
       def self.list_sessions(root_dir = Dir.pwd, home_dir = ENV.fetch("HOME", nil), config: nil)
         sessions = []
+        root = Rubik::Storage::Layout.storage_root(config)
+        legacy_dir = Rubik::Storage::Layout.legacy_absorbed_sessions_dir(root, root_dir, config)
+        canonical_dir = absorbed_sessions_dir(root_dir, config)
 
         session_search_dirs(root_dir, home_dir, config: config).each do |dir, scope|
           next unless File.directory?(dir)
 
-          Dir.glob(File.join(dir, "*.jsonl")).each do |file|
+          files = Dir.glob(File.join(dir, "*.jsonl"))
+          if legacy_dir && dir == legacy_dir && files.any?
+            Rubik::Log.warn_once([:session_legacy, dir], :session,
+                                 "reading #{files.size} session(s) from legacy dir #{dir} (canonical #{canonical_dir})")
+          end
+          files.each do |file|
             meta = parse_session_file(file, scope)
             sessions << meta if meta
           end
@@ -66,10 +74,19 @@ module Rubik
       end
 
       def self.find_latest_session(root_dir = Dir.pwd, home_dir = ENV.fetch("HOME", nil), exclude_file: nil, config: nil)
+        root = Rubik::Storage::Layout.storage_root(config)
+        legacy_dir = Rubik::Storage::Layout.legacy_absorbed_sessions_dir(root, root_dir, config)
+        canonical_dir = absorbed_sessions_dir(root_dir, config)
         # Absorbed (project-scope) first, then legacy project, then global.
         session_search_dirs(root_dir, home_dir, config: config).map(&:first).each do |dir|
           latest = latest_jsonl_in(dir, exclude_file)
-          return latest if latest
+          next unless latest
+
+          if legacy_dir && dir == legacy_dir
+            Rubik::Log.warn_once([:session_legacy, dir], :session,
+                                 "reading latest session from legacy dir #{dir} (canonical #{canonical_dir})")
+          end
+          return latest
         end
         nil
       end

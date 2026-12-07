@@ -13,7 +13,7 @@ module Rubik
       module Storage
         extend Base
 
-        USAGE_STORAGE = "Usage: !storage [<type|id|type.row|row|hash-prefix|ref>] [refs]"
+        USAGE_STORAGE = "Usage: !storage [<type|id|type.row|row|hash-prefix|ref>] [refs|doctor]"
 
         def self.register(shell)
           handler = lambda do |args, ctx|
@@ -37,6 +37,7 @@ module Rubik
 
         def self.dispatch(args, ctx, store)
           return render_refs_table(ctx, store) if args.include?("refs")
+          return ctx.out.print(Rubik::Storage::Render.doctor(store.doctor)) if args.first.to_s.downcase == "doctor"
           return ctx.out.print(Rubik::Storage::Render.project(store.project, store.project_summary)) if args.empty?
 
           selector = args.first.to_s
