@@ -211,7 +211,7 @@ module Rubik
           return unless AutoApply.apply?(@config, trigger: trigger, subagent: true, tool: tool)
 
           begin
-            AutoApply.apply_and_sync(@buffer_manager, coeffect_shell)
+            AutoApply.apply_and_sync(@buffer_manager, coeffect_shell, scope: @buffer_scope)
             AutoApply.report_conflicts(@event_bus, @buffer_manager,
                                        id: @id, role: @role, state: @state, trigger: trigger)
           rescue StandardError => e

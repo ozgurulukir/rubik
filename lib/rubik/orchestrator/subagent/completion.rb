@@ -56,9 +56,9 @@ module Rubik
 
         # The result archive's single write site (issue #122): a settled run
         # retains its redacted result under its execution-specific reference
-        # (storage id + run sequence) so retrieval never needs a redeploy.
-        # A retention failure degrades to a warning — the durable transcript
-        # remains the fallback, and completion choreography must not stall.
+        # (storage id + run seq) so retrieval never needs a redeploy; a
+        # retention failure degrades to a warning — the durable transcript
+        # is the fallback and choreography must not stall.
         def retain_result(inst)
           return unless inst.settled? && @result_archive
 
@@ -68,17 +68,17 @@ module Rubik
           Rubik::Log.warn(:orchestrator, "result archive retain failed for #{inst.id}: #{e.class}: #{e.message}")
         end
 
-        # Completion-time spelling of the shared auto-apply policy: the
-        # subagents flag OR the buffer.auto_apply mode decides (previously
-        # this site read the flag alone and ignored the mode), and a failed
-        # apply surfaces as a notice instead of a silent rescue. The child
-        # context is already disposed here, so :shell resolves from the root.
+        # Completion-time spelling of the shared auto-apply policy (subagents flag OR
+        # buffer mode; a failed apply surfaces as a notice; :shell resolves from the
+        # root), scoped to THIS child's token: under "inherit" the buffer IS the
+        # shared root manager, so an unscoped flush would commit a sibling's work.
         def auto_apply_subagent_buffer(inst)
           return unless AutoApply.apply?(@config, trigger: :completion, subagent: true)
 
           begin
             buffer = @buffer_manager || inst.buffer_manager
-            AutoApply.apply_and_sync(buffer, Rubik::Coeffects.get(@root_context, Rubik::Coeffects::SHELL))
+            scope = inst.respond_to?(:buffer_scope) ? inst.buffer_scope : nil
+            AutoApply.apply_and_sync(buffer, Rubik::Coeffects.get(@root_context, Rubik::Coeffects::SHELL), scope: scope)
             AutoApply.report_conflicts(@event_bus, buffer,
                                        id: inst.id, role: inst.role, state: inst.state, trigger: :completion)
           rescue StandardError => e
@@ -90,7 +90,8 @@ module Rubik
         def merge_branch_buffer(inst)
           return unless inst.buffer_manager && @buffer_manager && inst.buffer_manager != @buffer_manager
 
-          (@branch_merge_conflicts ||= {})[inst.id] = ConflictSidecars.merge_and_retain(inst.buffer_manager, @buffer_manager, @config, inst.id, event_bus: @event_bus)
+          (@branch_merge_conflicts ||= {})[inst.id] =
+            ConflictSidecars.merge_and_retain(inst.buffer_manager, @buffer_manager, @config, inst.id, event_bus: @event_bus, scope: inst.buffer_scope)
         end
       end
     end

@@ -53,7 +53,8 @@ module Rubik
                     :state, :started_at, :ended_at, :result,
                     :last_error, :storage_id, :transcript_uri, :history,
                     :context_limit, :max_output_tokens, :config, :pause_facts, :prompt_reconstructible,
-                    :run_seq, :journal, :operations, :parked_at, :auto_resumes
+                    :run_seq, :journal, :operations, :parked_at, :auto_resumes,
+                    :buffer_scope
 
         # Grows the per-request output cap after a truncated turn (issue
         # #610) so reasoning + the final report can both fit. Monotonic and
@@ -73,7 +74,7 @@ module Rubik
                        system_prompt: nil, workspace: "inherit", model: "inherit",
                        provider: nil, buffer_manager: nil, max_steps: Budget::DEFAULT_MAX_STEPS, root_dir: Dir.pwd,
                        context_limit: nil, config: nil, event_bus: nil, provider_gate: nil, transcript_storage: nil,
-                       prompt_reconstructible: false, owner_task: nil, profile_snapshot: nil)
+                       prompt_reconstructible: false, owner_task: nil, profile_snapshot: nil, buffer_scope: nil)
           @id = id.to_s
           @parent_id = parent_id.to_s
           @role = role.to_s.strip
@@ -88,6 +89,7 @@ module Rubik
           @tool_registry = tool_registry
           @provider = provider
           @buffer_manager = buffer_manager
+          @buffer_scope = buffer_scope
           max_total_steps = Rubik::Storage::Layout.config_get(config, "subagents.max_total_steps",
                                                               Budget::DEFAULT_MAX_TOTAL_STEPS)
           @budget = Budget.new(max_steps: max_steps, max_total_steps: max_total_steps)

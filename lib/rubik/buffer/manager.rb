@@ -41,8 +41,8 @@ module Rubik
 
     class Manager
       attr_reader :root_dir, :dirty_files, :additional_roots, :rw_roots, :allowed_external_dirs, :rw_allowed_dirs,
-                  :guard, :last_conflicts, :last_skipped
-      attr_accessor :allow_external_writes, :config, :snapshot_store
+                  :guard, :last_conflicts, :last_skipped, :last_scope_skipped
+      attr_accessor :allow_external_writes, :config, :snapshot_store, :staging_scope
 
       def initialize(root_dir: Dir.pwd, additional_roots: [], allowed_external_dirs: [], allow_external_writes: false,
                      event_bus: nil, guard: nil, config: nil)
@@ -69,6 +69,13 @@ module Rubik
         @original_hashes = {}
         @last_conflicts = [].freeze
         @last_skipped = [].freeze
+        # Ownership scoping (incident 2026-12-06): every dirty path records the
+        # staging token of the agent that wrote it (nil = root/operator). A
+        # scoped apply! flushes only its own token; an unscoped apply! still
+        # flushes everything (the legitimate global flush for `!apply`).
+        @dirty_owners = {}
+        @staging_scope = nil
+        @last_scope_skipped = [].freeze
         @last_applied = nil
         @apply_transaction = ApplyTransaction.new(
           overlay: ApplyTransaction::Overlay.new(@buffer, @dirty_files, @original_hashes),
@@ -208,6 +215,7 @@ module Rubik
           if reload
             @buffer.delete(rel_path)
             @dirty_files.delete(rel_path)
+            @dirty_owners.delete(rel_path)
             @original_hashes.delete(rel_path)
             @last_conflicts = @last_conflicts.reject { |c| c == rel_path }.freeze
           end
@@ -237,6 +245,7 @@ module Rubik
           rel_path = sanitize_path(path, for_write: false)
           @buffer.delete(rel_path)
           @dirty_files.delete(rel_path)
+          @dirty_owners.delete(rel_path)
           @original_hashes.delete(rel_path)
           @last_conflicts = @last_conflicts.reject { |c| c == rel_path }.freeze
           @event_bus&.emit(:buffer_discarded, path: rel_path)
@@ -256,6 +265,7 @@ module Rubik
 
           @buffer[rel_path] = content.dup
           @dirty_files[rel_path] = true
+          @dirty_owners[rel_path] = staging_scope
           @event_bus&.emit(:buffer_changed, path: rel_path)
           content
         end
@@ -276,13 +286,37 @@ module Rubik
         content
       end
 
+      # Attribute ONE write to an explicit owner (incident 2026-12-06).
+      # Callers that act on behalf of another owner — the completion-time
+      # branch merge writing into the ROOT manager — must not inherit
+      # whatever `staging_scope` this manager happens to carry, or a scoped
+      # flush will classify their write as foreign and never commit it.
+      # The Monitor is reentrant (Thread::Monitor, not a plain Mutex), so
+      # nesting the synchronized `write` is safe; a concurrent writer is
+      # delayed, never mis-attributed.
+      def write_for_scope(path, content, scope)
+        @monitor.synchronize do
+          previous = @staging_scope
+          begin
+            @staging_scope = scope
+            write(path, content)
+          ensure
+            @staging_scope = previous
+          end
+        end
+      end
+
       # Returns whether the buffer has any unapplied file modifications,
       # or whether a specific file path is dirty or unwritten to disk.
       #
       # @param path [String, nil] optional path to check
       # @return [Boolean] true if there are dirty files (or specified path is dirty)
-      def dirty?(path = nil)
+      def dirty?(path = nil, scope: nil)
         @monitor.synchronize do
+          # Scoped predicate: another owner's dirt must not make this scope's
+          # apply_and_sync think it has work to do (incident 2026-12-06).
+          return @dirty_files.keys.any? { |k| @dirty_owners[k] == scope } unless scope.nil?
+
           if path
             rel_path = begin
               sanitize_path(path, for_write: false)
@@ -373,8 +407,37 @@ module Rubik
       # WITHOUT a store (a host that never attaches one) still applies safely —
       # it degrades to plain atomic per-file writes with no restore point and
       # no recovery log.
-      def apply!(target_paths = nil, policy: nil)
+      # Ownership scoping (incident 2026-12-06): when `scope` is given only the
+      # paths staged by that owner are flushed; paths staged by another live
+      # agent are left dirty (never cleared, never reverted) and the skip is
+      # LOGGED so the operator can see it instead of guessing. `scope: nil`
+      # keeps the historical whole-buffer flush for `!apply` and the root
+      # supervisor paths, byte-for-byte.
+      def keys_for_scope(scope)
+        return @dirty_files.keys.dup if scope.nil?
+
+        own, foreign = @dirty_files.keys.partition { |k| @dirty_owners[k] == scope }
+        unless foreign.empty?
+          Rubik::Log.info(:buffer,
+                          "scoped apply(#{scope}) skipped #{foreign.size} path(s) staged by another owner: " \
+                          "#{foreign.join(', ')}")
+          @last_scope_skipped = foreign.dup.freeze
+        end
+        own
+      end
+
+      def apply!(target_paths = nil, policy: nil, scope: nil)
         @monitor.synchronize do
+          @last_scope_skipped = [].freeze
+          keys_to_apply = if target_paths
+                            Array(target_paths).map { |p| sanitize_path(p, for_write: true) }
+                          else
+                            keys_for_scope(scope)
+                          end
+          # A scoped apply that selects nothing must not force a pointless
+          # synchronous snapshot (and intent log): no disk write follows.
+          return [] if keys_to_apply.empty?
+
           # Issue #811 step 3: force a synchronous pre-apply snapshot, bypassing
           # the #589 debounce, so an interrupted apply always leaves a known-good
           # restore point. A snapshot failure must not abort the apply itself.
@@ -385,11 +448,6 @@ module Rubik
             nil
           end
 
-          keys_to_apply = if target_paths
-                            Array(target_paths).map { |p| sanitize_path(p, for_write: true) }
-                          else
-                            @dirty_files.keys.dup
-                          end
           effective_policy = (policy || external_modification_policy).to_s.downcase
 
           # Issue #811 step 4: open a crash-recoverable intent log for this
@@ -406,6 +464,7 @@ module Rubik
                                             on_conflict: ->(path) { log_apply_intent(intent, :conflict!, path) }) do |applied_paths, conflicts, skipped|
               @last_conflicts = conflicts.dup.freeze
               @last_skipped = skipped.dup.freeze
+              applied_paths.each { |p| @dirty_owners.delete(p) }
               @last_applied = { at: Time.now.utc, paths: applied_paths.dup.freeze } unless applied_paths.empty?
             end
 
@@ -432,6 +491,7 @@ module Rubik
         @monitor.synchronize do
           @buffer.clear
           @dirty_files.clear
+          @dirty_owners.clear
           @original_hashes.clear
           @last_conflicts = [].freeze
           @last_skipped = [].freeze
@@ -456,6 +516,7 @@ module Rubik
           state.each do |rel_path, content|
             @buffer[rel_path] = content.dup
             @dirty_files[rel_path] = true
+            @dirty_owners[rel_path] = staging_scope
           end
         end
       end

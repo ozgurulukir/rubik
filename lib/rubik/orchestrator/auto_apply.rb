@@ -82,10 +82,17 @@ module Rubik
       # Canonical effect: apply the dirty buffer, then sync context/AST
       # unless nothing was applied. Errors PROPAGATE (the main path
       # contract); subagent callers rescue-and-report via report_failure.
-      def apply_and_sync(buffer_manager, shell)
-        return [] unless buffer_manager&.dirty?
+      # `scope:` (incident 2026-12-06) restricts the flush to the paths one
+      # owner staged, so a subagent's auto-apply cannot commit a sibling's
+      # half-finished work. The positional 2-arity contract is unchanged:
+      # `scope: nil` is the historical whole-buffer flush.
+      def apply_and_sync(buffer_manager, shell, scope: nil)
+        # Unscoped callers keep the exact historical 2-arity protocol — plain
+        # `dirty?` / `apply!` with no keywords — so existing doubles and the
+        # operator paths stay byte-for-byte unchanged.
+        return [] unless scope ? buffer_manager&.dirty?(scope: scope) : buffer_manager&.dirty?
 
-        applied = buffer_manager.apply!
+        applied = scope ? buffer_manager.apply!(scope: scope) : buffer_manager.apply!
         begin
           shell&.sync_context_and_ast(applied) unless applied.empty?
         rescue StandardError => e
