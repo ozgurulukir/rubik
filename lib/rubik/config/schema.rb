@@ -77,8 +77,8 @@ module Rubik
         "security.allow_project_secrets" => { type: :boolean },
         # Issue #809 selectable permission gate. The enum keeps a typo'd mode
         # fail-closed (the broker re-normalizes unknown values to deny at read
-        # time); auto_approve is the operator-authored envelope of capability
-        # prefixes Security::ApprovalBroker may admit in auto/allow modes.
+        # time); auto_approve is the operator-authored envelope of whole-word
+        # capabilities Security::ApprovalBroker may admit in auto/allow modes.
         # Both keys are operator-only via the "security." prefix.
         "security.approval_mode" => { type: :enum, allowed: ["deny", "ask", "auto", "allow"] },
         "security.auto_approve" => { type: :array },
@@ -121,6 +121,7 @@ module Rubik
         # a subsystem via RUBIK_<NAME>_ENABLED silently fails to take effect.
         "storage.enabled" => { type: :boolean },
         "storage.absorb_artifacts" => { type: :boolean },
+        "storage.auto_migrate_legacy" => { type: :boolean },
         "tools.circuit_breaker.enabled" => { type: :boolean },
         "sandbox.prompt_on_startup" => { type: :boolean },
         "sandbox.isolation_note" => { type: :boolean },

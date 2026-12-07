@@ -3,6 +3,7 @@
 require_relative "../coeffects"
 require_relative "layout"
 require_relative "store"
+require_relative "legacy_migration"
 require_relative "../runtime/service_registration"
 
 module Rubik
@@ -24,11 +25,18 @@ module Rubik
       def build(config: nil, root_dir: Dir.pwd)
         return nil unless enabled?(config)
 
-        Store.new(
+        store = Store.new(
           root: Layout.storage_root(config),
           project: Layout.project_slug(root_dir, config),
           legacy_project: Layout.legacy_project_slug(root_dir, config)
         )
+        # Otomatik legacy göçü Store'un İLK okumasından önce çalışır (idempotent;
+        # ikinci çağrı no-op). Bare Store.new otomatik göç YAPMAZ — yalnız bu
+        # kompozisyon kökü bağlar.
+        Storage::LegacyMigration.auto(config: config, root_dir: root_dir,
+                                      root: store.root, project: store.project,
+                                      legacy_project: store.legacy_project)
+        store
       end
 
       def register(context_or_manager, store)
