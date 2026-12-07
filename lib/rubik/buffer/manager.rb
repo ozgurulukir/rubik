@@ -464,6 +464,7 @@ module Rubik
                                             on_conflict: ->(path) { log_apply_intent(intent, :conflict!, path) }) do |applied_paths, conflicts, skipped|
               @last_conflicts = conflicts.dup.freeze
               @last_skipped = skipped.dup.freeze
+              applied_paths.each { |p| @dirty_owners.delete(p) }
               @last_applied = { at: Time.now.utc, paths: applied_paths.dup.freeze } unless applied_paths.empty?
             end
 
