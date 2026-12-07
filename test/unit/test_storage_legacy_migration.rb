@@ -229,4 +229,40 @@ class TestStorageLegacyMigration < Minitest::Test
       assert_equal 2, store.list(type: type).size, "#{type}: both ids readable"
     end
   end
+
+  def test_preview_is_read_only_and_reports_moves_merges_and_conflicts
+    write_jsonl(@canonical_dir, "goal", [row("goal", 1, "aaaaaaaaaaaaaaaa")])
+    write_jsonl(@legacy_dir, "goal", [row("goal", 1, "aaaaaaaaaaaaaaaa"), row("goal", 2, "bbbbbbbbbbbbbbbb")])
+    write_jsonl(@legacy_dir, "plan", [row("plan", 1, "cccccccccccccccc")])
+    File.write(File.join(@canonical_dir, "notes.txt"), "canonical")
+    File.write(File.join(@legacy_dir, "notes.txt"), "legacy")
+
+    preview = Rubik::Storage::LegacyMigration.preview(root: @root, project: @canonical_slug, legacy_project: @legacy_slug)
+    assert_equal :migrated, preview.status
+    assert_equal ["plan"], preview.moved_types
+    assert_equal 1, preview.moved_rows
+    assert_equal ["goal"], preview.merged_types
+    assert_equal 1, preview.merged_rows
+    assert_equal 1, preview.skipped_rows
+    assert_includes preview.conflicts, "notes.txt"
+    assert File.exist?(Layout.entities_path(@legacy_dir, "plan")), "preview must not mutate disk"
+  end
+
+  def test_run_marks_legacy_project_superseded_in_index_and_hides_from_render_index
+    legacy_store = Rubik::Storage::Store.new(root: @root, project: @legacy_slug)
+    legacy_store.put(type: "goal", title: "Legacy goal")
+    canonical = canonical_store
+    canonical.put(type: "note", title: "Canonical note")
+
+    result = migrate
+    assert_equal :migrated, result.status
+
+    snapshot = Rubik::Storage::Store.index_snapshot(@root)
+    assert_equal true, snapshot.dig("projects", @legacy_slug, "superseded")
+    assert_equal @canonical_slug, snapshot.dig("projects", @legacy_slug, "superseded_by")
+
+    rendered = Rubik::Storage::Render.index(snapshot)
+    assert_includes rendered, @canonical_slug
+    refute_includes rendered, "| #{@legacy_slug} |"
+  end
 end

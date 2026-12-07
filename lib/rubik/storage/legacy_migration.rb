@@ -87,23 +87,137 @@ module Rubik
 
       # --- Engine -----------------------------------------------------------
       def run(root:, project:, legacy_project:)
-        storage_root = File.expand_path(root.to_s)
-        canonical_dir = Layout.project_dir(storage_root, Layout.slugify(project))
-        legacy = legacy_project.to_s.strip
-        return noop(canonical_dir, nil, "no legacy project") if legacy.empty?
+        canonical_dir, legacy_dir, canonical_slug, legacy_slug, early_noop =
+          resolve_migration_dirs(root, project, legacy_project)
+        return early_noop if early_noop
 
-        legacy_dir = Layout.project_dir(storage_root, Layout.slugify(legacy))
-        return noop(canonical_dir, legacy_dir, "legacy equals canonical") if legacy_dir == canonical_dir
-        return noop(canonical_dir, legacy_dir, "legacy project missing") unless File.directory?(legacy_dir)
-        return noop(canonical_dir, legacy_dir, "legacy project is a symlink") if File.symlink?(legacy_dir)
-
-        migrate(canonical_dir, legacy_dir)
+        result = migrate(canonical_dir, legacy_dir)
+        mark_index_superseded(File.expand_path(root.to_s), legacy_slug, canonical_slug) if result.changed?
+        result
       rescue StandardError => e
         Rubik::Log.error(:storage, "legacy migration failed (#{e.class}: #{e.message}); " \
                                    "canonical and legacy projects left intact")
         Result.new(status: :failed, canonical_dir: canonical_dir, legacy_dir: legacy_dir,
                    moved_types: [], merged_types: [], moved_rows: 0, merged_rows: 0,
                    skipped_rows: 0, conflicts: [], error: "#{e.class}: #{e.message}")
+      end
+
+      # Dry-run report for `!storage migrate` (issue #836): inspects what would
+      # move, merge, skip, or remain as conflicts without mutating disk.
+      def preview(root:, project:, legacy_project:)
+        canonical_dir, legacy_dir, _canonical_slug, _legacy_slug, early_noop =
+          resolve_migration_dirs(root, project, legacy_project)
+        return early_noop if early_noop
+
+        result = Result.new(status: :noop, canonical_dir: canonical_dir, legacy_dir: legacy_dir,
+                            moved_types: [], merged_types: [], moved_rows: 0, merged_rows: 0,
+                            skipped_rows: 0, conflicts: [], error: nil)
+        Store::TYPES.each { |type| preview_type(type, canonical_dir, legacy_dir, result) }
+        preview_tree(legacy_dir, canonical_dir, result)
+        result
+      end
+
+      def resolve_migration_dirs(root, project, legacy_project)
+        storage_root = File.expand_path(root.to_s)
+        canonical_slug = Layout.slugify(project)
+        canonical_dir = Layout.project_dir(storage_root, canonical_slug)
+        legacy = legacy_project.to_s.strip
+        return [canonical_dir, nil, canonical_slug, nil, noop(canonical_dir, nil, "no legacy project")] if legacy.empty?
+
+        legacy_slug = Layout.slugify(legacy)
+        legacy_dir = Layout.project_dir(storage_root, legacy_slug)
+        return [canonical_dir, legacy_dir, canonical_slug, legacy_slug, noop(canonical_dir, legacy_dir, "legacy equals canonical")] if legacy_dir == canonical_dir
+        return [canonical_dir, legacy_dir, canonical_slug, legacy_slug, noop(canonical_dir, legacy_dir, "legacy project missing")] unless File.directory?(legacy_dir)
+        return [canonical_dir, legacy_dir, canonical_slug, legacy_slug, noop(canonical_dir, legacy_dir, "legacy project is a symlink")] if File.symlink?(legacy_dir)
+
+        [canonical_dir, legacy_dir, canonical_slug, legacy_slug, nil]
+      end
+
+      def preview_type(type, canonical_dir, legacy_dir, result)
+        legacy_path = Layout.entities_path(legacy_dir, type)
+        return unless File.file?(legacy_path) && !File.symlink?(legacy_path)
+
+        canonical_path = Layout.entities_path(canonical_dir, type)
+        legacy_rows = parse_file(legacy_path).first
+        if !File.exist?(canonical_path)
+          result.moved_types << type
+          result.moved_rows += legacy_rows.size
+          result.touch!
+        elsif File.file?(canonical_path) && !File.symlink?(canonical_path)
+          canonical_ids = parse_file(canonical_path).first.each_with_object({}) { |r, h| h[row_id(r)] = true if row_id(r) }
+          new_rows = legacy_rows.reject { |r| row_id(r) && canonical_ids.key?(row_id(r)) }
+          result.merged_types << type
+          result.merged_rows += new_rows.size
+          result.skipped_rows += (legacy_rows.size - new_rows.size)
+          result.touch!
+        end
+      end
+
+      def preview_tree(legacy_dir, canonical_dir, result, prefix = nil)
+        return unless File.directory?(legacy_dir) && !File.symlink?(legacy_dir)
+
+        Dir.children(legacy_dir).sort.each do |child|
+          next if prefix.nil? && child == "store" && preview_store_dir(File.join(legacy_dir, child), File.join(canonical_dir, child), result)
+
+          rel = prefix ? File.join(prefix, child) : child
+          from = File.join(legacy_dir, child)
+          to = File.join(canonical_dir, child)
+          if !File.exist?(to)
+            result.touch!
+          elsif File.symlink?(to)
+            result.conflicts << "#{rel} (canonical symlink)"
+          elsif File.directory?(from) && !File.symlink?(from) && File.directory?(to)
+            preview_tree(from, to, result, rel)
+          else
+            result.conflicts << rel
+          end
+        end
+      end
+
+      def preview_store_dir(legacy_store, canonical_store, result)
+        return false unless File.directory?(legacy_store) && !File.symlink?(legacy_store)
+
+        handled = Store::TYPES.map { |t| "#{t}.jsonl" } + ["meta.json"]
+        Dir.children(legacy_store).sort.each do |child|
+          if child == "meta.json"
+            result.touch!
+            next
+          end
+          next if handled.include?(child)
+
+          to = File.join(canonical_store, child)
+          if File.exist?(to)
+            result.conflicts << File.join("store", child)
+          else
+            result.touch!
+          end
+        end
+        true
+      end
+
+      def mark_index_superseded(storage_root, legacy_slug, canonical_slug)
+        path = Layout.index_path(storage_root)
+        return unless File.exist?(path)
+
+        lock_path = "#{path}.lock"
+        FileUtils.mkdir_p(File.dirname(lock_path))
+        File.open(lock_path, File::RDWR | File::CREAT | LOCK_NOFOLLOW, 0o600) do |lock|
+          lock.flock(File::LOCK_EX)
+          begin
+            snapshot = Store.index_snapshot(storage_root)
+            entry = snapshot["projects"][legacy_slug]
+            next unless entry.is_a?(Hash)
+
+            entry["superseded"] = true
+            entry["superseded_by"] = canonical_slug
+            snapshot["updated_at"] = Time.now.utc.iso8601
+            Rubik::Platform.atomic_write(path, JSON.pretty_generate(snapshot))
+          ensure
+            lock.flock(File::LOCK_UN)
+          end
+        end
+      rescue StandardError => e
+        Rubik::Log.warn(:storage, "could not mark legacy index entry '#{legacy_slug}' superseded (#{e.class}: #{e.message})")
       end
 
       def noop(canonical_dir, legacy_dir, reason)

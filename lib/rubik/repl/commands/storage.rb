@@ -13,7 +13,7 @@ module Rubik
       module Storage
         extend Base
 
-        USAGE_STORAGE = "Usage: !storage [<type|id|type.row|row|hash-prefix|ref>] [refs|doctor]"
+        USAGE_STORAGE = "Usage: !storage [<type|id|type.row|row|hash-prefix|ref>] [refs|doctor|migrate [--apply]]"
 
         def self.register(shell)
           handler = lambda do |args, ctx|
@@ -38,6 +38,7 @@ module Rubik
         def self.dispatch(args, ctx, store)
           return render_refs_table(ctx, store) if args.include?("refs")
           return ctx.out.print(Rubik::Storage::Render.doctor(store.doctor)) if args.first.to_s.downcase == "doctor"
+          return render_migrate(args[1..], ctx, store) if args.first.to_s.downcase == "migrate"
           return ctx.out.print(Rubik::Storage::Render.project(store.project, store.project_summary)) if args.empty?
 
           selector = args.first.to_s
@@ -74,6 +75,16 @@ module Rubik
 
           ctx.out.puts "Refs in '#{store.project}':"
           refs.sort.each { |name, id| ctx.out.puts "  #{name} → #{id}" }
+        end
+
+        def self.render_migrate(rest, ctx, store)
+          apply = Array(rest).include?("--apply")
+          result = if apply
+                     Rubik::Storage::LegacyMigration.run(root: store.root, project: store.project, legacy_project: store.legacy_project)
+                   else
+                     Rubik::Storage::LegacyMigration.preview(root: store.root, project: store.project, legacy_project: store.legacy_project)
+                   end
+          ctx.out.print(Rubik::Storage::Render.migration(result, dry_run: !apply))
         end
 
         def self.resolve_store(ctx)

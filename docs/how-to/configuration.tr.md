@@ -839,13 +839,13 @@ Okumalar asla taşıma yapmaz. Eski dizini açıkça temizlemek için ya taşıy
 mv ~/.rubik/rubikstorage/<basename> ~/.rubik/rubikstorage/<basename>-<digest>
 ```
 
-ya da konsoldan `Rubik::Storage::Layout.migrate_legacy_project(root, root_dir, config)`
-çağırın. Kanonik proje dizini yoksa yardımcı legacy dizini bütün olarak taşır.
-Dizin zaten varsa (örneğin ilk açılışta session recorder `sessions/`
-oluşturduysa) alt girişleri özyinelemeli birleştirir ve kanonik dosyaların
-üzerine asla yazmaz; çakışan legacy dosyalar okuma fallback'i için geride
-kalır. Birleştirme tamamlandıktan sonra ikinci çağrı etkisizdir. Kanonik
-dizin hâlihazırda var olabileceğinden `mv` yerine yardımcıyı tercih edin.
+ya da REPL'de `!storage migrate --apply` çalıştırın (veya önce önizleme için
+`!storage migrate`). Satırları `id` ile birleştirir, `meta.json` referanslarını
+ve sayaçlarını korur, çakışmayan dosyaları kanonik dizine taşır ve `index.json`
+içindeki legacy girdiyi `superseded` olarak işaretler. Çakışan dosyalar okuma
+fallback'i için geride kalır. Birleştirme tamamlandıktan sonra ikinci çağrı
+etkisizdir. Kanonik dizin hâlihazırda var olabileceğinden `mv` yerine
+`!storage migrate --apply` tercih edin.
 
 ### Otomatik legacy taşıma
 
@@ -893,13 +893,13 @@ Eski dizini bunun yerine elle temizlemek için ya taşıyın:
 mv ~/.rubik/rubikstorage/<basename> ~/.rubik/rubikstorage/<basename>-<digest>
 ```
 
-ya da konsoldan `Rubik::Storage::Layout.migrate_legacy_project(root, root_dir, config)`
-çağırın. Kanonik proje dizini yoksa yardımcı legacy dizini bütün olarak taşır.
-Dizin zaten varsa (örneğin ilk açılışta session recorder `sessions/`
-oluşturduysa) alt girişleri özyinelemeli birleştirir ve kanonik dosyaların
-üzerine asla yazmaz; çakışan legacy dosyalar okuma fallback'i için geride
-kalır. Birleştirme tamamlandıktan sonra ikinci çağrı etkisizdir. Kanonik
-dizin hâlihazırda var olabileceğinden `mv` yerine yardımcıyı tercih edin.
+ya da REPL'de `!storage migrate --apply` çalıştırın (veya önce önizleme için
+`!storage migrate`). Satırları `id` ile birleştirir, `meta.json` referanslarını
+ve sayaçlarını korur, çakışmayan dosyaları kanonik dizine taşır ve `index.json`
+içindeki legacy girdiyi `superseded` olarak işaretler. Çakışan dosyalar okuma
+fallback'i için geride kalır. Birleştirme tamamlandıktan sonra ikinci çağrı
+etkisizdir. Kanonik dizin hâlihazırda var olabileceğinden `mv` yerine
+`!storage migrate --apply` tercih edin.
 
 Fallback eski dosyaları asla silmez. Merkezi `index.json` ikincil ve en iyi
 çaba bir görünümdür; eski yalın taban adı girdisi, proje bir sonraki kez
