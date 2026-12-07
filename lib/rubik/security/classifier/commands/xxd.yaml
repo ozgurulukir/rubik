@@ -1,0 +1,30 @@
+# $schema: ../../../schemas/command.schema.json
+command: xxd
+description: "Make a hexdump or do the reverse"
+classification: READONLY
+strict: false
+global_options:
+  --help: {overrides: READONLY}
+options:
+  -r: {}
+  --revert: {aliases: [-r]}
+  -p: {}
+  --ps: {aliases: [-p]}
+  -b: {}
+  --bits: {aliases: [-b]}
+  -i: {}
+  --include: {aliases: [-i]}
+  -e: {}
+  --little-endian: {aliases: [-e]}
+  -u: {}
+  --uppercase: {aliases: [-u]}
+  -l: {takes_value: true}
+  --length: {takes_value: true, aliases: [-l]}
+  -s: {takes_value: true}
+  --seek: {takes_value: true, aliases: [-s]}
+  -c: {takes_value: true}
+  --cols: {takes_value: true, aliases: [-c]}
+  -g: {takes_value: true}
+  --groupsize: {takes_value: true, aliases: [-g]}
+  -o: {takes_value: true}
+  --offset: {takes_value: true, aliases: [-o]}

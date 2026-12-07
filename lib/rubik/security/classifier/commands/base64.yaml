@@ -1,0 +1,16 @@
+# $schema: ../../../schemas/command.schema.json
+command: base64
+description: "Base64 encode or decode data and print it to standard output"
+classification: READONLY
+strict: false
+global_options:
+  --help: {overrides: READONLY}
+options:
+  -d: {}
+  --decode: {aliases: [-d]}
+  -i: {}
+  --ignore-garbage: {aliases: [-i]}
+  -w: {takes_value: true}
+  --wrap: {takes_value: true, aliases: [-w]}
+  -o: {takes_value: true, overrides: LOCAL_EFFECTS}
+  --output: {takes_value: true, overrides: LOCAL_EFFECTS, aliases: [-o]}

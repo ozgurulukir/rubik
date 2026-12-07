@@ -1,0 +1,35 @@
+# $schema: ../../../schemas/command.schema.json
+command: tree
+description: "List contents of directories in a tree-like format"
+classification: READONLY
+strict: false
+global_options:
+  --help: {overrides: READONLY}
+options:
+  -a: {}
+  -d: {}
+  -f: {}
+  -i: {}
+  -s: {}
+  -h: {}
+  --dirsfirst: {}
+  -l: {}
+  -F: {}
+  -Q: {}
+  -p: {}
+  -u: {}
+  -g: {}
+  -L: {takes_value: true}
+  -I: {takes_value: true}
+  -P: {takes_value: true}
+  -o: {takes_value: true, overrides: LOCAL_EFFECTS}
+  -J: {}
+  -X: {}
+  -H: {takes_value: true}
+  --gitignore: {}
+  --noreport: {}
+  --prune: {}
+  --filelimit: {takes_value: true}
+  --charset: {takes_value: true}
+  --timefmt: {takes_value: true}
+  --sort: {takes_value: true}
