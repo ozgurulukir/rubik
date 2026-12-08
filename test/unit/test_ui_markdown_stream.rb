@@ -137,4 +137,79 @@ class TestUIMarkdownStream < Minitest::Test
     assert_includes out, "bold"
     assert_includes out, "text"
   end
+
+  # --- live list rendering (D5 "liste mermisi") ---------------------------
+
+  def test_unordered_list_bullet_rendered
+    stream = Rubik::UI::MarkdownStream.new(color_theme, enabled: true)
+    plain = Rubik::UI::Capability.strip_ansi(collect_segments(stream, ["- madde bir\n"]).join)
+    assert_includes plain, "● madde bir"
+    refute_includes plain, "- madde"
+  end
+
+  def test_nested_list_indentation_preserved
+    stream = Rubik::UI::MarkdownStream.new(color_theme, enabled: true)
+    plain = Rubik::UI::Capability.strip_ansi(collect_segments(stream, ["  - alt madde\n"]).join)
+    assert_includes plain, "  ● alt madde"
+  end
+
+  def test_ordered_list_number_preserved
+    stream = Rubik::UI::MarkdownStream.new(color_theme, enabled: true)
+    plain = Rubik::UI::Capability.strip_ansi(collect_segments(stream, ["1. birincisi\n"]).join)
+    assert_includes plain, "1. birincisi"
+  end
+
+  def test_ascii_glyph_set_uses_star_bullet
+    ascii_theme = Rubik::UI::Theme.new(enabled: true, glyph_set: :ascii, spinner_verbs: nil)
+    stream = Rubik::UI::MarkdownStream.new(ascii_theme, enabled: true)
+    plain = Rubik::UI::Capability.strip_ansi(collect_segments(stream, ["- madde\n"]).join)
+    assert_includes plain, "* madde"
+  end
+
+  def test_horizontal_rule_not_treated_as_list
+    # The \s+ requirement after the marker keeps `---` (and `***`,
+    # `*emphasis*`) out of the list branch.
+    stream = Rubik::UI::MarkdownStream.new(color_theme, enabled: true)
+    plain = Rubik::UI::Capability.strip_ansi(collect_segments(stream, ["---\n"]).join)
+    assert_includes plain, "---"
+    refute_includes plain, "●"
+
+    # `***`/`___` rules must not flip the cross-line bold state either (the
+    # "**" pair would otherwise leak bold onto the following line).
+    stream = Rubik::UI::MarkdownStream.new(color_theme, enabled: true)
+    segments = collect_segments(stream, ["***\n", "vurgu metin\n"])
+    assert_equal ["***\n", "vurgu metin\n"], segments
+  end
+
+  # --- cross-line **bold** ------------------------------------------------
+
+  def test_bold_spanning_newline_is_styled_and_markers_removed
+    stream = Rubik::UI::MarkdownStream.new(color_theme, enabled: true)
+    joined = collect_segments(stream, ["Bu **iki satıra\n", "yayılan kalın** metin.\n"]).join
+    plain = Rubik::UI::Capability.strip_ansi(joined)
+    refute_includes plain, "**"
+    assert_includes plain, "iki satıra"
+    assert_includes joined, "\e[1miki satıra"
+  end
+
+  def test_unterminated_bold_resets_at_finish
+    stream = Rubik::UI::MarkdownStream.new(color_theme, enabled: true)
+    first = []
+    stream.push("**açık\n") { |seg| first << seg }
+    stream.finish { |seg| first << seg }
+
+    second = []
+    stream.push("sonraki\n") { |seg| second << seg }
+    stream.finish { |seg| second << seg }
+
+    assert_includes Rubik::UI::Capability.strip_ansi(second.join), "sonraki"
+    refute_includes second.join, "\e[1m", "an unterminated span must not bleed into the next streamed step"
+  end
+
+  def test_list_marker_inside_fence_not_rendered
+    stream = Rubik::UI::MarkdownStream.new(color_theme, enabled: true)
+    plain = Rubik::UI::Capability.strip_ansi(collect_segments(stream, ["```\n", "- x\n", "```\n"]).join)
+    assert_includes plain, "│ - x"
+    refute_includes plain, "● x"
+  end
 end
