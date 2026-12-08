@@ -35,14 +35,14 @@ module Rubik
         unicode: {
           action: "⏺", branch: "⎿", spinner: "✻", thought: "💭",
           ok: "✔", err: "✖", warn: "⚠", retry: "↻", finish: "🏁",
-          bolt: "⚡", clock: "⏳", dirty: "✎", rail: "│", dash: "─",
+          bolt: "⚡", clock: "⏳", dirty: "✎", rail: "│", bullet: "●", dash: "─",
           corner_tl: "╭", corner_tr: "╮", corner_bl: "╰", corner_br: "╯",
           cursor: "›", preview: "↳", ellipsis: "…"
         }.freeze,
         ascii: {
           action: "*", branch: "`", spinner: "*", thought: "o",
           ok: "+", err: "x", warn: "!", retry: "r", finish: "#",
-          bolt: "!", clock: "~", dirty: "*", rail: "|", dash: "-",
+          bolt: "!", clock: "~", dirty: "*", rail: "|", bullet: "*", dash: "-",
           corner_tl: "+", corner_tr: "+", corner_bl: "+", corner_br: "+",
           cursor: ">", preview: "->", ellipsis: "..."
         }.freeze
