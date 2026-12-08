@@ -3,6 +3,7 @@
 require "open3"
 require "shellwords"
 require "json"
+require_relative "../security/redactor"
 
 module Rubik
   module Context
@@ -10,6 +11,20 @@ module Rubik
       # Base refs probed (in order) when the caller does not name one.
       BASE_REF_CANDIDATES = ["origin/HEAD", "origin/main", "origin/master", "main", "master"].freeze
       MAX_REMOTE_RETRIES = 8
+      # `gh` writes NOTHING to stdout when it fails: every diagnostic goes to
+      # stderr. These patterns classify the stderr text so the six distinct
+      # causes behind `exit 1` stay distinguishable (issue #848).
+      # AUTH_PATTERN is WORD-BOUNDED on purpose: a bare `/auth/` substring
+      # fires on `author`, `authorize`, `oauth` and `authentication`, so a
+      # genuine failure mentioning `Repository 'author/x'` was misreported as
+      # a credential problem — the exact false attribution #848 set out to
+      # kill. Rate limiting moved to its own pattern below: it is transient
+      # and retryable, while an auth failure is terminal and needs the user
+      # (issue #848 review).
+      NO_PR_PATTERN = /no pull requests? found/i
+      AUTH_PATTERN = /\b(?:auth|login)\b|not logged in|gh auth login/i
+      RATE_LIMIT_PATTERN = /rate limit|secondary rate|abuse detection/i
+      MAX_ERROR_DETAIL = 200
 
       attr_reader :root_dir
 
@@ -107,8 +122,8 @@ module Rubik
         wait = sleeper || ->(seconds) { sleep(seconds) }
         attempt = 0
         loop do
-          out, code = run_gh(["pr", "view", branch_name, "--json", "number,state,mergeable,mergeStateStatus,url"])
-          return { available: false, reason: "gh pr view failed (exit #{code})", detail: out.to_s.strip[0, 200] } unless code.zero?
+          out, code, err = gh_result(run_gh(["pr", "view", branch_name, "--json", "number,state,mergeable,mergeStateStatus,url"]))
+          return gh_failure(out, err, code, branch_name) unless code.zero?
 
           data = parse_json_object(out)
           return { available: false, reason: "gh returned unparseable JSON" } unless data
@@ -211,11 +226,79 @@ module Rubik
         ["", 1]
       end
 
+      # Returns [stdout, exit_code, stderr]. stderr is part of the contract
+      # because it is the ONLY channel gh uses for failure diagnostics.
       def default_gh_runner(args)
-        out, _err, status = Open3.capture3("gh", *args, chdir: @root_dir)
-        [out, status.exitstatus || 1]
-      rescue StandardError
-        ["", 127]
+        out, err, status = Open3.capture3("gh", *args, chdir: @root_dir)
+        [out.to_s, status.exitstatus || 1, err.to_s]
+      rescue SystemCallError => e
+        # Errno::ENOENT and friends: gh genuinely could not be spawned, so
+        # exit 127 ("command not found") is the truth here.
+        ["", 127, e.message]
+      rescue StandardError => e
+        # Any other failure (incl. NoMethodError/TypeError from a bad status
+        # object) is a BUG, not a missing binary: name the class so the
+        # detail field is diagnostic instead of claiming exit 127. Exit code
+        # stays 127 so callers keep one "runner could not run" branch, and
+        # the exception never escapes the runner.
+        ["", 127, "gh runner raised #{e.class}: #{e.message}"]
+      end
+
+      # A caller-injected gh_runner may still return the historical 2-element
+      # shape ([out, code]); absent slots simply read as ""/0 rather than
+      # blowing up on nil downstream.
+      def gh_result(result)
+        out, code, err = Array(result)
+        [out.to_s, code.to_i, err.to_s]
+      end
+
+      # Coerce stderr to VALID UTF-8 before any regex match. gh/git emit raw
+      # byte file paths, and `String#match?`/`#strip` raise ArgumentError /
+      # Encoding::CompatibilityError on invalid-encoding text — raising here
+      # escapes remote_pr_status and merge_readiness and collapses the whole
+      # git_status payload into ToolOutput.error (git.rb #execute).
+      def gh_stderr_text(err)
+        text = err.to_s
+        return text if text.valid_encoding?
+
+        text.dup.force_encoding(Encoding::UTF_8).scrub
+      end
+
+      # gh stderr is serialized verbatim into model-visible JSON, so it is a
+      # display boundary: redact BEFORE truncating — a token cut at the 200
+      # char boundary would no longer match a credential pattern and would
+      # leak its visible prefix verbatim.
+      def error_detail(text)
+        cleaned = Rubik::Security::Redactor.redact(gh_stderr_text(text).strip)
+        return cleaned if cleaned.length <= MAX_ERROR_DETAIL
+
+        "#{cleaned[0, MAX_ERROR_DETAIL]}…"
+      end
+
+      # Map one non-zero gh exit onto the failure shape. "No PR yet" is a
+      # NORMAL state on a branch nobody has opened a PR for (main included),
+      # so it is reported as such instead of as an outage — and the real
+      # stderr now backs `detail` for everything else.
+      def gh_failure(out, err, code, branch_name)
+        stderr = gh_stderr_text(err)
+        detail = error_detail(stderr)
+        # Applied unconditionally whenever the scrubbed stderr has no
+        # non-whitespace content: a legacy 2-element runner shape may carry
+        # the message in the stdout slot. In the 3-element production shape
+        # stdout is empty on failure, so this never fires there.
+        detail = error_detail(out) if detail.empty?
+        if stderr.match?(NO_PR_PATTERN)
+          { available: false, no_pr: true, reason: "no pull request for branch #{branch_name}", detail: detail }
+        elsif stderr.match?(RATE_LIMIT_PATTERN)
+          # Transient/throttle: retry later. Deliberately NOT auth_error — a
+          # model reading this must not advise re-authentication on a 60s
+          # throttle.
+          { available: false, rate_limited: true, reason: "gh rate limited (exit #{code})", detail: detail }
+        elsif stderr.match?(AUTH_PATTERN)
+          { available: false, auth_error: true, reason: "gh authentication error (exit #{code})", detail: detail }
+        else
+          { available: false, reason: "gh pr view failed (exit #{code})", detail: detail }
+        end
       end
 
       def run_git(cmd)
