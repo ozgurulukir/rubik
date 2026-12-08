@@ -199,14 +199,99 @@ class TestGitInfo < Minitest::Test
     assert_equal 3, result[:attempts]
   end
 
+  # Issue #848: the old fixture injected a stderr message into the STDOUT
+  # slot, which production never produces (gh writes nothing to stdout on
+  # failure) — that fake is what kept `detail` a dead field. This uses the
+  # real 3-element production shape.
   def test_remote_pr_status_degrades_when_gh_is_unavailable
-    gh = ->(_args) { ["gh: command not found", 127] }
+    gh = ->(_args) { ["", 127, "gh: command not found"] }
     git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
     FileUtils.mkdir_p(File.join(@temp_dir, ".git"))
 
     result = git_info.remote_pr_status(branch: "feature")
     refute result[:available]
     assert_includes result[:reason], "gh pr view failed"
+    assert_includes result[:detail], "command not found", "stderr must surface in detail"
+    refute result[:no_pr]
+    refute result[:auth_error]
+  end
+
+  def test_remote_pr_status_treats_no_pull_request_as_a_normal_state
+    gh = ->(_args) { ["", 1, %(no pull requests found for branch "main")] }
+    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
+    FileUtils.mkdir_p(File.join(@temp_dir, ".git"))
+
+    result = git_info.remote_pr_status(branch: "main")
+
+    refute result[:available]
+    assert result[:no_pr], "a branch without a PR is a normal state, not an outage"
+    assert_equal "no pull request for branch main", result[:reason]
+    refute result[:auth_error]
+  end
+
+  def test_remote_pr_status_distinguishes_auth_failures_from_missing_prs
+    gh = ->(_args) { ["", 1, "gh: To get started with GitHub CLI, please run: gh auth login"] }
+    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
+    FileUtils.mkdir_p(File.join(@temp_dir, ".git"))
+
+    result = git_info.remote_pr_status(branch: "feature")
+
+    refute result[:available]
+    assert result[:auth_error], "auth/rate-limit stderr must be classified apart from a missing PR"
+    refute result[:no_pr]
+    assert_includes result[:detail], "auth login"
+  end
+
+  def test_remote_pr_status_classifies_rate_limiting_as_an_auth_error
+    gh = ->(_args) { ["", 1, "secondary rate limit exceeded, retry after 60s"] }
+    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
+    FileUtils.mkdir_p(File.join(@temp_dir, ".git"))
+
+    assert git_info.remote_pr_status(branch: "feature")[:auth_error]
+  end
+
+  def test_remote_pr_status_keeps_detail_for_unclassified_failures
+    gh = ->(_args) { ["", 1, %(GraphQL: Could not resolve to a PullRequest with the number of 99999999.)] }
+    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
+    FileUtils.mkdir_p(File.join(@temp_dir, ".git"))
+
+    result = git_info.remote_pr_status(branch: "feature")
+
+    refute result[:available]
+    assert_includes result[:reason], "gh pr view failed (exit 1)"
+    assert_includes result[:detail], "Could not resolve"
+    refute result[:no_pr]
+    refute result[:auth_error]
+  end
+
+  # Backward compatibility: an injected gh_runner that still returns the
+  # historical 2-element [out, code] shape must work, with no stderr.
+  def test_remote_pr_status_accepts_a_two_element_runner_return
+    gh = lambda do |_args|
+      [
+        JSON.generate({ "number" => 9, "state" => "OPEN", "mergeable" => "MERGEABLE",
+                        "mergeStateStatus" => "CLEAN", "url" => "https://x/9" }), 0
+      ]
+    end
+    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
+    FileUtils.mkdir_p(File.join(@temp_dir, ".git"))
+
+    result = git_info.remote_pr_status(branch: "feature")
+    assert result[:available]
+    assert_equal 9, result[:number]
+  end
+
+  def test_remote_pr_status_two_element_failure_shape_still_reports_detail
+    gh = ->(_args) { ["gh pr view failed somehow", 1] }
+    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
+    FileUtils.mkdir_p(File.join(@temp_dir, ".git"))
+
+    result = git_info.remote_pr_status(branch: "feature")
+
+    refute result[:available]
+    assert_includes result[:reason], "gh pr view failed (exit 1)"
+    assert_includes result[:detail], "gh pr view failed somehow",
+                    "the legacy shape keeps the out slot as the only message source"
   end
 
   def test_remote_pr_status_rejects_detached_head_from_the_v1_fallback
@@ -241,9 +326,10 @@ class TestGitInfo < Minitest::Test
     json = JSON.generate({ "mergeable" => "MERGEABLE" })
 
     Open3.stub(:capture3, [json, "warning: ignored\n", status]) do
-      out, code = git_info.send(:default_gh_runner, ["pr", "view", "feature"])
-      assert_equal json, out
+      out, code, err = git_info.send(:default_gh_runner, ["pr", "view", "feature"])
+      assert_equal json, out, "stderr must never pollute the JSON stdout slot"
       assert_equal 0, code
+      assert_equal "warning: ignored\n", err, "stderr travels in its own slot"
     end
     Open3.stub(:capture3, ["# branch.head feature\n", "warning: ignored\n", status]) do
       out, code = git_info.send(:default_runner, ["status", "--porcelain=v2", "--branch"])
