@@ -237,17 +237,122 @@ class TestGitInfo < Minitest::Test
     result = git_info.remote_pr_status(branch: "feature")
 
     refute result[:available]
-    assert result[:auth_error], "auth/rate-limit stderr must be classified apart from a missing PR"
+    assert result[:auth_error], "credential stderr must be classified apart from a missing PR"
     refute result[:no_pr]
+    refute result[:rate_limited]
     assert_includes result[:detail], "auth login"
   end
 
-  def test_remote_pr_status_classifies_rate_limiting_as_an_auth_error
+  # Rate limiting is transient/retryable while an auth failure is terminal
+  # and needs the user: sharing one flag made a model reading the payload
+  # advise re-authentication on a 60-second throttle.
+  def test_remote_pr_status_classifies_rate_limiting_as_rate_limited
     gh = ->(_args) { ["", 1, "secondary rate limit exceeded, retry after 60s"] }
     git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
     FileUtils.mkdir_p(File.join(@temp_dir, ".git"))
 
-    assert git_info.remote_pr_status(branch: "feature")[:auth_error]
+    result = git_info.remote_pr_status(branch: "feature")
+
+    assert result[:rate_limited], "a throttle is retryable, so it gets its own flag"
+    refute result[:auth_error], "rate limiting is NOT a credential problem"
+    refute result[:no_pr]
+    assert_includes result[:reason], "rate limited"
+  end
+
+  # `/auth/` as an unanchored substring fires on `author`, `authorize`,
+  # `oauth` and `authentication` — the false attribution issue #848 killed.
+  def test_remote_pr_status_does_not_mistake_author_for_an_auth_failure
+    gh = ->(_args) { ["", 1, "fatal: repository 'author/project' not found"] }
+    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
+    FileUtils.mkdir_p(File.join(@temp_dir, ".git"))
+
+    result = git_info.remote_pr_status(branch: "feature")
+
+    refute result[:auth_error], "`author` must not be read as a credential problem"
+    refute result[:rate_limited]
+    refute result[:no_pr]
+    assert_includes result[:reason], "gh pr view failed (exit 1)"
+  end
+
+  # gh/git emit raw byte file paths: invalid-encoding stderr made the old
+  # `err.strip` / `err.match?` raise, which escaped remote_pr_status and
+  # collapsed the WHOLE git_status payload into ToolOutput.error.
+  def test_remote_pr_status_survives_invalid_encoding_stderr
+    invalid_utf8 = "boom: \xFF\xFE path".dup.force_encoding(Encoding::UTF_8)
+    refute invalid_utf8.valid_encoding?, "fixture must be genuinely invalid UTF-8"
+    gh = ->(_args) { ["", 1, invalid_utf8] }
+    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
+    FileUtils.mkdir_p(File.join(@temp_dir, ".git"))
+
+    result = nil
+    begin
+      result = git_info.remote_pr_status(branch: "feature")
+    rescue StandardError => e
+      flunk "invalid-encoding stderr must degrade, not raise: #{e.class}: #{e.message}"
+    end
+
+    refute result[:available]
+    refute_nil result[:reason], "the caller still gets a reason"
+    refute_nil result[:detail], "the caller still gets a detail"
+    assert result[:detail].valid_encoding?
+  end
+
+  # gh stderr is serialized verbatim into model-visible JSON, so it is a
+  # display boundary and must honor the repo redaction convention.
+  def test_remote_pr_status_redacts_credentials_in_stderr
+    leaked = "https://x-access-token:ghp_ABC123DEF456@github.com/o/r.git"
+    gh = ->(_args) { ["", 1, "fatal: unable to access '#{leaked}'"] }
+    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
+    FileUtils.mkdir_p(File.join(@temp_dir, ".git"))
+
+    detail = git_info.remote_pr_status(branch: "feature")[:detail]
+
+    assert_includes detail, Rubik::Security::Redactor::MASK_STRING, "a credential-shaped stderr token must be masked"
+    refute_includes detail, "ghp_ABC123DEF456", "the raw token must never reach the model"
+  end
+
+  # A cut message must not look complete: truncation appends an ellipsis and
+  # stays bounded by the single MAX_ERROR_DETAIL source.
+  def test_remote_pr_status_bounds_and_marks_truncated_detail
+    cap = Rubik::Context::GitInfo::MAX_ERROR_DETAIL
+    gh = ->(_args) { ["", 1, "fatal: #{'x' * (cap * 2)}"] }
+    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
+    FileUtils.mkdir_p(File.join(@temp_dir, ".git"))
+
+    detail = git_info.remote_pr_status(branch: "feature")[:detail]
+
+    assert_equal cap + 1, detail.length, "detail must be capped at MAX_ERROR_DETAIL plus the ellipsis"
+    assert detail.end_with?("…"), "a truncated stderr must be marked with an ellipsis"
+  end
+
+  # 3-element SUCCESS shape, end to end: only the runner was covered before.
+  def test_remote_pr_status_reads_a_three_element_success_return
+    gh = lambda do |_args|
+      [JSON.generate({ "number" => 849, "state" => "OPEN", "mergeable" => "MERGEABLE",
+                       "mergeStateStatus" => "CLEAN", "url" => "https://x/849" }), 0, ""]
+    end
+    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
+    FileUtils.mkdir_p(File.join(@temp_dir, ".git"))
+
+    result = git_info.remote_pr_status(branch: "feature")
+
+    assert result[:available]
+    assert_equal 849, result[:number]
+    assert_equal "CLEAN", result[:merge_state_status]
+  end
+
+  # Whitespace-only stderr carries no diagnostic: it must read as empty
+  # rather than becoming a bogus whitespace `detail`.
+  def test_remote_pr_status_treats_whitespace_only_stderr_as_empty
+    gh = ->(_args) { ["", 1, "  \n\t "] }
+    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
+    FileUtils.mkdir_p(File.join(@temp_dir, ".git"))
+
+    result = git_info.remote_pr_status(branch: "feature")
+
+    refute result[:available]
+    assert_equal "", result[:detail]
+    assert_includes result[:reason], "gh pr view failed (exit 1)"
   end
 
   def test_remote_pr_status_keeps_detail_for_unclassified_failures
@@ -335,6 +440,30 @@ class TestGitInfo < Minitest::Test
       out, code = git_info.send(:default_runner, ["status", "--porcelain=v2", "--branch"])
       assert_equal "# branch.head feature\n", out
       assert_equal 0, code
+    end
+  end
+
+  # The old `rescue StandardError` reported every bug as "gh missing, exit
+  # 127". A genuinely unspawnable binary stays a truthful 127; anything else
+  # still returns 127 (one caller branch) but names the class so `detail`
+  # diagnoses instead of lying. Nothing may escape the runner.
+  def test_default_gh_runner_separates_a_missing_binary_from_a_programming_error
+    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir)
+
+    Open3.stub(:capture3, ->(*_args, **_kw) { raise Errno::ENOENT, "gh" }) do
+      out, code, err = git_info.send(:default_gh_runner, ["pr", "view", "x"])
+      assert_equal "", out
+      assert_equal 127, code
+      assert_includes err, "No such file or directory", "a missing gh keeps the plain OS message"
+      refute_includes err, "gh runner raised"
+    end
+
+    Open3.stub(:capture3, ->(*_args, **_kw) { raise NoMethodError, "undefined method 'exitstatus'" }) do
+      out, code, err = git_info.send(:default_gh_runner, ["pr", "view", "x"])
+      assert_equal "", out
+      assert_equal 127, code, "the caller keeps a single 'runner could not run' branch"
+      assert_includes err, "gh runner raised NoMethodError",
+                      "a programming error must be named, not disguised as a missing binary"
     end
   end
 

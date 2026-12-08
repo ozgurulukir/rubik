@@ -3,6 +3,7 @@
 require "open3"
 require "shellwords"
 require "json"
+require_relative "../security/redactor"
 
 module Rubik
   module Context
@@ -13,8 +14,16 @@ module Rubik
       # `gh` writes NOTHING to stdout when it fails: every diagnostic goes to
       # stderr. These patterns classify the stderr text so the six distinct
       # causes behind `exit 1` stay distinguishable (issue #848).
+      # AUTH_PATTERN is WORD-BOUNDED on purpose: a bare `/auth/` substring
+      # fires on `author`, `authorize`, `oauth` and `authentication`, so a
+      # genuine failure mentioning `Repository 'author/x'` was misreported as
+      # a credential problem — the exact false attribution #848 set out to
+      # kill. Rate limiting moved to its own pattern below: it is transient
+      # and retryable, while an auth failure is terminal and needs the user
+      # (issue #848 review).
       NO_PR_PATTERN = /no pull requests? found/i
-      AUTH_PATTERN = /auth|login|rate limit|secondary rate/i
+      AUTH_PATTERN = /\b(?:auth|login)\b|not logged in|gh auth login/i
+      RATE_LIMIT_PATTERN = /rate limit|secondary rate|abuse detection/i
       MAX_ERROR_DETAIL = 200
 
       attr_reader :root_dir
@@ -222,15 +231,48 @@ module Rubik
       def default_gh_runner(args)
         out, err, status = Open3.capture3("gh", *args, chdir: @root_dir)
         [out.to_s, status.exitstatus || 1, err.to_s]
-      rescue StandardError => e
+      rescue SystemCallError => e
+        # Errno::ENOENT and friends: gh genuinely could not be spawned, so
+        # exit 127 ("command not found") is the truth here.
         ["", 127, e.message]
+      rescue StandardError => e
+        # Any other failure (incl. NoMethodError/TypeError from a bad status
+        # object) is a BUG, not a missing binary: name the class so the
+        # detail field is diagnostic instead of claiming exit 127. Exit code
+        # stays 127 so callers keep one "runner could not run" branch, and
+        # the exception never escapes the runner.
+        ["", 127, "gh runner raised #{e.class}: #{e.message}"]
       end
 
       # A caller-injected gh_runner may still return the historical 2-element
-      # shape; absent stderr simply reads as "".
+      # shape ([out, code]); absent slots simply read as ""/0 rather than
+      # blowing up on nil downstream.
       def gh_result(result)
-        out, code, err = Array(result).first(3)
-        [out.to_s, code, err.to_s]
+        out, code, err = Array(result)
+        [out.to_s, code.to_i, err.to_s]
+      end
+
+      # Coerce stderr to VALID UTF-8 before any regex match. gh/git emit raw
+      # byte file paths, and `String#match?`/`#strip` raise ArgumentError /
+      # Encoding::CompatibilityError on invalid-encoding text — raising here
+      # escapes remote_pr_status and merge_readiness and collapses the whole
+      # git_status payload into ToolOutput.error (git.rb #execute).
+      def gh_stderr_text(err)
+        text = err.to_s
+        return text if text.valid_encoding?
+
+        text.dup.force_encoding(Encoding::UTF_8).scrub
+      end
+
+      # gh stderr is serialized verbatim into model-visible JSON, so it is a
+      # display boundary: redact BEFORE truncating — a token cut at the 200
+      # char boundary would no longer match a credential pattern and would
+      # leak its visible prefix verbatim.
+      def error_detail(text)
+        cleaned = Rubik::Security::Redactor.redact(gh_stderr_text(text).strip)
+        return cleaned if cleaned.length <= MAX_ERROR_DETAIL
+
+        "#{cleaned[0, MAX_ERROR_DETAIL]}…"
       end
 
       # Map one non-zero gh exit onto the failure shape. "No PR yet" is a
@@ -238,15 +280,24 @@ module Rubik
       # so it is reported as such instead of as an outage — and the real
       # stderr now backs `detail` for everything else.
       def gh_failure(out, err, code, branch_name)
-        detail = err.strip[0, MAX_ERROR_DETAIL]
-        if err.match?(NO_PR_PATTERN)
+        stderr = gh_stderr_text(err)
+        detail = error_detail(stderr)
+        # Applied unconditionally whenever the scrubbed stderr has no
+        # non-whitespace content: a legacy 2-element runner shape may carry
+        # the message in the stdout slot. In the 3-element production shape
+        # stdout is empty on failure, so this never fires there.
+        detail = error_detail(out) if detail.empty?
+        if stderr.match?(NO_PR_PATTERN)
           { available: false, no_pr: true, reason: "no pull request for branch #{branch_name}", detail: detail }
-        elsif err.match?(AUTH_PATTERN)
+        elsif stderr.match?(RATE_LIMIT_PATTERN)
+          # Transient/throttle: retry later. Deliberately NOT auth_error — a
+          # model reading this must not advise re-authentication on a 60s
+          # throttle.
+          { available: false, rate_limited: true, reason: "gh rate limited (exit #{code})", detail: detail }
+        elsif stderr.match?(AUTH_PATTERN)
           { available: false, auth_error: true, reason: "gh authentication error (exit #{code})", detail: detail }
         else
-          # Fall back to stdout only for the legacy 2-element runner shape,
-          # where a test double may still carry the message in the out slot.
-          { available: false, reason: "gh pr view failed (exit #{code})", detail: detail.empty? ? out.strip[0, MAX_ERROR_DETAIL] : detail }
+          { available: false, reason: "gh pr view failed (exit #{code})", detail: detail }
         end
       end
 
