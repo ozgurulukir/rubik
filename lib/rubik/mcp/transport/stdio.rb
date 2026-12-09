@@ -125,7 +125,7 @@ module Rubik
             @child_identity = begin
               Rubik::Platform.send(:process_identity, @wait_thr.pid)
             rescue StandardError => e
-              Rubik::Log.warn(:mcp, "child identity detection failed for pid #{@wait_thr.pid} " \
+              Rubik::Log.warn(:mcp, "child identity detection failed for pid #{@wait_thr&.pid} " \
                                     "(#{e.class}: #{e.message}); teardown loses the recycled-PID guard")
               nil
             end
