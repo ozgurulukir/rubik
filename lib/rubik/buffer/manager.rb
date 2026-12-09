@@ -142,17 +142,22 @@ module Rubik
       # deliberately not inherited: a derived manager starts clean and
       # scopes its own durability artifacts.
       def derive(snapshot_store: nil)
-        child = Manager.new(
-          root_dir: @root_dir,
-          additional_roots: @additional_roots.dup,
-          allowed_external_dirs: @allowed_external_dirs.dup,
-          allow_external_writes: @allow_external_writes,
-          guard: @guard,
-          config: @config
-        )
-        child.inherit_runtime_grants(@rw_roots.dup, @rw_allowed_dirs.dup)
-        child.snapshot_store = snapshot_store
-        child
+        # The grant sets are monitor-guarded live state (add_root /
+        # add_allowed_dir mutate them under the lock); read them the same way.
+        # Monitor is reentrant, so derived managers may derive further.
+        @monitor.synchronize do
+          child = Manager.new(
+            root_dir: @root_dir,
+            additional_roots: @additional_roots.dup,
+            allowed_external_dirs: @allowed_external_dirs.dup,
+            allow_external_writes: @allow_external_writes,
+            guard: @guard,
+            config: @config
+          )
+          child.inherit_runtime_grants(@rw_roots.dup, @rw_allowed_dirs.dup)
+          child.snapshot_store = snapshot_store
+          child
+        end
       end
 
       protected
