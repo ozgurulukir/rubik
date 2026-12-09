@@ -142,8 +142,9 @@ module Rubik
       def configured_default_max_output_tokens
         return nil unless @config
 
-        val = Rubik::Storage::Layout.config_get(@config, "llm.default_max_output_tokens", nil)
-        val = @config.dig("llm", "default_max_output_tokens") || @config["llm.default_max_output_tokens"] if val.nil? && @config.is_a?(Hash)
+        # Config.get resolves every config shape (Config instance, flat or
+        # nested Hash) through one dotted-key read.
+        val = Rubik::Config.get(@config, "llm.default_max_output_tokens", nil)
         val&.to_i if val.to_i.positive?
       end
 
