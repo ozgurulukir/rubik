@@ -155,16 +155,15 @@ module Rubik
       end
 
       # Provider api_key values persist in these stores, so the file must be
-      # owner-only from the first byte on disk. YAML::Store creates a missing
-      # file with the process umask (typically 0644); pre-creating at 0600
-      # closes the window before the first transaction opens it. A chmod
-      # failure keeps the legacy best-effort behavior instead of failing the
-      # save.
+      # owner-only from the first byte on disk: YAML::Store creates a missing
+      # file with the process umask (typically 0644), and pre-creating at
+      # 0600 closes that window. A chmod failure keeps best-effort saving.
       def ensure_owner_only!(path)
         FileUtils.touch(path) unless File.exist?(path)
         File.chmod(0o600, path)
-      rescue SystemCallError
-        nil
+      rescue SystemCallError => e
+        # Same trace as the post-save chmod: the file may hold secret references.
+        Rubik::Log.warn(:config, "[Config] 0600 chmod failed on #{path}: #{e.class}: #{e.message}")
       end
 
       def ensure_rubik_directories

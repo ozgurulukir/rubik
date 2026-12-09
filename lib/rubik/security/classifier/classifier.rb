@@ -69,10 +69,6 @@ module Rubik
           @default_database ||= CommandDatabase.new
         end
 
-        def self.reset_database!
-          @default_database = nil
-        end
-
         def self.classify_expression(expression, database: nil, shell: nil, root: nil)
           new(database: database, shell: shell, root: root).classify(expression)
         end

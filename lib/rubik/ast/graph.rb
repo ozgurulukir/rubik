@@ -221,10 +221,6 @@ module Rubik
 
       private
 
-      def _index_file_unlocked(file_path, content = nil)
-        _merge_extraction_result_unlocked(file_path, Extractor.extract_result(file_path, content))
-      end
-
       def _remove_file_unlocked(file_path, clear_status: false)
         stored_key = @lookup_index.key_for_path(file_path) || file_path
 
