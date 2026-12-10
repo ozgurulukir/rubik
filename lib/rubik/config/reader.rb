@@ -22,12 +22,12 @@ module Rubik
     end
 
     # Like get, but coerces to Integer with the lenient legacy semantics:
-    # a nil or false value falls back to the default (false is not a valid
-    # integer and the old `|| default` chains dropped it the same way);
-    # anything else goes through #to_i ("12" -> 12, 3.7 -> 3, "abc" -> 0).
+    # nil or non-numeric values (like booleans, which do not implement #to_i
+    # and the old `|| default` chains dropped for false) fall back to the
+    # default; anything else goes through #to_i ("12" -> 12, 3.7 -> 3, "abc" -> 0).
     def self.get_int(config, key, default = nil)
       raw = get(config, key, default)
-      raw = default if raw.nil? || raw == false
+      raw = default if raw.nil? || !raw.respond_to?(:to_i)
       raw.to_i
     end
   end
