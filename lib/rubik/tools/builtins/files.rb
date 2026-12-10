@@ -115,10 +115,8 @@ module Rubik
         return ToolOutput.error("Error: `content` parameter is required.") if content.nil?
         return ToolOutput.error("Error: `content` parameter must be a string, got #{content.class}.") unless content.is_a?(String)
         return ToolOutput.error("Error: `content` exceeds the #{MAX_CONTENT_BYTES}-byte limit.") if content.bytesize > MAX_CONTENT_BYTES
-        unless Rubik::Buffer::PathValidator.valid?(path)
-          return ToolOutput.error("Error: Invalid file path '#{path}'. Path must be a valid file path relative to the " \
-                                  "project root (e.g. 'lib/app.rb', 'Gemfile') or an authorized absolute path.")
-        end
+        return ToolOutput.error(BaseTool.invalid_path_error(path)) unless Rubik::Buffer::PathValidator.valid?(path)
+
         # Containment is delegated to Buffer::Manager#sanitize_path — the single
         # write contract (additional roots, --rw grants, symlinks; issue #721).
 
@@ -132,6 +130,8 @@ module Rubik
         "Successfully wrote to in-memory buffer: #{path}"
       rescue Errno::EACCES => e
         ToolOutput.error(DiagnosticReporter.render_permission_denied(path, operation: "write", reason: e.message))
+      rescue SystemCallError => e
+        ToolOutput.error(DiagnosticReporter.render_io_error(path, e, operation: "write"))
       rescue Rubik::Buffer::InvalidPathError
         ToolOutput.error(DiagnosticReporter.render_traversal_blocked(path))
       end
@@ -268,10 +268,7 @@ module Rubik
         allow_multiple = param(args, :allow_multiple, type: :flag)
 
         return ToolOutput.error("Error: `path` parameter is required.") if path.empty?
-        unless Rubik::Buffer::PathValidator.valid?(path)
-          return ToolOutput.error("Error: Invalid file path '#{path}'. Path must be a valid file path relative to the " \
-                                  "project root (e.g. 'lib/app.rb', 'Gemfile') or an authorized absolute path.")
-        end
+        return ToolOutput.error(BaseTool.invalid_path_error(path)) unless Rubik::Buffer::PathValidator.valid?(path)
         # Containment is delegated to Buffer::Manager (single write contract).
         return ToolOutput.error("Error: `target_content` parameter is required.") if target.nil?
         return ToolOutput.error("Error: `target_content` cannot be empty.") if target.to_s.empty?

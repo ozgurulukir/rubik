@@ -50,6 +50,17 @@ module Rubik
                     :max_total_steps,
                     :provider_gate, :result_archive, :auto_resume_thread
 
+        # Tier-alias vocabulary for router role selection; the single source
+        # for both the role mapping and custom-model detection (anything not
+        # listed here, and not "inherit"/empty, is a custom model).
+        MODEL_ROLE_ALIASES = {
+          "flash" => :fast,
+          "flash_lite" => :fast,
+          "fast" => :fast,
+          "pro" => :advanced,
+          "advanced" => :advanced
+        }.freeze
+
         include RedeploySupervisor
         include ReaperSupervisor
         include CompletionSupervisor
@@ -109,6 +120,11 @@ module Rubik
           @auto_resume_thread = nil
           start_auto_resume_reaper!
 
+          # The disposable guard precedes the subscribe block: a root context
+          # that cannot hold the inverse never accumulates unpaired wake
+          # subscriptions (effects pair with their inverses at application).
+          return unless @root_context.respond_to?(:register_disposable)
+
           if @event_bus.respond_to?(:subscribe)
             # A run parking in :budget_exhausted frees its concurrency slot
             # without a completion/kill/redeploy sweep (#751): sweep the queue
@@ -132,8 +148,6 @@ module Rubik
 
           # Register inverse in root context (maestro hook): drop the wake
           # subscriptions and then unwind the subagent instances (LIFO).
-          return unless @root_context.respond_to?(:register_disposable)
-
           @root_context.register_disposable do
             @event_bus.unsubscribe(*@wake_subscriptions.shift) while @wake_subscriptions&.any?
             shutdown_all
@@ -284,15 +298,11 @@ module Rubik
         def resolve_provider_and_model(requested_model)
           req = requested_model.to_s.strip
           if @router
-            role = case req.downcase
-                   when "flash", "flash_lite", "fast" then :fast
-                   when "pro", "advanced" then :advanced
-                   else :default
-                   end
+            role = MODEL_ROLE_ALIASES.fetch(req.downcase, :default)
             begin
               routed = @router.route(task_type: role)
               if routed && routed[:provider]
-                is_custom = req.downcase != "inherit" && !req.empty? && !["flash", "flash_lite", "fast", "pro", "advanced"].include?(req.downcase)
+                is_custom = req.downcase != "inherit" && !req.empty? && !MODEL_ROLE_ALIASES.key?(req.downcase)
                 eff_model = is_custom ? req : routed[:model]
                 return [routed[:provider], eff_model]
               end

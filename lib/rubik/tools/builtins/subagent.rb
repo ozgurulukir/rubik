@@ -317,7 +317,8 @@ module Rubik
           lines << "No matching subagent(s) found.#{id_format_hint}" if lines.empty?
           lines.join(" ")
         when "kill_all"
-          sup.kill_all && "All active subagents have been terminated."
+          sup.kill_all
+          "All active subagents have been terminated."
         else
           ToolOutput.error("Unknown manage_subagents action: '#{action}'. Valid: #{Rubik::Orchestrator::Subagent::Narration::CANONICAL_NAMES.join(', ')}.")
         end
