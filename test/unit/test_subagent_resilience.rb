@@ -66,6 +66,10 @@ class TestSubagentResilience < Minitest::Test
     assert res.transient_error?(SocketError.new("getaddrinfo failed"))
     assert res.transient_error?(Errno::ECONNRESET.new("Connection reset by peer"))
     assert res.transient_error?(Errno::ECONNREFUSED.new("Connection refused"))
+    assert res.transient_error?(Errno::ECONNABORTED.new("Connection aborted"))
+    assert res.transient_error?(Errno::ENETUNREACH.new("Network is unreachable"))
+    assert res.transient_error?(Errno::EHOSTUNREACH.new("No route to host"))
+    assert res.transient_error?(Errno::ETIMEDOUT.new("Connection timed out"))
     assert res.transient_error?(EOFError.new("end of file reached"))
     assert res.transient_error?(Rubik::LLM::RateLimitError.new("HTTP 429 rate limited"))
 
@@ -74,6 +78,26 @@ class TestSubagentResilience < Minitest::Test
     refute res.transient_error?(NoMethodError.new("undefined method foo"))
     refute res.transient_error?(Rubik::LLM::ClientError.new("HTTP 401 Unauthorized: Invalid API key"))
     refute res.transient_error?(Rubik::LLM::ClientError.new("HTTP 400 Bad Request: Invalid JSON payload"))
+  end
+
+  # The subagent plane delegates class-shape matching to the shared LLM
+  # predicate (llm/transient.rb). The predicate must stay a SUPERSET of the
+  # client's rescue list — every error the client retries must also be
+  # transient here, or a network flap the client survives would fail the
+  # whole subagent step.
+  def test_shared_transient_predicate_covers_the_client_retry_list
+    Rubik::LLM::HTTPClient::RETRYABLE_ERRORS.each do |klass|
+      assert Rubik::LLM.transient_error?(klass.new("probe")),
+             "#{klass} must stay transient in the shared predicate (the client retries it)"
+    end
+
+    # Retry-policy differences stay deliberate: the client refuses to retry
+    # a mid-body read timeout, the subagent plane treats it as transient.
+    assert Rubik::LLM.transient_error?(Net::ReadTimeout.new("read timeout"))
+    assert Rubik::LLM.transient_error?(Net::WriteTimeout.new("write timeout"))
+
+    refute Rubik::LLM.transient_error?(ArgumentError.new("invalid argument"))
+    refute Rubik::LLM.transient_error?(Rubik::LLM::ClientError.new("HTTP 401 Unauthorized: Invalid API key"))
   end
 
   # Issue #799: the typed ClientError#transient? flag is authoritative for

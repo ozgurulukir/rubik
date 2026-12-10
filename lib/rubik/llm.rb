@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative "llm/transient"
 require_relative "llm/provider"
 require_relative "llm/formatter"
 require_relative "llm/chunk_assembler"
