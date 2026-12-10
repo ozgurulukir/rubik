@@ -123,6 +123,51 @@ class TestAllowedExternalDirs < Minitest::Test
     assert_includes err.message, "Write blocked on external allowed directory"
   end
 
+  # Runtime read-write grants added after boot (`!workspace add --rw` /
+  # `!allow-dir --rw`) live only on the manager instance — the constructor
+  # seeds modes from persisted config. A derived manager (branch subagent
+  # spawns) must carry those live grants, or its writes to granted roots
+  # fail even though the operator allowed them.
+  def test_derive_carries_runtime_rw_grants
+    config = Rubik::Config.new(root_dir: @temp_root, home_dir: @temp_home)
+    config.set("workspace.rw_allowed_dirs", [])
+    manager = Rubik::Buffer::Manager.new(
+      root_dir: @temp_root,
+      allowed_external_dirs: [@allowed_dir1],
+      config: config
+    )
+
+    manager.add_allowed_dir(@allowed_dir2, rw: true)
+    manager.add_root(@temp_home, rw: true)
+
+    child = manager.derive
+
+    assert_includes child.rw_allowed_dirs.map { |d| File.expand_path(d) }, File.expand_path(@allowed_dir2),
+                    "a runtime --rw allow-dir grant must survive derive"
+    assert_includes child.rw_roots.map { |d| File.expand_path(d) }, File.expand_path(@temp_home),
+                    "a runtime --rw workspace grant must survive derive"
+
+    granted_file = File.join(@allowed_dir2, "granted_after_boot.rb")
+    child.write(granted_file, "class Granted\n  def ok; end\nend\n")
+    assert_includes child.apply!.map { |p| File.basename(p) }, "granted_after_boot.rb"
+    assert_includes File.read(granted_file), "class Granted"
+  end
+
+  def test_derive_starts_clean_without_staging_state
+    manager = Rubik::Buffer::Manager.new(root_dir: @temp_root, allowed_external_dirs: [@allowed_dir1])
+    scratch_file = File.join(@allowed_dir1, "temp_scratch.rb")
+    manager.read(scratch_file)
+    manager.write(scratch_file, "class TempScratch\n  def scratch_method\n    7\n  end\nend\n")
+    manager.staging_scope = "agent-1"
+
+    child = manager.derive
+
+    refute child.dirty?, "a derived manager must start with an empty buffer"
+    assert_nil child.staging_scope, "a derived manager must not inherit the staging scope"
+    assert manager.dirty?, "derive must leave the parent buffer untouched"
+    refute_equal manager.rw_roots.object_id, child.rw_roots.object_id, "grant sets must be copies, not shared"
+  end
+
   def test_zero_ast_and_zero_scanner_isolation
     # Initialize index and scanner with primary workspace
     scanner = Rubik::Context::Scanner.new(root_dir: @temp_root)

@@ -188,6 +188,33 @@ class TestSubagentEditingAndTestIsolation < Minitest::Test
     end
   end
 
+  # A runtime `--rw` workspace grant lives only on the parent manager (it is
+  # never persisted), so a branch spawn must carry the live grant set —
+  # otherwise the subagent's writes to the granted root fail even though the
+  # operator allowed them.
+  def test_branch_buffer_manager_keeps_runtime_rw_grants
+    granted_root = Dir.mktmpdir("rubik_branch_granted_root")
+    home = Dir.mktmpdir("rubik_branch_home")
+    @buffer_manager.add_root(granted_root, rw: true)
+
+    Rubik::Platform.stub(:home_dir, home) do
+      mgr = @supervisor.send(:branch_or_inherit_buffer, "branch", instance_id: "subagent-rw")
+
+      assert_includes mgr.rw_roots.map { |d| File.expand_path(d) }, File.expand_path(granted_root),
+                      "the branch spawn must carry the runtime --rw grant"
+
+      target = File.join(granted_root, "granted_write.rb")
+      File.binwrite(target, "old\n")
+      mgr.write(target, "new\n")
+      applied = mgr.apply!.map { |p| File.basename(p) }
+      assert_equal ["granted_write.rb"], applied
+      assert_equal "new\n", File.binread(target)
+    end
+  ensure
+    remove_temp_dir(granted_root) if granted_root
+    remove_temp_dir(home) if home
+  end
+
   # Drives an Instance DIRECTLY (no supervisor completion handler): with the
   # supervisor wired, a regressed finish-tool apply would be masked by the
   # completion-time apply — this isolation pins the finish-tool site alone.
