@@ -24,8 +24,7 @@ module Rubik
     # load the whole guard/classifier stack for the constant.
     class BlockedWriteError < Rubik::Error
       attr_accessor :blocked_command, :rule_name, :probe_like, :kind, :path,
-                    :segment_report, :classification_reason, :capability,
-                    :broker_eligible
+                    :segment_report, :classification_reason
 
       # Keyword form lets raise sites state every field up front (a field
       # cannot be forgotten). The attr_accessors (not just readers) keep the
@@ -38,30 +37,9 @@ module Rubik
       # evidence for expression-level elevations (no segment report exists);
       # nil for per-command blocks. Plain data only: this file must stay
       # loadable without the guard/classifier stack.
-      #
-      # capability (#853b): the exact normalized capability string an operator
-      # would author as a security.auto_approve envelope entry (whitespace
-      # collapsed, one leading "./" stripped — see
-      # ApprovalBroker.normalize_capability). blocked_command stays the
-      # display-escaped raw command for humans; capability is the
-      # copy-pasteable machine form for escalation surfaces (the future
-      # !broker editor). nil when the raise site does not compute one.
-      #
-      # broker_eligible (#853b): whether the approval broker's
-      # continuation/prompt paths can admit this block class. true only for
-      # the unknown-class blocks (:unknown_command / :approval_unavailable),
-      # where envelope continuation (auto/allow) or an interactive prompt
-      # (ask) is the designed valve. false for the dangerous phase,
-      # ambiguous-parse, classifier-error, and catastrophic fallback-regex
-      # blocks: no continuation and no prompt can open them (the dangerous
-      # phase's narrow exact-script envelope valve, #852, is a separate
-      # admission path and deliberately does not count here — agents must
-      # not read broker_eligible: false as "retry with a broader entry").
-      # nil when the raise site predates the split.
       def initialize(message = nil, kind: nil, path: nil, blocked_command: nil,
                      rule_name: nil, probe_like: nil, segment_report: nil,
-                     classification_reason: nil, capability: nil,
-                     broker_eligible: nil)
+                     classification_reason: nil)
         super(message)
         @kind = kind
         @path = path
@@ -70,8 +48,6 @@ module Rubik
         @probe_like = probe_like
         @segment_report = segment_report
         @classification_reason = classification_reason
-        @capability = capability
-        @broker_eligible = broker_eligible
       end
     end
   end
