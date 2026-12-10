@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../../storage/layout"
+require_relative "../../security/approval_broker"
 
 module Rubik
   module REPL
@@ -236,6 +237,156 @@ module Rubik
           false
         rescue Rubik::Security::BlockedWriteError => e
           @out.puts "Blocked: '#{entry}' matches a catastrophic destructive pattern and cannot be allowlisted: #{e.message}"
+          true
+        end
+      end
+
+      # Value object for one operator approval-envelope mutation (!broker
+      # allow|remove) plus the `show` surface that presents BOTH brokered
+      # keys side by side (security.auto_approve + security.command_allowlist)
+      # so the operator can see which valve governs which denial phase
+      # (issue #853c). Unlike the allowlist twin, bare interpreter entries
+      # ("ruby") are NOT refused: since #851 they match only themselves
+      # exactly, so they are harmless-but-narrow — the editor warns instead
+      # of blocking. The catastrophic fallback regex remains a hard veto.
+      class BrokerEnvelopeApproval
+        def initialize(config:, out:, guard:, classifier: Rubik::Security::Classifier)
+          @config = config
+          @out = out
+          @guard = guard
+          @classifier = classifier
+        end
+
+        # Read-only: approval_mode, every envelope entry numbered, the
+        # command-allowlist entries, and the one-line phase hint.
+        def show
+          mode = Rubik::Storage::Layout.config_get(@config, "security.approval_mode", "deny")
+          envelope = Array(Rubik::Storage::Layout.config_get(@config, "security.auto_approve", []))
+          allowlist = Array(Rubik::Storage::Layout.config_get(@config, "security.command_allowlist", []))
+
+          @out.puts "=== Approval Broker (operator envelope) ==="
+          @out.puts "  approval_mode (security.approval_mode): #{mode}"
+          @out.puts "  auto_approve envelope (security.auto_approve — unknown phase; dangerous only as an exact script entry in auto/allow mode):"
+          if envelope.empty?
+            @out.puts "    (No envelope entries — unknown commands stay denied)"
+          else
+            envelope.each_with_index { |e, idx| @out.puts "    • [#{idx + 1}] #{e}" }
+          end
+          @out.puts "  command_allowlist (security.command_allowlist — !allow-cmd valve for dangerous/unknown commands):"
+          if allowlist.empty?
+            @out.puts "    (No command prefixes allowlisted — unknown/dangerous commands stay blocked)"
+          else
+            allowlist.each_with_index { |e, idx| @out.puts "    • [#{idx + 1}] #{e}" }
+          end
+          @out.puts "  Hint: unknown→envelope/allowlist; dangerous→allowlist or exact script envelope entry (see !allow-cmd)."
+        end
+
+        # Authoring validations, in order: empty → usage; advisory warnings
+        # (interpreter exact-only, dangerous-phase exactness); catastrophic
+        # veto; duplicate abort / covered-by-continuation warn-and-proceed;
+        # persist + audit. Token handling mirrors CommandPrefixApproval#add
+        # so an unquoted multi-token capability joins with single spaces.
+        def add(tokens_to_add, scope)
+          entry_tokens = tokens_to_add.reject { |a| a == "--force" }
+          entry = entry_tokens.join(" ").strip
+          if entry.empty?
+            @out.puts 'Usage: !broker allow "<capability>" [--project|--global]'
+            @out.puts 'Hint: copy the capability: field from a denial, e.g. !broker allow "bin/watch.sh"'
+            return
+          end
+
+          warn_entry_shape(entry)
+
+          return if catastrophic_pattern_blocked?(entry)
+
+          current = Array(Rubik::Storage::Layout.config_get(@config, "security.auto_approve", [])).dup
+          if current.include?(entry)
+            @out.puts "[Rubik::Broker] '#{entry}' is already in the auto_approve envelope."
+            return
+          end
+
+          if (covered = covered_by_existing?(current, entry))
+            @out.puts "[Rubik::Broker] Warning: '#{entry}' is already covered by existing entry '#{covered}' " \
+                      "(continuation) — adding anyway; remove the narrower entry later if undesired."
+          end
+
+          current << entry
+          res = @config.set("security.auto_approve", current, persist: scope)
+          @guard&.log_audit("broker_allow", command: entry, scope: scope)
+          return if Base.report_persist_failure(@out, res, scope)
+
+          @out.puts "[Rubik::Broker] Added envelope entry: #{entry} [#{Base.scope_label(scope)}]."
+        end
+
+        def remove(entry, scope)
+          current = Array(Rubik::Storage::Layout.config_get(@config, "security.auto_approve", [])).dup
+          unless current.include?(entry)
+            @out.puts "[Rubik::Broker] '#{entry}' is not in the auto_approve envelope."
+            return
+          end
+          current.delete(entry)
+          res = @config.set("security.auto_approve", current, persist: scope)
+          @guard&.log_audit("broker_remove", command: entry, scope: scope)
+          return if Base.report_persist_failure(@out, res, scope)
+
+          @out.puts "[Rubik::Broker] Removed envelope entry: #{entry} [#{Base.scope_label(scope)}]."
+        end
+
+        private
+
+        # Authoring-time warnings only — never blocks the add. An
+        # interpreter-led entry matches only itself exactly (#851), and a
+        # dangerous-classified capability is admitted by the envelope only
+        # as an exact ≥2-token script-path entry in auto/allow mode (#852);
+        # anything else needs !allow-cmd. A classifier crash skips the
+        # dangerous-phase warning (logged) instead of failing the write:
+        # unlike CommandPrefixApproval's broad-token BLOCK, this check is
+        # purely advisory, so skip-and-log is the honest degradation.
+        def warn_entry_shape(entry)
+          normalized = Rubik::Security::ApprovalBroker.normalize_capability(entry)
+          first = normalized.split(/\s+/).first.to_s
+
+          if Rubik::Security::ApprovalBroker.interpreter_entry?(normalized)
+            @out.puts "[Rubik::Broker] Warning: interpreter-led entry '#{normalized}' matches only the exact " \
+                      "capability string; continuation payloads (e.g. `#{first} -c ...`) are NOT admitted — " \
+                      "spell the full capability or use a script path."
+          end
+          return if first.empty?
+
+          classification = begin
+            @classifier.classify(first).classification
+          rescue StandardError => e
+            Rubik::Log.warn(:security, "broker classifier failed for '#{first}' (#{e.class}: #{e.message}); skipping dangerous-phase warning")
+            nil
+          end
+          return unless classification == :dangerous
+
+          broker = Rubik::Security::ApprovalBroker.new(mode: "auto", envelope: [entry])
+          return if broker.dangerous_exact_match(entry)
+
+          @out.puts "[Rubik::Broker] Warning: this capability classifies dangerous: the envelope can admit it only " \
+                    "as an exact ≥2-token script-path entry in auto/allow mode; otherwise !allow-cmd is the valve."
+        end
+
+        # Continuation coverage (not a duplicate): an existing entry already
+        # admits this capability via envelope_match. Warn-and-proceed — the
+        # operator may be narrowing intent deliberately.
+        def covered_by_existing?(current, entry)
+          normalized = Rubik::Security::ApprovalBroker.normalize_capability(entry)
+          Rubik::Security::ApprovalBroker.new(mode: "auto", envelope: current).envelope_match(normalized)
+        end
+
+        # The catastrophic destructive-pattern fallback always runs: a
+        # pipe-to-shell entry may never enter the envelope, with or without
+        # --force. Nil-guarded (unlike CommandPrefixApproval, which assumes
+        # a guard): test doubles may inject no guard.
+        def catastrophic_pattern_blocked?(entry)
+          return false unless @guard
+
+          @guard.verify_command_fallback_regex!(entry)
+          false
+        rescue Rubik::Security::BlockedWriteError => e
+          @out.puts "Blocked: '#{entry}' matches a catastrophic destructive pattern and cannot be added to the envelope: #{e.message}"
           true
         end
       end

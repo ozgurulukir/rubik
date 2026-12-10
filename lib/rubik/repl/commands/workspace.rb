@@ -20,6 +20,7 @@ module Rubik
         USAGE_WORKSPACE = "Usage: !workspace <list | add <path> [--rw] | remove <path>> [--project|--global]"
         USAGE_ALLOW = "Usage: !%<cmd>s <path> [--rw|--ro] | !%<cmd>s <list|remove <path>> [--project|--global]"
         USAGE_ALLOW_CMD = "Usage: !allow-cmd <add \"<prefix>\" [--force]|list|remove \"<prefix>\"> [--project|--global]"
+        USAGE_BROKER = 'Usage: !broker <show|allow "<capability>"|remove "<capability>"> [--project|--global]'
         USAGE_CONFIG = "Usage: !config <get <key> | set <key> <val> | list [filter] | path> [--project|--global]"
         USAGE_REQUEST_DIR = "Usage: !request-dir <path> [--ro|--rw]"
 
@@ -37,10 +38,20 @@ module Rubik
                                "Report the command to the operator — only an operator-run " \
                                "'!allow-cmd add \"<prefix>\"' can admit it. Stop retrying."
 
+        # Same veto for the approval-envelope surface (!broker allow/remove,
+        # issue #853c): the envelope governs the brokered denial phases, so
+        # an agent widening it widens its own approval surface. security.*
+        # writes are already categorically non-brokerable for agents; this
+        # command is operator-only (:human audience) and vetoed again here.
+        AGENT_BROKER_VETO = "Security Error: approval-envelope changes are operator-only. " \
+                            "Report the command to the operator — only an operator-run " \
+                            "'!broker allow \"<capability>\"' can admit it. Stop retrying."
+
         def self.register(shell)
           register_workspace_command(shell)
           register_allow_command(shell)
           register_allow_cmd_command(shell)
+          register_broker_command(shell)
           register_request_dir_command(shell)
           register_requests_command(shell)
           register_config_command(shell)
@@ -104,6 +115,65 @@ module Rubik
           end
 
           approval = CommandPrefixApproval.new(config: ctx.config, out: ctx.out, guard: ctx.guard)
+          approval.remove(entry, scope)
+        end
+
+        # Operator-only approval-envelope editor (issue #853c): inspects and
+        # edits security.auto_approve, and shows both brokered keys together
+        # so the operator sees which valve governs which phase. audience
+        # defaults to :human in Shell#register_command, so the agent can
+        # never invoke this via exec_repl_command (fail-closed), same as
+        # !allow-cmd. `show` is read-only (unvetoed, like !allow-cmd list);
+        # allow/remove additionally pass the agent veto below.
+        private_class_method def self.register_broker_command(shell)
+          shell.register_command("broker",
+                                 description: "Operator-only approval-broker envelope editor: show|allow|remove " \
+                                              "security.auto_approve entries (mode: security.approval_mode; dangerous " \
+                                              "valve: security.command_allowlist via !allow-cmd)",
+                                 usage: USAGE_BROKER) do |args, ctx|
+            scope, clean_args = Base.parse_scope(args)
+            sub = clean_args.first&.downcase || "show"
+
+            case sub
+            when "show", "list", "status"
+              handle_broker_show(ctx)
+            when "allow"
+              next if agent_grant_veto?(ctx, AGENT_BROKER_VETO)
+
+              handle_broker_allow(ctx, clean_args[1..], scope)
+            when "remove", "rm", "delete"
+              next if agent_grant_veto?(ctx, AGENT_BROKER_VETO)
+
+              handle_broker_remove(ctx, clean_args, scope)
+            when "help", "-h", "--help"
+              ctx.out.puts USAGE_BROKER
+            else
+              ctx.out.puts "Unknown !broker subcommand '#{sub}'. #{USAGE_BROKER}"
+            end
+          end
+        end
+
+        # Thin adapter: presentation lives in BrokerEnvelopeApproval.
+        private_class_method def self.handle_broker_show(ctx)
+          approval = BrokerEnvelopeApproval.new(config: ctx.config, out: ctx.out, guard: ctx.guard)
+          approval.show
+        end
+
+        # Thin adapter: warnings/veto/persistence live in BrokerEnvelopeApproval.
+        private_class_method def self.handle_broker_allow(ctx, tokens_to_add, scope)
+          approval = BrokerEnvelopeApproval.new(config: ctx.config, out: ctx.out, guard: ctx.guard)
+          approval.add(tokens_to_add, scope)
+        end
+
+        # Thin adapter: envelope mutation lives in BrokerEnvelopeApproval.
+        private_class_method def self.handle_broker_remove(ctx, clean_args, scope)
+          entry = clean_args[1..].join(" ").strip
+          if entry.empty?
+            ctx.out.puts 'Usage: !broker remove "<capability>" [--project|--global]'
+            return
+          end
+
+          approval = BrokerEnvelopeApproval.new(config: ctx.config, out: ctx.out, guard: ctx.guard)
           approval.remove(entry, scope)
         end
 

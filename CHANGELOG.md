@@ -25,6 +25,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   change: envelopes relying on interpreter continuation must spell out the
   full exact capability.
 
+### Added
+
+- **Operator-only `!broker` envelope editor (issue #853c):** `!broker show`
+  (aliases `list`/`status`) prints `security.approval_mode`, every
+  `security.auto_approve` entry, and the `security.command_allowlist`
+  entries together, so the operator sees which valve governs which phase
+  (unknown -> envelope/allowlist; dangerous -> allowlist or an exact script
+  envelope entry). `!broker allow "<capability>"` / `remove` edit the
+  envelope (default `:human` audience, agent-vetoed) with authoring-time
+  warnings for exact-only interpreter entries and dangerous-phase
+  non-exact entries, a catastrophic-pattern veto, duplicate/covered
+  handling, and audit logging; entries take effect immediately.
+
 ## [0.18.0] - 2026-12-07
 
 The migration minor: legacy storage project directories now migrate into the

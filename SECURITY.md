@@ -86,8 +86,16 @@ behavior.
    deliberately not used: it would admit any attacker-planted binary whose name merely
    starts with an envelope entry. The one prefix form is a config-key-style entry ending
    in `.`, which covers the whole subtree of a dotted key (`buffer.` covers
-   `buffer.prompt_indicator`). The envelope is consulted only after the catastrophic
-   checks above, so it can never re-admit a dangerous shape.
+   `buffer.prompt_indicator`). Matching is applied to whitespace-collapsed,
+   `./`-stripped normal forms symmetrically, and interpreter-led entries
+   (`ruby`, `bash`, …) match only themselves exactly. The envelope is
+   consulted only after the catastrophic checks above, so it can never
+   re-admit a dangerous shape — except one narrow admission: in
+   `auto`/`allow` mode an EXACT, multi-token, script-path entry may admit a
+   dangerous-classified command after the allowlist, with the fallback
+   regex re-run before the audit record. Operators edit the envelope with
+   the operator-only `!broker allow/remove` REPL command (agents are
+   vetoed); `!broker show` displays both envelope and allowlist per phase.
 
 If the classifier itself crashes, the shell gate fails closed: the command is blocked with a structured
 `classifier_error` reason (the audit log records the crash and the decision), the catastrophic fallback

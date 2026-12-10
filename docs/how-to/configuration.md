@@ -625,7 +625,11 @@ security:
   # prefix form is a config-key-style entry ending in ".", which covers
   # every key under it ("buffer." covers "buffer.prompt_indicator").
   # Operator-only key — agents can never write security.approval_mode or
-  # security.auto_approve.
+  # security.auto_approve. Edit the envelope with the operator-only
+  # `!broker allow/remove "<capability>"` REPL command (`!broker show`
+  # prints both brokered keys). Interpreter-led entries match only
+  # themselves exactly, and capability matching normalizes whitespace
+  # runs and one leading "./" symmetrically.
   auto_approve: []
 
 # `sandbox.shell` — which shell run_command commands run under.
