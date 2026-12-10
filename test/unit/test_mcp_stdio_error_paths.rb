@@ -252,4 +252,38 @@ class TestMcpStdioErrorPaths < Minitest::Test
       write_mutex.unlock if write_mutex.locked?
     end
   end
+
+  def test_open_warns_and_clears_child_identity_when_process_identity_fails
+    guard = Rubik::Security::Guard.new
+    guard.allowed_commands = ["noop"]
+    t = Rubik::MCP::Transport::Stdio.new("noop", root_dir: @tmp, guard: guard)
+
+    stdin_r, stdin_w = IO.pipe
+    stdout_r, stdout_w = IO.pipe
+    stderr_r, stderr_w = IO.pipe
+    fake_waiter = Object.new
+    fake_waiter.define_singleton_method(:pid) { 42_424 }
+    fake_waiter.define_singleton_method(:alive?) { false }
+    fake_waiter.define_singleton_method(:join) { |_timeout = nil| self }
+    warnings = []
+
+    Open3.stub(:popen3, [stdin_w, stdout_r, stderr_r, fake_waiter]) do
+      Rubik::Platform.stub(:process_identity, ->(_pid) { raise Errno::ESRCH, "No such process" }) do
+        Rubik::Log.stub(:warn, ->(subsystem, msg) { warnings << [subsystem, msg] }) do
+          t.open
+        end
+      end
+    end
+
+    assert_nil t.instance_variable_get(:@child_identity)
+    assert_equal 1, warnings.size
+    assert_equal :mcp, warnings.first[0]
+    assert_includes warnings.first[1], "child identity detection failed for pid 42424"
+    assert_includes warnings.first[1], "recycled-PID guard"
+  ensure
+    stdout_w&.close unless stdout_w&.closed?
+    stderr_w&.close unless stderr_w&.closed?
+    stdin_r&.close unless stdin_r&.closed?
+    t&.close
+  end
 end

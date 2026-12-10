@@ -5,6 +5,7 @@ require "monitor"
 require "json"
 require "shellwords"
 require_relative "../errors"
+require_relative "../../log"
 require_relative "../../platform"
 require_relative "../../security/guard"
 
@@ -124,7 +125,9 @@ module Rubik
             # recycled PID (the guard in Platform.kill_tree needs it).
             @child_identity = begin
               Rubik::Platform.send(:process_identity, @wait_thr.pid)
-            rescue StandardError
+            rescue StandardError => e
+              Rubik::Log.warn(:mcp, "child identity detection failed for pid #{@wait_thr&.pid} " \
+                                    "(#{e.class}: #{e.message}); teardown loses the recycled-PID guard")
               nil
             end
 

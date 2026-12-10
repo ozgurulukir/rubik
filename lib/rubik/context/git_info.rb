@@ -131,6 +131,10 @@ module Rubik
           mergeable = data["mergeable"].to_s
           if mergeable.casecmp?("UNKNOWN") && attempt < retries.to_i
             attempt += 1
+            # Linear (attempt-scaled) wait is intentional: gh's mergeable
+            # UNKNOWN is a re-poll of an in-flight GitHub computation, not a
+            # transport failure, so the shared exponential transport backoff
+            # (Rubik::LLM::Backoff) does not apply here.
             wait.call(backoff.to_f * attempt)
             next
           end

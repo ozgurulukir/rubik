@@ -382,10 +382,6 @@ module Rubik
         candidate
       end
 
-      def snapshot_paths
-        [@storage_dir, @legacy_storage_dir].compact.flat_map { |dir| glob_snapshots(dir) }
-      end
-
       def glob_snapshots(dir)
         Dir.exist?(dir) ? Dir.glob(File.join(dir, "*.zdeflate")) : []
       end
