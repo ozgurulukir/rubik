@@ -6,6 +6,38 @@ commits, 2026-08-23 → 2026-10-09, see `git log`).
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- **Approval-envelope hardening (issues #851, #852, #853a/b, #854):**
+  interpreter-led `security.auto_approve` entries (`sh`, `bash`, `ruby`,
+  `python3`, `node`, `env`, `xargs`, …) now match only themselves exactly —
+  a bare `ruby` entry no longer admits `ruby -e <code>`; capabilities are
+  normalized (internal whitespace collapsed, one leading `./` stripped)
+  symmetrically for entry and command, and denials carry the exact
+  normalized `capability` plus a `broker_eligible` flag (`true` only for the
+  unknown-command blocks). The dangerous phase now honours the envelope
+  solely for an EXACT, multi-token script-path entry in `auto`/`allow` mode
+  (after the operator allowlist, fallback regex re-run, phase audit), and
+  dangerous denial guidance states the phase is not broker-reachable by
+  continuation or prompt — report the command and stop retrying. Behaviour
+  change: envelopes relying on interpreter continuation must spell out the
+  full exact capability.
+
+### Added
+
+- **Operator-only `!broker` envelope editor (issue #853c):** `!broker show`
+  (aliases `list`/`status`) prints `security.approval_mode`, every
+  `security.auto_approve` entry, and the `security.command_allowlist`
+  entries together, so the operator sees which valve governs which phase
+  (unknown -> envelope/allowlist; dangerous -> allowlist or an exact script
+  envelope entry). `!broker allow "<capability>"` / `remove` edit the
+  envelope (default `:human` audience, agent-vetoed) with authoring-time
+  warnings for exact-only interpreter entries and dangerous-phase
+  non-exact entries, a catastrophic-pattern veto, duplicate/covered
+  handling, and audit logging; entries take effect immediately.
+
 ## [0.18.0] - 2026-12-07
 
 The migration minor: legacy storage project directories now migrate into the
