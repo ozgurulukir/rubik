@@ -21,6 +21,7 @@ module Rubik
 end
 
 require_relative "storage/layout"
+require_relative "storage/jsonl"
 require_relative "storage/store"
 require_relative "storage/legacy_migration"
 require_relative "storage/render"
