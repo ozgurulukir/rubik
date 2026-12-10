@@ -21,18 +21,13 @@ module Rubik
         def branch_or_inherit_buffer(workspace, instance_id:)
           return @buffer_manager unless workspace == "branch" && @buffer_manager
 
-          branch_manager = Rubik::Buffer::Manager.new(
-            root_dir: @buffer_manager.root_dir,
-            additional_roots: @buffer_manager.additional_roots,
-            allowed_external_dirs: @buffer_manager.allowed_external_dirs,
-            allow_external_writes: @buffer_manager.allow_external_writes,
-            guard: @buffer_manager.guard,
-            config: @buffer_manager.config
-          )
-          # A branch manager is built fresh per spawn, so its crash-durability
-          # artifacts are scoped per instance id.
-          branch_manager.snapshot_store = scoped_branch_snapshot_store(instance_id)
-          branch_manager
+          # derive carries the parent's full workspace policy — including the
+          # runtime `--rw` grants, which a field-by-field constructor copy
+          # silently dropped (a branch write to a granted root then failed
+          # with InvalidPathError). The branch still starts clean: no dirty
+          # state, no staging scope, and its own per-instance crash-durable
+          # store (issue #828).
+          @buffer_manager.derive(snapshot_store: scoped_branch_snapshot_store(instance_id))
         end
 
         # Store construction is best-effort: a failure logs and leaves the
