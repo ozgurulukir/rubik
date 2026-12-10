@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "reader"
+
 module Rubik
   class Config
     # Scoped child configuration (AGENTS.md §1.C Unified Context Paradigm).

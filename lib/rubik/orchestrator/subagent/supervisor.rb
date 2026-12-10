@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "monitor"
+require_relative "../../config"
 require_relative "../../errors"
 require_relative "../../platform"
 require_relative "../task_cancellation"
@@ -90,15 +91,15 @@ module Rubik
           @monitor = Monitor.new
           @wait_cond = @monitor.new_cond
           @counter = 0
-          @max_depth = (config&.fetch("subagents.max_depth", 2) || 2).to_i
-          @max_concurrency = (config&.fetch("subagents.max_concurrency", 10) || 10).to_i
-          configured_max_total_steps = config&.fetch("subagents.max_total_steps", Budget::DEFAULT_MAX_TOTAL_STEPS) ||
-                                       Budget::DEFAULT_MAX_TOTAL_STEPS
-          @max_total_steps = [configured_max_total_steps.to_i, 1].max
-          configured_default_steps = config&.fetch("subagents.default_max_steps", Budget::DEFAULT_MAX_STEPS) ||
-                                     Budget::DEFAULT_MAX_STEPS
-          @default_max_steps = [configured_default_steps.to_i, @max_total_steps].min
-          @provider_concurrency = (config&.fetch("subagents.provider_concurrency", 2) || 2).to_i
+          @max_depth = Rubik::Config.get_int(config, "subagents.max_depth", 2)
+          @max_concurrency = Rubik::Config.get_int(config, "subagents.max_concurrency", 10)
+          @max_total_steps = [
+            Rubik::Config.get_int(config, "subagents.max_total_steps", Budget::DEFAULT_MAX_TOTAL_STEPS), 1
+          ].max
+          @default_max_steps = [
+            Rubik::Config.get_int(config, "subagents.default_max_steps", Budget::DEFAULT_MAX_STEPS), @max_total_steps
+          ].min
+          @provider_concurrency = Rubik::Config.get_int(config, "subagents.provider_concurrency", 2)
           @provider_gate = ConcurrencyGate.new(@provider_concurrency)
           # Retained completed-run results (issue #122): session-scoped,
           # redacted, paginated — see ResultArchive.
