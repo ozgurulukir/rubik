@@ -2,8 +2,8 @@
 
 require "time"
 require "json"
+require_relative "../../config"
 require_relative "../../prompt/context_compactor"
-require_relative "../../storage/layout"
 require_relative "../../uris"
 require_relative "deep_ops"
 require_relative "drift"
@@ -77,23 +77,22 @@ module Rubik
         end
 
         # ------------------------------------------------------------------
-        # Sınıf yüzü: çift-diyalekt knob okuması (pruner Service mold'u —
-        # Rubik::Config dotted-path böler, düz Hash tek anahtar sayar) ve
+        # Sınıf yüzü: knob okumaları Rubik::Config.get üzerinden ve
         # oluşturma fabrikası. Konum: Ledger üzerinde, çünkü GoalLedger
         # modülü C sabitlerinin evi olmayı sürdürür (shim < 90 hygiene pin).
         class << self
           def enabled?(config = nil)
-            config_get(config, "goal.ledger.enabled", true)
+            Rubik::Config.get(config, "goal.ledger.enabled", true)
           end
 
           # B'nin knob'u (re-verification): enabled kapalıyken İNERTTİR
           # (coeffect hiç provide edilmez → verifier girişi no-op).
           def verify_enabled?(config = nil)
-            config_get(config, "goal.ledger.verify", true)
+            Rubik::Config.get(config, "goal.ledger.verify", true)
           end
 
           def max_patch_retries(config = nil)
-            config_get(config, "goal.ledger.max_patch_retries", DEFAULT_MAX_RETRIES).to_i
+            Rubik::Config.get(config, "goal.ledger.max_patch_retries", DEFAULT_MAX_RETRIES).to_i
           end
 
           # Model-yüzü sözlük: SchemaVocabulary'ün PRODUCTION_SCHEMA'dan
@@ -138,10 +137,6 @@ module Rubik
             Rubik::Log.warn(:goal_ledger, "goal ledger load from suspend stamp failed " \
                                           "(#{e.class}: #{e.message}); cross-process resume refused")
             nil
-          end
-
-          def config_get(config, key, default = nil)
-            Rubik::Storage::Layout.config_get(config, key, default)
           end
         end
 

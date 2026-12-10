@@ -4,9 +4,9 @@ require "json"
 require "monitor"
 require "time"
 require "fileutils"
+require_relative "../../config"
 require_relative "../../platform"
 require_relative "../../security/redactor"
-require_relative "../../storage/layout"
 require_relative "../../tools/truncator"
 
 module Rubik
@@ -57,7 +57,7 @@ module Rubik
         def initialize(path:, config: nil)
           @path = path.to_s
           @monitor = Monitor.new
-          @max_bytes = [config_get(config, "subagents.journal.max_bytes", DEFAULT_MAX_BYTES).to_i, MIN_MAX_BYTES].max
+          @max_bytes = [Rubik::Config.get(config, "subagents.journal.max_bytes", DEFAULT_MAX_BYTES).to_i, MIN_MAX_BYTES].max
           existing_records = self.class.read(@path).records
           @seq = existing_records.map { |record| record["seq"].to_i }.max || 0
           @bytes = File.exist?(@path) ? File.size(@path) : 0
@@ -314,10 +314,6 @@ module Rubik
         def clip(text, limit)
           value = Rubik::Security::Redactor.redact(text.to_s)
           Rubik::Tools::Truncator.clip(value, limit)
-        end
-
-        def config_get(config, key, default = nil)
-          Rubik::Storage::Layout.config_get(config, key, default)
         end
       end
     end

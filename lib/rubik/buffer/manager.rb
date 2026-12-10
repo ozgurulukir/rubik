@@ -8,7 +8,7 @@ require "monitor"
 require_relative "apply_transaction"
 require_relative "apply_intent_log"
 require_relative "path_validator"
-require_relative "../storage/layout"
+require_relative "../config"
 require_relative "diff"
 require_relative "../errors"
 require_relative "../log"
@@ -55,7 +55,7 @@ module Rubik
         # Only dirs explicitly persisted as read-write regain write access on
         # reload; the rest stay read-only (issue #688). Configs that predate
         # the mode key keep the legacy read-write default.
-        persisted_rw = config && Rubik::Storage::Layout.config_get(config, "workspace.rw_allowed_dirs", nil)
+        persisted_rw = Rubik::Config.get(config, "workspace.rw_allowed_dirs", nil)
         @rw_allowed_dirs = if persisted_rw.nil?
                              Set.new(@allowed_external_dirs)
                            else
@@ -594,16 +594,10 @@ module Rubik
       end
 
       def external_modification_policy
-        raw = if @config.is_a?(Rubik::Config)
-                Rubik::Storage::Layout.config_get(@config, "buffer.on_external_modification", "skip")
-              elsif @config.respond_to?(:dig)
-                @config.dig("buffer", "on_external_modification") ||
-                  (@config["buffer.on_external_modification"] if @config.respond_to?(:[])) ||
-                  "skip"
-              else
-                "skip"
-              end
-        raw.to_s.downcase
+        # Config.get resolves the dotted key across Config instances, flat
+        # and nested Hashes, and nil — the same contract the hand-rolled
+        # triple-dialect block enforced, without the parallel vocabulary.
+        Rubik::Config.get(@config, "buffer.on_external_modification", "skip").to_s.downcase
       end
 
       def disk_hash(rel_path)

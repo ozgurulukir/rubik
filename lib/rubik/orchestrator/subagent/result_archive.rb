@@ -1,9 +1,9 @@
 # frozen_string_literal: true
 
 require "monitor"
+require_relative "../../config"
 require_relative "paging"
 require_relative "../../security/redactor"
-require_relative "../../storage/layout"
 require_relative "../../uris"
 
 module Rubik
@@ -46,9 +46,9 @@ module Rubik
 
         def initialize(config: nil, clock: nil, ttl_seconds: nil, max_runs_per_instance: nil, page_chars: nil)
           @clock = clock || -> { Time.now }
-          @ttl_seconds = (ttl_seconds || config_get(config, "subagents.result_archive.ttl_seconds", DEFAULT_TTL_SECONDS)).to_f
-          @max_runs = (max_runs_per_instance || config_get(config, "subagents.result_archive.max_runs_per_instance", DEFAULT_MAX_RUNS)).to_i
-          @page_chars = (page_chars || config_get(config, "subagents.result_archive.page_chars", DEFAULT_PAGE_CHARS)).to_i
+          @ttl_seconds = (ttl_seconds || Rubik::Config.get(config, "subagents.result_archive.ttl_seconds", DEFAULT_TTL_SECONDS)).to_f
+          @max_runs = (max_runs_per_instance || Rubik::Config.get(config, "subagents.result_archive.max_runs_per_instance", DEFAULT_MAX_RUNS)).to_i
+          @page_chars = (page_chars || Rubik::Config.get(config, "subagents.result_archive.page_chars", DEFAULT_PAGE_CHARS)).to_i
           @max_runs = [@max_runs, 0].max
           @page_chars = @page_chars.clamp(1, MAX_PAGE_CHARS)
           @entries = {} # storage_id => { run => Entry }
@@ -171,10 +171,6 @@ module Rubik
             runs.delete_if { |_run, entry| expired?(entry, now) }
             @entries.delete(sid) if runs.empty?
           end
-        end
-
-        def config_get(config, key, default = nil)
-          Rubik::Storage::Layout.config_get(config, key, default)
         end
       end
     end
