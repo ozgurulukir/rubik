@@ -26,6 +26,23 @@ class TestConfigPersistence < Minitest::Test
     assert_equal 0o600, File.stat(global_file).mode & 0o777
   end
 
+  def test_ensure_owner_only_warns_when_chmod_fails_without_aborting
+    cfg = Rubik::Config.new(root_dir: @temp_root, home_dir: @temp_home)
+    target = File.join(@temp_home, ".rubik", "config.yml")
+    warnings = []
+
+    File.stub(:chmod, ->(*_args) { raise Errno::EPERM, "Operation not permitted" }) do
+      Rubik::Log.stub(:warn, ->(subsystem, msg) { warnings << [subsystem, msg] }) do
+        cfg.send(:ensure_owner_only!, target)
+      end
+    end
+
+    assert_equal 1, warnings.size
+    assert_equal :config, warnings.first[0]
+    assert_includes warnings.first[1], "0600 chmod failed on #{target}"
+    assert_includes warnings.first[1], "Errno::EPERM"
+  end
+
   def test_global_config_persistence_and_retention
     # 1. First session: Set global default model
     cfg1 = Rubik::Config.new(root_dir: @temp_root, home_dir: @temp_home)

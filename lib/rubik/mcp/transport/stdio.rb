@@ -5,6 +5,7 @@ require "monitor"
 require "json"
 require "shellwords"
 require_relative "../errors"
+require_relative "../../log"
 require_relative "../../platform"
 require_relative "../../security/guard"
 
