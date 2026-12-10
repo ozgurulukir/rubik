@@ -211,7 +211,10 @@ module Rubik
           "Dangerous command execution blocked: #{display_command(cmd_str)}",
           kind: :dangerous_pattern,
           blocked_command: display_command(cmd_str),
-          rule_name: "dangerous_pattern"
+          rule_name: "dangerous_pattern",
+          # Catastrophic: never brokerable, no continuation/prompt valve.
+          capability: ApprovalBroker.normalize_capability(cmd_str),
+          broker_eligible: false
         )
       end
 
@@ -236,6 +239,13 @@ module Rubik
         # composed evidence travels on the ExpressionResult itself.
         expression_reason = walk_reason == "dangerous_ast" ? expression_level_reason(ast) : nil
         return true if operator_allowlist_pass?(ast, cmd_str)
+
+        # Issue #852 exception to invariant (b): an EXACT operator envelope
+        # entry naming a script invocation may admit a dangerous-classified
+        # command (auto/allow only; the fallback regex re-runs before the
+        # admission audits). No continuation, no prompt — exactness is the
+        # bound, and catastrophic hits are never admitted.
+        return true if dangerous_envelope_pass?(cmd_str)
 
         block_dangerous_command!(ast, cmd_str, reason: expression_reason || walk_reason, expression_reason: expression_reason)
       end
@@ -400,14 +410,52 @@ module Rubik
         # the exemption is disabled, so safe_probe? would be constantly
         # false and the variant-(a) probe guidance would be dead code.
         raise BlockedWriteError.new(
-          "Dangerous command execution blocked: #{display_command(cmd_str)} (reason: #{reason})",
+          "Dangerous command execution blocked: #{display_command(cmd_str)} (reason: #{reason}) " \
+          "This phase is not broker-reachable for envelope continuation: no auto_approve envelope entry can unblock it " \
+          "unless it exactly names this command (with a script path). Only the operator can admit this, if it is " \
+          "allowlistable: '!allow-cmd add \"<script> <args>\"' (a narrow, multi-token prefix — bare interpreter " \
+          "tokens are refused), or an exact auto_approve envelope entry naming this command. Report the command " \
+          "in your response and stop retrying; the agent itself cannot run these commands.",
           kind: :dangerous_command,
           blocked_command: display_command(cmd_str),
           rule_name: dangerous_rule_name(ast.commands) || (expression_reason ? "expression_level" : "dangerous_pattern"),
           probe_like: probe_shape?(cmd_str),
           segment_report: report,
-          classification_reason: expression_reason
+          classification_reason: expression_reason,
+          # No continuation/prompt valve exists for this phase (#852's exact
+          # script admission is a separate narrow path, not broker
+          # eligibility); capability carries the exact string an operator
+          # would author (#853b).
+          capability: ApprovalBroker.normalize_capability(cmd_str),
+          broker_eligible: false
         )
+      end
+
+      # Dangerous-phase envelope valve (#852): honours the operator envelope
+      # ONLY in auto/allow mode (ask is deliberately excluded — an interactive
+      # prompt for a dangerous-classified command would contradict the
+      # phase's no-broker-reachability guidance) and ONLY for an exact,
+      # ward-checked entry (see ApprovalBroker#dangerous_exact_match: exact
+      # string, ≥2 tokens, script-path token when interpreter-led). The
+      # match itself is pure (no broker record); this gate owns the phase
+      # audit so the admission is greppable as reason approval_broker /
+      # phase dangerous, and the un-bypassable fallback regex runs BEFORE
+      # that audit — a catastrophic hit raises :dangerous_pattern here and
+      # is never admitted, exactly like every other allow path. Denials
+      # record nothing here (block_dangerous_command! audits the block).
+      def dangerous_envelope_pass?(cmd_str)
+        return false unless @approval_broker.respond_to?(:dangerous_exact_match)
+        return false unless ["auto", "allow"].include?(@approval_broker.mode)
+
+        entry = @approval_broker.dangerous_exact_match(cmd_str)
+        return false unless entry
+
+        verify_command_fallback_regex!(cmd_str)
+        @audit.log_audit("allowed_command", command: cmd_str, reason: "approval_broker",
+                                            phase: "dangerous",
+                                            approver: (@approval_broker.mode == "auto" ? "maestro" : "policy"),
+                                            envelope_prefix: entry)
+        true
       end
 
       # True when an interactive approval prompt could actually be shown
@@ -482,7 +530,9 @@ module Rubik
           blocked_command: display_command(cmd_str),
           rule_name: "unknown_command",
           probe_like: probe_shape?(cmd_str),
-          segment_report: nil
+          segment_report: nil,
+          capability: ApprovalBroker.normalize_capability(cmd_str),
+          broker_eligible: true
         )
       end
 
@@ -505,7 +555,9 @@ module Rubik
           blocked_command: display_command(cmd_str),
           rule_name: "approval_unavailable",
           probe_like: probe_shape?(cmd_str),
-          segment_report: nil
+          segment_report: nil,
+          capability: ApprovalBroker.normalize_capability(cmd_str),
+          broker_eligible: true
         )
       end
 
@@ -518,7 +570,9 @@ module Rubik
           blocked_command: display_command(cmd_str),
           rule_name: "parse_ambiguous",
           probe_like: probe_shape?(cmd_str),
-          segment_report: nil
+          segment_report: nil,
+          capability: ApprovalBroker.normalize_capability(cmd_str),
+          broker_eligible: false
         )
       end
 
@@ -590,7 +644,9 @@ module Rubik
           blocked_command: display_command(cmd_str),
           rule_name: "classifier_error",
           probe_like: probe_shape?(cmd_str),
-          segment_report: nil
+          segment_report: nil,
+          capability: ApprovalBroker.normalize_capability(cmd_str),
+          broker_eligible: false
         )
       end
     end

@@ -103,6 +103,36 @@ module Rubik
                   segment_lines
                 elsif (expression_lines = expression_elevation_lines(err, cmd))
                   expression_lines
+                elsif kind == :dangerous_command && !text_munging?(cmd)
+                  # Issue #854: a lone dangerous-classified command (the
+                  # segment variant above only fires for wrapper/multi-
+                  # segment shapes) previously fell through to the generic
+                  # "was denied (rule: …)" lines, which imply a routine
+                  # allowlist retry. The dangerous phase has no broker
+                  # continuation/prompt valve — the only honest remedies are
+                  # an operator-narrowed allowlist entry or an exact
+                  # auto_approve envelope entry (see #852), and the agent
+                  # must stop retrying. Placed AFTER the probe/segment/
+                  # expression variants so richer renderings keep priority,
+                  # and text-munging commands keep their native-tools
+                  # variant below (the dangerous guard is the !cmd-first
+                  # clause so sed/awk/perl/python/ruby keep steering to
+                  # read_file → replace_file_content). The first line keeps
+                  # the historical concise "was denied (rule: …)" phrasing
+                  # and stays single-line (module contract); the phase
+                  # steer rides the following lines — never into the
+                  # message, whose "(reason: …)" tail the gate owns.
+                  capability = err.respond_to?(:capability) ? err.capability : nil
+                  exact_cmd = capability || cmd
+                  [
+                    "Security blocked: `#{cmd || 'command'}` was denied (rule: #{rule || 'unknown'}).",
+                    "This dangerous command is not broker-reachable by envelope continuation or prompt — only an exact operator admission can open it, if allowlistable.",
+                    "If genuinely required and safe, the operator can allowlist it once:",
+                    "  !allow-cmd add #{quoted}",
+                    "or author the exact string as a security.auto_approve envelope entry (auto/allow mode):",
+                    "  \"#{exact_cmd}\"",
+                    "Report the command to the operator and stop retrying; the agent itself cannot run it."
+                  ]
                 elsif text_munging?(cmd)
                   [
                     "Security blocked: shell text-munging is not allowed for file edits.",
@@ -167,6 +197,7 @@ module Rubik
                  "or the operator can allowlist #{wrapper ? 'once' : 'each one'}:"
         entries.first(SEGMENT_HINT_LIMIT).each { |e| lines << %(  !allow-cmd add "#{e}") }
         lines << "(segment-level entries only cover top-level commands, not wrapped scripts)" if wrapper
+        lines << "This phase is not broker-reachable by continuation or prompt; report the command and stop retrying."
         lines
       end
 
