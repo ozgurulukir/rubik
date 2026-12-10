@@ -91,6 +91,9 @@ module Rubik
       # deliberately NOT here: a read timeout on a non-streaming LLM call
       # means the server is still generating, and re-sending the full payload
       # would silently duplicate work (the original 2-minute freeze).
+      # The subagent retry plane classifies by name via
+      # Rubik::LLM.transient_error? (llm/transient.rb) — a deliberate
+      # superset of this list; add new classes to both, consciously.
       RETRYABLE_ERRORS = [
         Net::OpenTimeout,
         Errno::ECONNRESET, Errno::ECONNABORTED, Errno::ECONNREFUSED,
