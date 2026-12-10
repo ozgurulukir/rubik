@@ -131,6 +131,47 @@ module Rubik
         end
       end
 
+      # Builds a child manager carrying this manager's complete workspace
+      # policy — roots, external dirs, write modes, guard, config, plus the
+      # LIVE read-write grant sets. The constructor seeds grant modes from
+      # persisted config only, so policy copies that re-run it (branch
+      # subagent spawns) silently dropped every `--rw` grant added after
+      # boot via `!workspace add --rw` / `!allow-dir --rw`, and the branch
+      # then blocked its writes on already-granted roots. Dirty-buffer
+      # state, the staging scope, the event bus and the snapshot store are
+      # deliberately not inherited: a derived manager starts clean and
+      # scopes its own durability artifacts.
+      def derive(snapshot_store: nil)
+        # The grant sets are monitor-guarded live state (add_root /
+        # add_allowed_dir mutate them under the lock); read them the same way.
+        # Monitor is reentrant, so derived managers may derive further.
+        @monitor.synchronize do
+          child = Manager.new(
+            root_dir: @root_dir,
+            additional_roots: @additional_roots.dup,
+            allowed_external_dirs: @allowed_external_dirs.dup,
+            allow_external_writes: @allow_external_writes,
+            guard: @guard,
+            config: @config
+          )
+          child.inherit_runtime_grants(@rw_roots.dup, @rw_allowed_dirs.dup)
+          child.snapshot_store = snapshot_store
+          child
+        end
+      end
+
+      protected
+
+      # derive()'s graft seam: granting is an explicit add_root /
+      # add_allowed_dir act, so the constructor takes no grant arguments —
+      # the parent hands over its live sets here instead.
+      def inherit_runtime_grants(rw_roots, rw_allowed_dirs)
+        @rw_roots = rw_roots
+        @rw_allowed_dirs = rw_allowed_dirs
+      end
+
+      public
+
       def sanitize_path(path, for_write: false)
         expanded = begin
           File.expand_path(path.to_s, @root_dir)

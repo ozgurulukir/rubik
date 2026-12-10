@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../../llm/backoff"
+require_relative "../../llm/transient"
 require_relative "../../storage/layout"
 
 module Rubik
@@ -58,14 +59,13 @@ module Rubik
           transient_exception_class?(err)
         end
 
+        # Class-shape matching lives in one home now (llm/transient.rb):
+        # Rubik::LLM.transient_error? is a superset of the client's
+        # RETRYABLE_ERRORS rescue list, so a network flap the client would
+        # retry (ECONNABORTED / ENETUNREACH / EHOSTUNREACH / ETIMEDOUT)
+        # no longer prematurely fails the whole subagent step.
         def transient_exception_class?(err)
-          name = err.class.name.to_s
-          name.include?("Timeout") ||
-            name.include?("Socket") ||
-            name.include?("ECONNRESET") ||
-            name.include?("ECONNREFUSED") ||
-            name.include?("EPIPE") ||
-            name.include?("EOFError")
+          Rubik::LLM.transient_error?(err)
         end
 
         def retry_transient(config: nil, gate: nil, max_retries: nil, backoff_base: nil, on_retry: nil, &block)
