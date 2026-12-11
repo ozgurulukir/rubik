@@ -272,6 +272,14 @@ module Rubik
         DiagnosticReporter.render_file_not_found(path, candidates: candidates)
       end
 
+      # One home for the invalid-path disclosure shared by the buffer-bound
+      # write tools (write_file, replace_file_content) — identical text, or
+      # the two sites drift apart on the next message tweak.
+      def self.invalid_path_error(path)
+        "Error: Invalid file path '#{path}'. Path must be a valid file path relative to the " \
+          "project root (e.g. 'lib/app.rb', 'Gemfile') or an authorized absolute path."
+      end
+
       def to_h
         schema = @params_schema
         if !@allow_additional_properties && schema.is_a?(Hash)

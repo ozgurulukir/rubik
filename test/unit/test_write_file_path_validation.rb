@@ -114,6 +114,37 @@ class TestWriteFilePathValidation < Minitest::Test
     assert_equal 1, spy.calls, "a failed write must not be blindly retried with the same arguments"
   end
 
+  def test_write_renders_io_error_when_buffer_baseline_hits_a_deleted_file
+    # TOCTOU: the buffer checks File.file? then reads the baseline via
+    # File.binread — a concurrently deleted file raises Errno::ENOENT inside
+    # the write span. It must render as an io error, not escape as a crash.
+    # (ArgumentError stays loud: the no-retry contract above pins it.)
+    spy = Class.new do
+      def write(_path, _content)
+        raise Errno::ENOENT, "lib/app.rb"
+      end
+    end.new
+    tool = Rubik::Tools::WriteFileTool.new(spy)
+
+    res = tool.execute("path" => "lib/app.rb", "content" => "puts 1")
+    assert_includes res.to_s, "FILE ACCESS ERROR"
+    assert_includes res.to_s, "I could not write `lib/app.rb`"
+    assert_includes res.to_s, "Errno::ENOENT"
+  end
+
+  def test_write_keeps_permission_denied_rendering_ahead_of_the_io_error_arm
+    spy = Class.new do
+      def write(_path, _content)
+        raise Errno::EACCES, "lib/app.rb"
+      end
+    end.new
+    tool = Rubik::Tools::WriteFileTool.new(spy)
+
+    res = tool.execute("path" => "lib/app.rb", "content" => "puts 1")
+    assert_includes res.to_s, "PERMISSION DENIED"
+    refute_includes res.to_s, "FILE ACCESS ERROR", "EACCES must keep its dedicated rendering"
+  end
+
   def test_valid_nested_path
     result = @tool.execute("path" => "src/main.go", "content" => "package main")
     assert_includes result, "Successfully wrote"
