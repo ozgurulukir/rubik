@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require_relative "../../storage/layout"
+require_relative "../../config"
 
 module Rubik
   module REPL
@@ -25,7 +25,7 @@ module Rubik
         def enabled?(config = nil)
           return false if ENV["RUBIK_TEST"] == "1" && ENV["RUBIK_PRUNER_FORCE"] != "1"
 
-          config_get(config, "subagents.pruner.enabled", true)
+          Rubik::Config.get(config, "subagents.pruner.enabled", true)
         end
 
         def bind(context_or_manager, config: nil, event_bus: nil)
@@ -63,13 +63,6 @@ module Rubik
           ctx.provide(Rubik::Coeffects::PRUNER, harness)
           context_or_manager.reconcile_all if context_or_manager.respond_to?(:reconcile_all)
           harness
-        end
-
-        # Noktalı anahtar okuması iki config şeklinde de aynı çalışsın
-        # (maestro_gate.rb:38-40 düzeni): Rubik::Config#fetch noktalı yolu
-        # böler, düz Hash hepsini tek anahtar sayar → dig'e düş.
-        def config_get(config, key, default = nil)
-          Rubik::Storage::Layout.config_get(config, key, default)
         end
       end
     end
