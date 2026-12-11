@@ -170,6 +170,25 @@ class TestGuardClassifierFailClosed < Minitest::Test
     assert_equal "synthesis_layers", crash["details"]["decision"]
   end
 
+  def test_classifier_exception_warn_escapes_control_characters_with_class_prefix
+    # Log-injection armor: exception messages come from unbounded internals
+    # and cannot be proven command-free, so the warn path must escape
+    # control characters and carry the error class like the fail-closed arm.
+    forged = ->(*) { raise StandardError, "boom\n[SECURITY] forged allow" }
+    warns = []
+    Rubik::Security::Classifier.stub(:classify, forged) do
+      Rubik::Log.stub(:warn, ->(_sub, msg) { warns << msg }) do
+        assert @guard.verify_synthesis_source!("->(args) { args.fetch('x') }")
+      end
+    end
+
+    warn_line = warns.find { |w| w.include?("AST classification error") }
+    refute_nil warn_line, "the synthesis seam must warn on classifier crashes"
+    assert_includes warn_line, "StandardError:", "the warn must carry the error class"
+    assert_includes warn_line, '\n', "the newline must be escaped, not raw"
+    refute warn_line.match?(/\n/), "warn output must not carry raw control characters"
+  end
+
   # ── ambiguous parse (real tree-sitter syntax error) → fail closed ─────
 
   def test_ambiguous_parse_blocks_otherwise_safe_command

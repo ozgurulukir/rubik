@@ -383,6 +383,16 @@ class TestSubagentTools < Minitest::Test
                  "model-supplied wait timeouts must not reach the supervisor unbounded"
   end
 
+  def test_manage_subagents_kill_all_reports_success_even_on_falsy_kill_all
+    # kill_all's success message must not depend on the truthiness of the
+    # supervisor's return value (it flows through a ConditionVariable today).
+    sup = DummySupervisor.new(root_dir: "/tmp/fake_ws")
+    sup.kill_all_result = nil
+
+    res = Rubik::Tools::ManageSubagentsTool.new(supervisor: sup).execute(action: "kill_all")
+    assert_includes res.to_s, "All active subagents have been terminated."
+  end
+
   def test_manage_subagents_status_clamps_timeout_to_maximum
     sup = DummySupervisor.new(root_dir: "/tmp/fake_ws")
     inst = DummySubagentInstance.new(id: "subagent-1", state: :running, root_dir: "/tmp/fake_ws")

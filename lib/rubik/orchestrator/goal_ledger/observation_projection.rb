@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "../../config"
 require_relative "../../prompt/conversation_rows"
-require_relative "../../storage/layout"
 
 module Rubik
   module Orchestrator
@@ -34,7 +34,7 @@ module Rubik
 
           enabled = Ledger.enabled?(config)
           unless enabled
-            if config_get(config, "goal.ledger.observe_projection", true) && deps.respond_to?(:runtime_manager)
+            if Rubik::Config.get(config, "goal.ledger.observe_projection", true) && deps.respond_to?(:runtime_manager)
               dmesg = Rubik::Coeffects.get(deps.runtime_manager&.context, Rubik::Coeffects::DMESG)
               if dmesg.respond_to?(:log)
                 dmesg.log(:orchestrator, :warn,
@@ -43,18 +43,14 @@ module Rubik
             end
             return nil
           end
-          return nil unless config_get(config, "goal.ledger.observe_projection", true)
+          return nil unless Rubik::Config.get(config, "goal.ledger.observe_projection", true)
 
           ledger = Rubik::Coeffects.get(deps.runtime_manager&.context, Rubik::Coeffects::GOAL_LEDGER)
           return nil unless ledger.respond_to?(:rev)
           return nil unless ledger.rev.is_a?(Integer) && ledger.rev >= 1
 
-          window = config_get(config, "goal.ledger.observe_window", 5).to_i
+          window = Rubik::Config.get(config, "goal.ledger.observe_window", 5).to_i
           Directive.new(ledger: ledger, window: [window, 1].max, deps: deps)
-        end
-
-        def config_get(config, key, default = nil)
-          Rubik::Storage::Layout.config_get(config, key, default)
         end
       end
 

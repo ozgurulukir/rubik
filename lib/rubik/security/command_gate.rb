@@ -319,7 +319,7 @@ module Rubik
       # (DANGEROUS_SYNTHESIS_PATTERNS + RubyVM walk) after this gate.
       def handle_classifier_failure!(cmd_str, error, allow_unknown:)
         if allow_unknown
-          Rubik::Log.warn(:security, "AST classification error on non-shell input, continuing to synthesis deny layers: #{display_command(error.message)}")
+          Rubik::Log.warn(:security, "AST classification error on non-shell input, continuing to synthesis deny layers: #{error.class}: #{display_command(error.message)}")
           @audit.log_audit("classifier_error", command: cmd_str, reason: "#{error.class}: #{error.message}",
                                                decision: "synthesis_layers")
         else
@@ -385,10 +385,6 @@ module Rubik
         true
       end
 
-      # Report assembly for the dangerous-classification block path, fail-soft
-      # to nil: enrichment must never be able to un-block, so a bug in the
-      # report walk downgrades to nil here and the raise in
-      # block_dangerous_command! still fires.
       # Report assembly delegates to Security::SegmentReport (#500), fail-soft
       # to nil: enrichment must never be able to un-block, so a bug in the
       # report walk downgrades to nil here and the raise in

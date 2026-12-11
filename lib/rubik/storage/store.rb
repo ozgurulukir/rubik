@@ -8,6 +8,7 @@ require "fileutils"
 require_relative "../platform"
 require_relative "../uris"
 require_relative "layout"
+require_relative "jsonl"
 require_relative "folding"
 require_relative "ranking"
 require_relative "search"
@@ -637,21 +638,13 @@ module Rubik
       def parse_records_file(path)
         records = []
         skipped = []
-        File.foreach(path, encoding: "UTF-8") do |line|
-          stripped = line.strip
-          next if stripped.empty?
-
-          parsed = begin
-            JSON.parse(stripped.valid_encoding? ? stripped : stripped.scrub)
-          rescue JSON::ParserError
-            nil
-          end
-          if parsed.is_a?(Hash)
-            records << parsed
+        Jsonl.each_row(path) do |row, raw|
+          if row
+            records << row
           else
             # Keep the raw line: write_records quarantines it before the
             # parsed set is rewritten, so a torn row is never silently lost.
-            skipped << stripped
+            skipped << raw
           end
         end
         [records, skipped]
