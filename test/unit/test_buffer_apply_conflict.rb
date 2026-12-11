@@ -52,6 +52,35 @@ class TestBufferApplyConflict < Minitest::Test
     assert_equal "buffered content\n", File.read(file_path)
   end
 
+  def test_external_modification_policy_reads_flat_dotted_keys
+    file_path = File.join(@temp_dir, "test.txt")
+    File.binwrite(file_path, "initial content\n")
+
+    config = { "buffer.on_external_modification" => "overwrite" }
+    manager = Rubik::Buffer::Manager.new(root_dir: @temp_dir, config: config, event_bus: @event_bus)
+    manager.read("test.txt")
+    manager.write("test.txt", "buffered content\n")
+    File.binwrite(file_path, "external modified content\n")
+
+    assert_equal ["test.txt"], manager.apply!,
+                 "a flat dotted config key must resolve like the nested shape"
+  end
+
+  def test_external_modification_policy_defaults_to_skip_without_config
+    file_path = File.join(@temp_dir, "test.txt")
+    File.binwrite(file_path, "initial content\n")
+
+    manager = Rubik::Buffer::Manager.new(root_dir: @temp_dir, config: nil, event_bus: @event_bus)
+    manager.read("test.txt")
+    manager.write("test.txt", "buffered content\n")
+    File.binwrite(file_path, "external modified content\n")
+
+    applied = manager.apply!
+
+    assert_empty applied, "a nil config must fall back to the skip policy"
+    assert_equal ["test.txt"], manager.last_conflicts
+  end
+
   def test_apply_emits_buffer_apply_conflict_event
     file_path = File.join(@temp_dir, "conflict.txt")
     File.binwrite(file_path, "version 1\n")

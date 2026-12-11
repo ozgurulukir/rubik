@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require_relative "../../storage/layout"
+require_relative "../../config"
 
 module Rubik
   module Orchestrator
@@ -44,7 +44,7 @@ module Rubik
 
         def pause_on_error!(error, wait_timeout = nil)
           timeout = wait_timeout ||
-                    Rubik::Storage::Layout.config_get(@config, "subagents.error_wait_timeout", nil) ||
+                    Rubik::Config.get(@config, "subagents.error_wait_timeout", nil) ||
                     Resilience::DEFAULT_ERROR_WAIT_TIMEOUT
           payload = nil
           @monitor.synchronize do
@@ -82,7 +82,7 @@ module Rubik
         end
 
         def pause_and_await_budget_expansion!(wait_timeout = nil)
-          timeout = wait_timeout || Rubik::Storage::Layout.config_get(@config, "subagents.budget_wait_timeout", 180) || 180
+          timeout = wait_timeout || Rubik::Config.get(@config, "subagents.budget_wait_timeout", 180) || 180
           payload = nil
           @monitor.synchronize do
             return false unless executing?
@@ -143,7 +143,7 @@ module Rubik
         # (issue #553). A non-positive configured value falls back to the
         # resilience default so a parked worker can never wait unbounded.
         def budget_exhausted_ttl
-          raw = Rubik::Storage::Layout.config_get(@config, "subagents.error_wait_timeout", nil)
+          raw = Rubik::Config.get(@config, "subagents.error_wait_timeout", nil)
           ttl = raw.nil? ? Resilience::DEFAULT_ERROR_WAIT_TIMEOUT : raw.to_f
           ttl.positive? ? ttl : Resilience::DEFAULT_ERROR_WAIT_TIMEOUT
         end
@@ -194,12 +194,12 @@ module Rubik
         end
 
         def auto_resume_after_seconds
-          raw = Rubik::Storage::Layout.config_get(@config, "subagents.auto_resume_after", 0)
+          raw = Rubik::Config.get(@config, "subagents.auto_resume_after", 0)
           raw.nil? ? 0.0 : raw.to_f
         end
 
         def max_auto_resumes
-          raw = Rubik::Storage::Layout.config_get(@config, "subagents.max_auto_resumes", 3)
+          raw = Rubik::Config.get(@config, "subagents.max_auto_resumes", 3)
           raw.nil? ? 3 : raw.to_i
         end
 

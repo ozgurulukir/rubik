@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require_relative "../../storage/layout"
+require_relative "../../config"
 
 module Rubik
   module Orchestrator
@@ -28,8 +28,8 @@ module Rubik
         # them, and wake the wait plane. Returns the resumed ids. Safe to
         # call directly (tests, future seams) as well as from the reaper.
         def auto_resume_sweep
-          after = Rubik::Storage::Layout.config_get(@config, "subagents.auto_resume_after", 0).to_f
-          max_resumes = Rubik::Storage::Layout.config_get(@config, "subagents.max_auto_resumes", 3).to_i
+          after = Rubik::Config.get(@config, "subagents.auto_resume_after", 0).to_f
+          max_resumes = Rubik::Config.get(@config, "subagents.max_auto_resumes", 3).to_i
           return [] unless after.positive? && max_resumes.positive?
 
           now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
@@ -73,8 +73,8 @@ module Rubik
         # waits more than one increment.
         def start_auto_resume_reaper!
           @sweep_stop = false
-          after = Rubik::Storage::Layout.config_get(@config, "subagents.auto_resume_after", 0).to_f
-          max_resumes = Rubik::Storage::Layout.config_get(@config, "subagents.max_auto_resumes", 3).to_i
+          after = Rubik::Config.get(@config, "subagents.auto_resume_after", 0).to_f
+          max_resumes = Rubik::Config.get(@config, "subagents.max_auto_resumes", 3).to_i
           return unless after.positive? && max_resumes.positive?
 
           @auto_resume_thread = Thread.new do

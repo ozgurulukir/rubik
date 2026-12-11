@@ -49,29 +49,22 @@ class TestStorageLayoutConfig < Minitest::Test
     assert_equal "miss", Layout.config_get(fetcher, "other.key", "miss")
   end
 
-  def test_converged_callers_delegate_to_layout_config_get
+  def test_converged_callers_read_through_config_get
     cfg = { "foo.bar" => 42, "nested" => { "baz" => 99 } }
 
-    # Journal
-    journal = Rubik::Orchestrator::Subagent::Journal.allocate
-    assert_equal 42, journal.send(:config_get, cfg, "foo.bar", 0)
-    assert_equal 99, journal.send(:config_get, cfg, "nested.baz", 0)
+    assert_equal 42, Rubik::Config.get(cfg, "foo.bar", 0)
+    assert_equal 99, Rubik::Config.get(cfg, "nested.baz", 0)
 
-    # ResultArchive
-    archive = Rubik::Orchestrator::Subagent::ResultArchive.new(config: cfg)
-    assert_equal 42, archive.send(:config_get, cfg, "foo.bar", 0)
-    assert_equal 99, archive.send(:config_get, cfg, "nested.baz", 0)
-
-    # Ledger
-    assert_equal 42, Rubik::Orchestrator::GoalLedger::Ledger.send(:config_get, cfg, "foo.bar", 0)
-    assert_equal 99, Rubik::Orchestrator::GoalLedger::Ledger.send(:config_get, cfg, "nested.baz", 0)
-
-    # ObservationProjection
-    assert_equal 42, Rubik::Orchestrator::GoalLedger::ObservationProjection.send(:config_get, cfg, "foo.bar", 0)
-    assert_equal 99, Rubik::Orchestrator::GoalLedger::ObservationProjection.send(:config_get, cfg, "nested.baz", 0)
-
-    # Pruner::Service
-    assert_equal 42, Rubik::REPL::Pruner::Service.send(:config_get, cfg, "foo.bar", 0)
-    assert_equal 99, Rubik::REPL::Pruner::Service.send(:config_get, cfg, "nested.baz", 0)
+    # The read seam has one home on Config: no caller may regrow a private
+    # config_get shim that just re-delegates to Layout.config_get.
+    [Rubik::Orchestrator::Subagent::Journal,
+     Rubik::Orchestrator::Subagent::ResultArchive,
+     Rubik::Orchestrator::GoalLedger::Ledger,
+     Rubik::Orchestrator::GoalLedger::ObservationProjection,
+     Rubik::REPL::Pruner::Service].each do |klass|
+      refute klass.respond_to?(:config_get), "#{klass} must not re-grow a class-level config_get shim"
+      refute klass.method_defined?(:config_get), "#{klass} must not re-grow a config_get shim"
+      refute klass.private_method_defined?(:config_get), "#{klass} must not re-grow a private config_get shim"
+    end
   end
 end

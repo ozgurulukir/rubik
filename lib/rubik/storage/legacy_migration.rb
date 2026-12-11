@@ -6,6 +6,7 @@ require "time"
 require_relative "../log"
 require_relative "../platform"
 require_relative "layout"
+require_relative "jsonl"
 require_relative "store"
 
 module Rubik
@@ -336,15 +337,8 @@ module Rubik
         extras = []
         return [rows, extras] unless File.file?(path)
 
-        File.read(path, encoding: "UTF-8").scrub.split("\n").each do |line|
-          next if line.strip.empty?
-
-          parsed = begin
-            JSON.parse(line)
-          rescue JSON::ParserError
-            nil
-          end
-          parsed.is_a?(Hash) ? rows << parsed : extras << line
+        Jsonl.each_row(path) do |row, raw|
+          row ? rows << row : extras << raw
         end
         [rows, extras]
       end
