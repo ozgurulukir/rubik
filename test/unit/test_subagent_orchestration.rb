@@ -28,6 +28,51 @@ class TestSubagentOrchestration < Minitest::Test
     remove_temp_dir(@ws_root) if @ws_root
   end
 
+  # Event-bus double recording subscribe/unsubscribe pairs, shaped after
+  # EventBus#subscribe/#unsubscribe.
+  class RecordingEventBus
+    attr_reader :subscribed_events, :unsubscribed_events
+
+    def initialize
+      @subscribed_events = []
+      @unsubscribed_events = []
+    end
+
+    def subscribe(event_name, &block)
+      @subscribed_events << event_name
+      block
+    end
+
+    def unsubscribe(event_name, _listener)
+      @unsubscribed_events << event_name
+    end
+  end
+
+  class RecordingRouter
+    attr_reader :task_types
+
+    def initialize(model: "routed-model")
+      @model = model
+      @task_types = []
+    end
+
+    def route(task_type:)
+      @task_types << task_type
+      { provider: "stub-provider", model: @model }
+    end
+  end
+
+  def build_supervisor(event_bus: nil, router: nil, root_context: @root_context)
+    Rubik::Orchestrator::Subagent::Supervisor.new(
+      root_context: root_context,
+      buffer_manager: @buffer_manager,
+      tool_registry: @tool_registry,
+      root_dir: @ws_root,
+      event_bus: event_bus,
+      router: router
+    )
+  end
+
   # =========================================================================
   # 1. Linux Init Tree & Hierarchy Tests
   # =========================================================================
@@ -495,6 +540,72 @@ class TestSubagentOrchestration < Minitest::Test
     assert inst.context.disposed?, "Child context must be disposed upon completion"
     assert_equal baseline_disposables, @root_context.disposable_count,
                  "Root context disposables must return to baseline after subagent completion"
+  end
+
+  # =========================================================================
+  # 13b. Supervisor disposable pairing & model alias routing
+  # =========================================================================
+
+  def test_supervisor_dispose_unsubscribes_every_wake_subscription
+    # Effects pair with their inverses at application: the wake subscriptions
+    # and the shutdown disposable must be registered together, so disposing
+    # the root context unsubscribes every event the supervisor created.
+    bus = RecordingEventBus.new
+    shutdowns = 0
+    sup = Class.new(Rubik::Orchestrator::Subagent::Supervisor) do
+      define_method(:shutdown_all) { shutdowns += 1 }
+    end
+    @supervisor = sup.new(
+      root_context: @root_context,
+      buffer_manager: @buffer_manager,
+      tool_registry: @tool_registry,
+      root_dir: @ws_root,
+      event_bus: bus
+    )
+
+    subscribed = bus.subscribed_events.dup
+    assert_equal 4, subscribed.length, "completed + error_paused + budget_exhausted + question wakes"
+    assert_empty bus.unsubscribed_events
+
+    @root_context.dispose
+    assert_equal subscribed.sort, bus.unsubscribed_events.sort,
+                 "disposing the root context must unsubscribe every wake subscription"
+    assert_equal 1, shutdowns, "the disposable must run shutdown_all once"
+  end
+
+  def test_supervisor_without_disposable_context_never_subscribes
+    # A root context that cannot hold the inverse must not accumulate
+    # unpaired wake subscriptions — the guard precedes the subscribe block.
+    bus = RecordingEventBus.new
+    @supervisor = build_supervisor(event_bus: bus, root_context: Object.new)
+
+    assert_empty bus.subscribed_events
+    assert_empty @supervisor.instances
+  end
+
+  def test_model_alias_routing_maps_tier_aliases_to_router_roles
+    router = RecordingRouter.new
+    @supervisor = build_supervisor(router: router)
+
+    assert_equal ["stub-provider", "routed-model"], @supervisor.send(:resolve_provider_and_model, "flash")
+    assert_equal ["stub-provider", "routed-model"], @supervisor.send(:resolve_provider_and_model, "Flash_Lite")
+    assert_equal ["stub-provider", "routed-model"], @supervisor.send(:resolve_provider_and_model, "fast")
+    assert_equal ["stub-provider", "routed-model"], @supervisor.send(:resolve_provider_and_model, "pro")
+    assert_equal ["stub-provider", "routed-model"], @supervisor.send(:resolve_provider_and_model, "advanced")
+    assert_equal [:fast, :fast, :fast, :advanced, :advanced], router.task_types
+  end
+
+  def test_model_alias_routing_passes_unknown_models_through_as_custom
+    router = RecordingRouter.new
+    @supervisor = build_supervisor(router: router)
+
+    assert_equal ["stub-provider", "my-fine-tune"], @supervisor.send(:resolve_provider_and_model, "my-fine-tune")
+    assert_equal [:default], router.task_types
+
+    # inherit / blank requests ride the routed model instead of passing through
+    assert_equal ["stub-provider", "routed-model"], @supervisor.send(:resolve_provider_and_model, "inherit")
+    assert_equal ["stub-provider", "routed-model"], @supervisor.send(:resolve_provider_and_model, "  ")
+    assert_equal [:default, :default, :default], router.task_types
   end
 
   # =========================================================================

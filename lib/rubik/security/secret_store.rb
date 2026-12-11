@@ -396,6 +396,10 @@ module Rubik
         end
 
         def delete(name)
+          # Owner-only first: atomic_write preserves the target's existing
+          # mode, so a store that somehow went world-readable must be
+          # remediated here rather than preserved by the replace.
+          ensure_owner_only!
           data = read_all
           data.delete(name)
           atomic_replace(data)
@@ -419,27 +423,15 @@ module Rubik
         end
 
         def atomic_replace(data)
-          dir = File.dirname(@path)
-          FileUtils.mkdir_p(dir)
-          # Tempfile.new (NOT the block form of Tempfile.create, which
-          # unlinks the file when the block exits): the temp file must
-          # SURVIVE until the rename, and must be CLOSED before it —
-          # Windows refuses to rename an open file.
-          tmp = Tempfile.new("rubik-secrets-", dir)
-          begin
-            tmp.write(YAML.dump(data))
-            tmp.flush
-            tmp.chmod(0o600)
-            tmp.close
-            # No delete-then-rename fallback: removing the destination first
-            # would open a window where the store reads as empty and, if the
-            # second rename failed, lose every secret with no backup.
-            File.rename(tmp.path, @path)
-          ensure
-            tmp.close
-            tmp.unlink
-          end
-        rescue SystemCallError => e
+          # Crash-durable replace via Platform::FileSystem (issue #811
+          # discipline): O_EXCL temp, fail-closed data fsync, rename retry,
+          # best-effort parent-dir fsync. The mode comes from the target
+          # itself — write/delete both run ensure_owner_only! first, so the
+          # replaced store stays 0600. Durability failures surface as the
+          # store's own Error: callers (secret policy, !secrets) rescue
+          # SecretStore::Error only.
+          Rubik::Platform.atomic_write(@path, YAML.dump(data))
+        rescue Rubik::Platform::DurabilityError, SystemCallError => e
           raise Error, "secret file store write failed: #{e.message}"
         end
 

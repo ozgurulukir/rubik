@@ -76,7 +76,68 @@ class TestSecretStore < Minitest::Test
     assert File.exist?(path), "the store must not be deleted when the rename fails"
     assert_equal original, File.binread(path)
     assert_nil backend.read("providers.anthropic.api_key")
-    assert Dir.glob(File.join(@temp_dir, "rubik-secrets-*")).empty?, "temp file leaked"
+    assert Dir.glob(File.join(@temp_dir, "secrets.yml.tmp.*")).empty?, "temp file leaked"
+  end
+
+  def test_failed_fsync_surfaces_as_store_error_and_keeps_store_intact
+    # Issue #811 discipline: a data fsync failure means durability cannot be
+    # established — the store must report the failure (as its own Error, the
+    # only class callers rescue) and keep the previous store bytes verbatim.
+    skip "Windows does not model POSIX file modes" if Rubik::Platform.windows?
+
+    path = File.join(@temp_dir, "secrets.yml")
+    backend = Rubik::Security::SecretStore::FileBackend.new(path)
+    backend.write("providers.openai.api_key", FAKE)
+    original = File.binread(path)
+
+    real_open = File.method(:open)
+    File.stub(:open, lambda { |path_arg, *args, &blk|
+      if path_arg.to_s.include?(".tmp.")
+        blk.call(FailingFsyncIO.new)
+      else
+        real_open.call(path_arg, *args, &blk)
+      end
+    }) do
+      assert_raises(Rubik::Security::SecretStore::Error) do
+        backend.write("providers.anthropic.api_key", "sk-test-second-value")
+      end
+    end
+
+    assert_equal original, File.binread(path), "a durability failure must not replace the store"
+    assert_equal FAKE, backend.read("providers.openai.api_key")
+    assert Dir.glob(File.join(@temp_dir, "secrets.yml.tmp.*")).empty?, "temp file leaked"
+  end
+
+  def test_delete_remediates_a_world_readable_store_to_owner_only
+    # atomic_write preserves the target's existing mode, so a store that
+    # somehow went 0644 must be pulled back to owner-only before replace.
+    skip "Windows does not model POSIX file modes" if Rubik::Platform.windows?
+
+    path = File.join(@temp_dir, "secrets.yml")
+    File.write(path, YAML.dump({}))
+    File.chmod(0o644, path)
+    backend = Rubik::Security::SecretStore::FileBackend.new(path)
+
+    backend.delete("providers.openai.api_key")
+
+    assert_equal 0o600, File.stat(path).mode & 0o777,
+                 "delete must not preserve a permissive store mode"
+  end
+
+  # Temp-file IO whose data fsync fails (mirrors the trust-store power-cut
+  # fake): write and flush succeed, durability does not.
+  class FailingFsyncIO
+    def write(*)
+      true
+    end
+
+    def flush = true
+
+    def fsync
+      raise Errno::EIO, "simulated fsync failure"
+    end
+
+    def close = true
   end
 
   def test_file_backend_survives_corrupt_store
