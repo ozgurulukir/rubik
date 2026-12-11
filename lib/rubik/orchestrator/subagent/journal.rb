@@ -7,6 +7,7 @@ require "fileutils"
 require_relative "../../platform"
 require_relative "../../security/redactor"
 require_relative "../../storage/layout"
+require_relative "../../storage/jsonl"
 require_relative "../../tools/truncator"
 
 module Rubik
@@ -186,15 +187,8 @@ module Rubik
           skipped = 0
           return Read.new(records: records, skipped: skipped, truncated: false) unless File.exist?(path)
 
-          File.foreach(path, encoding: "UTF-8") do |line|
-            next if line.strip.empty?
-
-            row = begin
-              JSON.parse(line.scrub)
-            rescue JSON::ParserError
-              nil
-            end
-            if row.is_a?(Hash) && row["seq"]
+          Storage::Jsonl.each_row(path) do |row, _raw|
+            if row && row["seq"]
               records << row
             else
               skipped += 1
