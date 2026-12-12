@@ -9,6 +9,7 @@ require_relative "../../orchestrator/subagent/budget"
 require_relative "../../orchestrator/subagent/notices"
 require_relative "../../orchestrator/subagent/narration"
 require_relative "../../orchestrator/subagent/conversation_id"
+require_relative "../../orchestrator/subagent/model_tiers"
 require_relative "../../orchestrator/subagent/spec_normalizer"
 require_relative "../../orchestrator/subagent/workspace_mode"
 
@@ -54,7 +55,8 @@ module Rubik
                                description: "'inherit' (default) = the SAME mutable buffer as the root and every concurrently " \
                                             "running subagent — an apply by one can flush another's staged files; 'branch' = " \
                                             "private buffer, merged conflict-aware at completion (conflicts reported, not overwritten)" },
-                  model: { type: "string", enum: ["inherit", "flash_lite", "flash", "pro"], description: "Model tier" },
+                  model: { type: "string", enum: ["inherit", *Rubik::Orchestrator::Subagent::ModelTiers::ROLE_ALIASES.keys],
+                           description: "Model tier" },
                   max_steps: { type: "integer", description: "Step budget for subagent execution (default: #{steps_default})" },
                   detach: { type: "boolean", description: "true = this subagent is NOT owned by the current task: a foreground " \
                                                           "interrupt (^C) will not stop it (default: false)" },
