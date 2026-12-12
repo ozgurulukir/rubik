@@ -6,24 +6,14 @@ commits, 2026-08-23 → 2026-10-09, see `git log`).
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.19.0] - 2026-12-12
 
-### Fixed
-
-- **Approval-envelope hardening (issues #851, #852, #853a/b, #854):**
-  interpreter-led `security.auto_approve` entries (`sh`, `bash`, `ruby`,
-  `python3`, `node`, `env`, `xargs`, …) now match only themselves exactly —
-  a bare `ruby` entry no longer admits `ruby -e <code>`; capabilities are
-  normalized (internal whitespace collapsed, one leading `./` stripped)
-  symmetrically for entry and command, and denials carry the exact
-  normalized `capability` plus a `broker_eligible` flag (`true` only for the
-  unknown-command blocks). The dangerous phase now honours the envelope
-  solely for an EXACT, multi-token script-path entry in `auto`/`allow` mode
-  (after the operator allowlist, fallback regex re-run, phase audit), and
-  dangerous denial guidance states the phase is not broker-reachable by
-  continuation or prompt — report the command and stop retrying. Behaviour
-  change: envelopes relying on interpreter continuation must spell out the
-  full exact capability.
+The broker minor: the approval envelope closed its interpreter-continuation
+leak and gained an operator-only `!broker` editor, dotted-key config reads
+got a real home on `Config`, and the secrets store writes became
+crash-durable — while subagents share the LLM client's transient taxonomy,
+branch managers inherit the live workspace grants, and the grammar pack
+moved to tree_sitter_language_pack 2.x.
 
 ### Added
 
@@ -37,6 +27,68 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   warnings for exact-only interpreter entries and dangerous-phase
   non-exact entries, a catastrophic-pattern veto, duplicate/covered
   handling, and audit logging; entries take effect immediately.
+- **`Config.get` / `Config.get_int` (PR #856):** dotted-key config reads now
+  have a home on `Config` instead of the 197-call-site de-facto resolver in
+  `Storage::Layout.config_get`, with schema-aware coercion on the read path.
+
+### Fixed
+
+- **Approval-envelope hardening (issues #851, #852, #853a/b, #854, PR
+  #859):** interpreter-led `security.auto_approve` entries (`sh`, `bash`,
+  `ruby`, `python3`, `node`, `env`, `xargs`, …) now match only themselves
+  exactly — a bare `ruby` entry no longer admits `ruby -e <code>`;
+  capabilities are normalized (internal whitespace collapsed, one leading
+  `./` stripped) symmetrically for entry and command, and denials carry the
+  exact normalized `capability` plus a `broker_eligible` flag (`true` only
+  for the unknown-command blocks). The dangerous phase now honours the
+  envelope solely for an EXACT, multi-token script-path entry in
+  `auto`/`allow` mode (after the operator allowlist, fallback regex re-run,
+  phase audit), and dangerous denial guidance states the phase is not
+  broker-reachable by continuation or prompt — report the command and stop
+  retrying. Behaviour change: envelopes relying on interpreter continuation
+  must spell out the full exact capability.
+- **Fail-closed catastrophic veto (PR #874):** `workspace_approval.rb`
+  carried two `catastrophic_pattern_blocked?` twins with divergent nil-guard
+  semantics — one crashed fail-loud on a nil guard, the other silently
+  skipped the hard veto (fail-open). The twins are unified behind the
+  fail-closed path, and `!broker allow` entries are recalled so previously
+  granted capabilities cannot outlive the hardening.
+- **Crash-durable secret store (PR #862):** the file backend hand-rolled a
+  tempfile+rename replace with no fsync, so a crash could silently roll the
+  secrets store back to an older state. The replace now routes through
+  `Rubik::Platform.atomic_write`, matching the fail-closed durability
+  discipline used everywhere else.
+- **Transient taxonomy sharing (PR #857):** subagent resilience matched
+  transient exceptions by class-name substrings that drifted from the
+  client's `RETRYABLE_ERRORS` list, so `ECONNABORTED`, `ENETUNREACH`,
+  `EHOSTUNREACH` and `ETIMEDOUT` were retried by the client but prematurely
+  failed the whole subagent step. Both planes now share one taxonomy.
+- **Branch manager grant inheritance (PR #855):** branch subagent spawns
+  rebuilt their `Buffer::Manager` field-by-field and missed the live
+  read-write grant sets, so a `!workspace add <dir> --rw` granted during
+  the session silently vanished on every branch spawn.
+- **Subagent model enum (PR #873):** the `invoke_subagent` schema
+  hand-wrote a four-tier model list while the supervisor vocabulary already
+  resolves five tiers — the enum is now derived from
+  `Supervisor::MODEL_ROLE_ALIASES` so the two cannot drift.
+- **Failure-path gaps (PRs #865, #858, #849, #850):** supervisor registers
+  the root-context disposable before subscribing wake events and derives
+  router roles from a single alias map; two silent failure paths surface
+  and three dead methods are dropped; `git-info` surfaces gh stderr and
+  separates no-PR from failure; the live-stream markdown renderer styles
+  list bullets and cross-line bold.
+
+### Changed
+
+- **tree_sitter_language_pack 2.x (PR #872):** the constraint widens to
+  `>= 1.16, < 3` with 2.1.1 pinned, and the grammar-pack API decision moves
+  into a single shared resolver (`ast/grammar_pack.rb`) used by both the
+  AST extractor and the security classifier.
+- **Config read consolidation (PR #864):** the five remaining subsystems
+  with private `config_get` shims route through `Config.get`.
+- **Shared lenient JSONL reader (PR #863):** storage store parsing, legacy
+  migration, and the subagent journal share one tolerant row reader
+  instead of three divergent copies.
 
 ## [0.18.0] - 2026-12-07
 
@@ -2340,7 +2392,8 @@ installation section.
 - Context: serialized index mutations, snapshot-outside-lock reconcile,
   streaming-first truncation.
 
-[Unreleased]: https://github.com/ozgurulukir/rubik/compare/v0.18.0...HEAD
+[Unreleased]: https://github.com/ozgurulukir/rubik/compare/v0.19.0...HEAD
+[0.19.0]: https://github.com/ozgurulukir/rubik/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/ozgurulukir/rubik/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/ozgurulukir/rubik/compare/v0.16.1...v0.17.0
 [0.16.1]: https://github.com/ozgurulukir/rubik/compare/v0.16.0...v0.16.1
