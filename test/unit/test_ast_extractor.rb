@@ -148,4 +148,70 @@ class TestASTExtractor < Minitest::Test
       assert_equal [], symbols
     end
   end
+
+  # Issue #871: tree_sitter_language_pack 2.x removed the process-global
+  # `get_parser`; the grammar-pack resolver must treat either API generation
+  # as capable.
+  def test_available_accepts_either_grammar_pack_api
+    get_parser_only = Module.new do
+      def self.get_parser(_lang) = nil
+    end
+    assert Rubik::AST::GrammarPack.available?(get_parser_only),
+           "a 1.x-only grammar pack (get_parser) must count as available"
+
+    pack_only = Module.new do
+      def self.pack_with_config(_config) = nil
+    end
+    assert Rubik::AST::GrammarPack.available?(pack_only),
+           "a 2.x-only grammar pack (pack_with_config) must count as available"
+  end
+
+  def test_available_fails_when_neither_api_exposed
+    refute Rubik::AST::GrammarPack.available?(Module.new),
+           "a grammar pack exposing neither API must not count as available"
+    refute Rubik::AST::GrammarPack.available?(nil)
+  end
+
+  def test_extractor_available_gates_on_grammar_pack_availability
+    return skip "tree_sitter_language_pack not loaded" unless TREE_SITTER_AVAILABLE
+
+    Rubik::AST::GrammarPack.stub(:available?, false) do
+      refute Rubik::AST::TreeSitterExtractor.available?,
+             "the extractor must defer the API-capability decision to GrammarPack"
+    end
+    assert Rubik::AST::TreeSitterExtractor.available?
+  end
+
+  def test_parser_for_resolves_via_pack_api_and_memoizes_per_thread
+    skip "tree-sitter unavailable" unless Rubik::AST::TreeSitterExtractor.available?
+
+    Rubik::AST::TreeSitterExtractor.clear_parsers!
+    begin
+      parser = Rubik::AST::TreeSitterExtractor.parser_for("bash")
+      refute_nil parser
+      assert_same parser, Rubik::AST::TreeSitterExtractor.parser_for("bash"),
+                  "parser_for must memoize the parser instance per thread"
+
+      tree = parser.parse("echo hello")
+      refute_nil tree&.root_node
+      refute tree.root_node.has_error, "a trivial bash snippet must parse without errors"
+    ensure
+      Rubik::AST::TreeSitterExtractor.clear_parsers!
+    end
+  end
+
+  def test_parser_for_memoizes_acquisition_failure
+    skip "tree-sitter unavailable" unless Rubik::AST::TreeSitterExtractor.available?
+
+    Rubik::AST::TreeSitterExtractor.clear_parsers!
+    begin
+      first = Rubik::AST::TreeSitterExtractor.parser_for("definitely_not_a_language")
+      second = Rubik::AST::TreeSitterExtractor.parser_for("definitely_not_a_language")
+
+      assert_nil first, "an unknown language must resolve to nil, not raise"
+      assert_nil second
+    ensure
+      Rubik::AST::TreeSitterExtractor.clear_parsers!
+    end
+  end
 end

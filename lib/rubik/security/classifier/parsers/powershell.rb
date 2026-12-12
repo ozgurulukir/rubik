@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require "tree_sitter_language_pack"
+require_relative "../../../ast/treesitter_extractor"
 require_relative "../models"
 
 module Rubik
@@ -8,8 +8,11 @@ module Rubik
     module Classifier
       module Parsers
         class PowerShell
+          # Grammar-pack API decision (1.x `get_parser` vs 2.x `Pack#parser`)
+          # is made once in TreeSitterExtractor.parser_for (issue #871); the
+          # parser instance stays memoized in this thread-local.
           def self.parser
-            Thread.current[:rubik_ts_pwsh_parser] ||= TreeSitterLanguagePack.get_parser("powershell")
+            Thread.current[:rubik_ts_pwsh_parser] ||= Rubik::AST::TreeSitterExtractor.parser_for("powershell")
           end
 
           def self.parse(expression)
