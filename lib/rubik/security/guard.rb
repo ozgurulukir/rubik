@@ -221,6 +221,17 @@ module Rubik
         @command_gate.verify_command_fallback_regex!(cmd_str)
       end
 
+      # ── #860 last-blocked-capability recall (lives on CommandGate) ───────
+      # Single-slot, in-memory typing shortcut for the operator's bare
+      # `!broker allow`; never persisted, never agent-visible.
+      def last_blocked_capability
+        @command_gate.last_blocked_capability
+      end
+
+      def clear_last_blocked_capability!
+        @command_gate.clear_last_blocked_capability!
+      end
+
       # ── SynthesisGate ────────────────────────────────────────────────────
       def verify_synthesis_safety!(code)
         @synthesis_gate.verify_synthesis_safety!(code)

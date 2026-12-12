@@ -313,6 +313,40 @@ class TestSecurityEnvelopeHardening < Minitest::Test
     assert_equal false, error.broker_eligible
   end
 
+  # ── #860: last-blocked-capability recall store ─────────────────────────
+
+  def test_recall_store_is_empty_on_a_fresh_guard_and_clearable
+    g = guard(mode: "deny")
+    assert_nil g.last_blocked_capability, "fresh gate: the single-slot store starts empty"
+
+    assert_blocked(g, "./bin/watch.sh", shell: non_interactive_shell)
+    assert_equal "bin/watch.sh", g.last_blocked_capability, "store mirrors the normalized denial payload"
+
+    g.clear_last_blocked_capability!
+    assert_nil g.last_blocked_capability
+  end
+
+  def test_dangerous_and_unknown_block_sites_record_the_recall_store
+    dangerous = guard(mode: "deny")
+    error = assert_blocked(dangerous, "bash  bin/watch.sh")
+    assert_equal :dangerous_command, error.kind
+    assert_equal "bash bin/watch.sh", dangerous.last_blocked_capability, "normalized exactly like the capability field"
+
+    unknown = guard(mode: "deny")
+    ok_shell = Object.new
+    ok_shell.define_singleton_method(:interactive_input?) { true }
+    Rubik::UI::Approvals.stub(:keypress_yes_no, ->(*) { "n" }) do
+      assert_blocked(unknown, "nmap -sS 10.0.0.1", shell: ok_shell)
+    end
+    assert_equal "nmap -sS 10.0.0.1", unknown.last_blocked_capability
+  end
+
+  def test_allow_paths_never_touch_the_recall_store
+    g = guard(mode: "deny")
+    assert g.verify_command_safety!("sh -c 'echo hi'")
+    assert_nil g.last_blocked_capability, "an allow verdict must not mint a recall entry"
+  end
+
   # ── #854: dangerous denial guidance ────────────────────────────────────
 
   def test_dangerous_block_message_and_fields_are_phase_accurate

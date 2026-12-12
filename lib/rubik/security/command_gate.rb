@@ -75,6 +75,18 @@ module Rubik
       attr_accessor :shell, :root_dir
       attr_reader :approval_broker
 
+      # Issue #860: single-slot, in-memory recall of the most recently
+      # blocked command capability (normalized), written ONLY by
+      # record_last_blocked_capability! beside the block raise sites so the
+      # store cannot drift from the denial payload. Never persisted, never
+      # surfaced to the agent — the bare `!broker allow` operator shortcut
+      # reads it purely as a typing shortcut through the Guard facade.
+      attr_reader :last_blocked_capability
+
+      def clear_last_blocked_capability!
+        @last_blocked_capability = nil
+      end
+
       def initialize(allowlist:, audit:, path_policy:, allow_safe_probes: true,
                      root_dir: nil, shell: nil, approval_mode: "deny", auto_approve: [],
                      approval_broker: nil)
@@ -396,10 +408,19 @@ module Rubik
         nil
       end
 
+      # Issue #860: ONE writer for the last-blocked recall store, called
+      # immediately beside each block raise site that carries capability:
+      # (dangerous, unknown, approval-unavailable) so the store cannot drift
+      # from the denial payload — it normalizes exactly like the field.
+      def record_last_blocked_capability!(cmd_str)
+        @last_blocked_capability = ApprovalBroker.normalize_capability(cmd_str)
+      end
+
       # Dangerous-classification block path: audit the block, then raise with
       # the blocked-segment guidance report attached.
       def block_dangerous_command!(ast, cmd_str, reason:, expression_reason:)
         report = dangerous_segment_report_or_nil(ast.commands)
+        record_last_blocked_capability!(cmd_str)
         @audit.log_audit("blocked_command", command: cmd_str, reason: reason,
                                             dangerous_segments: segment_count(report))
         # probe_shape? (not safe_probe?): probes only reach this raise when
@@ -517,6 +538,7 @@ module Rubik
       end
 
       def block_unknown_command!(cmd_str)
+        record_last_blocked_capability!(cmd_str)
         @audit.log_audit("blocked_command", command: cmd_str, reason: "unknown_command")
         raise BlockedWriteError.new(
           "Unknown command execution blocked (fail-closed): #{display_command(cmd_str)}. The binary is not in the " \
@@ -539,6 +561,7 @@ module Rubik
       # Guidance names only operator-side remedies (the agent must surface the
       # request, never run them) and the audit keeps the block on record.
       def block_approval_unavailable!(cmd_str)
+        record_last_blocked_capability!(cmd_str)
         @audit.log_audit("blocked_command", command: cmd_str, reason: "approval_unavailable")
         raise BlockedWriteError.new(
           "Unknown command execution blocked (fail-closed): #{display_command(cmd_str)}. The binary is not in the " \

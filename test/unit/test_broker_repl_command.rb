@@ -118,6 +118,81 @@ class TestBrokerReplCommand < Minitest::Test
     assert_equal [], @shell.config.fetch("security.auto_approve")
   end
 
+  # ── Issue #860: bare !broker allow recalls the last blocked capability ──
+
+  def non_interactive_shell
+    Object.new # no interactive_input? -> the gate blocks :approval_unavailable
+  end
+
+  def test_bare_broker_allow_recalls_last_blocked_capability
+    assert_raises(Rubik::Security::BlockedWriteError) do
+      @shell.guard.verify_command_safety!("rubik_unlisted_probe --dry-run", shell: non_interactive_shell)
+    end
+    assert_equal "rubik_unlisted_probe --dry-run", @shell.guard.last_blocked_capability
+
+    @shell.execute_input("!broker allow")
+    assert_includes @out.string, "Reusing last blocked capability: rubik_unlisted_probe --dry-run"
+    assert_equal ["rubik_unlisted_probe --dry-run"], @shell.config.fetch("security.auto_approve")
+    assert_nil @shell.guard.last_blocked_capability, "successful admission consumes the single-slot store"
+
+    # The recalled entry is a fully live envelope entry: the identical
+    # command passes the gate once auto mode is on.
+    @cfg.set("security.approval_mode", "auto")
+    assert @shell.guard.verify_command_safety!("rubik_unlisted_probe --dry-run")
+  end
+
+  def test_recalled_dangerous_capability_fires_the_typed_form_shape_warnings
+    assert_raises(Rubik::Security::BlockedWriteError) do
+      @shell.guard.verify_command_safety!("ruby -e 'puts 1'")
+    end
+
+    @shell.execute_input("!broker allow")
+    assert_includes @out.string, "Reusing last blocked capability: ruby -e 'puts 1'"
+    # Same advisory warnings as the typed add (see
+    # test_dangerous_inline_code_entry_warns_but_is_not_blocked) — recall is
+    # never a fast-path insert.
+    assert_includes @out.string, "matches only the exact capability string"
+    assert_includes @out.string, "this capability classifies dangerous"
+    assert_includes @out.string, "Added envelope entry: ruby -e 'puts 1'"
+    assert_equal ["ruby -e 'puts 1'"], @shell.config.fetch("security.auto_approve")
+  end
+
+  def test_second_bare_broker_allow_after_recall_prints_usage_again
+    assert_raises(Rubik::Security::BlockedWriteError) do
+      @shell.guard.verify_command_safety!("rubik_unlisted_probe --dry-run", shell: non_interactive_shell)
+    end
+    @shell.execute_input("!broker allow")
+    assert_equal ["rubik_unlisted_probe --dry-run"], @shell.config.fetch("security.auto_approve")
+
+    @out.reopen
+    @shell.execute_input("!broker allow")
+    assert_includes @out.string, 'Usage: !broker allow "<capability>" [--project|--global]'
+    assert_includes @out.string, "capability: field from a denial"
+    refute_includes @out.string, "Reusing last blocked capability"
+    assert_equal ["rubik_unlisted_probe --dry-run"], @shell.config.fetch("security.auto_approve")
+  end
+
+  def test_recalled_catastrophic_capability_is_vetoed
+    assert_raises(Rubik::Security::BlockedWriteError) do
+      @shell.guard.verify_command_safety!("rm -rf /")
+    end
+
+    @shell.execute_input("!broker allow")
+    assert_includes @out.string, "Reusing last blocked capability: rm -rf /"
+    assert_includes @out.string, "catastrophic destructive pattern"
+    assert_equal [], @shell.config.fetch("security.auto_approve")
+  end
+
+  def test_recall_store_is_in_memory_only_and_never_persisted
+    assert_raises(Rubik::Security::BlockedWriteError) do
+      @shell.guard.verify_command_safety!("rubik_unlisted_probe --dry-run", shell: non_interactive_shell)
+    end
+    assert @shell.guard.last_blocked_capability
+
+    refute File.exist?(@cfg.project_config_path), "the recall store must never touch the project config"
+    refute File.exist?(@cfg.global_config_path), "the recall store must never touch the global config"
+  end
+
   def test_agent_cannot_allow_or_remove_via_broker_command
     @shell.agent_caller = true
     @shell.execute_input('!broker allow "rubik_unlisted_probe --dry-run"')
