@@ -23,10 +23,15 @@ class TestASTHardening < Minitest::Test
     ready = Queue.new
     resume = Queue.new
     observed = Queue.new
-    factory = ->(_lang) { Object.new }
+    # Issue #871: on 2.x the extractor resolves through the memoized Pack
+    # handle, so pin the factory instead of the removed `get_parser`; the
+    # fake pack mirrors the real fresh-parser-per-call behavior.
+    fake_pack = Object.new
+    fake_pack.define_singleton_method(:parser) { |_lang| Object.new }
+    factory = ->(_config) { fake_pack }
 
     worker = Thread.new do
-      TreeSitterLanguagePack.stub(:get_parser, factory) do
+      TreeSitterLanguagePack.stub(:pack_with_config, factory) do
         first = Rubik::AST::TreeSitterExtractor.parser_for("python")
         ready << true
         resume.pop
@@ -45,6 +50,10 @@ class TestASTHardening < Minitest::Test
     worker.join
 
     refute_same first, second, "clear_parsers! must invalidate parsers cached in every thread"
+  ensure
+    # The worker memoized the stubbed Pack handle process-wide; drop it so
+    # later tests resolve the real grammar pack.
+    Rubik::AST::TreeSitterExtractor.clear_parsers!
   end
 
   def test_treesitter_extractor_returns_nil_on_syntax_error_with_no_symbols

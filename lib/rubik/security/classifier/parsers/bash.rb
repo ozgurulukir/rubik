@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require "tree_sitter_language_pack"
+require_relative "../../../ast/treesitter_extractor"
 require_relative "../models"
 require_relative "bash_extractors"
 
@@ -12,8 +12,11 @@ module Rubik
           HEREDOC_STRUCTURE_NODES = ["<<", "<<-", "heredoc_start", "heredoc_body", "heredoc_end"].freeze
           LIST_OPERATORS = ["&&", "||"].freeze
 
+          # Grammar-pack API decision (1.x `get_parser` vs 2.x `Pack#parser`)
+          # is made once in TreeSitterExtractor.parser_for (issue #871); the
+          # parser instance stays memoized in this thread-local.
           def self.parser
-            Thread.current[:rubik_ts_bash_parser] ||= TreeSitterLanguagePack.get_parser("bash")
+            Thread.current[:rubik_ts_bash_parser] ||= Rubik::AST::TreeSitterExtractor.parser_for("bash")
           end
 
           def self.parse(expression)
