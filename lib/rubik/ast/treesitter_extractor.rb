@@ -1,11 +1,6 @@
 # frozen_string_literal: true
 
-begin
-  require "tree_sitter_language_pack"
-  TREE_SITTER_AVAILABLE = true
-rescue LoadError
-  TREE_SITTER_AVAILABLE = false
-end
+require_relative "grammar_pack" # guarded require + TREE_SITTER_AVAILABLE (issue #871)
 
 require_relative "../log"
 require_relative "extraction_result"
@@ -58,7 +53,7 @@ module Rubik
 
       class << self
         def available?
-          TREE_SITTER_AVAILABLE && defined?(TreeSitterLanguagePack) && TreeSitterLanguagePack.respond_to?(:get_parser)
+          TREE_SITTER_AVAILABLE && GrammarPack.available?
         end
 
         def supports?(ext)
@@ -69,6 +64,10 @@ module Rubik
           LANGUAGE_MAP.keys
         end
 
+        # Shared resolver for every grammar-pack call site (AST extraction and
+        # the security classifier parsers). Per-language memoization stays in
+        # the callers' thread-locals; a failed acquisition is memoized so
+        # repeated lookups fail closed without re-raising.
         def parser_for(lang_name)
           generation, failed = @generation_mutex.synchronize { [@parser_generation, @failed_parsers.key?(lang_name)] }
           return nil if failed
@@ -78,7 +77,7 @@ module Rubik
             Thread.current[:rubik_ts_parser_generation] = generation
           end
           Thread.current[:rubik_ts_parsers][lang_name] ||= begin
-            TreeSitterLanguagePack.get_parser(lang_name)
+            GrammarPack.parser(lang_name)
           rescue StandardError => e
             @generation_mutex.synchronize { @failed_parsers[lang_name] = true }
             Rubik::Log.warn(:ast, "tree-sitter parser unavailable for #{lang_name}: #{e.class}: #{e.message}")
@@ -91,6 +90,7 @@ module Rubik
             @parser_generation += 1
             @failed_parsers.clear
           end
+          GrammarPack.reset!
           Thread.current[:rubik_ts_parsers] = {}
         end
 

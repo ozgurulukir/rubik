@@ -187,10 +187,14 @@ class TestASTExtractionRobustness < Minitest::Test
     calls = 0
     Rubik::AST::TreeSitterExtractor.clear_parsers!
     begin
-      TreeSitterLanguagePack.stub(:get_parser, lambda { |_lang|
+      # Issue #871: on 2.x per-language acquisition goes through the Pack
+      # handle (`pack.parser`), so the failure is pinned at the factory.
+      fake_pack = Object.new
+      fake_pack.define_singleton_method(:parser) do |_lang|
         calls += 1
         raise TreeSitterLanguagePack::DownloadError, "offline"
-      }) do
+      end
+      TreeSitterLanguagePack.stub(:pack_with_config, ->(_config) { fake_pack }) do
         first = Rubik::AST::TreeSitterExtractor.extract_result("a.py", "def a(): pass\n")
         second = Rubik::AST::TreeSitterExtractor.extract_result("b.py", "def b(): pass\n")
 
