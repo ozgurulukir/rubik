@@ -5,6 +5,7 @@ require_relative "../../config"
 require_relative "../../errors"
 require_relative "../../platform"
 require_relative "../task_cancellation"
+require_relative "model_tiers"
 require_relative "branch_buffer"
 require_relative "type_registry"
 require_relative "profile_snapshot"
@@ -52,14 +53,12 @@ module Rubik
 
         # Tier-alias vocabulary for router role selection; the single source
         # for both the role mapping and custom-model detection (anything not
-        # listed here, and not "inherit"/empty, is a custom model).
-        MODEL_ROLE_ALIASES = {
-          "flash" => :fast,
-          "flash_lite" => :fast,
-          "fast" => :fast,
-          "pro" => :advanced,
-          "advanced" => :advanced
-        }.freeze
+        # listed here, and not "inherit"/empty, is a custom model). The
+        # literal lives in the leaf ModelTiers module (issue #869): the
+        # tools plane reads the enum from there because requiring this
+        # class from catalog → builtins → subagent.rb would close the
+        # load cycle; the alias keeps one frozen object behind both names.
+        MODEL_ROLE_ALIASES = ModelTiers::ROLE_ALIASES
 
         include RedeploySupervisor
         include ReaperSupervisor

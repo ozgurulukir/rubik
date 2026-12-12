@@ -479,4 +479,25 @@ class TestSubagentTools < Minitest::Test
     end
     assert_equal({ capacity: 3, active: 0, available: 3 }, gate.status)
   end
+
+  # =========================================================================
+  # 6. Schema vocabulary pins (issue #869)
+  # =========================================================================
+
+  # The model enum is the model-facing contract; MODEL_ROLE_ALIASES is the
+  # runtime truth. Pin the DERIVATION (not the literal values) so a future
+  # tier added to the vocabulary flows into the schema automatically and a
+  # hand-written enum can never lag the supervisor again.
+  def test_invoke_subagent_model_enum_is_derived_from_the_supervisor_tier_vocabulary
+    props = Rubik::Tools::InvokeSubagentTool
+            .params_schema_for(Rubik::Orchestrator::Subagent::Budget::DEFAULT_MAX_STEPS)
+            .dig(:properties, :subagents, :items, :properties)
+
+    assert_equal ["inherit", *Rubik::Orchestrator::Subagent::Supervisor::MODEL_ROLE_ALIASES.keys],
+                 props[:model][:enum],
+                 "invoke_subagent model enum must come from the supervisor tier vocabulary"
+    assert_same Rubik::Orchestrator::Subagent::ModelTiers::ROLE_ALIASES,
+                Rubik::Orchestrator::Subagent::Supervisor::MODEL_ROLE_ALIASES,
+                "Supervisor::MODEL_ROLE_ALIASES must alias the ModelTiers leaf object, not copy it"
+  end
 end
