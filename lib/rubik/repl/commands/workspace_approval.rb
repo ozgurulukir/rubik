@@ -2,6 +2,7 @@
 
 require_relative "../../storage/layout"
 require_relative "../../security/approval_broker"
+require_relative "../../security/catastrophic_veto"
 
 module Rubik
   module REPL
@@ -231,13 +232,10 @@ module Rubik
 
         # The catastrophic destructive-pattern fallback always runs: a
         # dangerous multi-token entry may never add `rm -rf /`-style chains
-        # to the allowlist, with or without --force.
+        # to the allowlist, with or without --force. Shared veto entry
+        # (#870): a nil guard fails closed instead of crashing.
         def catastrophic_pattern_blocked?(entry)
-          @guard.verify_command_fallback_regex!(entry)
-          false
-        rescue Rubik::Security::BlockedWriteError => e
-          @out.puts "Blocked: '#{entry}' matches a catastrophic destructive pattern and cannot be allowlisted: #{e.message}"
-          true
+          Rubik::Security::CatastrophicVeto.blocked?(entry, guard: @guard, out: @out, surface: "allowlisted")
         end
       end
 
@@ -378,16 +376,10 @@ module Rubik
 
         # The catastrophic destructive-pattern fallback always runs: a
         # pipe-to-shell entry may never enter the envelope, with or without
-        # --force. Nil-guarded (unlike CommandPrefixApproval, which assumes
-        # a guard): test doubles may inject no guard.
+        # --force. Shared veto entry (#870): a nil guard fails closed
+        # (veto + diagnostic) instead of silently skipping the hard veto.
         def catastrophic_pattern_blocked?(entry)
-          return false unless @guard
-
-          @guard.verify_command_fallback_regex!(entry)
-          false
-        rescue Rubik::Security::BlockedWriteError => e
-          @out.puts "Blocked: '#{entry}' matches a catastrophic destructive pattern and cannot be added to the envelope: #{e.message}"
-          true
+          Rubik::Security::CatastrophicVeto.blocked?(entry, guard: @guard, out: @out, surface: "added to the envelope")
         end
       end
     end
