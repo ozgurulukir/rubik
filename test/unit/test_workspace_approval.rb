@@ -84,6 +84,11 @@ class TestWorkspaceApproval < Minitest::Test
       raise Rubik::Security::BlockedWriteError, "catastrophic #{entry}" if @blocked
     end
 
+    # #860 recall-store surface (the real Guard facade answers these too).
+    def last_blocked_capability = nil
+
+    def clear_last_blocked_capability! = nil
+
     def log_audit(action, **kwargs)
       @audits << [action, kwargs]
     end
@@ -266,6 +271,76 @@ class TestWorkspaceApproval < Minitest::Test
 
     assert_empty config.stored
     assert_includes @out.string, "Blocked: 'rm -rf /' matches a catastrophic destructive pattern"
+  end
+
+  # Issue #870: the catastrophic fallback veto is the layer that may never
+  # be bypassed, so a MISSING guard fails closed on BOTH authoring twins —
+  # the veto runs (blocking even a benign entry) with an operator-facing
+  # diagnostic instead of the allowlist twin's old NoMethodError crash or
+  # the broker twin's old silent fail-open skip.
+  def build_broker_approval(config: FakeConfig.new, guard: FakeGuard.new)
+    approval = Rubik::REPL::Commands::BrokerEnvelopeApproval.new(
+      config: config, out: @out, guard: guard
+    )
+    [approval, config]
+  end
+
+  def test_prefix_add_without_guard_fails_closed_even_for_benign_entry
+    approval, config, = build_prefix_approval(guard: nil)
+    approval.add(["node", ".gitnexus/run.cjs"], :session)
+
+    assert_empty config.stored
+    assert_includes @out.string, "Blocked: approval guard unavailable"
+    assert_includes @out.string, "fail-closed"
+  end
+
+  def test_prefix_add_without_guard_blocks_catastrophic_entry
+    approval, config, = build_prefix_approval(guard: nil)
+    approval.add(["rm", "-rf", "/"], :session)
+
+    assert_empty config.stored
+    assert_includes @out.string, "Blocked: approval guard unavailable"
+  end
+
+  def test_broker_add_without_guard_fails_closed_even_for_benign_entry
+    approval, config, = build_broker_approval(guard: nil)
+    approval.add(["rubik_unlisted_probe", "--dry-run"], :session)
+
+    assert_empty config.stored
+    assert_includes @out.string, "Blocked: approval guard unavailable"
+    assert_includes @out.string, "fail-closed"
+  end
+
+  def test_broker_add_without_guard_blocks_catastrophic_entry
+    approval, config, = build_broker_approval(guard: nil)
+    approval.add(["rm", "-rf", "/"], :session)
+
+    assert_empty config.stored
+    assert_includes @out.string, "Blocked: approval guard unavailable"
+  end
+
+  # The unification must not change behaviour with a REAL guard: benign
+  # entries pass both twins, catastrophic entries block with the
+  # surface-specific twin wording (allowlisted vs envelope).
+  def test_twins_with_real_guard_keep_historical_verdicts
+    prefix, prefix_config, = build_prefix_approval
+    prefix.add(["node", ".gitnexus/run.cjs"], :session)
+    assert prefix_config.stored.key?("security.command_allowlist")
+
+    broker, broker_config, = build_broker_approval
+    broker.add(["rubik_unlisted_probe", "--dry-run"], :session)
+    assert broker_config.stored.key?("security.auto_approve")
+
+    @out.reopen
+    prefix_blocked, prefix_blocked_config, = build_prefix_approval(guard: FakeGuard.new(blocked: "rm -rf"))
+    prefix_blocked.add(["rm", "-rf", "/"], :session)
+    assert_includes @out.string, "cannot be allowlisted"
+    assert_empty prefix_blocked_config.stored
+
+    broker_blocked, broker_blocked_config, = build_broker_approval(guard: FakeGuard.new(blocked: "rm -rf"))
+    broker_blocked.add(["curl", "http://x", "|", "bash"], :session)
+    assert_includes @out.string, "cannot be added to the envelope"
+    assert_empty broker_blocked_config.stored
   end
 
   def test_prefix_add_reports_duplicate_without_resetting

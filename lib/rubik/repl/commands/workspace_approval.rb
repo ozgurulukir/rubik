@@ -2,6 +2,7 @@
 
 require_relative "../../storage/layout"
 require_relative "../../security/approval_broker"
+require_relative "../../security/catastrophic_veto"
 
 module Rubik
   module REPL
@@ -231,13 +232,10 @@ module Rubik
 
         # The catastrophic destructive-pattern fallback always runs: a
         # dangerous multi-token entry may never add `rm -rf /`-style chains
-        # to the allowlist, with or without --force.
+        # to the allowlist, with or without --force. Shared veto entry
+        # (#870): a nil guard fails closed instead of crashing.
         def catastrophic_pattern_blocked?(entry)
-          @guard.verify_command_fallback_regex!(entry)
-          false
-        rescue Rubik::Security::BlockedWriteError => e
-          @out.puts "Blocked: '#{entry}' matches a catastrophic destructive pattern and cannot be allowlisted: #{e.message}"
-          true
+          Rubik::Security::CatastrophicVeto.blocked?(entry, guard: @guard, out: @out, surface: "allowlisted")
         end
       end
 
@@ -249,6 +247,9 @@ module Rubik
       # ("ruby") are NOT refused: since #851 they match only themselves
       # exactly, so they are harmless-but-narrow — the editor warns instead
       # of blocking. The catastrophic fallback regex remains a hard veto.
+      # Issue #860: a bare `!broker allow` recalls the gate's last blocked
+      # capability as an operator typing shortcut, fed through the exact
+      # same validation pipeline as typed input.
       class BrokerEnvelopeApproval
         def initialize(config:, out:, guard:, classifier: Rubik::Security::Classifier)
           @config = config
@@ -281,20 +282,63 @@ module Rubik
           @out.puts "  Hint: unknown→envelope/allowlist; dangerous→allowlist or exact script envelope entry (see !allow-cmd)."
         end
 
-        # Authoring validations, in order: empty → usage; advisory warnings
-        # (interpreter exact-only, dangerous-phase exactness); catastrophic
-        # veto; duplicate abort / covered-by-continuation warn-and-proceed;
-        # persist + audit. Token handling mirrors CommandPrefixApproval#add
-        # so an unquoted multi-token capability joins with single spaces.
+        # Authoring validations, in order: empty → recall-or-usage (#860);
+        # advisory warnings (interpreter exact-only, dangerous-phase
+        # exactness); catastrophic veto; duplicate abort /
+        # covered-by-continuation warn-and-proceed; persist + audit. Token
+        # handling mirrors CommandPrefixApproval#add so an unquoted
+        # multi-token capability joins with single spaces. A recalled
+        # capability (#860) enters the SAME admission pipeline as typed
+        # input — never a fast-path insert.
         def add(tokens_to_add, scope)
           entry_tokens = tokens_to_add.reject { |a| a == "--force" }
           entry = entry_tokens.join(" ").strip
           if entry.empty?
-            @out.puts 'Usage: !broker allow "<capability>" [--project|--global]'
-            @out.puts 'Hint: copy the capability: field from a denial, e.g. !broker allow "bin/watch.sh"'
+            recalled = recallable_capability
+            if recalled
+              @out.puts "Reusing last blocked capability: #{recalled}"
+              admit_entry(recalled, scope)
+            else
+              @out.puts 'Usage: !broker allow "<capability>" [--project|--global]'
+              @out.puts 'Hint: copy the capability: field from a denial, e.g. !broker allow "bin/watch.sh"'
+            end
             return
           end
 
+          admit_entry(entry, scope)
+        end
+
+        def remove(entry, scope)
+          current = Array(Rubik::Storage::Layout.config_get(@config, "security.auto_approve", [])).dup
+          unless current.include?(entry)
+            @out.puts "[Rubik::Broker] '#{entry}' is not in the auto_approve envelope."
+            return
+          end
+          current.delete(entry)
+          res = @config.set("security.auto_approve", current, persist: scope)
+          @guard&.log_audit("broker_remove", command: entry, scope: scope)
+          return if Base.report_persist_failure(@out, res, scope)
+
+          @out.puts "[Rubik::Broker] Removed envelope entry: #{entry} [#{Base.scope_label(scope)}]."
+        end
+
+        private
+
+        # Issue #860: the operator's typing shortcut source — the
+        # single-slot, in-memory last-blocked store on the gate. An empty
+        # string counts as absent, so a fresh session (or one whose slot a
+        # successful admission already consumed) keeps the usage+hint
+        # answer. In-memory only, never persisted, operator-only (!broker
+        # stays :human audience).
+        def recallable_capability
+          recalled = @guard&.last_blocked_capability
+          recalled.nil? || recalled.empty? ? nil : recalled
+        end
+
+        # Shared admission body for typed AND recalled entries: warnings →
+        # catastrophic veto → duplicate abort / covered-by warning →
+        # persist + audit.
+        def admit_entry(entry, scope)
           warn_entry_shape(entry)
 
           return if catastrophic_pattern_blocked?(entry)
@@ -316,23 +360,12 @@ module Rubik
           return if Base.report_persist_failure(@out, res, scope)
 
           @out.puts "[Rubik::Broker] Added envelope entry: #{entry} [#{Base.scope_label(scope)}]."
+          # #860: the slot served its purpose once THIS capability is
+          # admitted — clear it so the next bare `!broker allow` starts
+          # fresh. Cleared only after a successful persist (normalized
+          # comparison: a typed "./x" entry still consumes a recalled "x").
+          @guard&.clear_last_blocked_capability! if @guard&.last_blocked_capability == Rubik::Security::ApprovalBroker.normalize_capability(entry)
         end
-
-        def remove(entry, scope)
-          current = Array(Rubik::Storage::Layout.config_get(@config, "security.auto_approve", [])).dup
-          unless current.include?(entry)
-            @out.puts "[Rubik::Broker] '#{entry}' is not in the auto_approve envelope."
-            return
-          end
-          current.delete(entry)
-          res = @config.set("security.auto_approve", current, persist: scope)
-          @guard&.log_audit("broker_remove", command: entry, scope: scope)
-          return if Base.report_persist_failure(@out, res, scope)
-
-          @out.puts "[Rubik::Broker] Removed envelope entry: #{entry} [#{Base.scope_label(scope)}]."
-        end
-
-        private
 
         # Authoring-time warnings only — never blocks the add. An
         # interpreter-led entry matches only itself exactly (#851), and a
@@ -378,16 +411,10 @@ module Rubik
 
         # The catastrophic destructive-pattern fallback always runs: a
         # pipe-to-shell entry may never enter the envelope, with or without
-        # --force. Nil-guarded (unlike CommandPrefixApproval, which assumes
-        # a guard): test doubles may inject no guard.
+        # --force. Shared veto entry (#870): a nil guard fails closed
+        # (veto + diagnostic) instead of silently skipping the hard veto.
         def catastrophic_pattern_blocked?(entry)
-          return false unless @guard
-
-          @guard.verify_command_fallback_regex!(entry)
-          false
-        rescue Rubik::Security::BlockedWriteError => e
-          @out.puts "Blocked: '#{entry}' matches a catastrophic destructive pattern and cannot be added to the envelope: #{e.message}"
-          true
+          Rubik::Security::CatastrophicVeto.blocked?(entry, guard: @guard, out: @out, surface: "added to the envelope")
         end
       end
     end
