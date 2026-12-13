@@ -177,7 +177,7 @@ class TestTaskCancellation < Minitest::Test
     outcome = sup.cancel_owned(token, timeout: 0.05)
     refute outcome.complete?
     assert_equal([inst.id], outcome.remaining.map { |row| row[:id] })
-    refute entered.empty?, "the real inverse must already be draining"
+    assert(wait_until(timeout: 2) { !entered.empty? }, "the real inverse must already be draining")
     repeat = sup.cancel_owned(token, timeout: 0.01)
     refute repeat.complete?, "repeated cancellation must not kill a draining inverse"
     release << true

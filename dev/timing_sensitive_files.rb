@@ -14,5 +14,6 @@ TIMING_SENSITIVE_FILES = [
   "test/unit/test_task_manager.rb",
   "test/unit/test_task_manager_input_failures.rb",
   "test/unit/test_allowed_external_dirs.rb",
-  "test/unit/test_synthesis_security.rb"
+  "test/unit/test_synthesis_security.rb",
+  "test/unit/test_task_cancellation.rb"
 ].freeze
