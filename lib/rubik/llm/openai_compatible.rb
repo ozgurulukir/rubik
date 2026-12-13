@@ -41,11 +41,26 @@ module Rubik
         # openrouter/cline profiles. Versioned/non-empty paths keep the
         # generic rules so existing golden endpoints are unchanged. The
         # Anthropic profile's endpoint_path stays informational (#884).
-        profile_path = capabilities&.endpoint_path
+        # Only chat-completions-shaped profiles may drive the wire path here:
+        # anthropic ("/v1/messages") and ollama ("/api/chat") speak different
+        # wire formats, so an OpenAI-compatible provider resolving to either
+        # profile must keep the generic chat-completions rules. A profile
+        # path without a leading "/" (direct Capabilities construction
+        # bypassing normalize_overrides) is likewise ignored instead of
+        # crashing the URI rebuild below.
+        raw_profile_path = capabilities&.endpoint_path
+        profile_id = capabilities&.profile_id
+        profile_path = raw_profile_path if raw_profile_path&.start_with?("/") && !["anthropic", "ollama"].include?(profile_id)
         host_path = Profiles.host_endpoint_path(parsed.host, path)
-        normalized_path = if path.end_with?("/chat/completions") || path.end_with?("/completions")
+        host_path = nil if ["anthropic", "ollama"].include?(profile_id)
+        # Already-complete paths stay verbatim, including an already
+        # normalized custom profile path (init ran, then complete/stream
+        # re-normalize @endpoint): never append another suffix to either.
+        already_complete = path.end_with?("/chat/completions") || path.end_with?("/completions") ||
+                           (profile_path && path.end_with?(profile_path))
+        normalized_path = if already_complete
                             path
-                          elsif profile_path && (path.empty? || (path == "/api" && ["openrouter", "cline"].include?(capabilities.profile_id)))
+                          elsif profile_path && (path.empty? || (path == "/api" && ["openrouter", "cline"].include?(profile_id)))
                             profile_path
                           elsif host_path
                             host_path
@@ -56,6 +71,8 @@ module Rubik
                           else
                             "#{path}/v1/chat/completions"
                           end
+
+        normalized_path = "/#{normalized_path}" unless normalized_path.empty? || normalized_path.start_with?("/")
 
         rebuilt = parsed.dup
         rebuilt.path = normalized_path
@@ -85,7 +102,7 @@ module Rubik
                      dialect: nil, capabilities: nil, capability_overrides: nil, catalog_capability_overrides: nil)
         super()
         @name = name.to_s.downcase
-        @catalog_capability_overrides = catalog_capability_overrides
+        @catalog_capability_overrides = catalog_capability_overrides.is_a?(Hash) ? catalog_capability_overrides.dup.freeze : catalog_capability_overrides
         @api_key = api_key
         @api_key_env = api_key_env
         @headers = headers || {}

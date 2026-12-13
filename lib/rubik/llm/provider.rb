@@ -227,7 +227,9 @@ module Rubik
       # built without a registry spec.
       def catalog_capability_overrides_for(model_name)
         map = instance_variable_get(:@catalog_capability_overrides)
-        map.is_a?(Hash) ? map[model_name.to_s] : nil
+        return nil unless map.is_a?(Hash)
+
+        map[model_name.to_s] || map[Profiles.bare_model_name(model_name)]
       end
 
       def normalize_capability_override(override)

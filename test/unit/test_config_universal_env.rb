@@ -36,6 +36,51 @@ class TestConfigUniversalEnv < Minitest::Test
     assert(warnings.any? { |w| w.include?("JSON object") })
   end
 
+  # B1: typed JSON capability values must survive the full Config boot
+  # (EnvLoader + EnvGuard), not just EnvLoader alone.
+  def test_typed_json_capabilities_survive_config_boot
+    snapshot = snapshot_env("RUBIK_PROVIDERS_X_CAPABILITIES")
+    ENV["RUBIK_PROVIDERS_X_CAPABILITIES"] = '{"context_limit":99000,"stream_usage":false}'
+
+    config = Rubik::Config.new(root_dir: @temp_root, home_dir: @temp_home)
+
+    caps = config.fetch("providers.x.capabilities")
+    assert_equal 99_000, caps["context_limit"]
+    assert_equal false, caps["stream_usage"]
+  ensure
+    restore_env(snapshot)
+  end
+
+  # S2: per-field capability env vars are whitelisted against the canonical
+  # capability fields; unknown fields (api_key) are warned and ignored.
+  def test_capabilities_per_field_env_rejects_unknown_fields
+    warnings = []
+    loaded = Rubik::Config::EnvLoader.load_env({
+                                                 "RUBIK_PROVIDERS_CUSTOM_CAPABILITIES_API_KEY" => "sk-secret",
+                                                 "RUBIK_PROVIDERS_CUSTOM_CAPABILITIES_TOKEN_PARAM" => "max_completion_tokens"
+                                               }, Rubik::Config::DEFAULT_CONFIG, warnings)
+
+    assert_nil loaded.dig("providers", "custom", "capabilities", "api_key")
+    assert_equal "max_completion_tokens", loaded.dig("providers", "custom", "capabilities", "token_param")
+    assert(warnings.any? { |w| w.include?("RUBIK_PROVIDERS_CUSTOM_CAPABILITIES_API_KEY") && w.include?("unknown capability field") })
+  end
+
+  # S3: JSON-object and per-field shapes merge per-key (fields win) in
+  # either ENV order; JSON-only keys survive.
+  def test_capabilities_json_and_per_field_env_merge_fields_win
+    json_entry = ["RUBIK_PROVIDERS_CUSTOM_CAPABILITIES",
+                  '{"token_param":"max_tokens","context_limit":99000,"stream_usage":false}']
+    field_entry = ["RUBIK_PROVIDERS_CUSTOM_CAPABILITIES_TOKEN_PARAM", "max_completion_tokens"]
+
+    [json_entry, field_entry].permutation.each do |ordered|
+      loaded = Rubik::Config::EnvLoader.load_env(ordered.to_h, Rubik::Config::DEFAULT_CONFIG, [])
+
+      assert_equal "max_completion_tokens", loaded.dig("providers", "custom", "capabilities", "token_param")
+      assert_equal 99_000, loaded.dig("providers", "custom", "capabilities", "context_limit")
+      assert_equal false, loaded.dig("providers", "custom", "capabilities", "stream_usage")
+    end
+  end
+
   def test_universal_env_loader_resolves_dotted_keys
     simulated_env = {
       "RUBIK_LLM_STREAM" => "false",

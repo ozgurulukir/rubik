@@ -36,7 +36,7 @@ module Rubik
       def initialize(name: nil, model: Profiles::DEFAULT_MODELS["anthropic"], endpoint: DEFAULT_ENDPOINT, formatter: AnthropicFormatter.new, headers: {},
                      api_key: nil, api_key_env: nil, dialect: nil, capabilities: nil, capability_overrides: nil, catalog_capability_overrides: nil)
         super()
-        @catalog_capability_overrides = catalog_capability_overrides
+        @catalog_capability_overrides = catalog_capability_overrides.is_a?(Hash) ? catalog_capability_overrides.dup.freeze : catalog_capability_overrides
         @name = name.to_s.downcase
         @model = model
         # The endpoint is the full Messages URL, used verbatim (no path

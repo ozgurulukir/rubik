@@ -40,7 +40,10 @@ module Rubik
         # reach the same keys through EnvLoader's whitelist branch.
         "providers.*.dialect" => { type: :string },
         "providers.*.capabilities" => { type: :hash },
-        "providers.*.capabilities.*" => { type: :string },
+        # No "providers.*.capabilities.*" leaf spec on purpose: capability
+        # leaves are typed (Integer/Boolean/String) by
+        # Profiles.normalize_overrides at consumption, so a string spec here
+        # would make EnvGuard delete typed JSON values at boot.
         "agent.max_steps" => { type: :integer, min: 1 },
         "agent.goal_max_steps" => { type: :integer, min: 1 },
         "agent.plan_max_steps" => { type: :integer, min: 1 },

@@ -15,7 +15,7 @@ module Rubik
       def initialize(name: nil, endpoint: nil, host: nil, model: "llama3", num_ctx: nil, formatter: OllamaFormatter.new, headers: {},
                      dialect: nil, capabilities: nil, capability_overrides: nil, catalog_capability_overrides: nil)
         super()
-        @catalog_capability_overrides = catalog_capability_overrides
+        @catalog_capability_overrides = catalog_capability_overrides.is_a?(Hash) ? catalog_capability_overrides.dup.freeze : catalog_capability_overrides
         @name = name.to_s.downcase
         @endpoint = endpoint || host || "http://localhost:11434"
         @model = model
