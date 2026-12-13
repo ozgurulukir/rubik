@@ -165,7 +165,11 @@ class TestToolCircuitBreaker < Minitest::Test
     loop_double = BreakerLoop.new(registry, nil)
     executor = Rubik::Orchestrator::StepExecutor.new(loop_double)
 
-    5.times { executor.execute_single_tool_call({ "tool" => "flaky", "args" => {}, "id" => "c1" }, "") }
+    # Distinct ids per invocation: ToolHistory.write is idempotent per
+    # call_id (a replayed id must not mint a duplicate function_call_output).
+    5.times do |i|
+      executor.execute_single_tool_call({ "tool" => "flaky", "args" => {}, "id" => "c#{i}" }, "")
+    end
 
     assert_nil executor.instance_variable_get(:@circuit_breaker), "no breaker without config"
     assert_equal(5, loop_double.history.count { |h| h[:status] == :ok })
@@ -183,9 +187,11 @@ class TestToolCircuitBreaker < Minitest::Test
     loop_double.shell = shell
     executor = Rubik::Orchestrator::StepExecutor.new(loop_double)
 
-    call = { "tool" => "flaky", "args" => {}, "id" => "c1" }
-    2.times { executor.execute_single_tool_call(call, "") }
-    executor.execute_single_tool_call(call, "")
+    # Distinct ids per invocation (see disabled-by-default test above).
+    2.times do |i|
+      executor.execute_single_tool_call({ "tool" => "flaky", "args" => {}, "id" => "c#{i}" }, "")
+    end
+    executor.execute_single_tool_call({ "tool" => "flaky", "args" => {}, "id" => "c2" }, "")
 
     last = loop_double.history.last
     assert_equal :error, last[:status]

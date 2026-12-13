@@ -17,7 +17,13 @@ module Rubik
     # * An assistant message carrying tool_calls always starts a new unit
     #   (it pairs with the following role:"tool" results).
     # * role:"tool" messages are never merged — each carries its own
-    #   tool_call_id; strict providers coalesce them at format time.
+    #   tool_call_id; formatters emit them 1:1 (OpenAI/Anthropic alike).
+    # * Duplicate pairing repair: a tool_call_id that already produced a
+    #   role:"tool" row (or already sits in an assistant tool_calls list)
+    #   is dropped on the second sighting — strict Responses-style gateways
+    #   reject "Duplicate function_call_output for call_id ..." otherwise.
+    #   First occurrence wins; repair runs on every normalize pass until the
+    #   persisted history is rewritten clean.
     module MessageSanitizer
       # Issue #634: a rejected message used to be logged with msg.inspect,
       # dumping full prompts and tool arguments into debug logs. Only a short
@@ -30,6 +36,8 @@ module Rubik
         return [] if messages.nil?
 
         merged = []
+        seen_output_ids = {}
+        seen_call_ids = {}
         messages.each do |msg|
           unless Prompt::ConversationRows.row?(msg)
             Rubik::Platform.debug_warn(rejection_detail(msg))
@@ -37,6 +45,23 @@ module Rubik
           end
 
           role = Prompt::ConversationRows.role_of(msg)
+          # Duplicate pairing repair (see module docs): a second tool row
+          # for an already-answered call_id would reach the wire as a
+          # duplicate function_call_output and 400 the whole request.
+          if role == "tool"
+            output_id = Prompt::ConversationRows.value_of(msg, :tool_call_id)
+            output_id = Prompt::ConversationRows.value_of(msg, :call_id) if output_id.nil?
+            next if seen_output?(seen_output_ids, output_id)
+          end
+
+          # A repeated tool_calls entry (same id twice in one list, or the
+          # same id claimed by a later assistant row) would pair with two
+          # outputs downstream — keep only the first claim.
+          if extract_tool_calls(msg).is_a?(Array)
+            msg = dedupe_tool_calls(msg, seen_call_ids)
+            next if msg.nil?
+          end
+
           prev = merged.last
           if mergeable?(prev, role, msg)
             merge_into!(prev, msg)
@@ -45,6 +70,61 @@ module Rubik
           end
         end
         merged
+      end
+
+      # Records + reports whether +id+ already produced a tool row. Nil/empty
+      # ids never dedupe: a result without an id cannot be a duplicate of
+      # another, and dropping it would silently lose a tool outcome.
+      def seen_output?(seen, id)
+        key = id.to_s
+        return false if key.empty?
+        return true if seen.key?(key)
+
+        seen[key] = true
+        false
+      end
+
+      # Returns a shallow copy of +msg+ without tool_calls entries whose id
+      # was already claimed by an earlier row (or an earlier entry in the
+      # same list); the first claim wins. Returns nil when ALL entries are
+      # duplicates AND the row carries no other content — an assistant row
+      # reduced to pure duplicate calls is dropped entirely rather than
+      # sent as an empty shell. Rows that still carry content survive with
+      # their remaining calls.
+      def dedupe_tool_calls(msg, seen)
+        tcs = extract_tool_calls(msg) || []
+        kept = tcs.reject do |tc|
+          id = extract_call_id(tc)
+          next false if id.nil? || id.empty?
+          next true if seen.key?(id)
+
+          seen[id] = true
+          false
+        end
+        return msg if kept.size == tcs.size
+
+        copy = msg.dup
+        tc_key = Prompt::ConversationRows.resolve_key(copy, :tool_calls)
+        if kept.empty?
+          content = Prompt::ConversationRows.content_of(copy)
+          return nil if content.nil? || content.to_s.strip.empty?
+
+          copy.delete(tc_key)
+        else
+          copy[tc_key] = kept
+        end
+        copy
+      end
+
+      def extract_tool_calls(msg)
+        msg[:tool_calls] || msg["tool_calls"]
+      end
+
+      def extract_call_id(item)
+        return nil unless item.is_a?(Hash)
+
+        (item[:id] || item["id"] || item[:tool_call_id] || item["tool_call_id"] ||
+         item[:call_id] || item["call_id"])&.to_s
       end
 
       def mergeable?(prev, role, msg)

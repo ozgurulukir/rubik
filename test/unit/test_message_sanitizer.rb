@@ -53,6 +53,66 @@ class TestMessageSanitizer < Minitest::Test
     assert_equal "grep_search", out[1][:tool_calls].first["tool"]
   end
 
+  # Duplicate function_call_output repair: a second tool row for the same
+  # call_id (double dispatch, replayed turn, restored poisoned history)
+  # 400s strict gateways — the sanitizer keeps the first row only.
+  def test_duplicate_tool_results_for_same_call_id_are_dropped
+    msgs = [
+      { role: "assistant", content: nil, tool_calls: [{ "id" => "c1", "tool" => "read_file", "args" => {} }] },
+      { role: "tool", tool_call_id: "c1", content: "result-1" },
+      { role: "tool", tool_call_id: "c1", content: "result-1-duplicate" }
+    ]
+    out = Rubik::LLM::MessageSanitizer.normalize(msgs)
+    assert_equal 2, out.size
+    assert_equal "result-1", out[1][:content], "first outcome wins; the duplicate never reaches the wire"
+  end
+
+  def test_duplicate_tool_calls_in_one_assistant_row_are_dropped
+    msgs = [
+      { role: "assistant", content: nil,
+        tool_calls: [
+          { "id" => "c1", "tool" => "read_file", "args" => {} },
+          { "id" => "c1", "tool" => "read_file", "args" => {} }
+        ] },
+      { role: "tool", tool_call_id: "c1", content: "result-1" }
+    ]
+    out = Rubik::LLM::MessageSanitizer.normalize(msgs)
+    assert_equal 2, out.size
+    assert_equal 1, out[0][:tool_calls].size
+  end
+
+  def test_fully_duplicate_assistant_row_is_dropped_without_content_loss
+    msgs = [
+      { role: "assistant", content: nil, tool_calls: [{ "id" => "c1", "tool" => "read_file", "args" => {} }] },
+      { role: "tool", tool_call_id: "c1", content: "result-1" },
+      { role: "assistant", content: nil, tool_calls: [{ "id" => "c1", "tool" => "read_file", "args" => {} }] }
+    ]
+    out = Rubik::LLM::MessageSanitizer.normalize(msgs)
+    assert_equal(["assistant", "tool"], out.map { |m| m[:role] })
+  end
+
+  def test_assistant_row_with_content_survives_duplicate_call_drop
+    msgs = [
+      { role: "assistant", content: nil, tool_calls: [{ "id" => "c1", "tool" => "read_file", "args" => {} }] },
+      { role: "tool", tool_call_id: "c1", content: "result-1" },
+      { role: "assistant", content: "still speaking",
+        tool_calls: [{ "id" => "c1", "tool" => "read_file", "args" => {} }] }
+    ]
+    out = Rubik::LLM::MessageSanitizer.normalize(msgs)
+    assert_equal 3, out.size
+    assert_equal "still speaking", out[2][:content]
+    refute out[2].key?(:tool_calls), "the duplicate call is stripped; the spoken content survives"
+  end
+
+  def test_tool_results_without_ids_are_never_dropped
+    msgs = [
+      { role: "tool", content: "anon-1" },
+      { role: "tool", content: "anon-2" }
+    ]
+    out = Rubik::LLM::MessageSanitizer.normalize(msgs)
+    assert_equal 2, out.size, "id-less results cannot be duplicates; dropping them would lose outcomes"
+  end
+
   def test_dangling_trailing_user_is_left_untouched
     msgs = [{ role: "user", content: "unanswered question" }]
     out = Rubik::LLM::MessageSanitizer.normalize(msgs)
