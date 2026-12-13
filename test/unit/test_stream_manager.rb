@@ -263,6 +263,57 @@ class TestStreamManager < Minitest::Test
     assert(@events.any? { |e| e[:type] == :malformed_tool_args })
   end
 
+  # Issue #878/#876: live loop, split_on_new_id'yi provider capability'sinden
+  # türetir. Adsız provider dönen id'yi birleştirir (1 call); "internlm" adlı
+  # provider (lmdeploy) aynı index'i böler (2 call); predicate'siz çıplak
+  # double raise etmeden merge varsayılanına düşer.
+  def test_build_response_merges_rotated_ids_unless_provider_reuses_index
+    rotating = [
+      Rubik::LLM::Chunk.new(tool_use_delta: { "index" => 0, "id" => "r1", "name" => "read_file", "arguments_delta" => '{"path":"a.rb"}' }),
+      Rubik::LLM::Chunk.new(tool_use_delta: { "index" => 0, "id" => "r2", "name" => "read_file", "arguments_delta" => "" })
+    ]
+    build_manager = lambda do |provider|
+      Rubik::Orchestrator::StreamManager.new(MockStreamLoop.new(provider: provider, on_step: @on_step))
+    end
+
+    generic = MockStreamProvider.new(chunks: [])
+    assert_equal 1, build_manager.call(generic).build_response_from_chunks(rotating).tool_calls.size
+
+    internlm = MockStreamProvider.new(chunks: [])
+    def internlm.name
+      "internlm"
+    end
+    assert_equal 2, build_manager.call(internlm).build_response_from_chunks(rotating).tool_calls.size
+
+    bare = Object.new
+    def bare.budget_manager
+      @budget_manager ||= Struct.new(:dummy) do
+        def estimate_tokens_from_history
+          0
+        end
+      end.new(nil)
+    end
+
+    def bare.provider
+      Object.new
+    end
+
+    def bare.on_step
+      nil
+    end
+
+    def bare.step_count
+      1
+    end
+
+    def bare.max_steps
+      40
+    end
+    manager = Rubik::Orchestrator::StreamManager.new(bare)
+    res = manager.build_response_from_chunks(rotating)
+    assert_equal 1, res.tool_calls.size, "provider without the predicate defaults to merge"
+  end
+
   # ── llm_retry_notifier ─────────────────────────────────────────────
 
   def test_retry_notifier_forwards_to_on_step

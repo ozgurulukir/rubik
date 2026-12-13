@@ -78,6 +78,12 @@ module Rubik
         Rubik::LLM::ChunkAssembler.build(
           accumulated_chunks,
           streamed: streamed_text == true,
+          # Issue #878: only providers that genuinely reuse a stream index for
+          # a new logical call (lmdeploy/InternLM) split on a changed id at the
+          # same index; everyone else merges rotated ids (#876). Bare test
+          # doubles without the predicate default to merge.
+          split_on_new_id: @deps.provider.respond_to?(:reuses_stream_index_for_new_call?) &&
+                           @deps.provider.reuses_stream_index_for_new_call? == true,
           estimate_history: -> { @deps.budget_manager.estimate_tokens_from_history },
           estimate_text: ->(t) { @deps.provider.respond_to?(:estimate_tokens) ? @deps.provider.estimate_tokens(t) : nil },
           on_malformed_args: lambda { |tool_name, fragment|
