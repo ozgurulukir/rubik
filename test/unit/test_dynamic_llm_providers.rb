@@ -237,6 +237,25 @@ class TestDynamicLLMProviders < Minitest::Test
     assert_equal true, shell.config.fetch("providers.internlm.tool_native")
   end
 
+  # Issue #886: dialect is a settable string field; a numeric argument
+  # coerces to an Integer and is refused instead of persisted.
+  def test_provider_set_dialect_accepts_a_profile_name_and_refuses_numbers
+    out = StringIO.new
+    shell = Rubik::REPL::Shell.new(output: out)
+
+    shell.execute_input("!provider add internlm openai_compatible https://api.internlm.ai/v1/chat/completions " \
+                        "--model=intern-latest")
+    out.reopen
+    shell.execute_input("!provider set internlm dialect lmdeploy")
+    assert_includes out.string, "Updated provider 'internlm' field 'dialect' to 'lmdeploy'"
+    assert_equal "lmdeploy", shell.config.fetch("providers.internlm.dialect")
+
+    out.reopen
+    shell.execute_input("!provider set internlm dialect 42")
+    assert_includes out.string, "expects a string"
+    assert_equal "lmdeploy", shell.config.fetch("providers.internlm.dialect")
+  end
+
   def test_config_set_repl_path_writes_typed_provider_knob
     out = StringIO.new
     shell = Rubik::REPL::Shell.new(output: out)

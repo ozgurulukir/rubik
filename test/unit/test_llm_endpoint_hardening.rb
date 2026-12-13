@@ -118,6 +118,45 @@ class TestLlmEndpointHardening < Minitest::Test
     assert_same formatter, reloaded.formatter
   end
 
+  # Issue #895: same preservation contract for the ollama recreation —
+  # name/endpoint/model/num_ctx must survive a reload.
+  def test_load_from_config_reload_preserves_dynamically_registered_ollama_fields
+    config = new_config
+    registry = Rubik::LLM::Registry.new(config)
+    registry.register("ollama", Rubik::LLM::OllamaProvider.new(
+                                  name: "ollama", endpoint: "http://dyn-ollama:11434",
+                                  model: "dyn-model", num_ctx: 8192
+                                ))
+
+    registry.load_from_config(config)
+
+    reloaded = registry.get("ollama")
+    assert_equal "ollama", reloaded.name
+    assert_equal "http://dyn-ollama:11434", reloaded.endpoint
+    assert_equal "dyn-model", reloaded.model
+    assert_equal 8192, reloaded.num_ctx
+  end
+
+  # Issue #895: same preservation contract for the openai recreation —
+  # name/endpoint/credentials/model must survive a reload.
+  def test_load_from_config_reload_preserves_dynamically_registered_openai_credentials
+    config = new_config
+    registry = Rubik::LLM::Registry.new(config)
+    registry.register("openai", Rubik::LLM::OpenAIProvider.new(
+                                  name: "openai", endpoint: "https://dyn.example/v1/chat/completions",
+                                  api_key: "DYN-KEY", api_key_env: "DYN_OPENAI_KEY_ENV", model: "dyn-gpt"
+                                ))
+
+    registry.load_from_config(config)
+
+    reloaded = registry.get("openai")
+    assert_equal "openai", reloaded.name
+    assert_equal "https://dyn.example/v1/chat/completions", reloaded.endpoint
+    assert_equal "DYN-KEY", reloaded.api_key
+    assert_equal "DYN_OPENAI_KEY_ENV", reloaded.api_key_env
+    assert_equal "dyn-gpt", reloaded.model
+  end
+
   # Same #556/#675 precedence as the openai branch: the registered
   # provider's endpoint (and key) win over a stale role-spec copy.
   def test_get_for_anthropic_prefers_registered_endpoint_over_role_spec

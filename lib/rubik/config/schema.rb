@@ -32,6 +32,14 @@ module Rubik
         # Free-form header name => value map, credential-masked on display
         # (Redactor) and merged over providers.<key>.headers (session_header).
         "llm.headers" => { type: :hash },
+        # Issue #886: per-provider capability selection under the open
+        # providers map. The "*" segment matches any provider key
+        # (spec_for); dialect names a built-in LLM profile and
+        # capabilities is its per-field override hash. RUBIK_PROVIDERS_*
+        # env vars still cannot reach the open map (EnvLoader walks
+        # DEFAULT_CONFIG) — YAML / REPL writes only.
+        "providers.*.dialect" => { type: :string },
+        "providers.*.capabilities" => { type: :hash },
         "agent.max_steps" => { type: :integer, min: 1 },
         "agent.goal_max_steps" => { type: :integer, min: 1 },
         "agent.plan_max_steps" => { type: :integer, min: 1 },
@@ -165,11 +173,32 @@ module Rubik
 
       module_function
 
+      # Exact DEFINITIONS hit first, then a single-segment wildcard
+      # pattern ("providers.*.dialect", issue #886) — "*" matches exactly
+      # one dotted segment.
+      def spec_for(key)
+        dotted = key.to_s
+        return DEFINITIONS[dotted] if DEFINITIONS.key?(dotted)
+
+        DEFINITIONS.each do |pattern, spec|
+          return spec if wildcard_key?(pattern, dotted)
+        end
+        nil
+      end
+
+      def wildcard_key?(pattern, dotted)
+        pattern_segments = pattern.split(".")
+        key_segments = dotted.split(".")
+        return false unless pattern_segments.length == key_segments.length
+
+        pattern_segments.zip(key_segments).all? { |segment, key_segment| segment == "*" || segment == key_segment }
+      end
+
       # `spec` may be passed explicitly (the env layer validates inferred
       # specs against keys with no DEFINITIONS entry, issue #774); otherwise
       # the schema definition for the key is used.
       def validate_value!(key, val, strict: false, spec: nil)
-        spec ||= DEFINITIONS[key.to_s]
+        spec ||= spec_for(key)
         return true unless spec
 
         return true if val.nil? && spec[:nullable]
@@ -262,8 +291,8 @@ module Rubik
           full = prefix.empty? ? key.to_s : "#{prefix}.#{key}"
           if val.is_a?(Hash)
             coerce_nested!(val, full)
-          elsif DEFINITIONS.key?(full)
-            hash[key] = coerce(full, val)
+          elsif (spec = spec_for(full))
+            hash[key] = coerce(full, val, spec)
           end
         end
         hash

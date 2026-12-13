@@ -8,38 +8,23 @@ require_relative "../storage/layout"
 require_relative "ollama"
 require_relative "openai"
 require_relative "anthropic"
+require_relative "profiles"
 require_relative "../prompt/context_compactor"
+require "uri"
 
 module Rubik
   module LLM
     class Registry
-      DEFAULT_CONTEXT_LIMITS = {
-        "anthropic" => 200_000,
-        "openai" => 128_000,
-        "deepseek" => 64_000,
-        "openrouter" => 128_000,
-        "cline" => 64_000,
-        "groq" => 128_000,
-        "gemini" => 1_000_000,
-        "ollama" => 32_768,
-        "default" => 32_768
-      }.freeze
-
       # A type-less provider spec for a builtin name must not replace that
       # builtin with a generic localhost:8000 OpenAI-compatible provider
       # (issue #675). Only the names with a canonical endpoint are listed.
+      # Issue #886: the per-vendor context/output limit tables that used
+      # to live here moved into the Profiles data (llm/profiles.rb);
+      # context_limit_for / max_output_tokens_for resolve through
+      # capabilities_for now.
       DEFAULT_ENDPOINT_BY_PROVIDER_NAME = {
         "openai" => "https://api.openai.com/v1/chat/completions",
         "ollama" => "http://localhost:11434"
-      }.freeze
-
-      DEFAULT_MAX_OUTPUT_TOKENS = {
-        "anthropic" => 16_384,
-        "openai" => 16_384,
-        "deepseek" => 16_384,
-        "gemini" => 16_384,
-        "ollama" => 8_192,
-        "default" => 8_192
       }.freeze
 
       attr_reader :providers, :models_catalog, :config
@@ -48,11 +33,12 @@ module Rubik
         @config = config
         global_headers = extract_global_headers(config)
         @providers = {
-          "ollama" => OllamaProvider.new(model: "qwen2.5-coder:7b", headers: global_headers),
-          "openai" => OpenAIProvider.new(model: "gpt-4o", headers: global_headers),
-          "anthropic" => AnthropicProvider.new(model: "claude-sonnet-5-5", headers: global_headers)
+          "ollama" => OllamaProvider.new(model: Profiles::DEFAULT_MODELS["ollama"], headers: global_headers),
+          "openai" => OpenAIProvider.new(model: Profiles::DEFAULT_MODELS["openai"], headers: global_headers),
+          "anthropic" => AnthropicProvider.new(model: Profiles::DEFAULT_MODELS["anthropic"], headers: global_headers)
         }
         @models_catalog = {}
+        @provider_specs = {}
         load_from_config(config) if config
       end
 
@@ -79,17 +65,37 @@ module Rubik
         return unless config
 
         global_headers = extract_global_headers(config)
+        # Issue #895: the ollama/openai recreations must forward identity,
+        # endpoint, and credentials exactly like the anthropic branch
+        # below — a dynamically registered builtin (no providers.<name>
+        # spec to rebuild it from) must not silently lose them on the
+        # first unrelated providers.* reload. Resolved capabilities and
+        # their inputs ride along so the profile survives too (#886).
         if @providers["ollama"].instance_of?(OllamaProvider)
+          old = @providers["ollama"]
           @providers["ollama"] = OllamaProvider.new(
-            model: @providers["ollama"]&.model || "qwen2.5-coder:7b",
-            num_ctx: @providers["ollama"]&.num_ctx,
-            headers: global_headers
+            name: old.name,
+            endpoint: old.endpoint,
+            model: old.model || Profiles::DEFAULT_MODELS["ollama"],
+            num_ctx: old.num_ctx,
+            headers: global_headers,
+            dialect: old.dialect,
+            capabilities: old.capabilities,
+            capability_overrides: old.capability_overrides
           )
         end
         if @providers["openai"].instance_of?(OpenAIProvider)
+          old = @providers["openai"]
           @providers["openai"] = OpenAIProvider.new(
-            model: @providers["openai"]&.model || "gpt-4o",
-            headers: global_headers
+            name: old.name.to_s.empty? ? "openai" : old.name,
+            model: old.model || Profiles::DEFAULT_MODELS["openai"],
+            endpoint: old.endpoint.to_s.empty? ? DEFAULT_ENDPOINT_BY_PROVIDER_NAME["openai"] : old.endpoint,
+            api_key: old.api_key,
+            api_key_env: old.api_key_env,
+            headers: global_headers,
+            dialect: old.dialect,
+            capabilities: old.capabilities,
+            capability_overrides: old.capability_overrides
           )
         end
         if @providers["anthropic"].instance_of?(AnthropicProvider)
@@ -100,12 +106,15 @@ module Rubik
           # name, key source, and formatter across the reload.
           @providers["anthropic"] = AnthropicProvider.new(
             name: @providers["anthropic"]&.name,
-            model: @providers["anthropic"]&.model || "claude-sonnet-5-5",
+            model: @providers["anthropic"]&.model || Profiles::DEFAULT_MODELS["anthropic"],
             endpoint: @providers["anthropic"]&.endpoint,
             formatter: @providers["anthropic"]&.formatter,
             api_key: @providers["anthropic"]&.api_key,
             api_key_env: @providers["anthropic"]&.api_key_env,
-            headers: global_headers
+            headers: global_headers,
+            dialect: @providers["anthropic"]&.dialect,
+            capabilities: @providers["anthropic"]&.capabilities,
+            capability_overrides: @providers["anthropic"]&.capability_overrides
           )
         end
 
@@ -127,8 +136,17 @@ module Rubik
         models = p_spec["models"] || []
         default_model = p_spec["default_model"] || (models.is_a?(Array) && models.first.is_a?(Hash) ? models.first["name"] : models.first)
 
-        @providers[p_name] = build_provider_instance(p_name, p_spec, headers, default_model, endpoint)
+        # Issue #886: remember the dialect + capability inputs and the
+        # per-model catalog BEFORE building, so capabilities_for can
+        # resolve the provider's own set (precedence levels 1-2) during
+        # construction.
+        @provider_specs[p_name] = {
+          dialect: p_spec["dialect"],
+          endpoint: endpoint,
+          capability_overrides: provider_capability_overrides(p_spec)
+        }
         register_models_catalog(p_name, models, endpoint)
+        @providers[p_name] = build_provider_instance(p_name, p_spec, headers, default_model, endpoint)
       end
 
       def register(provider_name, provider_instance)
@@ -147,7 +165,42 @@ module Rubik
         key = kind == :context ? "context_limit" : "max_output_tokens"
         alt_key = kind == :context ? "context_window" : nil
         value = p_spec[key] || (alt_key && p_spec[alt_key])
-        value&.to_i
+        # Non-numeric junk (or a stray Hash) reads as "unset" instead of
+        # detonating on #to_i (issue #895 hardening).
+        Capabilities.positive_int(value)
+      end
+
+      # Provider-level capability overrides (precedence level 2, issue
+      # #886): the legacy top-level keys (context_limit / context_window,
+      # max_output_tokens, tool_native) merged under the explicit
+      # `capabilities` hash, which wins on conflict.
+      def provider_capability_overrides(p_spec)
+        overrides = {}
+        context = spec_limit(p_spec, :context)
+        overrides["context_limit"] = context if context
+        output = spec_limit(p_spec, :output)
+        overrides["max_output_tokens"] = output if output
+        overrides["tool_native"] = p_spec["tool_native"] if p_spec.key?("tool_native")
+        caps = p_spec["capabilities"]
+        overrides.merge!(caps) if caps.is_a?(Hash)
+        overrides
+      end
+
+      # Fully resolved Capabilities for one (provider, model) pair
+      # (issue #886). Providers registered from config resolve through
+      # their stored spec + catalog; dynamically registered instances
+      # fall back to their own constructor defaults as level-2 inputs.
+      def capabilities_for(provider_name, model_name = nil)
+        p_str = provider_name.to_s.downcase
+        entry = model_name ? @models_catalog["#{p_str}/#{model_name}"] : nil
+        Profiles.resolve(
+          model_name: model_name,
+          dialect: stored_dialect_for(p_str),
+          endpoint: stored_endpoint_for(p_str),
+          provider_name: p_str,
+          provider_overrides: stored_capability_overrides_for(p_str),
+          model_overrides: catalog_capability_overrides(entry)
+        )
       end
 
       def configured_default_max_output_tokens
@@ -176,6 +229,7 @@ module Rubik
           merged_headers = global_headers.merge(custom.headers || {})
           registered_endpoint = custom.endpoint
           registered_endpoint = nil if registered_endpoint.nil? || registered_endpoint.to_s.empty?
+          routed_model = model_name || custom.model
           return OpenAICompatibleProvider.new(
             name: custom.name,
             # The role spec's endpoint is often a stale copy of the provider's
@@ -186,10 +240,12 @@ module Rubik
             api_key: custom.api_key,
             api_key_env: custom.api_key_env,
             headers: merged_headers,
-            model: model_name || custom.model,
+            model: routed_model,
             default_context_limit: custom.default_context_limit,
             default_max_output_tokens: custom.default_max_output_tokens,
-            tool_native: custom.formatter.respond_to?(:tool_native) ? custom.formatter.tool_native : true
+            dialect: stored_dialect_for(provider_name),
+            capabilities: capabilities_for(provider_name, routed_model),
+            capability_overrides: stored_capability_overrides_for(provider_name)
           )
         end
 
@@ -201,11 +257,15 @@ module Rubik
           # otherwise a configured providers.ollama.endpoint is silently
           # overwritten by that default on every routed request (issue #556).
           ollama_endpoint = (custom.is_a?(OllamaProvider) ? custom.endpoint : nil) || endpoint || "http://localhost:11434"
+          routed_model = model_name || "llama3"
           OllamaProvider.new(
             endpoint: ollama_endpoint,
-            model: model_name || "llama3",
+            model: routed_model,
             num_ctx: spec["num_ctx"] || (custom.is_a?(OllamaProvider) ? custom.num_ctx : nil),
-            headers: ollama_headers
+            headers: ollama_headers,
+            dialect: stored_dialect_for(provider_name),
+            capabilities: capabilities_for(provider_name, routed_model),
+            capability_overrides: stored_capability_overrides_for(provider_name)
           )
         when "openai"
           openai_headers = (custom.respond_to?(:headers) ? custom.headers : nil) || global_headers
@@ -213,25 +273,33 @@ module Rubik
           # credentials or its configured endpoint (issue #556). Only forward
           # keys the registered instance actually has, so an absent provider
           # still gets the constructor defaults.
+          routed_model = model_name || Profiles::DEFAULT_MODELS["openai"]
           openai_kwargs = {
-            model: model_name || "gpt-4o",
+            model: routed_model,
             endpoint: (custom.respond_to?(:endpoint) ? custom.endpoint : nil) || endpoint || "https://api.openai.com/v1/chat/completions",
             headers: openai_headers
           }
           openai_kwargs[:api_key] = custom.api_key if custom.respond_to?(:api_key)
           openai_kwargs[:api_key_env] = custom.api_key_env if custom.respond_to?(:api_key_env)
+          openai_kwargs[:dialect] = stored_dialect_for(provider_name)
+          openai_kwargs[:capabilities] = capabilities_for(provider_name, routed_model)
+          openai_kwargs[:capability_overrides] = stored_capability_overrides_for(provider_name)
           OpenAIProvider.new(**openai_kwargs)
         when "anthropic"
           anthropic_headers = (custom.respond_to?(:headers) ? custom.headers : nil) || global_headers
           # Same precedence as the openai branch (#556/#675): the registered
           # provider's endpoint wins over a possibly stale role-spec copy so
           # the provider's key is never carried to a different host.
+          routed_model = model_name || Profiles::DEFAULT_MODELS["anthropic"]
           AnthropicProvider.new(
-            model: model_name || "claude-sonnet-5-5",
+            model: routed_model,
             endpoint: (custom.respond_to?(:endpoint) ? custom.endpoint : nil) || endpoint,
             headers: anthropic_headers,
             api_key: custom.respond_to?(:api_key) ? custom.api_key : nil,
-            api_key_env: custom.respond_to?(:api_key_env) ? custom.api_key_env : nil
+            api_key_env: custom.respond_to?(:api_key_env) ? custom.api_key_env : nil,
+            dialect: stored_dialect_for(provider_name),
+            capabilities: capabilities_for(provider_name, routed_model),
+            capability_overrides: stored_capability_overrides_for(provider_name)
           )
         else
           custom
@@ -243,12 +311,20 @@ module Rubik
         m_str = model_name.to_s
 
         catalog_entry = @models_catalog["#{p_str}/#{m_str}"]
-        return catalog_entry[:context_limit] if catalog_entry && catalog_entry[:context_limit]&.positive?
+        catalog_limit = Capabilities.positive_int(catalog_entry && catalog_entry[:context_limit])
+        return catalog_limit if catalog_limit
+
+        # Issue #886: the resolved profile carries the per-vendor limit
+        # (catalog capabilities > provider spec > profile > generic);
+        # the instance default remains a safety net for providers whose
+        # capabilities resolved without a stored spec.
+        caps_limit = capabilities_for(p_str, m_str).context_limit
+        return caps_limit if caps_limit
 
         provider = get(p_str)
         return provider.default_context_limit if provider.is_a?(OpenAICompatibleProvider) && provider.default_context_limit&.positive?
 
-        DEFAULT_CONTEXT_LIMITS[p_str] || DEFAULT_CONTEXT_LIMITS["default"]
+        Profiles.generic_capabilities.context_limit
       end
 
       def max_output_tokens_for(provider_name, model_name = nil)
@@ -256,15 +332,21 @@ module Rubik
         m_str = model_name.to_s
 
         catalog_entry = @models_catalog["#{p_str}/#{m_str}"]
-        return catalog_entry[:max_output_tokens] if catalog_entry && catalog_entry[:max_output_tokens]&.positive?
+        catalog_output = Capabilities.positive_int(catalog_entry && catalog_entry[:max_output_tokens])
+        return catalog_output if catalog_output
 
-        provider = get(p_str)
-        return provider.default_max_output_tokens if provider.is_a?(OpenAICompatibleProvider) && provider.default_max_output_tokens&.positive?
+        explicit = explicit_max_output_tokens_for(p_str, catalog_entry)
+        return explicit if explicit
+
+        caps = capabilities_for(p_str, model_name)
+        default_for_p = caps.max_output_tokens || Profiles.generic_capabilities.max_output_tokens
 
         cfg_val = configured_default_max_output_tokens
-        default_for_p = DEFAULT_MAX_OUTPUT_TOKENS[p_str] || DEFAULT_MAX_OUTPUT_TOKENS["default"]
         if cfg_val
-          return [cfg_val, default_for_p].max if ["anthropic", "openai", "deepseek", "gemini"].include?(p_str)
+          # The pre-#886 name list (anthropic/openai/deepseek/gemini) is
+          # now the resolved profile's ceiling: profiles topping out at
+          # 16,384 keep their floor over the global llm.* default.
+          return [cfg_val, default_for_p].max if default_for_p >= 16_384
 
           return cfg_val
         end
@@ -290,13 +372,15 @@ module Rubik
         result = {}
         @providers.each do |p_name, instance|
           models_for_p = @models_catalog.values.select { |m| m[:provider] == p_name }
+          raw_endpoint = if instance.respond_to?(:endpoint)
+                           instance.endpoint
+                         else
+                           (instance.respond_to?(:host) ? instance.host : "cloud")
+                         end
           result[p_name] = {
             type: instance.class.name.split("::").last,
-            endpoint: if instance.respond_to?(:endpoint)
-                        instance.endpoint
-                      else
-                        (instance.respond_to?(:host) ? instance.host : "cloud")
-                      end,
+            # Issue #895 hardening: never render embedded credentials.
+            endpoint: strip_endpoint_userinfo(raw_endpoint),
             models: models_for_p.map { |m| { name: m[:name], context_limit: m[:context_limit], max_output_tokens: m[:max_output_tokens] } }
           }
         end
@@ -317,6 +401,23 @@ module Rubik
                                 "could not be retrieved via #{Rubik::Security::SecretStore.backend_name}")
         end
 
+        # Issue #886: every branch carries the dialect + resolved
+        # capabilities (the legacy tool_native key is merged into the
+        # resolved set by provider_capability_overrides). Resolve for the
+        # model the branch actually constructs with: a nil default_model
+        # falls back to the branch default, whose profile patterns (e.g.
+        # anthropic thinking) must apply instead of the bare profile.
+        effective_model = case type
+                          when "ollama" then default_model || Profiles::DEFAULT_MODELS["ollama"]
+                          when "anthropic" then default_model || Profiles::DEFAULT_MODELS["anthropic"]
+                          when "openai_compatible", "openai" then default_model || Profiles::DEFAULT_MODELS["openai"]
+                          else default_model || "default"
+                          end
+        capability_kwargs = {
+          dialect: p_spec["dialect"],
+          capabilities: capabilities_for(p_name, effective_model),
+          capability_overrides: @provider_specs.dig(p_name, :capability_overrides)
+        }
         case type
         when "openai_compatible", "openai"
           OpenAICompatibleProvider.new(
@@ -325,30 +426,32 @@ module Rubik
             api_key: api_key,
             api_key_env: api_key_env,
             headers: headers,
-            model: default_model || "gpt-4o",
+            model: default_model || Profiles::DEFAULT_MODELS["openai"],
             default_context_limit: spec_limit(p_spec, :context),
             default_max_output_tokens: spec_limit(p_spec, :output),
-            tool_native: p_spec.fetch("tool_native", true)
+            **capability_kwargs
           )
         when "ollama"
           OllamaProvider.new(
             name: p_name,
             endpoint: endpoint || "http://localhost:11434",
-            model: default_model || "qwen2.5-coder:7b",
+            model: default_model || Profiles::DEFAULT_MODELS["ollama"],
             num_ctx: p_spec["num_ctx"],
-            headers: headers
+            headers: headers,
+            **capability_kwargs
           )
         when "anthropic"
           AnthropicProvider.new(
             name: p_name,
-            model: default_model || "claude-sonnet-5-5",
+            model: default_model || Profiles::DEFAULT_MODELS["anthropic"],
             endpoint: endpoint,
             # Honor the same api_key / api_key_env that
             # openai-compatible specs already forward;
             # otherwise Anthropic auth fails silently.
             api_key: api_key,
             api_key_env: api_key_env,
-            headers: headers
+            headers: headers,
+            **capability_kwargs
           )
         else
           # Default fallback to openai_compatible. A type-less spec for a
@@ -364,7 +467,7 @@ module Rubik
             model: default_model || "default",
             default_context_limit: spec_limit(p_spec, :context),
             default_max_output_tokens: spec_limit(p_spec, :output),
-            tool_native: p_spec.fetch("tool_native", true)
+            **capability_kwargs
           )
         end
       end
@@ -377,13 +480,16 @@ module Rubik
             m_name = m_entry["name"]
             # Keep missing limits nil so context_limit_for can fall through
             # to the provider-level limit instead of pinning the generic
-            # 32,768 default (issue #745).
+            # 32,768 default (issue #745). Non-numeric junk also reads as
+            # unset (issue #895 hardening); the per-model `capabilities`
+            # hash is precedence level 1 for capabilities_for (#886).
             c_limit = m_entry["context_limit"] || m_entry["context_window"]
             @models_catalog["#{p_name}/#{m_name}"] = {
               provider: p_name,
               name: m_name,
-              context_limit: c_limit&.to_i,
-              max_output_tokens: m_entry["max_output_tokens"]&.to_i,
+              context_limit: Capabilities.positive_int(c_limit),
+              max_output_tokens: Capabilities.positive_int(m_entry["max_output_tokens"]),
+              capabilities: m_entry["capabilities"].is_a?(Hash) ? m_entry["capabilities"] : nil,
               endpoint: endpoint
             }
           elsif m_entry.is_a?(String)
@@ -392,10 +498,110 @@ module Rubik
               name: m_entry,
               context_limit: nil,
               max_output_tokens: nil,
+              capabilities: nil,
               endpoint: endpoint
             }
           end
         end
+      end
+
+      # Stored-spec dialect, else the registered instance's dialect.
+      def stored_dialect_for(p_str)
+        spec = @provider_specs[p_str]
+        return spec[:dialect] if spec && spec[:dialect]
+
+        instance = get(p_str)
+        instance.dialect if instance.respond_to?(:dialect)
+      end
+
+      def stored_endpoint_for(p_str)
+        spec = @provider_specs[p_str]
+        return spec[:endpoint] if spec && spec[:endpoint]
+
+        instance = get(p_str)
+        instance.endpoint if instance.respond_to?(:endpoint)
+      end
+
+      # Stored level-2 overrides; for dynamically registered instances
+      # (no spec) their constructor defaults act as level 2, preserving
+      # the pre-#886 instance-default precedence.
+      def stored_capability_overrides_for(p_str)
+        spec = @provider_specs[p_str]
+        return spec[:capability_overrides] if spec
+
+        instance_capability_overrides(get(p_str))
+      end
+
+      def instance_capability_overrides(instance)
+        return nil unless instance.is_a?(OpenAICompatibleProvider)
+
+        # The instance's own level-2 inputs win; its resolved capabilities
+        # supply the limits/tool_native an explicit capabilities: build
+        # encoded without overrides. The constructor defaults
+        # (default_context_limit & friends) are NOT re-injected: they are
+        # already merged into capability_overrides when explicitly given,
+        # and re-deriving them would let the generic 32k default shadow
+        # the profile limit (e.g. deepseek's 64k) the instance resolved.
+        overrides = {}
+        overrides.merge!(instance.capability_overrides.transform_keys(&:to_s)) if instance.capability_overrides.is_a?(Hash)
+        overrides["tool_native"] = instance.formatter.tool_native if instance.formatter.respond_to?(:tool_native) && !overrides.key?("tool_native")
+        if instance.capabilities
+          overrides["context_limit"] = instance.capabilities.context_limit if instance.capabilities.context_limit && !overrides.key?("context_limit")
+          overrides["max_output_tokens"] = instance.capabilities.max_output_tokens if instance.capabilities.max_output_tokens && !overrides.key?("max_output_tokens")
+          overrides["tool_native"] = instance.capabilities.tool_native unless overrides.key?("tool_native")
+        end
+        overrides.empty? ? nil : overrides
+      end
+
+      # Level-1 overrides from a catalog entry: legacy top-level limits
+      # merged under the entry's explicit `capabilities` hash.
+      def catalog_capability_overrides(entry)
+        return nil unless entry
+
+        overrides = {}
+        overrides["context_limit"] = entry[:context_limit] if entry[:context_limit]
+        overrides["max_output_tokens"] = entry[:max_output_tokens] if entry[:max_output_tokens]
+        caps = entry[:capabilities]
+        overrides.merge!(caps) if caps.is_a?(Hash)
+        overrides
+      end
+
+      # An explicitly configured output ceiling (model capabilities >
+      # provider spec > instance default) beats the global llm.* default
+      # in max_output_tokens_for — the pre-#886 instance check, now
+      # aware of the level-1 capabilities hash.
+      def explicit_max_output_tokens_for(p_str, catalog_entry)
+        caps = catalog_entry && catalog_entry[:capabilities]
+        if caps.is_a?(Hash)
+          value = Capabilities.positive_int(caps["max_output_tokens"] || caps[:max_output_tokens])
+          return value if value
+        end
+
+        spec = @provider_specs[p_str]
+        if spec && spec[:capability_overrides]
+          value = Capabilities.positive_int(
+            spec[:capability_overrides]["max_output_tokens"] || spec[:capability_overrides][:max_output_tokens]
+          )
+          return value if value
+        end
+
+        provider = get(p_str)
+        return provider.default_max_output_tokens if provider.is_a?(OpenAICompatibleProvider) && provider.default_max_output_tokens&.positive?
+
+        nil
+      end
+
+      def strip_endpoint_userinfo(endpoint)
+        str = endpoint.to_s
+        uri = URI.parse(str)
+        return str unless uri.is_a?(URI::HTTP) && uri.userinfo
+
+        # userinfo= alone does not clear @user/@password in Ruby's URI.
+        uri.user = nil
+        uri.password = nil
+        uri.to_s
+      rescue URI::Error
+        str
       end
     end
   end

@@ -41,9 +41,10 @@ class TestConfigOperatorOnlyStructural < Minitest::Test
     # network.* — retired domain: network.allow is deprecated in favor of
     # sandbox.allow_network; the prefix only guards stale keys.
     "network." => "retired domain (network.allow deprecation), guard-only",
-    # providers.* — credential/endpoints map is an open per-provider
-    # namespace by design (SecretPolicy + Redactor guard it at runtime).
-    "providers." => "open per-provider namespace; guarded at runtime by SecretPolicy",
+    # providers.* left the allowlist with issue #886: providers.*.dialect
+    # and providers.*.capabilities are typed (wildcard specs), so
+    # assertion 2 covers the domain directly; the rest of the namespace
+    # stays open and SecretPolicy-guarded at runtime.
     # models.* — open per-role model spec map (providers carry credentials).
     "models." => "open per-role model spec namespace, not yet typed",
     # model.* — legacy single-model section (provider/name/endpoint free-form).
@@ -79,7 +80,7 @@ class TestConfigOperatorOnlyStructural < Minitest::Test
   end
 
   def test_allowlist_covers_exactly_the_verified_zero_definition_domains
-    assert_equal ["test.", "linter.", "adapter.", "network.", "providers.", "models.", "model."],
+    assert_equal ["test.", "linter.", "adapter.", "network.", "models.", "model."],
                  ALLOWLISTED_DOMAINS.keys,
                  "the allowlist is frozen to the verified zero-definition domains; " \
                  "re-verify against Schema::DEFINITIONS before changing it"

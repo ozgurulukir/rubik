@@ -207,6 +207,22 @@ providers:
     # same-named header in the static headers above (or in llm.headers)
     # wins — explicit beats automatic.
     # session_header: x-opencode-session
+    # Capability profile (issue #886): `dialect` names a built-in profile
+    # (generic, openai, anthropic, ollama, deepseek, openrouter, lmdeploy,
+    # groq, gemini, cline, mistral, xai, opencode); without it the profile
+    # is selected by the model's vendor/ prefix, then the endpoint host.
+    # `capabilities` overrides individual profile fields per provider —
+    # token_param, supports_temperature, reasoning (none|effort|adaptive|
+    # budget), stream_usage, prompt_caching, mid_system_role (inline|
+    # as_user), split_stream_index, replay_reasoning, context_limit,
+    # max_output_tokens, tool_native — and a model's own `capabilities:`
+    # entry under models[] beats both. The resolved profile id is logged
+    # at debug level on every request. Note: for type: anthropic,
+    # `endpoint` is the full Messages URL used verbatim (no path is
+    # appended) — unlike the OpenAI-compatible types above.
+    # dialect: openrouter
+    # capabilities:
+    #   stream_usage: true
     models:
       - name: anthropic/claude-sonnet-5.5
         context_limit: 200000

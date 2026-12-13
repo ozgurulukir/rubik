@@ -22,7 +22,9 @@ module Rubik
         new.parse_stream_event(event)
       end
 
-      def format_messages(messages)
+      # +capabilities+ is the per-request resolved LLM::Capabilities
+      # (issue #886); dialects that need no capability input ignore it.
+      def format_messages(messages, capabilities: nil) # rubocop:disable Lint/UnusedMethodArgument -- shared formatter interface
         messages
       end
 
@@ -109,14 +111,20 @@ module Rubik
     class OpenAIFormatter < BaseFormatter
       # Plan 85 D-5 (opsiyonel): tool-native olmayan OpenAI-compatible modeller için
       # prefix'li user mesajı üretmeyi aç/kapat. Varsayılan true → mevcut davranış.
-      attr_accessor :tool_native
+      # Issue #886: a resolved Capabilities (constructor or per-request)
+      # overrides both knobs — tool_native and mid_system_role.
+      attr_accessor :tool_native, :capabilities
 
-      def initialize(tool_native: true)
+      def initialize(tool_native: true, capabilities: nil)
         super()
         @tool_native = tool_native
+        @capabilities = capabilities
       end
 
-      def format_messages(messages)
+      def format_messages(messages, capabilities: nil)
+        caps = capabilities || @capabilities
+        tool_native = caps ? caps.tool_native : @tool_native
+        mid_system_inline = caps&.mid_system_role == :inline
         return [] if messages.nil?
 
         formatted = []
@@ -147,7 +155,7 @@ module Rubik
             msg["content"] = content if content && !content.empty?
             formatted << msg
           elsif role == "tool"
-            if @tool_native
+            if tool_native
               # Standart OpenAI tool result formatı (mevcut davranış)
               call_id = resolve_tool_result_id(m, pending_call_ids, idx)
               formatted << {
@@ -162,10 +170,13 @@ module Rubik
               formatted << { "role" => "user", "content" => "[Tool result: #{label}]\n#{content}" }
             end
           elsif role == "system"
-            formatted << if idx.zero?
+            formatted << if idx.zero? || mid_system_inline
                            { "role" => "system", "content" => content }
                          else
                            # Strict endpoints like DeepSeek/Groq reject mid-conversation system messages.
+                           # Issue #886: profiles whose dialect accepts inline system rows
+                           # (mid_system_role: inline) keep the role; the default as_user
+                           # rewrite preserves the historical payload.
                            { "role" => "user", "content" => "[System Notification]\n#{content}" }
                          end
           else
@@ -278,7 +289,7 @@ module Rubik
     end
 
     class AnthropicFormatter < BaseFormatter
-      def format_messages(messages)
+      def format_messages(messages, capabilities: nil) # rubocop:disable Lint/UnusedMethodArgument -- shared formatter interface
         return [] if messages.nil?
 
         formatted = []
@@ -418,7 +429,7 @@ module Rubik
     end
 
     class OllamaFormatter < BaseFormatter
-      def format_messages(messages)
+      def format_messages(messages, capabilities: nil) # rubocop:disable Lint/UnusedMethodArgument -- shared formatter interface
         return [] if messages.nil?
 
         formatted = []

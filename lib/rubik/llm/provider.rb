@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 require_relative "provider_key"
+require_relative "profiles"
+require_relative "../log"
 
 module Rubik
   module LLM
@@ -60,9 +62,10 @@ module Rubik
     end
 
     class BaseProvider
-      # Provider keys (ProviderKey.derive) that keep the same-index slot
-      # split; see reuses_stream_index_for_new_call? below.
-      STREAM_INDEX_REUSE_PROVIDER_KEYS = ["internlm", "lmdeploy"].freeze
+      # The resolved Capabilities for this provider's configured model
+      # (issue #886), set by concrete providers in #initialize. nil for
+      # bare subclasses that predate profiles.
+      attr_reader :capabilities
 
       # Abstract: concrete providers must implement one of:
       #   - `#stream_chat` (preferred — enables both APIs via the `complete` fallback below)
@@ -119,9 +122,40 @@ module Rubik
 
       # Issue #810 item 5: whether this provider can emit prompt-cache
       # breakpoints (Anthropic `cache_control`). Default false so a provider
-      # that has not opted in never emits a field the API would reject.
+      # that has not opted in never emits a field the API would reject. The
+      # resolved profile decides when present (issue #886); Anthropic's
+      # profile opts in, every other built-in profile leaves it off.
       def supports_prompt_caching?
-        false
+        capabilities ? capabilities.prompt_caching : false
+      end
+
+      # Per-request capability resolution (issue #886): an explicit
+      # opts[:capabilities] (Capabilities or config Hash) wins; the
+      # configured model's resolved set is reused when the target model is
+      # unchanged; otherwise the profile is re-resolved for the target
+      # model from this provider's dialect/endpoint/name plus its
+      # provider-level overrides. Per-model catalog overrides for a
+      # *different* model than the configured one are unknown at this
+      # layer — the registry resolves those on the routed path
+      # (Registry#get_for rebuilds the provider per model).
+      def capabilities_for(model_name, opts = {})
+        override = opts[:capabilities] || opts["capabilities"]
+        return normalize_capability_override(override) if override
+        return @capabilities if @capabilities && model_name.to_s == @model.to_s
+
+        Profiles.resolve(
+          model_name: model_name,
+          dialect: capability_dialect,
+          endpoint: capability_endpoint,
+          provider_name: capability_provider_name,
+          provider_overrides: capability_provider_overrides
+        )
+      end
+
+      # Issue #886: each request logs the resolved profile id at debug
+      # level so a misrouted dialect is visible in operator logs.
+      def log_capabilities(resolved, model_name)
+        Rubik::Log.debug(:llm, "provider=#{capability_provider_name} model=#{model_name} profile=#{resolved.profile_id}")
       end
 
       # Whether this provider genuinely reuses a stream index for a NEW
@@ -131,22 +165,61 @@ module Rubik
       # stable id for the whole call, so a *changed* id at the same index is a
       # rotated id for the same logical call (#876) and must merge. lmdeploy/
       # InternLM is the documented exception: it genuinely reuses an index for
-      # a NEW call (Plan 85), so only "internlm" and "lmdeploy" (via
-      # ProviderKey.derive, the identity SSOT) keep the split. Both spellings
-      # are recognized because the server product is lmdeploy while the
-      # model/provider identity is often configured as "internlm" — the
-      # behavior comes from the lmdeploy streaming server either way. A
-      # custom provider whose own name reflects the server (e.g.
-      # "vllm-internlm", "lmdeploy-internlm") does not match either key, so
-      # it merges; such a subclass can still override this predicate to true.
+      # a NEW call (Plan 85), so only the lmdeploy profile keeps the split.
+      # Both spellings are recognized because the server product is lmdeploy
+      # while the model/provider identity is often configured as "internlm" —
+      # the behavior comes from the lmdeploy streaming server either way.
       # Unknown/custom providers therefore merge on rotation — a deliberate,
       # documented behavior change for non-lmdeploy providers (previously
       # everyone split), trading the theoretical "custom provider reuses
       # index" risk for correct #876 handling; this predicate remains the
       # opt-in seam (a custom provider subclass can override to true).
+      #
+      # Issue #886: providers carrying resolved Capabilities consult the
+      # profile instead — the lmdeploy profile sets split_stream_index,
+      # provider-name segments select it for composite keys
+      # ("lmdeploy-internlm", issue #880), and operators can force either
+      # value via providers.<key>.capabilities.split_stream_index. Bare
+      # subclasses without capabilities fall back to the same profile
+      # selection by provider name (the pre-#886 allowlist, now data).
       def reuses_stream_index_for_new_call?
-        STREAM_INDEX_REUSE_PROVIDER_KEYS.include?(Rubik::LLM::ProviderKey.derive(self))
+        return capabilities.split_stream_index if capabilities
+
+        Profiles.profile_id_for_provider_name(capability_provider_name) == "lmdeploy"
       end
+
+      protected
+
+      # Resolver inputs this instance was built with (issue #886). Read via
+      # instance_variable_get so bare subclasses that never set them simply
+      # resolve through vendor/host/name hints.
+      def capability_dialect
+        instance_variable_get(:@dialect)
+      end
+
+      def capability_endpoint
+        endpoint = instance_variable_get(:@endpoint)
+        endpoint || (instance_variable_get(:@host) if instance_variable_defined?(:@host))
+      end
+
+      def capability_provider_name
+        name = instance_variable_get(:@name)
+        name.nil? || name.to_s.empty? ? Rubik::LLM::ProviderKey.derive(self) : name.to_s.downcase
+      end
+
+      def capability_provider_overrides
+        instance_variable_get(:@capability_overrides)
+      end
+
+      def normalize_capability_override(override)
+        return override if override.is_a?(Capabilities)
+        return @capabilities.with(Profiles.normalize_overrides(override)) if @capabilities && override.is_a?(Hash)
+
+        Profiles.resolve(model_name: @model, dialect: capability_dialect, endpoint: capability_endpoint,
+                         provider_name: capability_provider_name, provider_overrides: override)
+      end
+
+      public
 
       # Token estimator: 3.8 chars/token matches Rubik::Prompt::TokenEstimator
       # (CHARS_PER_TOKEN). Both live in the context-budget path; keeping them in

@@ -33,7 +33,9 @@ module Rubik
           "tool_native" => :boolean,
           "stream_timeout" => :number,
           "open_timeout" => :number,
-          "num_ctx" => :integer
+          "num_ctx" => :integer,
+          # Issue #886: built-in capability profile name (see llm/profiles.rb).
+          "dialect" => :string
         }.freeze
         FREE_FORM_FIELDS = FREE_FORM_FIELD_TYPES.keys.freeze
         SETTABLE_FIELDS = (FREE_FORM_FIELDS + [
@@ -59,6 +61,7 @@ module Rubik
           case expected
           when :boolean then [true, false].include?(coerced)
           when :number then coerced.is_a?(Numeric)
+          when :string then coerced.is_a?(String) && !coerced.strip.empty?
           else coerced.is_a?(Integer)
           end
         end
@@ -67,6 +70,7 @@ module Rubik
           case expected
           when :boolean then "a boolean (true/false)"
           when :number then "a number"
+          when :string then "a string"
           else "an integer"
           end
         end
