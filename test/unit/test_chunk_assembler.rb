@@ -88,6 +88,38 @@ class TestChunkAssembler < Minitest::Test
     assert_equal({ "path" => "." }, res.tool_calls[0]["args"])
   end
 
+  # Duplicate-id guard: a gateway can emit the SAME call id at two stream
+  # indexes (or via both the delta and raw channels). Two slots with one id
+  # make strict Responses-style gateways reject the NEXT request ("Duplicate
+  # function_call_output for call_id ... Each function_call must have exactly
+  # one matching function_call_output") — first slot wins.
+  def test_same_call_id_at_two_indexes_dedupes_to_one_call
+    chunks = [
+      Rubik::LLM::Chunk.new(raw: {
+                              "message" => { "tool_calls" => [
+                                { "id" => "call_dup1", "function" => { "name" => "read_file", "arguments" => '{"path":"a.rb"}' } },
+                                { "id" => "call_dup1", "function" => { "name" => "read_file", "arguments" => '{"path":"a.rb"}' } }
+                              ] }
+                            })
+    ]
+    res = Rubik::LLM::ChunkAssembler.build(chunks)
+    assert_equal 1, res.tool_calls.size
+    assert_equal "call_dup1", res.tool_calls[0]["id"]
+    assert_equal({ "path" => "a.rb" }, res.tool_calls[0]["args"])
+  end
+
+  def test_same_call_id_via_delta_and_raw_channels_dedupes_to_one_call
+    chunks = [
+      Rubik::LLM::Chunk.new(
+        tool_use_delta: [{ "index" => 0, "id" => "call_dup2", "name" => "grep_search", "arguments_delta" => '{"pattern":"x"}' }],
+        raw: { "message" => { "tool_calls" => [{ "id" => "call_dup2", "function" => { "name" => "grep_search", "arguments" => '{"pattern":"x"}' } }] } }
+      )
+    ]
+    res = Rubik::LLM::ChunkAssembler.build(chunks)
+    assert_equal 1, res.tool_calls.size
+    assert_equal "call_dup2", res.tool_calls[0]["id"]
+  end
+
   # Red-team B1: tool name'siz ama arguments üretilmiş yarım call, sessizce silinmek
   # yerine args içeriği metne bağlanır — böylece text boş kalmaz (empty response'tan
   # kaçınılır) ve bilgi kaybolmaz.

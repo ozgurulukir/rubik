@@ -42,4 +42,61 @@ class TestToolHistory < Minitest::Test
     assert_equal Rubik::Orchestrator::ToolHistory::ROW_KEYS,
                  [:role, :tool_call_id, :tool_name, :status, :duration_ms, :content, :exit_code, :metadata]
   end
+
+  # Idempotence guard: a second write for an already-paired call_id is a
+  # no-op returning the existing row — double dispatch must never mint a
+  # duplicate function_call_output (strict gateways 400 the whole history).
+  def test_duplicate_write_for_same_call_id_is_noop
+    history = []
+    first = Rubik::Orchestrator::ToolHistory.write(
+      history, tool_call_id: "call_dup", tool_name: "read_file",
+               status: :ok, duration_ms: 1.0, content: "first"
+    )
+    second = Rubik::Orchestrator::ToolHistory.write(
+      history, tool_call_id: "call_dup", tool_name: "read_file",
+               status: :error, duration_ms: 2.0, content: "second-must-not-land"
+    )
+
+    assert_equal 1, history.size
+    assert_same first, second
+    assert_equal "first", history.first[:content]
+    assert_equal :ok, history.first[:status]
+  end
+
+  def test_distinct_call_ids_both_append
+    history = []
+    Rubik::Orchestrator::ToolHistory.write(
+      history, tool_call_id: "call_a", tool_name: "read_file",
+               status: :ok, duration_ms: 1.0, content: "a"
+    )
+    Rubik::Orchestrator::ToolHistory.write(
+      history, tool_call_id: "call_b", tool_name: "grep_search",
+               status: :ok, duration_ms: 1.0, content: "b"
+    )
+
+    assert_equal 2, history.size
+  end
+
+  def test_nil_and_empty_call_ids_keep_always_append_behavior
+    history = []
+    2.times do
+      Rubik::Orchestrator::ToolHistory.write(
+        history, tool_call_id: nil, tool_name: "read_file",
+                 status: :ok, duration_ms: 1.0, content: "anon"
+      )
+    end
+
+    assert_equal 2, history.size, "id-less rows cannot be duplicates by construction"
+  end
+
+  def test_string_keyed_existing_row_blocks_duplicate_write
+    history = [{ "role" => "tool", "tool_call_id" => "call_str", "content" => "restored" }]
+    row = Rubik::Orchestrator::ToolHistory.write(
+      history, tool_call_id: "call_str", tool_name: "read_file",
+               status: :ok, duration_ms: 1.0, content: "must-not-land"
+    )
+
+    assert_equal 1, history.size
+    assert_same history.first, row
+  end
 end

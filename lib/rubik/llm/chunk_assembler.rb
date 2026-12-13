@@ -193,6 +193,21 @@ module Rubik
             row["malformed_args"] = malformed if malformed
             row
           end
+          # Duplicate-id guard: the same provider call id can reach two slots
+          # (gateway emits it at two stream indexes, or the delta/raw channels
+          # disagree on the shared index). Strict Responses-style gateways
+          # reject the turn with "Duplicate function_call_output for call_id"
+          # because each function_call must have exactly one output — the
+          # first slot wins, later duplicates are dropped.
+          seen_ids = {}
+          parsed_tool_calls.select! do |tc|
+            id = tc["id"]
+            next true if id.nil? || id.to_s.empty?
+            next false if seen_ids.key?(id)
+
+            seen_ids[id] = true
+            true
+          end
           # Red-team B1: tool name'siz yarım call'ı sessizce silmek, üretilmiş
           # arguments'ı da yok eder ve (text boşken) "Empty response from model"a
           # yol açabilir. Arguments'ı metne bağlayarak bilgiyi koruyor ve modelin
