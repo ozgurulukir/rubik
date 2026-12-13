@@ -24,6 +24,12 @@ module Rubik
         "llm.backoff_base" => { type: :float, min: 0.0 },
         "llm.max_wall_clock" => { type: :integer, min: 0 },
         "llm.rate_limit_max_delay" => { type: :integer, min: 0 },
+        # Issue #890: provider failover list ("provider/model" strings,
+        # tried after the primary exhausts its retry budget on transient
+        # errors) and the per-provider circuit breaker knobs.
+        "llm.fallback" => { type: :array },
+        "llm.breaker.threshold" => { type: :integer, min: 1 },
+        "llm.breaker.cooldown_seconds" => { type: :integer, min: 0 },
         "llm.thinking_budget_ratio" => { type: :float, min: 0.0, max: 0.8, nullable: true },
         "llm.reasoning_effort" => { type: :enum, allowed: ["low", "medium", "high"], nullable: true },
         # Issue #810 item 5: prompt-cache breakpoints (Anthropic cache_control).
