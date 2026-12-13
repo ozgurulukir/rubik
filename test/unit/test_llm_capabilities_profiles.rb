@@ -330,6 +330,34 @@ class TestLlmCapabilitiesProfiles < Minitest::Test
     refute provider.reuses_stream_index_for_new_call?
   end
 
+  # ── endpoint_path consumption (#901) ────────────────────────────────
+
+  def test_dialect_selected_profile_endpoint_path_drives_bare_root_on_unknown_host
+    provider = Rubik::LLM::OpenAICompatibleProvider.new(
+      name: "proxy", endpoint: "https://proxy.example", model: "deepseek-chat", dialect: "deepseek"
+    )
+
+    assert_equal "/chat/completions", provider.capabilities.endpoint_path
+    assert_equal "https://proxy.example/chat/completions", provider.endpoint
+  end
+
+  def test_explicit_endpoint_path_override_wins_at_bare_root
+    provider = Rubik::LLM::OpenAICompatibleProvider.new(
+      name: "proxy", endpoint: "https://proxy.example", model: "m",
+      capability_overrides: { "endpoint_path" => "/custom/chat" }
+    )
+
+    assert_equal "https://proxy.example/custom/chat", provider.endpoint
+  end
+
+  def test_versioned_path_keeps_generic_suffix_despite_profile_path
+    provider = Rubik::LLM::OpenAICompatibleProvider.new(
+      name: "proxy", endpoint: "https://proxy.example/v1", model: "deepseek-chat", dialect: "deepseek"
+    )
+
+    assert_equal "https://proxy.example/v1/chat/completions", provider.endpoint
+  end
+
   # ── registry integration ────────────────────────────────────────────
 
   def test_registry_capabilities_follow_the_full_precedence_chain

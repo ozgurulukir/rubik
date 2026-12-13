@@ -17,7 +17,7 @@ module Rubik
       # Appending to the raw string corrupts Azure-style URLs whose api-version
       # lives in the query (issue #675). Valid HTTP(S) URLs are rebuilt through
       # URI; anything else keeps the historical string behavior.
-      def self.normalize_endpoint(url)
+      def self.normalize_endpoint(url, capabilities: nil)
         raw = url.to_s.strip
         return raw if raw.empty?
 
@@ -35,9 +35,20 @@ module Rubik
         # Issue #886: the host-specific bare-root paths (deepseek,
         # openrouter/cline, openai) live in the profile table now; the
         # generic suffix rules below are dialect-neutral.
+        # Issue #901: a resolved endpoint_path (dialect/vendor/host/name
+        # selection or an explicit capabilities override) also drives
+        # bare-root endpoints on unknown hosts, and the /api exception for
+        # openrouter/cline profiles. Versioned/non-empty paths keep the
+        # generic rules so existing golden endpoints are unchanged. The
+        # Anthropic profile's endpoint_path stays informational (#884).
+        profile_path = capabilities&.endpoint_path
         host_path = Profiles.host_endpoint_path(parsed.host, path)
         normalized_path = if path.end_with?("/chat/completions") || path.end_with?("/completions")
                             path
+                          elsif path.empty? && profile_path
+                            profile_path
+                          elsif path == "/api" && profile_path && %w[openrouter cline].include?(capabilities.profile_id)
+                            profile_path
                           elsif host_path
                             host_path
                           elsif path.match?(%r{/v\d+\z}i) || path.end_with?("/api") || path.end_with?("/openai")
@@ -76,7 +87,6 @@ module Rubik
                      dialect: nil, capabilities: nil, capability_overrides: nil)
         super()
         @name = name.to_s.downcase
-        @endpoint = self.class.normalize_endpoint(endpoint)
         @api_key = api_key
         @api_key_env = api_key_env
         @headers = headers || {}
@@ -99,9 +109,12 @@ module Rubik
         @default_context_limit = default_context_limit&.to_i
         @default_max_output_tokens = default_max_output_tokens&.to_i
         @capabilities = capabilities || Profiles.resolve(
-          model_name: @model, dialect: @dialect, endpoint: @endpoint,
+          model_name: @model, dialect: @dialect, endpoint: endpoint,
           provider_name: @name, provider_overrides: @capability_overrides
         )
+        # Issue #901: resolve capabilities first (host extraction works on
+        # the raw URL) so the profile endpoint_path can drive bare roots.
+        @endpoint = self.class.normalize_endpoint(endpoint, capabilities: @capabilities)
         @default_context_limit ||= @capabilities.context_limit || 32_768
         # Plan 85 D-5: config'ten tool_native:false verilirse prefix'li user mesajı kullanılır.
         @formatter = formatter || OpenAIFormatter.new(tool_native: @capabilities.tool_native, capabilities: @capabilities)
@@ -109,11 +122,11 @@ module Rubik
 
       def complete(messages, opts = {})
         target_model = opts[:model] || @model
-        target_endpoint = self.class.normalize_endpoint(opts[:endpoint] || @endpoint)
+        caps = capabilities_for(target_model, opts)
+        target_endpoint = self.class.normalize_endpoint(opts[:endpoint] || @endpoint, capabilities: caps)
         messages = Rubik::LLM::MessageSanitizer.normalize(messages)
 
         req_headers = build_headers(opts)
-        caps = capabilities_for(target_model, opts)
         log_capabilities(caps, target_model)
         formatted_msgs = format_messages(messages, capabilities: caps)
         payload = build_payload(target_model, formatted_msgs, opts, stream: false, capabilities: caps)
@@ -142,12 +155,11 @@ module Rubik
       # Enumerator (via `to_enum`) so the caller can chain `.each`.
       def stream_chat(messages, opts = {}, &block)
         target_model = opts[:model] || @model
-        target_endpoint = self.class.normalize_endpoint(opts[:endpoint] || @endpoint)
+        caps = capabilities_for(target_model, opts)
+        target_endpoint = self.class.normalize_endpoint(opts[:endpoint] || @endpoint, capabilities: caps)
         messages = Rubik::LLM::MessageSanitizer.normalize(messages)
 
         req_headers = build_headers(opts)
-
-        caps = capabilities_for(target_model, opts)
         log_capabilities(caps, target_model)
         formatted_msgs = format_messages(messages, capabilities: caps)
         payload = build_payload(target_model, formatted_msgs, opts, stream: true, capabilities: caps)
