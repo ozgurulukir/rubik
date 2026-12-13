@@ -48,11 +48,13 @@ module Rubik
         id
       end
 
-      # First present (non-nil, non-empty) provider id in a call hash, or nil.
+      # First present (non-nil, non-blank) provider id in a call hash, or nil.
       # "" is truthy in Ruby, so a bare `call["id"] || call[:id]` chain never
       # reaches the mint fallback and persists "" as the history id (#893).
+      # Whitespace-only ids are missing too; a padded real id is returned
+      # unchanged.
       def present_id(call)
-        [call["id"], call[:id]].find { |v| !v.nil? && !v.to_s.empty? }
+        [call["id"], call[:id]].find { |v| !v.nil? && !v.to_s.strip.empty? }
       end
     end
   end

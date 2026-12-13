@@ -314,6 +314,19 @@ class TestTurnExecutor < Minitest::Test
     assert_equal minted, tool_row[:tool_call_id]
   end
 
+  # Issue #893: the StepExecutor seam mints too — a bare "" id reaching
+  # execute_single_tool_call directly must not persist as the history id.
+  def test_step_executor_mints_id_for_empty_string_provider_id
+    File.write(File.join(@temp_dir, "note.txt"), "native")
+    @loop.instance_variable_set(:@step_count, 3)
+    @loop.step_executor.execute_single_tool_call({ "id" => "", "tool" => "read_file", "args" => { "path" => "note.txt" } }, "")
+
+    tool_row = @loop.history.find { |m| m[:role] == "tool" }
+    refute_nil tool_row
+    assert_match(/\Acall_3_\d{4}\z/, tool_row[:tool_call_id],
+                 "empty provider id must be minted as call_<step>_<rand>, got #{tool_row[:tool_call_id].inspect}")
+  end
+
   def test_plan_mode_executes_no_tool_calls_and_nudges_toward_a_text_plan
     result = @executor.call(response(text: '```json\n{"tool": "write_file", "args": {"path": "evil.rb"}}\n```'), plan_only: true)
 

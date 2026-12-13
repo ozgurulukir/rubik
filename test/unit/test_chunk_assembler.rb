@@ -226,15 +226,17 @@ class TestChunkAssembler < Minitest::Test
   end
 
   def test_same_call_id_via_delta_and_raw_channels_dedupes_to_one_call
+    events = []
     chunks = [
       Rubik::LLM::Chunk.new(
         tool_use_delta: [{ "index" => 0, "id" => "call_dup2", "name" => "grep_search", "arguments_delta" => '{"pattern":"x"}' }],
         raw: { "message" => { "tool_calls" => [{ "id" => "call_dup2", "function" => { "name" => "grep_search", "arguments" => '{"pattern":"x"}' } }] } }
       )
     ]
-    res = Rubik::LLM::ChunkAssembler.build(chunks)
+    res = Rubik::LLM::ChunkAssembler.build(chunks, on_suspected_second_call: ->(tool, fragment) { events << [tool, fragment] })
     assert_equal 1, res.tool_calls.size
     assert_equal "call_dup2", res.tool_calls[0]["id"]
+    assert_empty events, "the same call echoed via a second channel must not fire the suspected-second-call diagnostic"
   end
 
   # Red-team B1: tool name'siz ama arguments üretilmiş yarım call, sessizce silinmek

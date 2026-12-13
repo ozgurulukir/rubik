@@ -18,9 +18,9 @@ module Rubik
         "plan" => "plan(?:s|ned|ning)?", "goal" => "goals?",
         "architect" => "architect(?:s|ed|ing)?", "architecture" => "architectures?",
         "refactor" => "refactor(?:s|ed|ing)?", "redesign" => "redesign(?:s|ed|ing)?",
-        "benchmark" => "benchmark(?:s|ed|ing)?", "optimize" => "optimiz(?:e|es|ed|ing|ation)?",
+        "benchmark" => "benchmark(?:s|ed|ing)?", "optimize" => "optimiz(?:e|es|ed|ing|ation)",
         "syntax" => "syntax(?:es)?", "typo" => "typos?",
-        "lint" => "lint(?:s|ed|ing)?", "diagnose" => "diagnos(?:e|es|ed|ing)?",
+        "lint" => "lint(?:s|ed|ing)?", "diagnose" => "diagnos(?:e|es|ed|ing)",
         "format" => "format(?:s|ted|ting)?", "check" => "check(?:s|ed|ing)?",
         "helper" => "helpers?"
       }.freeze

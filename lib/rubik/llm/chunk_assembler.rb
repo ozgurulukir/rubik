@@ -176,15 +176,25 @@ module Rubik
           present = ->(v) { !v.nil? && !v.to_s.empty? }
           changed_tool = present.call(new_id) && present.call(slot["id"]) && slot["id"] != new_id &&
                          present.call(new_tool) && present.call(slot["tool"]) && slot["tool"] != new_tool
-          fresh = args_delta.lstrip.start_with?("{") && complete_json_object?(slot["args_json"])
-          overwrite = !wholesale.nil? && (slot["args"] || !slot["args_json"].to_s.strip.empty?)
+          # Same call echoed via a second channel (delta + raw both carrying
+          # the same id/tool with complete args) is not a second call: gate
+          # fresh/overwrite on not-same-call so the echo stays silent.
+          # changed_tool already implies a different call.
+          same_call = present.call(new_id) && present.call(slot["id"]) && slot["id"] == new_id &&
+                      (!present.call(new_tool) || !present.call(slot["tool"]) || slot["tool"] == new_tool)
+          fresh = !same_call && args_delta.lstrip.start_with?("{") && complete_json_object?(slot["args_json"])
+          overwrite = !same_call && !wholesale.nil? && (slot["args"] || !slot["args_json"].to_s.strip.empty?)
           return unless changed_tool || fresh || overwrite
 
           slot["_second_call_noted"] = true
           fragment = args_delta.empty? ? wholesale.to_s : args_delta
           tool = slot["tool"] || new_tool
           if @on_suspected_second_call
-            @on_suspected_second_call.call(tool, fragment)
+            begin
+              @on_suspected_second_call.call(tool, fragment)
+            rescue StandardError => e
+              Rubik::Log.warn(:llm, "suspected-second-call callback failed: #{e.message}") if defined?(Rubik::Log)
+            end
           elsif defined?(Rubik::Log)
             Rubik::Log.warn(:llm, "suspected second tool call merged at same stream index (tool=#{tool}); " \
                                   "arguments fragment: #{fragment.to_s[0, 200]}")

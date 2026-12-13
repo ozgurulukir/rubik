@@ -60,6 +60,12 @@ class TestNativeToolCallingAndRouter < Minitest::Test
     assert_equal :advanced, role_for.call("planning the benchmarks and goals")
     assert_equal :advanced, role_for.call("my_plan for optimizing diagnoses")
     assert_equal :fast, role_for.call("formatted output, linting and quick checks")
+    # Isolated one-word prompts pin each inflection on its own (no conjunctive
+    # heavy+fast masking).
+    assert_equal :advanced, role_for.call("my_plan")
+    assert_equal :fast, role_for.call("diagnoses")
+    assert_equal :advanced, role_for.call("benchmarks")
+    assert_equal :fast, role_for.call("linting")
 
     assert_equal :advanced, role_for.call("please plan this refactor")
     assert_equal :advanced, role_for.call("PLAN the migration")

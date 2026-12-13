@@ -24,4 +24,21 @@ class TestToolCallId < Minitest::Test
     assert_match(/\Acall_12_1_\d{4}\z/, Rubik::Orchestrator::ToolCallId.mint(12, 1, unique: true))
     assert_match(/\Acall_12_\d{4}\z/, Rubik::Orchestrator::ToolCallId.mint(12, unique: true))
   end
+
+  # Issue #893: "" is truthy, so present_id — not a bare || chain — decides
+  # whether the mint fallback fires.
+  def test_present_id_returns_first_non_empty_id_or_nil
+    assert_nil Rubik::Orchestrator::ToolCallId.present_id({ "id" => "" })
+    assert_nil Rubik::Orchestrator::ToolCallId.present_id({ id: "" })
+    assert_equal "real", Rubik::Orchestrator::ToolCallId.present_id({ "id" => "", id: "real" })
+    assert_equal "real", Rubik::Orchestrator::ToolCallId.present_id({ "id" => "real" })
+    assert_nil Rubik::Orchestrator::ToolCallId.present_id({})
+  end
+
+  def test_present_id_treats_whitespace_only_id_as_missing
+    assert_nil Rubik::Orchestrator::ToolCallId.present_id({ "id" => "   " })
+    assert_equal "real", Rubik::Orchestrator::ToolCallId.present_id({ "id" => "  ", id: "real" })
+    assert_equal "  real  ", Rubik::Orchestrator::ToolCallId.present_id({ "id" => "  real  " }),
+                 "a padded real id is returned unchanged"
+  end
 end

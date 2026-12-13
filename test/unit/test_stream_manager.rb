@@ -263,6 +263,27 @@ class TestStreamManager < Minitest::Test
     assert(@events.any? { |e| e[:type] == :malformed_tool_args })
   end
 
+  # Issue #881: under merge polarity a second same-index call (changed id +
+  # different tool) surfaces exactly once on the malformed_tool_args channel
+  # with the fragment capped at 200 chars; dispatch still merges.
+  def test_suspected_second_same_index_call_surfaces_one_malformed_tool_args_event
+    chunks = [
+      Rubik::LLM::Chunk.new(tool_use_delta: { "index" => 0, "id" => "a1", "name" => "read_file", "arguments_delta" => '{"a":1}' }),
+      Rubik::LLM::Chunk.new(tool_use_delta: { "index" => 0, "id" => "b2", "name" => "write_file", "args" => { "data" => "x" * 250 } })
+    ]
+    provider = MockStreamProvider.new(chunks: [])
+    loop_obj = MockStreamLoop.new(provider: provider, on_step: @on_step)
+    manager = Rubik::Orchestrator::StreamManager.new(loop_obj)
+
+    res = manager.build_response_from_chunks(chunks, streamed_text: false)
+
+    assert_equal 1, res.tool_calls.size, "merge polarity keeps one slot (observability only)"
+    events = @events.select { |e| e[:type] == :malformed_tool_args }
+    assert_equal 1, events.size, "expected exactly one malformed_tool_args event, got #{@events.inspect}"
+    assert_equal "read_file", events.first[:tool]
+    assert_operator events.first[:fragment].length, :<=, 200
+  end
+
   # Issue #878/#876: live loop, split_on_new_id'yi provider capability'sinden
   # türetir. Adsız provider dönen id'yi birleştirir (1 call); "internlm" adlı
   # provider (lmdeploy) aynı index'i böler (2 call); predicate'siz çıplak
