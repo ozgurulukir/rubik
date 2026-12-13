@@ -3,15 +3,17 @@
 require_relative "provider"
 require_relative "client"
 require_relative "formatter"
+require_relative "profiles"
 require "json"
 
 module Rubik
   module LLM
     class OllamaProvider < BaseProvider
-      attr_reader :name, :endpoint, :model, :num_ctx, :formatter, :headers
+      attr_reader :name, :endpoint, :model, :num_ctx, :formatter, :headers, :dialect, :capability_overrides
       alias host endpoint
 
-      def initialize(name: nil, endpoint: nil, host: nil, model: "llama3", num_ctx: nil, formatter: OllamaFormatter.new, headers: {})
+      def initialize(name: nil, endpoint: nil, host: nil, model: "llama3", num_ctx: nil, formatter: OllamaFormatter.new, headers: {},
+                     dialect: nil, capabilities: nil, capability_overrides: nil)
         super()
         @name = name.to_s.downcase
         @endpoint = endpoint || host || "http://localhost:11434"
@@ -19,11 +21,19 @@ module Rubik
         @num_ctx = num_ctx
         @formatter = formatter || OllamaFormatter.new
         @headers = headers || {}
+        @dialect = Profiles.normalize_identifier(dialect) || "ollama"
+        @capability_overrides = capability_overrides
+        @capabilities = capabilities || Profiles.resolve(
+          model_name: @model, dialect: @dialect, endpoint: @endpoint,
+          provider_name: @name, provider_overrides: @capability_overrides
+        )
       end
 
       def complete(messages, opts = {})
         target_model = opts[:model] || @model
-        chat_endpoint = @endpoint.end_with?("/api/chat") ? @endpoint : "#{@endpoint}/api/chat"
+        caps = capabilities_for(target_model, opts)
+        log_capabilities(caps, target_model)
+        chat_endpoint = chat_endpoint_for(caps)
 
         req_headers = {}
         @headers.each { |k, v| req_headers[k.to_s] = v.to_s }
@@ -111,7 +121,9 @@ module Rubik
       # the OllamaFormatter normalizes into a Chunk.
       def stream_chat(messages, opts = {}, &block)
         target_model = opts[:model] || @model
-        chat_endpoint = @endpoint.end_with?("/api/chat") ? @endpoint : "#{@endpoint}/api/chat"
+        caps = capabilities_for(target_model, opts)
+        log_capabilities(caps, target_model)
+        chat_endpoint = chat_endpoint_for(caps)
 
         payload = {
           model: target_model,
@@ -151,6 +163,14 @@ module Rubik
       end
 
       private
+
+      # Issue #886: the chat path is the profile's endpoint_path
+      # ("/api/chat" for ollama); a pre-suffixed endpoint is used verbatim.
+      def chat_endpoint_for(caps)
+        path = caps.endpoint_path.to_s
+        path = "/api/chat" if path.empty?
+        @endpoint.end_with?(path) ? @endpoint : "#{@endpoint}#{path}"
+      end
 
       # Plan 61 D-1: without num_ctx the Ollama server silently clips the
       # prompt head to its own default window (~2-4k tokens) — the model

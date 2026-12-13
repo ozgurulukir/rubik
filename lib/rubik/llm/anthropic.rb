@@ -4,6 +4,7 @@ require_relative "provider"
 require_relative "client"
 require_relative "formatter"
 require_relative "message_sanitizer"
+require_relative "profiles"
 require_relative "../log"
 
 module Rubik
@@ -11,7 +12,7 @@ module Rubik
     class AnthropicProvider < BaseProvider
       DEFAULT_ENDPOINT = "https://api.anthropic.com/v1/messages"
 
-      attr_reader :name, :model, :endpoint, :formatter, :headers, :api_key, :api_key_env
+      attr_reader :name, :model, :endpoint, :formatter, :headers, :api_key, :api_key_env, :dialect, :capability_overrides
 
       # Extended-thinking support by model line (Anthropic docs, 2026-10):
       #   :adaptive — 4.6+ and the 5.x/Fable lines: `thinking: {type: "adaptive"}`
@@ -22,24 +23,18 @@ module Rubik
       #     accepted mode.
       #   nil       — 3.5-and-earlier lines accept no thinking at all, and
       #     unrecognized names (custom aliases/proxies) get no auto thinking.
+      # Issue #886: the model-line table lives in the anthropic profile's
+      # patterns (reasoning: :budget / :adaptive / :none); this seam maps
+      # the resolved profile field back to the historical vocabulary.
       def self.thinking_mode_for(model_name)
-        s = model_name.to_s
-        return :legacy if s.include?("claude-3-7-sonnet")
-        return nil if s.match?(/\Aclaude-[23]/) # number-first 2.x/3.x lines (3-7 handled above)
-
-        # Single-digit captures: Anthropic versions are one digit per segment,
-        # so a snapshot date suffix (claude-sonnet-4-20250514) can never be
-        # swallowed as the minor version.
-        version = s.match(/\Aclaude-(?:sonnet|opus|haiku|fable)-(\d)(?:-(\d))?/)
-        return nil unless version
-
-        major = version[1].to_i
-        minor = version[2].to_i
-        major > 4 || (major == 4 && minor >= 6) ? :adaptive : :legacy
+        case Profiles.resolve(model_name: model_name, dialect: "anthropic").reasoning
+        when :adaptive then :adaptive
+        when :budget then :legacy
+        end
       end
 
-      def initialize(name: nil, model: "claude-sonnet-5-5", endpoint: DEFAULT_ENDPOINT, formatter: AnthropicFormatter.new, headers: {},
-                     api_key: nil, api_key_env: nil)
+      def initialize(name: nil, model: Profiles::DEFAULT_MODELS["anthropic"], endpoint: DEFAULT_ENDPOINT, formatter: AnthropicFormatter.new, headers: {},
+                     api_key: nil, api_key_env: nil, dialect: nil, capabilities: nil, capability_overrides: nil)
         super()
         @name = name.to_s.downcase
         @model = model
@@ -51,6 +46,12 @@ module Rubik
         @endpoint = cleaned_endpoint.empty? ? DEFAULT_ENDPOINT : cleaned_endpoint
         @formatter = formatter || AnthropicFormatter.new
         @headers = headers || {}
+        @dialect = Profiles.normalize_identifier(dialect) || "anthropic"
+        @capability_overrides = capability_overrides
+        @capabilities = capabilities || Profiles.resolve(
+          model_name: @model, dialect: @dialect, endpoint: @endpoint,
+          provider_name: @name, provider_overrides: @capability_overrides
+        )
         # Plan: Anthropic api_key / api_key_env were silently dropped from the
         # provider spec, so every Anthropic deployment (custom or registered
         # via config) failed auth with no diagnostic. Both a direct api_key and
@@ -74,8 +75,11 @@ module Rubik
       end
 
       # Anthropic supports `cache_control` breakpoints (issue #810 item 5).
+      # Issue #886: the profile opts in; a config override can turn it off.
+      # The true fallback preserves pre-profile behavior for instances
+      # that never ran initialize (allocated test doubles).
       def supports_prompt_caching?
-        true
+        capabilities ? capabilities.prompt_caching : true
       end
 
       def complete(messages, opts = {})
@@ -102,7 +106,9 @@ module Rubik
         system_msgs, user_msgs = messages.partition { |m| m[:role] == "system" || m["role"] == "system" }
 
         system_text = system_msgs.map { |m| m[:content] || m["content"] }.join("\n\n")
-        payload = build_payload(target_model, user_msgs, system_text, opts, stream: false)
+        caps = capabilities_for(target_model, opts)
+        log_capabilities(caps, target_model)
+        payload = build_payload(target_model, user_msgs, system_text, opts, stream: false, capabilities: caps)
 
         timeout = opts[:timeout] || opts[:stream_timeout] || 120
         open_timeout = opts[:open_timeout] || 15
@@ -133,12 +139,12 @@ module Rubik
           # Issue #882: never fall back twice, and never fall back when the
           # payload carried no breakpoints to drop (prompt_caching: false);
           # a rebuild would drop no breakpoint and cannot fix the rejection.
-          raise if cache_fallback_used || !prompt_caching_enabled?(opts)
+          raise if cache_fallback_used || !prompt_caching_enabled?(opts, caps)
           raise unless cache_control_rejected?(e)
 
           cache_fallback_used = true
           log_cache_control_fallback(e)
-          payload = build_payload(target_model, user_msgs, system_text, opts.merge(prompt_caching: false), stream: false)
+          payload = build_payload(target_model, user_msgs, system_text, opts.merge(prompt_caching: false), stream: false, capabilities: caps)
           retry
         end
 
@@ -204,7 +210,9 @@ module Rubik
         system_msgs, user_msgs = messages.partition { |m| m[:role] == "system" || m["role"] == "system" }
         system_text = system_msgs.map { |m| m[:content] || m["content"] }.join("\n\n")
 
-        payload = build_payload(target_model, user_msgs, system_text, opts, stream: true)
+        caps = capabilities_for(target_model, opts)
+        log_capabilities(caps, target_model)
+        payload = build_payload(target_model, user_msgs, system_text, opts, stream: true, capabilities: caps)
 
         return to_enum(:stream_chat, messages, opts) unless block
 
@@ -237,21 +245,22 @@ module Rubik
           # the same one-shot fallback is safe and keeps proxied streams alive.
           # Issue #882: the fallback runs at most once (and never when the
           # payload had no breakpoints to drop), then the error propagates.
-          raise if cache_fallback_used || !prompt_caching_enabled?(opts)
+          raise if cache_fallback_used || !prompt_caching_enabled?(opts, caps)
           raise unless cache_control_rejected?(e)
 
           cache_fallback_used = true
           log_cache_control_fallback(e)
-          payload = build_payload(target_model, user_msgs, system_text, opts.merge(prompt_caching: false), stream: true)
+          payload = build_payload(target_model, user_msgs, system_text, opts.merge(prompt_caching: false), stream: true, capabilities: caps)
           retry
         end
       end
 
       private
 
-      def build_payload(target_model, user_msgs, system_text, opts, stream: false)
+      def build_payload(target_model, user_msgs, system_text, opts, stream: false, capabilities: nil)
+        caps = capabilities || capabilities_for(target_model, opts)
         max_tokens = (opts[:max_tokens] || 1024).to_i
-        caching = prompt_caching_enabled?(opts)
+        caching = prompt_caching_enabled?(opts, caps)
         payload = {
           model: target_model,
           messages: format_messages(user_msgs),
@@ -295,7 +304,14 @@ module Rubik
         # Thinking is on for every model line that supports it unless
         # explicitly disabled; thinking_budget_ratio only shapes the legacy
         # budget form — adaptive models reason as they see fit.
-        mode = self.class.thinking_mode_for(target_model)
+        # Issue #886: the mode comes from the resolved profile field
+        # (budget -> legacy form, adaptive -> adaptive form, else none);
+        # a config capabilities.reasoning override therefore wins over
+        # the model-line patterns.
+        mode = case caps.reasoning
+               when :adaptive then :adaptive
+               when :budget then :legacy
+               end
 
         if thinking_disabled
           # Explicit Hash configs are skipped too: a tool loop cannot replay
@@ -347,8 +363,11 @@ module Rubik
 
       # Issue #810 item 5: caching is on when the provider supports it and the
       # caller has not explicitly disabled it (opts[:prompt_caching] == false).
-      def prompt_caching_enabled?(opts)
-        return false unless supports_prompt_caching?
+      # Issue #886: support is the resolved profile's prompt_caching field
+      # when a per-request capability set is supplied.
+      def prompt_caching_enabled?(opts, caps = nil)
+        supported = caps ? caps.prompt_caching : supports_prompt_caching?
+        return false unless supported
 
         opts[:prompt_caching] != false
       end

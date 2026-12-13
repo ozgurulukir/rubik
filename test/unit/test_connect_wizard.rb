@@ -103,6 +103,7 @@ class TestConnectWizard < Minitest::Test
     spec = @config.provider_spec("openai")
     refute_nil spec
     assert_equal "openai_compatible", spec["type"]
+    assert_equal "openai", spec["dialect"] # issue #886: wizard writes the profile dialect
     assert_equal "https://api.openai.com/v1/chat/completions", spec["endpoint"]
     assert_equal [{ "name" => "model-a", "context_limit" => 32_768 }], spec["models"]
     # SecretPolicy routed the key into the OS secret store (file backend
@@ -132,6 +133,7 @@ class TestConnectWizard < Minitest::Test
     assert res[:ok]
     spec = @config.provider_spec("anthropic")
     assert_equal "anthropic", spec["type"]
+    assert_equal "anthropic", spec["dialect"] # issue #886
     # The wizard never writes an anthropic endpoint (public endpoint by
     # design); hand-written config endpoints are honored (issue #884).
     refute spec.key?("endpoint"), "anthropic spec must not carry an endpoint from the wizard"
@@ -204,9 +206,37 @@ class TestConnectWizard < Minitest::Test
 
     assert res[:ok]
     spec = @config.provider_spec("groq")
+    assert_equal "groq", spec["dialect"] # issue #886: catalog id has a built-in profile
     assert_equal "https://api.groq.com/openai/v1/chat/completions", spec["endpoint"]
     # context limit came from the catalog's limit.context
     assert_equal [{ "name" => "llama-fast", "context_limit" => 131_072 }], spec["models"]
+  end
+
+  # Issue #886: the catalog's per-model facts the wizard used to drop
+  # (limit.output fetched at models_dev.rb, explicit tool_call:false)
+  # land as explicit config — max_output_tokens on the model entry and
+  # capabilities.tool_native:false on the provider — so they beat
+  # built-in profile patterns deterministically.
+  def test_catalog_output_limit_and_explicit_no_tool_call_land_in_the_spec
+    @catalog["groq"] = { "api" => "https://api.groq.com/openai/v1", "name" => "Groq",
+                         "models" => { "no-tools" => { "limit" => { "context" => 100_000, "output" => 4096 },
+                                                       "tool_call" => false } } }
+    ui = ScriptedConnectPrompt.new([
+                                     pick("All catalog"),
+                                     pick("Groq"),
+                                     accept_default,
+                                     pick("No"),
+                                     pick("Skip for now"),
+                                     pick("no-tools"),
+                                     pick("default only"),
+                                     literal(true)
+                                   ])
+    res = wizard(ui).run
+
+    assert res[:ok], res.inspect
+    spec = @config.provider_spec("groq")
+    assert_equal [{ "name" => "no-tools", "context_limit" => 100_000, "max_output_tokens" => 4096 }], spec["models"]
+    assert_equal({ "tool_native" => false }, spec["capabilities"])
   end
 
   # ── validation loop ──────────────────────────────────────────────────

@@ -180,6 +180,22 @@ providers:
     # başına kararlı> taşır. Yukarıdaki statik headers'ta (veya llm.headers'ta)
     # aynı adlı giriş varsa otomatik enjeksiyon atlanır — açık olan kazanır.
     # session_header: x-opencode-session
+    # Yetenek profili (issue #886): `dialect` yerleşik bir profili adlandırır
+    # (generic, openai, anthropic, ollama, deepseek, openrouter, lmdeploy,
+    # groq, gemini, cline, mistral, xai, opencode); yoksa profil modelin
+    # vendor/ önekiyle, sonra endpoint host'uyla seçilir. `capabilities`
+    # profil alanlarını sağlayıcı başına ezer — token_param,
+    # supports_temperature, reasoning (none|effort|adaptive|budget),
+    # stream_usage, prompt_caching, mid_system_role (inline|as_user),
+    # split_stream_index, replay_reasoning, context_limit,
+    # max_output_tokens, tool_native — ve modelin kendi `capabilities:`
+    # girişi (models[]) ikisini de yener. Çözülen profil kimliği her
+    # istekte debug seviyesinde loglanır. Not: type: anthropic için
+    # `endpoint` aynen kullanılan tam Messages URL'idir (path eklenmez) —
+    # yukarıdaki OpenAI-uyumlu tiplerin aksine.
+    # dialect: openrouter
+    # capabilities:
+    #   stream_usage: true
     models:
       - name: anthropic/claude-sonnet-5.5
         context_limit: 200000

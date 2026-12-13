@@ -3,6 +3,8 @@
 require_relative "models_dev"
 require_relative "probes"
 require_relative "../llm/openai_compatible"
+require_relative "../llm/anthropic"
+require_relative "../llm/profiles"
 require_relative "../ui/frame"
 
 module Rubik
@@ -119,7 +121,7 @@ module Rubik
           choices << label
           lookup[label] = { id: pin[:id], label: pin[:label], type: pin[:type], base_url: api,
                             catalog_id: pin[:catalog_id], catalog_entry: entry,
-                            session_header: pin[:session_header] }.compact
+                            dialect: pin[:dialect], session_header: pin[:session_header] }.compact
         end
         choices << CUSTOM_LABEL
         lookup[CUSTOM_LABEL] = :custom
@@ -180,8 +182,12 @@ module Rubik
         return :cancelled unless chosen.is_a?(String)
 
         picked = lookup[chosen]
+        # Issue #886: catalog providers whose id has a built-in profile
+        # get its dialect written into the spec; unknown providers get
+        # none and resolve by host, then generic.
         { id: ModelsDev.provider_key(picked[:id]), label: picked[:name], type: "openai_compatible",
-          base_url: picked[:api], catalog_id: picked[:id], catalog_entry: picked[:entry] }
+          base_url: picked[:api], catalog_id: picked[:id], catalog_entry: picked[:entry],
+          dialect: Rubik::LLM::Profiles.dialect_for_catalog_id(picked[:id]) }.compact
       end
 
       # ── Step 2: endpoint ─────────────────────────────────────────────
@@ -350,10 +356,15 @@ module Rubik
           limit = @ui.ask("Context limit (tokens):", default: ModelsDev::DEFAULT_CONTEXT_LIMIT.to_s)
           return :cancelled unless limit.is_a?(String)
 
-          plan[:model] = { name: name.strip, context_limit: parse_limit(limit) || ModelsDev::DEFAULT_CONTEXT_LIMIT }
+          plan[:model] = { name: name.strip, context_limit: parse_limit(limit) || ModelsDev::DEFAULT_CONTEXT_LIMIT,
+                           output_limit: nil, tool_call: nil }
         else
           picked = menu[:lookup][chosen]
-          plan[:model] = { name: picked[:id], context_limit: picked[:context_limit] || ModelsDev::DEFAULT_CONTEXT_LIMIT }
+          # Issue #886: carry the catalog's per-model facts (output limit,
+          # explicit tool_call) into the plan; build_spec writes them as
+          # max_output_tokens / capabilities.tool_native.
+          plan[:model] = { name: picked[:id], context_limit: picked[:context_limit] || ModelsDev::DEFAULT_CONTEXT_LIMIT,
+                           output_limit: picked[:output_limit], tool_call: picked[:tool_call] }
         end
         plan
       end
@@ -384,7 +395,7 @@ module Rubik
         catalog_models = ModelsDev.models_for(@catalog, plan[:catalog_id])
         if live
           by_id = catalog_models.to_h { |m| [m[:id], m] }
-          live_entries = plan[:live_models].map { |id| by_id[id.to_s] || { id: id.to_s, context_limit: nil, tool_call: false } }
+          live_entries = plan[:live_models].map { |id| by_id[id.to_s] || { id: id.to_s, context_limit: nil, tool_call: nil } }
           live_entries.each do |m|
             label = m[:context_limit] ? "#{m[:id]} · #{compact_ctx(m[:context_limit])}#{' · tools' if m[:tool_call]}" : m[:id]
             lookup[label] = m
@@ -480,22 +491,43 @@ module Rubik
       # get the same normalization (the registry re-normalizes on build, the
       # probe stays on the raw base). Compacted: ollama carries no api_key.
       def build_spec(plan)
+        # Issue #886: the catalog's per-model facts land as explicit
+        # config (max_output_tokens; an explicit tool_call:false as
+        # capabilities.tool_native:false) so they beat built-in profile
+        # patterns deterministically. The dialect names the built-in
+        # profile for providers that have one.
+        model_entry = {
+          "name" => plan[:model][:name],
+          "context_limit" => plan[:model][:context_limit],
+          "max_output_tokens" => plan[:model][:output_limit]
+        }.compact
         {
           "type" => plan[:type],
           "endpoint" => spec_endpoint(plan),
           "api_key" => plan[:api_key].to_s.empty? ? nil : plan[:api_key],
           "api_key_env" => plan[:api_key_env],
           "session_header" => plan[:session_header],
+          "dialect" => plan[:dialect],
+          "capabilities" => ({ "tool_native" => false } if plan[:model][:tool_call] == false),
           "default_model" => plan[:model][:name],
-          "models" => [{ "name" => plan[:model][:name], "context_limit" => plan[:model][:context_limit] }]
+          "models" => [model_entry]
         }.compact
       end
 
       def spec_endpoint(plan)
-        # The wizard keeps anthropic on the public endpoint by design and
-        # never writes one; a hand-written providers.anthropic.endpoint is
-        # honored by the registry (issue #884).
-        return nil if plan[:type] == "anthropic"
+        if plan[:type] == "anthropic"
+          # Issue #886: write the endpoint only when it differs from the
+          # public default (the wizard never asks for one, so the base
+          # is the preset/catalog api). A differing base is promoted to
+          # the full Messages URL, which AnthropicProvider uses verbatim.
+          base = plan[:base_url].to_s.strip.chomp("/")
+          default_base = Rubik::LLM::AnthropicProvider::DEFAULT_ENDPOINT.delete_suffix("/v1/messages")
+          return nil if base.empty? || base == default_base || base == Rubik::LLM::AnthropicProvider::DEFAULT_ENDPOINT
+          return base if base.end_with?("/v1/messages")
+          return "#{base}/messages" if base.end_with?("/v1")
+
+          "#{base}/v1/messages"
+        end
 
         if plan[:type] == "openai_compatible"
           Rubik::LLM::OpenAICompatibleProvider.normalize_endpoint(plan[:base_url])

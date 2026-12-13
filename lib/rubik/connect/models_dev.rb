@@ -3,6 +3,7 @@
 require "fileutils"
 require_relative "http"
 require_relative "../platform"
+require_relative "../llm/profiles"
 
 module Rubik
   module Connect
@@ -28,32 +29,31 @@ module Rubik
       # wizard's filter submenu. api is the offline fallback when the
       # catalog is unreachable — online runs prefer the catalog's own api
       # field (so catalog updates win over hardcoded bases).
-      PINNED = [
-        { id: "openai", label: "OpenAI", type: "openai_compatible", api: "https://api.openai.com/v1", catalog_id: "openai" },
-        { id: "anthropic", label: "Anthropic", type: "anthropic", api: "https://api.anthropic.com", catalog_id: "anthropic" },
-        { id: "openrouter", label: "OpenRouter", type: "openai_compatible", api: "https://openrouter.ai/api/v1", catalog_id: "openrouter" },
-        { id: "deepseek", label: "DeepSeek", type: "openai_compatible", api: "https://api.deepseek.com", catalog_id: "deepseek" },
-        { id: "groq", label: "Groq", type: "openai_compatible", api: "https://api.groq.com/openai/v1", catalog_id: "groq" },
-        { id: "mistral", label: "Mistral", type: "openai_compatible", api: "https://api.mistral.ai/v1", catalog_id: "mistral" },
-        { id: "xai", label: "xAI (Grok)", type: "openai_compatible", api: "https://api.x.ai/v1", catalog_id: "xai" },
-        # rubik has no native Gemini client; the documented OpenAI-compatible
-        # base speaks Bearer auth and /models — the catalog's native api
-        # field for "google" must NOT be used here.
-        { id: "gemini", label: "Google (Gemini)", type: "openai_compatible", api: "https://generativelanguage.googleapis.com/v1beta/openai", catalog_id: "google",
-          use_catalog_api: false },
-        # The models.dev catalog's own api for "opencode" is the CONSOLE
-        # endpoint (https://opencode.ai/inference/openai/v1), not the Go
-        # gateway — hence use_catalog_api: false (same pattern as Google).
-        # The /v1 tail is REQUIRED: normalize_endpoint only appends
-        # /chat/completions to a versioned tail, and a bare /openai tail
-        # would spell /openai/chat/completions (a 404 there). POSTs hard-400
-        # with MissingSessionID until providers.<key>.session_header carries
-        # x-opencode-session, so the row PRE-ANSWERS the wizard question:
-        # selecting the preset applies the header without prompting (ask_session_header).
-        { id: "opencode", label: "opencode (Go)", type: "openai_compatible", api: "https://opencode.ai/inference/go/openai/v1", catalog_id: "opencode", use_catalog_api: false,
-          session_header: "x-opencode-session" },
-        { id: "ollama", label: "Ollama (yerel / local)", type: "ollama", api: "http://localhost:11434", catalog_id: nil }
-      ].freeze
+      #
+      # Issue #886: PINNED is derived from the capability profiles'
+      # `connect:` metadata (llm/profiles.rb) — the same table the
+      # registry resolves dialects from — so `rubik connect` and request
+      # routing read one vendor table. Quirks preserved per profile:
+      # gemini's catalog api is the native Gemini API rubik cannot speak
+      # (use_catalog_api: false, documented OpenAI-compatible base
+      # instead); opencode's catalog api is the CONSOLE endpoint, not the
+      # Go gateway (use_catalog_api: false; the /v1 tail is REQUIRED for
+      # normalize_endpoint, and the session_header pre-answers the
+      # wizard's MissingSessionID question).
+      ordered_profiles = LLM::Profiles::PROFILES.sort_by { |_id, p| p[:connect] ? p[:connect][:order] : Float::INFINITY }
+      pinned_rows = ordered_profiles.filter_map do |profile_id, profile|
+        connect = profile[:connect]
+        next unless connect
+
+        row = {
+          id: profile_id, label: connect[:label], type: connect[:type], api: connect[:api],
+          catalog_id: connect[:catalog_id], dialect: profile_id
+        }
+        row[:use_catalog_api] = false if connect[:use_catalog_api] == false
+        row[:session_header] = connect[:session_header] if connect[:session_header]
+        row.freeze
+      end
+      PINNED = pinned_rows.freeze
 
       module_function
 
@@ -144,6 +144,9 @@ module Rubik
       # Models of one catalog provider, best first: widest context on top,
       # tool-capable models ahead of plain ones at equal width.
       # -> [{id:, name:, context_limit:, output_limit:, tool_call:}]
+      # tool_call is tri-state (issue #886): true/false when the catalog
+      # states it, nil when silent — the wizard only writes
+      # capabilities.tool_native on an explicit false.
       def models_for(catalog, provider_id)
         entry = catalog.is_a?(Hash) ? catalog[provider_id] : nil
         return [] unless entry.is_a?(Hash) && entry["models"].is_a?(Hash)
@@ -155,7 +158,7 @@ module Rubik
           { id: id.to_s, name: m["name"].to_s.empty? ? id.to_s : m["name"].to_s,
             context_limit: limit["context"].is_a?(Numeric) ? limit["context"].to_i : nil,
             output_limit: limit["output"].is_a?(Numeric) ? limit["output"].to_i : nil,
-            tool_call: m["tool_call"] == true }
+            tool_call: m.key?("tool_call") ? (m["tool_call"] == true) : nil }
         end
         entries.sort_by { |m| [m[:context_limit].to_i * -1, m[:name].downcase] }
       end

@@ -4,12 +4,14 @@ require_relative "provider"
 require_relative "client"
 require_relative "formatter"
 require_relative "message_sanitizer"
+require_relative "profiles"
 require "json"
 
 module Rubik
   module LLM
     class OpenAICompatibleProvider < BaseProvider
-      attr_reader :name, :endpoint, :api_key, :api_key_env, :headers, :model, :default_context_limit, :default_max_output_tokens, :formatter
+      attr_reader :name, :endpoint, :api_key, :api_key_env, :headers, :model, :default_context_limit, :default_max_output_tokens, :formatter,
+                  :dialect, :capability_overrides
 
       # Decide on the PATH only, then re-attach the original query/fragment.
       # Appending to the raw string corrupts Azure-style URLs whose api-version
@@ -30,15 +32,14 @@ module Rubik
         path = path.chomp("/") while path.end_with?("/") && path != "/"
         path = "" if path == "/"
 
+        # Issue #886: the host-specific bare-root paths (deepseek,
+        # openrouter/cline, openai) live in the profile table now; the
+        # generic suffix rules below are dialect-neutral.
+        host_path = Profiles.host_endpoint_path(parsed.host, path)
         normalized_path = if path.end_with?("/chat/completions") || path.end_with?("/completions")
                             path
-                          elsif parsed.host == "api.deepseek.com" && path.empty?
-                            "/chat/completions"
-                          elsif ["openrouter.ai", "www.openrouter.ai", "api.cline.bot"].include?(parsed.host) &&
-                                (path.empty? || path == "/api")
-                            "/api/v1/chat/completions"
-                          elsif parsed.host == "api.openai.com" && path.empty?
-                            "/v1/chat/completions"
+                          elsif host_path
+                            host_path
                           elsif path.match?(%r{/v\d+\z}i) || path.end_with?("/api") || path.end_with?("/openai")
                             "#{path}/chat/completions"
                           elsif path.end_with?("/chat")
@@ -65,8 +66,14 @@ module Rubik
       end
       private_class_method :legacy_normalize_endpoint
 
+      # Issue #886: +dialect:+ / +capabilities:+ / +capability_overrides:+
+      # carry the config-driven profile selection. A pre-resolved
+      # +capabilities:+ wins over +tool_native:+ (the registry merges the
+      # legacy tool_native key into the resolved set); per-request model
+      # changes re-resolve from dialect + provider overrides.
       def initialize(name: "openai_compatible", endpoint: "https://api.openai.com/v1/chat/completions", api_key: nil, api_key_env: nil, headers: {},
-                     model: "gpt-4o", default_context_limit: 32_768, default_max_output_tokens: nil, tool_native: true, formatter: nil)
+                     model: Profiles::DEFAULT_MODELS["openai"], default_context_limit: 32_768, default_max_output_tokens: nil, tool_native: true, formatter: nil,
+                     dialect: nil, capabilities: nil, capability_overrides: nil)
         super()
         @name = name.to_s.downcase
         @endpoint = self.class.normalize_endpoint(endpoint)
@@ -74,10 +81,17 @@ module Rubik
         @api_key_env = api_key_env
         @headers = headers || {}
         @model = model.to_s
+        @dialect = Profiles.normalize_identifier(dialect)
+        @capability_overrides = capability_overrides
         @default_context_limit = default_context_limit.to_i
         @default_max_output_tokens = default_max_output_tokens&.to_i
+        @capabilities = capabilities || Profiles.resolve(
+          model_name: @model, dialect: @dialect, endpoint: @endpoint,
+          provider_name: @name, provider_overrides: @capability_overrides
+        )
         # Plan 85 D-5: config'ten tool_native:false verilirse prefix'li user mesajı kullanılır.
-        @formatter = formatter || OpenAIFormatter.new(tool_native: tool_native)
+        effective_tool_native = capabilities ? @capabilities.tool_native : tool_native
+        @formatter = formatter || OpenAIFormatter.new(tool_native: effective_tool_native, capabilities: @capabilities)
       end
 
       def complete(messages, opts = {})
@@ -86,8 +100,10 @@ module Rubik
         messages = Rubik::LLM::MessageSanitizer.normalize(messages)
 
         req_headers = build_headers(opts)
-        formatted_msgs = format_messages(messages)
-        payload = build_payload(target_model, formatted_msgs, opts, stream: false)
+        caps = capabilities_for(target_model, opts)
+        log_capabilities(caps, target_model)
+        formatted_msgs = format_messages(messages, capabilities: caps)
+        payload = build_payload(target_model, formatted_msgs, opts, stream: false, capabilities: caps)
 
         timeout = opts[:timeout] || opts[:stream_timeout] || 120
         open_timeout = opts[:open_timeout] || 15
@@ -118,8 +134,10 @@ module Rubik
 
         req_headers = build_headers(opts)
 
-        formatted_msgs = format_messages(messages)
-        payload = build_payload(target_model, formatted_msgs, opts, stream: true)
+        caps = capabilities_for(target_model, opts)
+        log_capabilities(caps, target_model)
+        formatted_msgs = format_messages(messages, capabilities: caps)
+        payload = build_payload(target_model, formatted_msgs, opts, stream: true, capabilities: caps)
 
         return to_enum(:stream_chat, messages, opts) unless block
 
@@ -239,40 +257,65 @@ module Rubik
         [in_tokens, out_tokens]
       end
 
+      # Issue #886: reasoning detection is profile data now (the openai
+      # profile's gpt-5*/o* patterns, vendor prefix stripped); an explicit
+      # reasoning_effort opt still flips any model into the reasoning
+      # payload shape. Kept as a seam for callers that probe it directly.
       def reasoning_model?(model_name, opts)
         return true if opts.key?(:reasoning_effort)
-        return true if model_name.to_s.match?(/\A(o[134](-[a-z0-9]+)?|o1|o3|o4)\b/i)
 
-        false
+        capabilities_for(model_name, opts).reasoning != :none
       end
 
-      def build_payload(target_model, formatted_msgs, opts, stream: false)
+      def build_payload(target_model, formatted_msgs, opts, stream: false, capabilities: nil)
+        caps = capabilities || capabilities_for(target_model, opts)
         payload = {
           model: target_model,
           messages: formatted_msgs
         }
         payload[:stream] = true if stream
-        payload[:stream_options] = { include_usage: true } if stream && opts[:include_usage] != false
+        payload[:stream_options] = { include_usage: true } if stream && stream_usage_enabled?(caps, opts)
         payload[:tools] = format_tools(opts[:tools]) if opts[:tools] && !opts[:tools].empty?
 
-        if reasoning_model?(target_model, opts)
+        if caps.reasoning != :none || opts.key?(:reasoning_effort)
           tokens = opts[:max_completion_tokens] || opts[:max_tokens]
-          payload[:max_completion_tokens] = tokens.to_i if tokens
+          payload[caps.token_param.to_sym] = tokens.to_i if tokens
           payload[:reasoning_effort] = opts[:reasoning_effort].to_s if opts[:reasoning_effort]
         else
-          payload[:temperature] = opts[:temperature] if opts.key?(:temperature)
+          payload[:temperature] = opts[:temperature] if opts.key?(:temperature) && caps.supports_temperature
           if opts.key?(:max_completion_tokens)
             payload[:max_completion_tokens] = opts[:max_completion_tokens].to_i
           elsif opts.key?(:max_tokens)
-            payload[:max_tokens] = opts[:max_tokens].to_i
+            payload[caps.token_param.to_sym] = opts[:max_tokens].to_i
           end
         end
 
         payload
       end
 
-      def format_messages(messages)
-        @formatter.format_messages(messages)
+      # Explicit per-call include_usage wins both ways; otherwise the
+      # profile decides (generic/openai profiles keep today's default-on).
+      def stream_usage_enabled?(caps, opts)
+        return true if opts[:include_usage] == true
+        return false if opts[:include_usage] == false
+
+        caps.stream_usage
+      end
+
+      def format_messages(messages, capabilities: nil)
+        if formatter_accepts_capabilities?
+          @formatter.format_messages(messages, capabilities: capabilities)
+        else
+          @formatter.format_messages(messages)
+        end
+      end
+
+      # Custom formatters injected by plugins may still use the legacy
+      # one-argument signature; only pass the kwarg when accepted.
+      def formatter_accepts_capabilities?
+        @formatter.method(:format_messages).parameters.any? { |type, _name| [:key, :keyreq, :keyrest].include?(type) }
+      rescue NameError
+        false
       end
 
       def format_tools(tools)
