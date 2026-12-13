@@ -125,7 +125,7 @@ module Rubik
           # resends — caching stays on for endpoints that support it.
           # Issue #882: never fall back twice, and never fall back when the
           # payload carried no breakpoints to drop (prompt_caching: false);
-          # a rebuild would be byte-identical and cannot fix the rejection.
+          # a rebuild would drop no breakpoint and cannot fix the rejection.
           raise if cache_fallback_used || !prompt_caching_enabled?(opts)
           raise unless cache_control_rejected?(e)
 
