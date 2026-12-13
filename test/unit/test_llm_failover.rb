@@ -1,0 +1,261 @@
+# frozen_string_literal: true
+
+require_relative "../test_helper"
+require "rubik/llm/failover_provider"
+require "rubik/llm/circuit_breaker"
+require "rubik/llm/provider"
+
+# Issue #890: failover only on transient errors after the retry budget,
+# never mid-stream, never on permanent errors; breaker-open skips.
+class TestLLMFailover < Minitest::Test
+  class FakeProvider < Rubik::LLM::BaseProvider
+    attr_reader :calls, :received_opts, :name, :model
+
+    def initialize(behavior, name: nil, model: nil, capabilities: nil)
+      super()
+      @behavior = behavior
+      @calls = 0
+      @received_opts = []
+      @name = name
+      @model = model
+      @capabilities = capabilities
+    end
+
+    def flavor = @name
+
+    def stream_chat(_messages, opts = {}, &block)
+      @calls += 1
+      @received_opts << opts
+      case @behavior
+      when :transient then raise Rubik::LLM::ClientError.new("boom", transient: true)
+      when :permanent then raise Rubik::LLM::ClientError.new("bad request", transient: false)
+      when :transient_stdlib then raise Errno::ECONNRESET, "connection reset by peer"
+      when :nontransient_stdlib then raise ArgumentError, "bad argument"
+      when :interrupt then raise Interrupt
+      when :mid_stream
+        block.call(Rubik::LLM::Chunk.new(text_delta: "partial"))
+        raise Rubik::LLM::ClientError.new("cut", transient: true)
+      else
+        block.call(Rubik::LLM::Chunk.new(text_delta: "ok", done: true))
+        nil
+      end
+    end
+
+    def complete(_messages, opts = {})
+      @calls += 1
+      @received_opts << opts
+      raise Rubik::LLM::ClientError.new("boom", transient: true) if @behavior == :transient
+      raise Errno::ECONNRESET, "connection reset by peer" if @behavior == :transient_stdlib
+      raise ArgumentError, "bad argument" if @behavior == :nontransient_stdlib
+      raise Interrupt if @behavior == :interrupt
+
+      Rubik::LLM::Response.new(text: "ok")
+    end
+  end
+
+  def build(primary_behavior, fallback_behavior = :ok, threshold: 3)
+    breaker = Rubik::LLM::CircuitBreaker.new(threshold: threshold)
+    primary = FakeProvider.new(primary_behavior)
+    fallback = FakeProvider.new(fallback_behavior)
+    decorator = Rubik::LLM::FailoverProvider.new(
+      primary: primary, primary_key: "primary",
+      fallbacks: [["fallback", fallback]], circuit_breaker: breaker
+    )
+    [decorator, primary, fallback, breaker]
+  end
+
+  def test_transient_failure_fails_over_before_any_chunk
+    decorator, primary, fallback, = build(:transient)
+    chunks = []
+    decorator.stream_chat([{ role: "user", content: "hi" }]) { |c| chunks << c }
+
+    assert_equal 1, primary.calls
+    assert_equal 1, fallback.calls
+    assert_equal "ok", chunks.map(&:text_delta).compact.join
+  end
+
+  def test_permanent_error_never_fails_over
+    decorator, _primary, fallback, = build(:permanent)
+    assert_raises(Rubik::LLM::ClientError) do
+      decorator.stream_chat([{ role: "user", content: "hi" }]) { |_c| nil }
+    end
+    assert_equal 0, fallback.calls
+  end
+
+  def test_mid_stream_failure_never_switches
+    decorator, _primary, fallback, = build(:mid_stream)
+    chunks = []
+    assert_raises(Rubik::LLM::ClientError) do
+      decorator.stream_chat([{ role: "user", content: "hi" }]) { |c| chunks << c }
+    end
+    assert_equal 0, fallback.calls, "a failure after delivery must not restart on another provider"
+    assert_equal "partial", chunks.first.text_delta
+  end
+
+  def test_open_breaker_skips_primary
+    decorator, primary, fallback, breaker = build(:ok, :ok, threshold: 1)
+    breaker.record_failure("primary")
+
+    chunks = []
+    decorator.stream_chat([{ role: "user", content: "hi" }]) { |c| chunks << c }
+
+    assert_equal 0, primary.calls
+    assert_equal 1, fallback.calls
+    assert_equal "ok", chunks.map(&:text_delta).compact.join
+  end
+
+  def test_complete_fails_over_on_transient
+    decorator, = build(:transient)
+    res = decorator.complete([{ role: "user", content: "hi" }])
+    assert_equal "ok", res.text
+  end
+
+  def test_fallback_attempt_does_not_receive_primary_routed_opts
+    decorator, primary, fallback, = build(:transient)
+    opts = { model: "gpt-5", context_limit: 999, max_tokens: 111, max_output_tokens: 222, num_ctx: 333, temperature: 0.5 }
+    decorator.complete([{ role: "user", content: "hi" }], opts)
+
+    assert_equal "gpt-5", primary.received_opts.first[:model]
+    fallback_opts = fallback.received_opts.first
+    refute fallback_opts.key?(:model), "primary's routed model must not leak into the fallback attempt"
+    refute fallback_opts.key?(:context_limit)
+    refute fallback_opts.key?(:max_tokens)
+    refute fallback_opts.key?(:max_output_tokens)
+    refute fallback_opts.key?(:num_ctx)
+    assert_equal 0.5, fallback_opts[:temperature]
+    assert_equal "gpt-5", opts[:model], "per-attempt dup must leave the caller's opts untouched"
+  end
+
+  def test_transient_standard_error_fails_over
+    decorator, _primary, fallback, breaker = build(:transient_stdlib)
+    res = decorator.complete([{ role: "user", content: "hi" }])
+
+    assert_equal "ok", res.text
+    assert_equal 1, fallback.calls
+    assert_equal 1, breaker.stats["primary"][:count]
+  end
+
+  def test_non_transient_standard_error_propagates_without_failover
+    decorator, _primary, fallback, breaker = build(:nontransient_stdlib)
+    assert_raises(ArgumentError) do
+      decorator.complete([{ role: "user", content: "hi" }])
+    end
+
+    assert_equal 0, fallback.calls
+    assert_empty breaker.stats, "non-transient errors must not trip the breaker"
+  end
+
+  def test_interrupt_propagates_without_failover
+    decorator, _primary, fallback, = build(:interrupt)
+    assert_raises(Interrupt) do
+      decorator.complete([{ role: "user", content: "hi" }])
+    end
+
+    assert_equal 0, fallback.calls
+  end
+
+  def test_identity_stays_with_primary_after_fallback_success
+    breaker = Rubik::LLM::CircuitBreaker.new(threshold: 3)
+    primary = FakeProvider.new(:transient, name: "primary-name", model: "primary-model", capabilities: :primary_caps)
+    fallback = FakeProvider.new(:ok, name: "fallback-name", model: "fallback-model", capabilities: :fallback_caps)
+    decorator = Rubik::LLM::FailoverProvider.new(
+      primary: primary, primary_key: "primary",
+      fallbacks: [["fallback", fallback]], circuit_breaker: breaker
+    )
+
+    decorator.complete([{ role: "user", content: "hi" }])
+
+    assert_equal "primary-name", decorator.name
+    assert_equal "primary-model", decorator.model
+    assert_equal :primary_caps, decorator.capabilities
+    assert_equal "primary-name", decorator.flavor
+  end
+
+  def test_same_provider_different_model_fallback_attempted_after_primary_failure
+    breaker = Rubik::LLM::CircuitBreaker.new(threshold: 1)
+    primary = FakeProvider.new(:transient)
+    fallback = FakeProvider.new(:ok)
+    decorator = Rubik::LLM::FailoverProvider.new(
+      primary: primary, primary_key: "openai/gpt-5",
+      fallbacks: [["openai/gpt-4", fallback]], circuit_breaker: breaker
+    )
+
+    res = decorator.complete([{ role: "user", content: "hi" }])
+
+    assert_equal "ok", res.text
+    assert_equal 1, fallback.calls
+    assert breaker.open?("openai/gpt-5")
+  end
+
+  def test_registry_wraps_routed_provider_when_fallback_configured
+    config = Rubik::Config.new(root_dir: Dir.mktmpdir, home_dir: Dir.mktmpdir)
+    config.set("llm.fallback", ["ollama/llama3"])
+    registry = Rubik::LLM::Registry.new(config)
+
+    routed = registry.get_for({ "provider" => "openai", "name" => "gpt-5" })
+    assert_instance_of Rubik::LLM::FailoverProvider, routed
+    assert_equal ["ollama/llama3"], routed.fallback_keys
+    assert_equal "openai/gpt-5", routed.primary_key
+  end
+
+  def test_registry_without_fallback_returns_bare_provider
+    config = Rubik::Config.new(root_dir: Dir.mktmpdir, home_dir: Dir.mktmpdir)
+    registry = Rubik::LLM::Registry.new(config)
+
+    routed = registry.get_for({ "provider" => "openai", "name" => "gpt-5" })
+    refute_instance_of Rubik::LLM::FailoverProvider, routed
+  end
+
+  def test_registry_dedupes_self_fallback
+    config = Rubik::Config.new(root_dir: Dir.mktmpdir, home_dir: Dir.mktmpdir)
+    config.set("llm.fallback", ["openai/gpt-5"])
+    registry = Rubik::LLM::Registry.new(config)
+
+    routed = registry.get_for({ "provider" => "openai", "name" => "gpt-5" })
+    refute_instance_of Rubik::LLM::FailoverProvider, routed,
+                       "a fallback equal to the primary must be deduped to a single attempt"
+  end
+
+  def test_registry_dedupes_duplicate_fallback_entries
+    config = Rubik::Config.new(root_dir: Dir.mktmpdir, home_dir: Dir.mktmpdir)
+    config.set("llm.fallback", ["ollama/llama3", "ollama/llama3", "openai/gpt-4"])
+    registry = Rubik::LLM::Registry.new(config)
+
+    routed = registry.get_for({ "provider" => "openai", "name" => "gpt-5" })
+    assert_equal ["ollama/llama3", "openai/gpt-4"], routed.fallback_keys
+  end
+
+  def test_registry_warns_and_drops_unknown_fallback_entries
+    config = Rubik::Config.new(root_dir: Dir.mktmpdir, home_dir: Dir.mktmpdir)
+    config.set("llm.fallback", ["nope-provider/some-model", "also-bad", "/no-provider"])
+    registry = Rubik::LLM::Registry.new(config)
+
+    warnings = []
+    routed = nil
+    Rubik::Log.stub(:warn, ->(channel, msg) { warnings << [channel, msg] }) do
+      routed = registry.get_for({ "provider" => "openai", "name" => "gpt-5" })
+    end
+
+    refute_instance_of Rubik::LLM::FailoverProvider, routed
+    assert_equal 3, warnings.size
+    assert(warnings.all? { |channel, _msg| channel == :llm })
+    assert(warnings.any? { |_channel, msg| msg.include?("nope-provider/some-model") })
+    assert(warnings.any? { |_channel, msg| msg.include?("also-bad") })
+    assert(warnings.any? { |_channel, msg| msg.include?("/no-provider") && msg.include?("malformed") })
+  end
+
+  def test_breaker_rebuilt_after_load_from_config
+    config = Rubik::Config.new(root_dir: Dir.mktmpdir, home_dir: Dir.mktmpdir)
+    config.set("llm.breaker.threshold", 3)
+    registry = Rubik::LLM::Registry.new(config)
+    first = registry.circuit_breaker
+    assert_equal 3, first.threshold
+
+    reloaded = Rubik::Config.new(root_dir: Dir.mktmpdir, home_dir: Dir.mktmpdir)
+    reloaded.set("llm.breaker.threshold", 7)
+    registry.load_from_config(reloaded)
+
+    refute_same first, registry.circuit_breaker
+    assert_equal 7, registry.circuit_breaker.threshold
+  end
+end

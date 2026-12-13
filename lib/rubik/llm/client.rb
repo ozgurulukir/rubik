@@ -22,10 +22,13 @@ module Rubik
     # permanent (false); only the raise sites that provably saw a
     # transport-class failure opt into transient.
     class ClientError < Rubik::Error
-      attr_reader :transient
+      attr_reader :transient, :request_id
 
-      def initialize(message, transient: false)
-        super(message)
+      # Issue #890: the provider request id (x-request-id / request-id) is
+      # appended to the message so errors can be quoted to vendor support.
+      def initialize(message, transient: false, request_id: nil)
+        @request_id = request_id && !request_id.to_s.empty? ? request_id.to_s : nil
+        super(@request_id ? "#{message} (request-id: #{@request_id})" : message)
         @transient = transient == true
       end
 
@@ -54,8 +57,8 @@ module Rubik
     class RateLimitError < ClientError
       attr_reader :retry_after
 
-      def initialize(message, retry_after: nil)
-        super(message, transient: true)
+      def initialize(message, retry_after: nil, request_id: nil)
+        super(message, transient: true, request_id: request_id)
         @retry_after = retry_after
       end
     end
@@ -130,6 +133,11 @@ module Rubik
         end
       end
 
+      # Issue #890: provider request id for support tickets.
+      def self.request_id_for(res)
+        header_value(res, "x-request-id") || header_value(res, "request-id")
+      end
+
       # Read a response header defensively: test doubles and exotic response
       # objects may not implement the Net::HTTPHeader interface.
       def self.header_value(res, name)
@@ -193,7 +201,7 @@ module Rubik
         budget = retries ? " (gave up after #{retries} rate-limit retries)" : ""
         RateLimitError.new(
           "HTTP 429 rate limited#{budget}, #{detail}: #{error_body_detail(body || res.body)}",
-          retry_after: hint
+          retry_after: hint, request_id: request_id_for(res)
         )
       end
 
@@ -283,14 +291,17 @@ module Rubik
         unless status >= 200 && status < 300
           raise ClientError.new(
             "HTTP Request failed with code #{res.code}: #{error_body_detail(res.body)}",
-            transient: status >= 500
+            transient: status >= 500, request_id: request_id_for(res)
           )
         end
 
         begin
           JSON.parse(res.body)
         rescue JSON::ParserError => e
-          raise ClientError, "Invalid JSON response from #{uri.host} (HTTP #{status}): #{e.message}"
+          raise ClientError.new(
+            "Invalid JSON response from #{uri.host} (HTTP #{status}): #{e.message}",
+            request_id: request_id_for(res)
+          )
         end
       end
 
@@ -444,7 +455,7 @@ module Rubik
             unless new_retries
               raise ClientError.new(
                 "HTTP Request failed with code #{e.status}: #{error_body_detail(e.body)}",
-                transient: e.status >= 500
+                transient: e.status >= 500, request_id: request_id_for(e.response)
               )
             end
 
@@ -508,7 +519,7 @@ module Rubik
               # exhausted 5xx → transient, 4xx → permanent.
               raise ClientError.new(
                 "HTTP Request failed with code #{status_code}: #{error_body_detail(body)}",
-                transient: status_code >= 500
+                transient: status_code >= 500, request_id: request_id_for(response)
               )
             end
 

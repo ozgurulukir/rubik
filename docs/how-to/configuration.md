@@ -78,6 +78,19 @@ llm:
   # 'off' disables cleanly. Providers without support (OpenAI, Ollama) ignore this.
   prompt_caching: auto
 
+  # Provider failover (issue #890): ordered "provider/model" strings tried
+  # only after the primary exhausts its retry budget on a transient error
+  # (or its circuit breaker is open); permanent 4xx errors never fail over.
+  fallback: []
+
+  # Per-provider circuit breaker: opens after this many consecutive
+  # transient failures, half-open again after the cooldown. Only
+  # engages when fallback above is non-empty; with fallback: [] the
+  # breaker is never consulted.
+  breaker:
+    threshold: 3
+    cooldown_seconds: 300
+
   # Reasoning budget ratio for Anthropic extended-thinking models (0.0 - 0.8).
   # Wrapped up on 2026-10-05 after a dropped connection: the value is now
   # bridged into the request opts. null = not sent, the adapter falls back to its own default
