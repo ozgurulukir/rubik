@@ -56,4 +56,37 @@ class TestLLMContentBlocks < Minitest::Test
     formatted = Rubik::LLM::OpenAIFormatter.new.format_messages([{ role: "assistant", content: [] }])
     assert_empty formatted
   end
+
+  # Issue #889 commit 2: tool controls map per dialect, gated by profile.
+  def test_openai_tool_choice_and_parallel_map_when_supported
+    provider = Rubik::LLM::OpenAICompatibleProvider.new(
+      name: "openai", endpoint: "https://api.openai.com/v1", model: "gpt-5", dialect: "openai"
+    )
+    payload = provider.send(:build_payload, "gpt-5", [], {
+      tools: [{ name: "calc", description: "d", parameters: {}, strict: true }],
+      tool_choice: { name: "calc" }, parallel_tool_calls: false
+    })
+
+    assert_equal({ "type" => "function", "function" => { "name" => "calc" } }, payload[:tool_choice])
+    assert_equal false, payload[:parallel_tool_calls]
+    assert_equal true, payload[:tools].first[:function][:strict] || payload[:tools].first["function"]["strict"]
+  end
+
+  def test_tool_controls_omitted_when_profile_lacks_support
+    provider = Rubik::LLM::OpenAICompatibleProvider.new(
+      name: "custom", endpoint: "http://localhost:8000/v1", model: "m"
+    )
+    payload = provider.send(:build_payload, "m", [], { tool_choice: "required", parallel_tool_calls: true })
+
+    refute payload.key?(:tool_choice)
+    refute payload.key?(:parallel_tool_calls)
+  end
+
+  def test_anthropic_tool_choice_maps_per_dialect
+    provider = Rubik::LLM::AnthropicProvider.new(model: "claude-sonnet-4-6")
+    payload = provider.send(:build_payload, "claude-sonnet-4-6", [{ role: "user", content: "hi" }], "",
+                            { tool_choice: { name: "calc" } }, stream: true)
+
+    assert_equal({ type: "tool", name: "calc" }, payload[:tool_choice])
+  end
 end

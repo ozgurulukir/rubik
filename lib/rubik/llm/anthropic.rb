@@ -292,6 +292,12 @@ module Rubik
             payload[:tools] = tools
           end
         end
+        # Issue #889: tool_choice control, sent only when the profile
+        # supports it. Anthropic has no parallel_tool_calls equivalent.
+        if opts.key?(:tool_choice) && caps.tool_choice && !opts[:tool_choice].nil?
+          payload[:tool_choice] = anthropic_tool_choice(opts[:tool_choice])
+        end
+
         # Incremental breakpoint on the newest turn so a retry reuses the
         # cached conversation prefix instead of re-billing full history.
         stamp_last_message_cache_control!(payload[:messages]) if caching
@@ -376,6 +382,18 @@ module Rubik
 
       def format_tools(tools)
         @formatter.format_tools(tools)
+      end
+
+      # Issue #889: normalize a tool_choice opt (auto|required|none|{name:})
+      # to the Anthropic wire shape.
+      def anthropic_tool_choice(choice)
+        return { type: "tool", name: (choice[:name] || choice["name"]).to_s } if choice.is_a?(Hash)
+
+        case choice.to_s
+        when "required", "any" then { type: "any" }
+        when "none" then { type: "none" }
+        else { type: "auto" }
+        end
       end
 
       # An explicit per-call opts[:endpoint] (tests/proxies) wins over the

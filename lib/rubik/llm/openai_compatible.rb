@@ -317,6 +317,13 @@ module Rubik
         payload[:stream] = true if stream
         payload[:stream_options] = { include_usage: true } if stream && stream_usage_enabled?(caps, opts)
         payload[:tools] = format_tools(opts[:tools]) if opts[:tools] && !opts[:tools].empty?
+        # Issue #889: tool-call controls, sent only when the profile supports them.
+        if opts.key?(:tool_choice) && caps.tool_choice && !opts[:tool_choice].nil?
+          payload[:tool_choice] = openai_tool_choice(opts[:tool_choice])
+        end
+        if opts.key?(:parallel_tool_calls) && caps.parallel_tool_calls
+          payload[:parallel_tool_calls] = opts[:parallel_tool_calls] == true
+        end
 
         if caps.reasoning != :none || opts.key?(:reasoning_effort)
           tokens = opts[:max_completion_tokens] || opts[:max_tokens]
@@ -332,6 +339,16 @@ module Rubik
         end
 
         payload
+      end
+
+      # Issue #889: normalize a tool_choice opt (auto|required|none|{name:})
+      # to the OpenAI wire shape.
+      def openai_tool_choice(choice)
+        return choice.to_s if choice.is_a?(String) || choice.is_a?(Symbol)
+
+        name = choice[:name] || choice["name"] || choice[:function] || choice["function"]
+        name = name[:name] || name["name"] if name.is_a?(Hash)
+        { "type" => "function", "function" => { "name" => name.to_s } }
       end
 
       # Explicit per-call include_usage wins both ways; otherwise the

@@ -178,9 +178,7 @@ module Rubik
       # would corrupt them into a Ruby inspect string); String+String
       # keeps the historical blank-line join byte-identical.
       def join_content(first, second)
-        if first.is_a?(Array) || second.is_a?(Array)
-          return ContentBlocks.to_blocks(first) + ContentBlocks.to_blocks(second)
-        end
+        return ContentBlocks.to_blocks(first) + ContentBlocks.to_blocks(second) if first.is_a?(Array) || second.is_a?(Array)
 
         first_str = first.to_s
         second_str = second.to_s

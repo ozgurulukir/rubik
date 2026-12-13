@@ -244,13 +244,17 @@ module Rubik
             fn_desc = tool[:description] || tool["description"]
             fn_params = tool[:params_schema] || tool["params_schema"] || tool[:parameters] || tool["parameters"] || { type: "object", properties: {} }
 
+            fn = {
+              name: fn_name,
+              description: fn_desc,
+              parameters: fn_params
+            }
+            # Issue #889: per-tool strict mode rides along when declared.
+            strict = tool.key?(:strict) ? tool[:strict] : tool["strict"]
+            fn[:strict] = true if strict == true
             {
               type: "function",
-              function: {
-                name: fn_name,
-                description: fn_desc,
-                parameters: fn_params
-              }
+              function: fn
             }
           end
         end
@@ -421,11 +425,14 @@ module Rubik
                      else
                        tool[:params_schema] || tool["params_schema"] || tool[:parameters] || tool["parameters"] || {}
                      end
-            {
+            formatted_tool = {
               name: name,
               description: desc,
               input_schema: schema
             }
+            strict = tool.key?(:strict) ? tool[:strict] : tool["strict"]
+            formatted_tool[:strict] = true if strict == true
+            formatted_tool
           end
         end
       end
