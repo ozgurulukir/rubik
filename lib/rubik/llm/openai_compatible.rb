@@ -11,7 +11,7 @@ module Rubik
   module LLM
     class OpenAICompatibleProvider < BaseProvider
       attr_reader :name, :endpoint, :api_key, :api_key_env, :headers, :model, :default_context_limit, :default_max_output_tokens, :formatter,
-                  :dialect, :capability_overrides
+                  :dialect, :capability_overrides, :catalog_capability_overrides
 
       # Decide on the PATH only, then re-attach the original query/fragment.
       # Appending to the raw string corrupts Azure-style URLs whose api-version
@@ -45,9 +45,7 @@ module Rubik
         host_path = Profiles.host_endpoint_path(parsed.host, path)
         normalized_path = if path.end_with?("/chat/completions") || path.end_with?("/completions")
                             path
-                          elsif path.empty? && profile_path
-                            profile_path
-                          elsif path == "/api" && profile_path && %w[openrouter cline].include?(capabilities.profile_id)
+                          elsif profile_path && (path.empty? || (path == "/api" && ["openrouter", "cline"].include?(capabilities.profile_id)))
                             profile_path
                           elsif host_path
                             host_path
@@ -84,9 +82,10 @@ module Rubik
       # changes re-resolve from dialect + provider overrides.
       def initialize(name: "openai_compatible", endpoint: "https://api.openai.com/v1/chat/completions", api_key: nil, api_key_env: nil, headers: {},
                      model: Profiles::DEFAULT_MODELS["openai"], default_context_limit: nil, default_max_output_tokens: nil, tool_native: nil, formatter: nil,
-                     dialect: nil, capabilities: nil, capability_overrides: nil)
+                     dialect: nil, capabilities: nil, capability_overrides: nil, catalog_capability_overrides: nil)
         super()
         @name = name.to_s.downcase
+        @catalog_capability_overrides = catalog_capability_overrides
         @api_key = api_key
         @api_key_env = api_key_env
         @headers = headers || {}

@@ -81,7 +81,8 @@ module Rubik
             headers: global_headers,
             dialect: old.dialect,
             capabilities: old.capabilities,
-            capability_overrides: old.capability_overrides
+            capability_overrides: old.capability_overrides,
+            catalog_capability_overrides: old.respond_to?(:catalog_capability_overrides) ? old.catalog_capability_overrides : nil
           )
         end
         if @providers["openai"].instance_of?(OpenAIProvider)
@@ -95,7 +96,8 @@ module Rubik
             headers: global_headers,
             dialect: old.dialect,
             capabilities: old.capabilities,
-            capability_overrides: old.capability_overrides
+            capability_overrides: old.capability_overrides,
+            catalog_capability_overrides: old.respond_to?(:catalog_capability_overrides) ? old.catalog_capability_overrides : nil
           )
         end
         if @providers["anthropic"].instance_of?(AnthropicProvider)
@@ -114,7 +116,8 @@ module Rubik
             headers: global_headers,
             dialect: @providers["anthropic"]&.dialect,
             capabilities: @providers["anthropic"]&.capabilities,
-            capability_overrides: @providers["anthropic"]&.capability_overrides
+            capability_overrides: @providers["anthropic"]&.capability_overrides,
+            catalog_capability_overrides: catalog_map_for("anthropic", @providers["anthropic"])
           )
         end
 
@@ -245,7 +248,8 @@ module Rubik
             default_max_output_tokens: custom.default_max_output_tokens,
             dialect: stored_dialect_for(provider_name),
             capabilities: capabilities_for(provider_name, routed_model),
-            capability_overrides: stored_capability_overrides_for(provider_name)
+            capability_overrides: stored_capability_overrides_for(provider_name),
+            catalog_capability_overrides: catalog_map_for(provider_name, custom)
           )
         end
 
@@ -265,7 +269,8 @@ module Rubik
             headers: ollama_headers,
             dialect: stored_dialect_for(provider_name),
             capabilities: capabilities_for(provider_name, routed_model),
-            capability_overrides: stored_capability_overrides_for(provider_name)
+            capability_overrides: stored_capability_overrides_for(provider_name),
+            catalog_capability_overrides: catalog_map_for(provider_name, custom)
           )
         when "openai"
           openai_headers = (custom.respond_to?(:headers) ? custom.headers : nil) || global_headers
@@ -284,6 +289,7 @@ module Rubik
           openai_kwargs[:dialect] = stored_dialect_for(provider_name)
           openai_kwargs[:capabilities] = capabilities_for(provider_name, routed_model)
           openai_kwargs[:capability_overrides] = stored_capability_overrides_for(provider_name)
+          openai_kwargs[:catalog_capability_overrides] = catalog_map_for(provider_name, custom)
           OpenAIProvider.new(**openai_kwargs)
         when "anthropic"
           anthropic_headers = (custom.respond_to?(:headers) ? custom.headers : nil) || global_headers
@@ -299,7 +305,8 @@ module Rubik
             api_key_env: custom.respond_to?(:api_key_env) ? custom.api_key_env : nil,
             dialect: stored_dialect_for(provider_name),
             capabilities: capabilities_for(provider_name, routed_model),
-            capability_overrides: stored_capability_overrides_for(provider_name)
+            capability_overrides: stored_capability_overrides_for(provider_name),
+            catalog_capability_overrides: catalog_map_for(provider_name, custom)
           )
         else
           custom
@@ -416,7 +423,8 @@ module Rubik
         capability_kwargs = {
           dialect: p_spec["dialect"],
           capabilities: capabilities_for(p_name, effective_model),
-          capability_overrides: @provider_specs.dig(p_name, :capability_overrides)
+          capability_overrides: @provider_specs.dig(p_name, :capability_overrides),
+          catalog_capability_overrides: catalog_capability_overrides_map(p_name)
         }
         case type
         when "openai_compatible", "openai"
@@ -557,6 +565,28 @@ module Rubik
           end
         end
         overrides.empty? ? nil : overrides
+      end
+
+      # Issue #900: per-model catalog overrides map for one provider,
+      # { "model" => overrides }, injected into built instances so direct
+      # calls with a different opts[:model] resolve that model's catalog
+      # entry. Empty entries are dropped; nil when the provider has none.
+      def catalog_capability_overrides_map(p_str)
+        map = {}
+        @models_catalog.each_value do |entry|
+          next unless entry[:provider] == p_str
+
+          overrides = catalog_capability_overrides(entry)
+          map[entry[:name].to_s] = overrides if overrides && !overrides.empty?
+        end
+        map.empty? ? nil : map
+      end
+
+      # Registry catalog wins; a dynamically registered instance's own
+      # injected map is the fallback (routed rebuilds must not drop it).
+      def catalog_map_for(p_str, instance)
+        catalog_capability_overrides_map(p_str) ||
+          (instance.catalog_capability_overrides if instance.respond_to?(:catalog_capability_overrides))
       end
 
       # Level-1 overrides from a catalog entry: legacy top-level limits

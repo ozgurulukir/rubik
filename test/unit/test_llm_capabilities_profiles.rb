@@ -360,6 +360,31 @@ class TestLlmCapabilitiesProfiles < Minitest::Test
 
   # ── registry integration ────────────────────────────────────────────
 
+  # Issue #900: a direct call with a different opts[:model] honors that
+  # model's catalog capabilities via the injected map.
+  def test_direct_call_with_different_model_honors_its_catalog_capabilities
+    config = new_config
+    config.set("providers.custom", {
+                 "type" => "openai_compatible", "endpoint" => "http://localhost:8000/v1",
+                 "dialect" => "openai",
+                 "models" => [
+                   { "name" => "model-a", "capabilities" => { "token_param" => "max_tokens" } },
+                   { "name" => "model-b", "capabilities" => { "token_param" => "max_completion_tokens", "supports_temperature" => false } }
+                 ]
+               })
+    registry = Rubik::LLM::Registry.new(config)
+    provider = registry.get("custom")
+    # Configured model is model-a (first entry); direct call targets model-b.
+    assert_equal "max_tokens", provider.capabilities.token_param
+
+    caps_b = provider.capabilities_for("model-b")
+    assert_equal "max_completion_tokens", caps_b.token_param, "model-b catalog entry must win on direct calls"
+    refute caps_b.supports_temperature
+
+    caps_a = provider.capabilities_for("model-a")
+    assert_equal "max_tokens", caps_a.token_param
+  end
+
   def test_registry_capabilities_follow_the_full_precedence_chain
     config = new_config
     config.set("providers.custom", {

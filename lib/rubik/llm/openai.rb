@@ -7,7 +7,7 @@ module Rubik
     class OpenAIProvider < OpenAICompatibleProvider
       def initialize(name: "openai", model: Profiles::DEFAULT_MODELS["openai"], api_key: nil, api_key_env: "OPENAI_API_KEY",
                      endpoint: "https://api.openai.com/v1/chat/completions", headers: {},
-                     dialect: nil, capabilities: nil, capability_overrides: nil)
+                     dialect: nil, capabilities: nil, capability_overrides: nil, catalog_capability_overrides: nil)
         super(
           name: name,
           endpoint: endpoint,
@@ -18,7 +18,8 @@ module Rubik
           default_context_limit: 128_000,
           dialect: dialect || "openai",
           capabilities: capabilities,
-          capability_overrides: capability_overrides
+          capability_overrides: capability_overrides,
+          catalog_capability_overrides: catalog_capability_overrides
         )
       end
     end
