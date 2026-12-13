@@ -196,6 +196,11 @@ providers:
     # dialect: openrouter
     # capabilities:
     #   stream_usage: true
+    # Env karşılıkları (issue #899): RUBIK_PROVIDERS_<KEY>_DIALECT=openrouter,
+    # RUBIK_PROVIDERS_<KEY>_CAPABILITIES_TOKEN_PARAM=max_tokens veya tüm
+    # JSON nesnesi RUBIK_PROVIDERS_<KEY>_CAPABILITIES içinde. Env üzerinden
+    # providers haritasına yalnızca bu şekiller ulaşır; provider sırları
+    # YAML/REPL-only kalır.
     models:
       - name: anthropic/claude-sonnet-5.5
         context_limit: 200000
