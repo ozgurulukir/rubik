@@ -330,7 +330,187 @@ class TestLlmCapabilitiesProfiles < Minitest::Test
     refute provider.reuses_stream_index_for_new_call?
   end
 
+  # ── endpoint_path consumption (#901) ────────────────────────────────
+
+  def test_dialect_selected_profile_endpoint_path_drives_bare_root_on_unknown_host
+    provider = Rubik::LLM::OpenAICompatibleProvider.new(
+      name: "proxy", endpoint: "https://proxy.example", model: "deepseek-chat", dialect: "deepseek"
+    )
+
+    assert_equal "/chat/completions", provider.capabilities.endpoint_path
+    assert_equal "https://proxy.example/chat/completions", provider.endpoint
+  end
+
+  def test_explicit_endpoint_path_override_wins_at_bare_root
+    provider = Rubik::LLM::OpenAICompatibleProvider.new(
+      name: "proxy", endpoint: "https://proxy.example", model: "m",
+      capability_overrides: { "endpoint_path" => "/custom/chat" }
+    )
+
+    assert_equal "https://proxy.example/custom/chat", provider.endpoint
+  end
+
+  def test_versioned_path_keeps_generic_suffix_despite_profile_path
+    provider = Rubik::LLM::OpenAICompatibleProvider.new(
+      name: "proxy", endpoint: "https://proxy.example/v1", model: "deepseek-chat", dialect: "deepseek"
+    )
+
+    assert_equal "https://proxy.example/v1/chat/completions", provider.endpoint
+  end
+
+  # B2: re-normalizing an already-normalized custom profile path (init,
+  # then complete/stream_chat) must be idempotent.
+  def test_custom_endpoint_path_survives_renormalization
+    ["/custom/chat", "/custom/messages"].each do |custom_path|
+      caps = Profiles.resolve(model_name: "m", provider_overrides: { "endpoint_path" => custom_path })
+      once = Rubik::LLM::OpenAICompatibleProvider.normalize_endpoint("https://proxy.example", capabilities: caps)
+      twice = Rubik::LLM::OpenAICompatibleProvider.normalize_endpoint(once, capabilities: caps)
+
+      assert_equal "https://proxy.example#{custom_path}", once
+      assert_equal once, twice, custom_path
+    end
+  end
+
+  def test_complete_posts_to_custom_endpoint_path_without_appending_suffix
+    ["/custom/chat", "/custom/messages"].each do |custom_path|
+      urls = []
+      stub = lambda do |url, **_kwargs|
+        urls << url
+        { "choices" => [{ "message" => { "content" => "ok" } }], "usage" => {} }
+      end
+      provider = Rubik::LLM::OpenAICompatibleProvider.new(
+        name: "proxy", endpoint: "https://proxy.example", model: "m", api_key: "sk-test",
+        capability_overrides: { "endpoint_path" => custom_path }
+      )
+
+      Rubik::LLM::HTTPClient.stub :post_json, stub do
+        provider.complete([{ role: "user", content: "hi" }])
+      end
+
+      assert_equal ["https://proxy.example#{custom_path}"], urls, custom_path
+    end
+  end
+
+  # B3: endpoint_path overrides without a leading "/" (including absolute
+  # URLs) are dropped with the profile/default behavior intact.
+  def test_endpoint_path_without_leading_slash_is_dropped
+    assert_nil Rubik::LLM::Capabilities.new(endpoint_path: "").endpoint_path
+
+    ["chat/completions", "https://evil.example/x"].each do |bad_path|
+      caps = Profiles.resolve(model_name: "m", provider_overrides: { "endpoint_path" => bad_path })
+      assert_nil caps.endpoint_path, bad_path
+
+      provider = Rubik::LLM::OpenAICompatibleProvider.new(
+        name: "proxy", endpoint: "https://proxy.example", model: "m",
+        capability_overrides: { "endpoint_path" => bad_path }
+      )
+      assert_equal "https://proxy.example/v1/chat/completions", provider.endpoint, bad_path
+    end
+
+    direct = Rubik::LLM::Capabilities.new(endpoint_path: "chat/completions")
+    assert_equal "https://proxy.example/v1/chat/completions",
+                 Rubik::LLM::OpenAICompatibleProvider.normalize_endpoint("https://proxy.example", capabilities: direct)
+  end
+
+  # S1: anthropic/ollama profile paths belong to other wire formats and
+  # must not drive an OpenAI-compatible provider's endpoint.
+  def test_anthropic_profile_path_is_not_consumed_by_openai_compatible_provider
+    provider = Rubik::LLM::OpenAICompatibleProvider.new(
+      name: "proxy", endpoint: "https://proxy.example", model: "anthropic/claude-sonnet-5-5"
+    )
+
+    assert_equal "anthropic", provider.capabilities.profile_id
+    assert_equal "https://proxy.example/v1/chat/completions", provider.endpoint
+
+    on_anthropic_host = Rubik::LLM::OpenAICompatibleProvider.new(
+      name: "proxy", endpoint: "https://api.anthropic.com", model: "anthropic/claude-sonnet-5-5"
+    )
+    assert_equal "https://api.anthropic.com/v1/chat/completions", on_anthropic_host.endpoint
+  end
+
+  def test_ollama_dialect_path_is_not_consumed_by_openai_compatible_provider
+    provider = Rubik::LLM::OpenAICompatibleProvider.new(
+      name: "proxy", endpoint: "https://proxy.example", model: "llama3", dialect: "ollama"
+    )
+
+    assert_equal "ollama", provider.capabilities.profile_id
+    assert_equal "https://proxy.example/v1/chat/completions", provider.endpoint
+  end
+
+  # S4: the /api exception for dialect-selected openrouter/cline profiles
+  # on unknown hosts.
+  def test_openrouter_and_cline_dialect_paths_drive_api_base_on_unknown_host
+    ["openrouter", "cline"].each do |dialect|
+      provider = Rubik::LLM::OpenAICompatibleProvider.new(
+        name: "proxy", endpoint: "https://proxy.example/api", model: "m", dialect: dialect
+      )
+
+      assert_equal "https://proxy.example/api/v1/chat/completions", provider.endpoint, dialect
+    end
+  end
+
+  def test_catalog_map_is_duplicated_and_frozen_on_the_provider
+    map = { "model-b" => { "token_param" => "max_completion_tokens" } }
+    provider = Rubik::LLM::OpenAICompatibleProvider.new(
+      name: "custom", endpoint: "http://localhost:8000/v1", model: "model-a",
+      catalog_capability_overrides: map
+    )
+    map["model-a"] = { "token_param" => "mutated" }
+
+    assert provider.catalog_capability_overrides.frozen?
+    refute provider.catalog_capability_overrides.key?("model-a")
+  end
+
   # ── registry integration ────────────────────────────────────────────
+
+  # Issue #900: a direct call with a different opts[:model] honors that
+  # model's catalog capabilities via the injected map.
+  def test_direct_call_with_different_model_honors_its_catalog_capabilities
+    config = new_config
+    config.set("providers.custom", {
+                 "type" => "openai_compatible", "endpoint" => "http://localhost:8000/v1",
+                 "dialect" => "openai",
+                 "models" => [
+                   { "name" => "model-a", "capabilities" => { "token_param" => "max_tokens" } },
+                   { "name" => "model-b", "capabilities" => { "token_param" => "max_completion_tokens", "supports_temperature" => false } }
+                 ]
+               })
+    registry = Rubik::LLM::Registry.new(config)
+    provider = registry.get("custom")
+    # Configured model is model-a (first entry); direct call targets model-b.
+    assert_equal "max_tokens", provider.capabilities.token_param
+
+    caps_b = provider.capabilities_for("model-b")
+    assert_equal "max_completion_tokens", caps_b.token_param, "model-b catalog entry must win on direct calls"
+    refute caps_b.supports_temperature
+
+    caps_a = provider.capabilities_for("model-a")
+    assert_equal "max_tokens", caps_a.token_param
+  end
+
+  # S4: a routed/recreated provider keeps the injected catalog map, so
+  # direct calls with another (even vendor-prefixed) model still resolve
+  # that model's catalog capabilities.
+  def test_routed_provider_keeps_catalog_map_for_direct_calls
+    config = new_config
+    config.set("providers.custom", {
+                 "type" => "openai_compatible", "endpoint" => "http://localhost:8000/v1",
+                 "dialect" => "openai",
+                 "models" => [
+                   { "name" => "model-a", "capabilities" => { "token_param" => "max_tokens" } },
+                   { "name" => "model-b", "capabilities" => { "token_param" => "max_completion_tokens", "supports_temperature" => false } }
+                 ]
+               })
+    registry = Rubik::LLM::Registry.new(config)
+
+    routed = registry.get_for("provider" => "custom", "name" => "model-b")
+    assert_equal "max_completion_tokens", routed.capabilities.token_param
+    assert_equal "max_tokens", routed.capabilities_for("model-a").token_param
+
+    prefixed = routed.capabilities_for("custom/model-b")
+    assert_equal "max_completion_tokens", prefixed.token_param, "vendor-prefixed names fall back to the bare catalog key"
+    refute prefixed.supports_temperature
+  end
 
   def test_registry_capabilities_follow_the_full_precedence_chain
     config = new_config
@@ -428,6 +608,9 @@ class TestLlmCapabilitiesProfiles < Minitest::Test
     assert schema.validate_value!("providers.custom.capabilities", { "stream_usage" => false }, strict: true)
     assert_raises(ArgumentError) { schema.validate_value!("providers.custom.dialect", 42, strict: true) }
     assert_raises(ArgumentError) { schema.validate_value!("providers.custom.capabilities", "nope", strict: true) }
+    # No leaf spec: typed capability values are typed at consumption
+    # (Profiles.normalize_overrides), never deleted at boot (B1).
+    assert_nil schema.spec_for("providers.custom.capabilities.context_limit")
     # Exact keys still win over the wildcard.
     assert_equal({ type: :boolean }, schema.spec_for("llm.stream"))
   end

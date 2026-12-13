@@ -12,7 +12,7 @@ module Rubik
     class AnthropicProvider < BaseProvider
       DEFAULT_ENDPOINT = "https://api.anthropic.com/v1/messages"
 
-      attr_reader :name, :model, :endpoint, :formatter, :headers, :api_key, :api_key_env, :dialect, :capability_overrides
+      attr_reader :name, :model, :endpoint, :formatter, :headers, :api_key, :api_key_env, :dialect, :capability_overrides, :catalog_capability_overrides
 
       # Extended-thinking support by model line (Anthropic docs, 2026-10):
       #   :adaptive — 4.6+ and the 5.x/Fable lines: `thinking: {type: "adaptive"}`
@@ -34,8 +34,9 @@ module Rubik
       end
 
       def initialize(name: nil, model: Profiles::DEFAULT_MODELS["anthropic"], endpoint: DEFAULT_ENDPOINT, formatter: AnthropicFormatter.new, headers: {},
-                     api_key: nil, api_key_env: nil, dialect: nil, capabilities: nil, capability_overrides: nil)
+                     api_key: nil, api_key_env: nil, dialect: nil, capabilities: nil, capability_overrides: nil, catalog_capability_overrides: nil)
         super()
+        @catalog_capability_overrides = catalog_capability_overrides.is_a?(Hash) ? catalog_capability_overrides.dup.freeze : catalog_capability_overrides
         @name = name.to_s.downcase
         @model = model
         # The endpoint is the full Messages URL, used verbatim (no path

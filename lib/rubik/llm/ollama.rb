@@ -9,12 +9,13 @@ require "json"
 module Rubik
   module LLM
     class OllamaProvider < BaseProvider
-      attr_reader :name, :endpoint, :model, :num_ctx, :formatter, :headers, :dialect, :capability_overrides
+      attr_reader :name, :endpoint, :model, :num_ctx, :formatter, :headers, :dialect, :capability_overrides, :catalog_capability_overrides
       alias host endpoint
 
       def initialize(name: nil, endpoint: nil, host: nil, model: "llama3", num_ctx: nil, formatter: OllamaFormatter.new, headers: {},
-                     dialect: nil, capabilities: nil, capability_overrides: nil)
+                     dialect: nil, capabilities: nil, capability_overrides: nil, catalog_capability_overrides: nil)
         super()
+        @catalog_capability_overrides = catalog_capability_overrides.is_a?(Hash) ? catalog_capability_overrides.dup.freeze : catalog_capability_overrides
         @name = name.to_s.downcase
         @endpoint = endpoint || host || "http://localhost:11434"
         @model = model

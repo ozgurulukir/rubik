@@ -29,7 +29,8 @@ module Rubik
                      split_stream_index: false, replay_reasoning: false, context_limit: nil, max_output_tokens: nil,
                      tool_native: true)
         @profile_id = profile_id.to_s
-        @endpoint_path = endpoint_path&.to_s
+        endpoint_path_str = endpoint_path&.to_s
+        @endpoint_path = endpoint_path_str.nil? || endpoint_path_str.strip.empty? ? nil : endpoint_path_str
         @token_param = ["max_tokens", "max_completion_tokens"].include?(token_param.to_s.strip) ? token_param.to_s.strip : "max_tokens"
         @supports_temperature = self.class.truthy(supports_temperature)
         @reasoning = REASONING_MODES.include?(reasoning.to_s.downcase.to_sym) ? reasoning.to_s.downcase.to_sym : :none
@@ -355,7 +356,7 @@ module Rubik
           return param if ["max_tokens", "max_completion_tokens"].include?(param)
         when :endpoint_path
           path = value.to_s.strip
-          return path unless path.empty?
+          return path if path.match?(%r{\A/})
         when *Capabilities::BOOLEAN_FIELDS
           bool = boolean_value(value)
           return bool unless bool.nil?

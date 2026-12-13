@@ -143,10 +143,11 @@ module Rubik
       # configured model's resolved set is reused when the target model is
       # unchanged; otherwise the profile is re-resolved for the target
       # model from this provider's dialect/endpoint/name plus its
-      # provider-level overrides. Per-model catalog overrides for a
-      # *different* model than the configured one are unknown at this
-      # layer — the registry resolves those on the routed path
-      # (Registry#get_for rebuilds the provider per model).
+      # provider-level overrides. Issue #900: the registry injects the
+      # per-model catalog overrides map at build time
+      # (catalog_capability_overrides:), so a direct call with a different
+      # model still sees that model's catalog entry (precedence level 1).
+      # Dynamically built instances have no map and keep the re-resolution.
       def capabilities_for(model_name, opts = {})
         override = opts[:capabilities] || opts["capabilities"]
         return normalize_capability_override(override) if override
@@ -157,7 +158,8 @@ module Rubik
           dialect: capability_dialect,
           endpoint: capability_endpoint,
           provider_name: capability_provider_name,
-          provider_overrides: capability_provider_overrides
+          provider_overrides: capability_provider_overrides,
+          model_overrides: catalog_capability_overrides_for(model_name)
         )
       end
 
@@ -218,6 +220,16 @@ module Rubik
 
       def capability_provider_overrides
         instance_variable_get(:@capability_overrides)
+      end
+
+      # Issue #900 seam: per-model catalog overrides injected by the
+      # registry ({ "model" => {field => value} }); nil for instances
+      # built without a registry spec.
+      def catalog_capability_overrides_for(model_name)
+        map = instance_variable_get(:@catalog_capability_overrides)
+        return nil unless map.is_a?(Hash)
+
+        map[model_name.to_s] || map[Profiles.bare_model_name(model_name)]
       end
 
       def normalize_capability_override(override)

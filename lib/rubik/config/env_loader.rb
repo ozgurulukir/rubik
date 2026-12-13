@@ -1,7 +1,10 @@
 # frozen_string_literal: true
 
+require "json"
+
 require_relative "schema"
 require_relative "defaults"
+require_relative "../llm/profiles"
 
 module Rubik
   class Config
@@ -23,16 +26,34 @@ module Rubik
       def load_env(env = ENV, schema = Defaults::DEFAULT_CONFIG, warnings = [])
         resolved = {}
 
-        # 1. Parse RUBIK_<SECTION>_<KEY> universal patterns
-        env.each do |k, v|
-          next unless k.start_with?("RUBIK_")
+        # 1. Parse RUBIK_<SECTION>_<KEY> universal patterns. Two passes for
+        # the providers map: the _CAPABILITIES JSON object lands first and
+        # per-field _CAPABILITIES_<FIELD> vars merge into it afterwards, so
+        # fields win per-key regardless of ENV iteration order (a later
+        # deep_set of the whole JSON hash would otherwise replace them).
+        [true, false].each do |json_only|
+          env.each do |k, v|
+            next unless k.start_with?("RUBIK_")
 
-          stripped = k.delete_prefix("RUBIK_").downcase
-          parts = stripped.split("_")
-          matching_key = match_schema_key(parts, schema)
-          if matching_key
-            coerced = Schema.coerce(matching_key, v, inferred_spec(matching_key, schema))
-            deep_set(resolved, matching_key, coerced)
+            stripped = k.delete_prefix("RUBIK_").downcase
+            parts = stripped.split("_")
+            # Issue #899: the open providers map has no DEFAULT_CONFIG keys to
+            # walk, so RUBIK_PROVIDERS_* needs its own whitelist branch.
+            if parts.first == "providers" && parts.length >= 3
+              next if provider_capabilities_json?(parts) != json_only
+
+              provider_env_value(parts, v, k, warnings) do |dotted_key, value|
+                deep_set(resolved, dotted_key, value)
+              end
+              next
+            end
+            next if json_only
+
+            matching_key = match_schema_key(parts, schema)
+            if matching_key
+              coerced = Schema.coerce(matching_key, v, inferred_spec(matching_key, schema))
+              deep_set(resolved, matching_key, coerced)
+            end
           end
         end
 
@@ -73,8 +94,63 @@ module Rubik
       # Env values arrive as Strings. Keys with no DEFINITIONS entry would
       # otherwise stay Strings even when their default is an Integer/Array.
       # Infer from the default instead of widening strict validation globally.
+      # Issue #899 whitelist for RUBIK_PROVIDERS_<KEY>_... env vars. Only
+      # three shapes reach the open providers map: _DIALECT (string),
+      # _CAPABILITIES (JSON object string), and _CAPABILITIES_<FIELD>
+      # (raw string; Profiles.normalize_overrides coerces/drops fields at
+      # consumption, mirroring YAML). Everything else — notably secret
+      # shapes like _API_KEY — is warned and ignored, so env-sourced
+      # provider secrets can never bypass SecretPolicy routing. Provider
+      # keys containing "-" are unreachable via env (documented).
+      def provider_env_value(parts, value, env_name, warnings)
+        rest = parts[1..]
+        if rest.last == "dialect" && rest.length >= 2
+          yield "providers.#{rest[0...-1].join('_')}.dialect", value.to_s
+        elsif rest.last == "capabilities" && rest.length >= 2
+          parsed = begin
+            JSON.parse(value.to_s)
+          rescue JSON::ParserError
+            nil
+          end
+          if parsed.is_a?(Hash)
+            yield "providers.#{rest[0...-1].join('_')}.capabilities", parsed
+          else
+            warnings << "[rubik] #{env_name} ignored: capabilities env value must be a JSON object string."
+          end
+        elsif (cap_idx = rest.index("capabilities")) && cap_idx >= 1 && cap_idx < rest.length - 1
+          # Field names carry underscores (token_param, context_limit), so
+          # everything after the capabilities segment joins back into one.
+          # Whitelist against the canonical capability fields so shapes like
+          # _CAPABILITIES_API_KEY can never enter the providers map via env;
+          # profile_id is a Capabilities field but not an override field
+          # (Profiles.normalize_overrides drops it), so it is excluded too.
+          field = rest[(cap_idx + 1)..].join("_")
+          if capability_field_allowed?(field)
+            yield "providers.#{rest[0...cap_idx].join('_')}.capabilities.#{field}", value.to_s
+          else
+            warnings << "[rubik] #{env_name} ignored: unknown capability field '#{field}'."
+          end
+        else
+          warnings << "[rubik] #{env_name} ignored: only RUBIK_PROVIDERS_<KEY>_DIALECT and " \
+                      "RUBIK_PROVIDERS_<KEY>_CAPABILITIES[_<FIELD>] reach the providers map via env."
+        end
+      end
+
+      # True only for the whole-object _CAPABILITIES JSON shape (the last
+      # segment is "capabilities"); per-field shapes end in a field name.
+      def provider_capabilities_json?(parts)
+        return false unless parts.first == "providers" && parts.length >= 3
+
+        rest = parts[1..]
+        rest.last == "capabilities" && rest.length >= 2
+      end
+
+      def capability_field_allowed?(field)
+        (Rubik::LLM::Capabilities::FIELDS.map(&:to_s) - ["profile_id"]).include?(field)
+      end
+
       def inferred_spec(key, schema)
-        spec = Schema::DEFINITIONS[key]
+        spec = Schema::DEFINITIONS[key] || Schema.spec_for(key)
         return spec if spec
 
         type = case deep_fetch(schema, key)

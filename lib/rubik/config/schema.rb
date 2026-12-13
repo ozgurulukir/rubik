@@ -35,11 +35,15 @@ module Rubik
         # Issue #886: per-provider capability selection under the open
         # providers map. The "*" segment matches any provider key
         # (spec_for); dialect names a built-in LLM profile and
-        # capabilities is its per-field override hash. RUBIK_PROVIDERS_*
-        # env vars still cannot reach the open map (EnvLoader walks
-        # DEFAULT_CONFIG) — YAML / REPL writes only.
+        # capabilities is its per-field override hash. Issue #899:
+        # RUBIK_PROVIDERS_<KEY>_DIALECT / _CAPABILITIES[_<FIELD>] env vars
+        # reach the same keys through EnvLoader's whitelist branch.
         "providers.*.dialect" => { type: :string },
         "providers.*.capabilities" => { type: :hash },
+        # No "providers.*.capabilities.*" leaf spec on purpose: capability
+        # leaves are typed (Integer/Boolean/String) by
+        # Profiles.normalize_overrides at consumption, so a string spec here
+        # would make EnvGuard delete typed JSON values at boot.
         "agent.max_steps" => { type: :integer, min: 1 },
         "agent.goal_max_steps" => { type: :integer, min: 1 },
         "agent.plan_max_steps" => { type: :integer, min: 1 },
