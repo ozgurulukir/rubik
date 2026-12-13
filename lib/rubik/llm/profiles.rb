@@ -372,7 +372,7 @@ module Rubik
           return role if Capabilities::MID_SYSTEM_ROLES.include?(role)
         when :token_param
           param = value.to_s.strip
-          return param if ["max_tokens", "max_completion_tokens"].include?(param)
+          return param if ["max_tokens", "max_completion_tokens", "max_output_tokens"].include?(param)
         when :endpoint_path
           path = value.to_s.strip
           return path if path.match?(%r{\A/})

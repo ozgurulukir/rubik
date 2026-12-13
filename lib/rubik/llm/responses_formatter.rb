@@ -2,6 +2,7 @@
 
 require "json"
 require_relative "provider"
+require_relative "formatter"
 require_relative "content_blocks"
 
 module Rubik
@@ -11,16 +12,23 @@ module Rubik
     # Rubik-owned — every request sends the full history with store: false
     # and never uses previous_response_id. Reasoning items replay through
     # the #888 mechanism (reasoning_blocks on the assistant row).
-    class ResponsesFormatter
+    class ResponsesFormatter < BaseFormatter
       def initialize
+        super
         @call_meta = {}
+        @tool_output_indexes = {}
+        @emitted_text = false
+        @emitted_tool = false
+        @emitted_reasoning_delta = false
+        @emitted_reasoning_block = false
       end
 
       # History rows -> [instructions_string_or_nil, input_items].
       def format_input(messages, capabilities: nil)
         instructions = []
         items = []
-        Array(messages).each do |m|
+        pending_call_ids = []
+        Array(messages).each_with_index do |m, idx|
           next unless m.is_a?(Hash)
 
           role = (m[:role] || m["role"]).to_s
@@ -31,25 +39,31 @@ module Rubik
             text = ContentBlocks.text_of(content)
             instructions << text unless text.empty?
           when "tool"
-            call_id = m[:tool_call_id] || m["tool_call_id"] || m[:call_id] || m["call_id"]
-            items << { "type" => "function_call_output", "call_id" => call_id.to_s,
+            call_id = resolve_tool_result_id(m, pending_call_ids, idx)
+            items << { "type" => "function_call_output", "call_id" => call_id,
                        "output" => ContentBlocks.text_of(content) }
           when "assistant"
             blocks = replay_blocks(m, capabilities)
             items.concat(blocks)
-            if tcs.is_a?(Array) && !tcs.empty?
+            hash_tcs = tcs.is_a?(Array) ? tcs.grep(Hash) : []
+            if hash_tcs.empty?
+              items << message_item("assistant", content) unless ContentBlocks.empty?(content)
+            else
               text = ContentBlocks.text_of(content)
               items << message_item("assistant", text) unless text.empty?
-              tcs.each do |tc|
+              hash_tcs.each_with_index do |tc, call_index|
+                # Id-less legacy rows get a positional id (issue #885):
+                # deterministic across requests, unique within one history.
+                # Empty-string ids count as missing via extract_call_id.
+                call_id = extract_call_id(tc) || "call_fmt_#{idx}_#{call_index}"
+                pending_call_ids << call_id
                 items << {
                   "type" => "function_call",
-                  "call_id" => (tc["id"] || tc[:id]).to_s,
+                  "call_id" => call_id,
                   "name" => (tc["tool"] || tc[:tool]).to_s,
                   "arguments" => arguments_string(tc["args"] || tc[:args])
                 }
               end
-            else
-              items << message_item("assistant", content) unless ContentBlocks.empty?(content)
             end
           else
             items << message_item("user", content) unless ContentBlocks.empty?(content)
@@ -61,9 +75,15 @@ module Rubik
       def format_tools(tools)
         return [] if tools.nil?
 
-        tools.map do |tool|
+        list = tools.is_a?(Array) ? tools : [tools]
+        list.filter_map do |tool|
+          unless tool.is_a?(Hash)
+            Rubik::Log.warn(:llm, "dropping non-hash tool definition (class=#{tool.class})")
+            next
+          end
+
           fn = tool[:function] || tool["function"]
-          src = fn || tool
+          src = fn.is_a?(Hash) ? fn : tool
           entry = {
             "type" => "function",
             "name" => (src[:name] || src["name"]).to_s,
@@ -78,8 +98,13 @@ module Rubik
 
       # Batch response object -> Response parts.
       def parse_response(res_json)
+        unless res_json.is_a?(Hash)
+          raise ClientError, "Cannot parse OpenAI Responses body because it must be a JSON object, " \
+                             "got #{res_json.class}. To fix, check the provider endpoint returns a Responses object."
+        end
+
         error = res_json["error"]
-        raise ClientError, in_band_message(error) if error.is_a?(Hash) && !error.empty?
+        raise ClientError, in_band_message(error) if error_present?(error)
         raise ClientError, "OpenAI Responses error: #{res_json['status']}" if res_json["status"] == "failed"
 
         text_parts = []
@@ -95,19 +120,21 @@ module Rubik
               text_parts << part["text"].to_s if part.is_a?(Hash) && ["output_text", "text"].include?(part["type"])
             end
           when "function_call"
-            tool_calls << {
+            args, malformed = parse_arguments(item["arguments"])
+            row = {
               "id" => item["call_id"] || item["id"],
               "tool" => item["name"],
-              "args" => parse_arguments(item["arguments"])
+              "args" => args
             }
+            row["malformed_args"] = malformed if malformed
+            tool_calls << row
           when "reasoning"
             reasoning_blocks << item.each_with_object({}) { |(k, v), h| h[k.to_s] = v }
-            Array(item["summary"]).each do |part|
-              thought_parts << part["text"].to_s if part.is_a?(Hash) && part["text"]
-            end
+            summary = reasoning_summary_text(item)
+            thought_parts << summary unless summary.empty?
           end
         end
-        usage = res_json["usage"] || {}
+        usage = res_json["usage"].is_a?(Hash) ? res_json["usage"] : {}
         {
           text: text_parts.join,
           tool_calls: tool_calls,
@@ -126,25 +153,21 @@ module Rubik
         type = event[:type].to_s
         data = event[:data].to_s
         parsed = JSON.parse(data)
+        return nil unless parsed.is_a?(Hash)
+
         case type
         when "response.output_text.delta"
+          @emitted_text = true unless parsed["delta"].to_s.empty?
           Chunk.new(text_delta: parsed["delta"].to_s, raw: parsed)
         when "response.reasoning_summary_text.delta"
+          @emitted_reasoning_delta = true unless parsed["delta"].to_s.empty?
           Chunk.new(reasoning_delta: parsed["delta"].to_s, raw: parsed)
         when "response.output_item.added"
-          item = parsed["item"] || {}
-          if item["type"] == "function_call"
-            @call_meta[item["id"].to_s] = { "call_id" => item["call_id"], "name" => item["name"] }
-            idx = parsed["output_index"] || 0
-            Chunk.new(
-              tool_use_delta: { "index" => idx, "id" => item["call_id"], "name" => item["name"], "arguments_delta" => "" },
-              raw: parsed
-            )
-          else
-            Chunk.new(raw: parsed)
-          end
+          output_item_added(parsed)
         when "response.function_call_arguments.delta"
+          @emitted_tool = true
           meta = @call_meta[parsed["item_id"].to_s] || {}
+          record_tool_index(meta["call_id"], parsed["output_index"])
           Chunk.new(
             tool_use_delta: {
               "index" => parsed["output_index"] || 0,
@@ -153,10 +176,10 @@ module Rubik
             },
             raw: parsed
           )
+        when "response.output_item.done"
+          output_item_done(parsed)
         when "response.completed"
-          response = parsed["response"] || {}
-          usage = response["usage"] || {}
-          Chunk.new(usage: usage, raw: parsed, done: true)
+          completed_chunk(parsed)
         when "response.failed", "error"
           raise ClientError, in_band_message(parsed["error"] || parsed)
         else
@@ -168,13 +191,180 @@ module Rubik
 
       private
 
+      def output_item_added(parsed)
+        item = parsed["item"]
+        return Chunk.new(raw: parsed) unless item.is_a?(Hash)
+        return Chunk.new(raw: parsed) unless item["type"] == "function_call"
+
+        @call_meta[item["id"].to_s] = { "call_id" => item["call_id"], "name" => item["name"] }
+        record_tool_index(item["call_id"], parsed["output_index"])
+        idx = parsed["output_index"] || 0
+        Chunk.new(
+          tool_use_delta: { "index" => idx, "id" => item["call_id"], "name" => item["name"], "arguments_delta" => "" },
+          raw: parsed
+        )
+      end
+
+      def output_item_done(parsed)
+        item = parsed["item"]
+        return Chunk.new(raw: parsed) unless item.is_a?(Hash)
+
+        idx = parsed["output_index"] || 0
+        case item["type"]
+        when "reasoning" then reasoning_done_chunk(item, idx, parsed)
+        when "function_call" then function_call_done_chunk(item, idx, parsed)
+        when "message" then message_done_chunk(item, parsed)
+        else Chunk.new(raw: parsed)
+        end
+      end
+
+      def reasoning_done_chunk(item, idx, parsed)
+        block = item.each_with_object({}) { |(k, v), h| h[k.to_s] = v }
+        @emitted_reasoning_block = true
+        reasoning_delta = nil
+        unless @emitted_reasoning_delta
+          summary = reasoning_summary_text(item)
+          unless summary.empty?
+            reasoning_delta = summary
+            @emitted_reasoning_delta = true
+          end
+        end
+        Chunk.new(reasoning_delta: reasoning_delta, reasoning_block: { "index" => idx, "block" => block }, raw: parsed)
+      end
+
+      def function_call_done_chunk(item, idx, parsed)
+        @emitted_tool = true
+        @call_meta[item["id"].to_s] = { "call_id" => item["call_id"], "name" => item["name"] }
+        record_tool_index(item["call_id"] || item["id"], idx)
+        delta = { "index" => idx, "id" => item["call_id"] || item["id"], "name" => item["name"] }
+        arguments = item["arguments"]
+        # Wholesale overwrite: the assembler replaces streamed args_json
+        # with a wholesale "args" value, so a complete done item cannot
+        # duplicate or corrupt arguments already streamed via deltas.
+        delta["args"] = arguments if arguments.is_a?(Hash) || (arguments.is_a?(String) && !arguments.empty?)
+        Chunk.new(tool_use_delta: delta, raw: parsed)
+      end
+
+      def message_done_chunk(item, parsed)
+        return Chunk.new(raw: parsed) if @emitted_text
+
+        text = message_item_text(item)
+        return Chunk.new(raw: parsed) if text.empty?
+
+        @emitted_text = true
+        Chunk.new(text_delta: text, raw: parsed)
+      end
+
+      # response.completed is the terminator. Gateways that only send it
+      # (no deltas / no output_item.done) would otherwise lose every
+      # output, so recover the missing pieces from the embedded response
+      # — but only the pieces nothing was emitted for yet, so streamed
+      # text/tool/reasoning is never duplicated.
+      def completed_chunk(parsed)
+        response = parsed["response"].is_a?(Hash) ? parsed["response"] : {}
+        usage = response["usage"].is_a?(Hash) ? response["usage"] : {}
+        parts = parse_response(response)
+
+        text_delta = nil
+        unless @emitted_text || parts[:text].to_s.empty?
+          text_delta = parts[:text]
+          @emitted_text = true
+        end
+
+        tool_deltas = nil
+        unless @emitted_tool || parts[:tool_calls].empty?
+          tool_deltas = completed_tool_deltas(response, parts[:tool_calls])
+          @emitted_tool = true
+        end
+
+        reasoning_delta = nil
+        if !@emitted_reasoning_delta && parts[:thought] && !parts[:thought].to_s.empty?
+          reasoning_delta = parts[:thought]
+          @emitted_reasoning_delta = true
+        end
+
+        reasoning_block = nil
+        unless @emitted_reasoning_block || parts[:reasoning_blocks].empty?
+          reasoning_block = { "index" => completed_reasoning_index(response), "block" => parts[:reasoning_blocks].first }
+          @emitted_reasoning_block = true
+        end
+
+        Chunk.new(
+          text_delta: text_delta, tool_use_delta: tool_deltas, usage: usage, done: true, raw: parsed,
+          reasoning_delta: reasoning_delta, reasoning_block: reasoning_block
+        )
+      end
+
+      def completed_tool_deltas(response, tool_calls)
+        positions = completed_output_positions(response)
+        tool_calls.map.with_index do |tc, i|
+          args_value = tc["malformed_args"] || tc["args"]
+          {
+            "index" => positions[tc["id"].to_s] || @tool_output_indexes[tc["id"].to_s] || i,
+            "id" => tc["id"], "name" => tc["tool"], "args" => args_value
+          }
+        end
+      end
+
+      def completed_reasoning_index(response)
+        completed_output_positions(response).fetch(:reasoning, 0)
+      end
+
+      # Output-array position per function_call call_id (plus the first
+      # reasoning position under :reasoning): the wire output_index of an
+      # item is its position in response.output, so recovered wholesale
+      # deltas land on the same assembler slot an earlier added/delta
+      # event opened instead of minting a duplicate slot.
+      def completed_output_positions(response)
+        positions = {}
+        Array(response["output"]).each_with_index do |item, pos|
+          next unless item.is_a?(Hash)
+
+          positions[:reasoning] ||= pos if item["type"] == "reasoning"
+          next unless item["type"] == "function_call"
+
+          call_id = item["call_id"] || item["id"]
+          positions[call_id.to_s] = pos unless call_id.nil?
+        end
+        positions
+      end
+
+      def record_tool_index(call_id, output_index)
+        return if call_id.nil? || call_id.to_s.empty?
+
+        @tool_output_indexes[call_id.to_s] = output_index || 0
+      end
+
+      def reasoning_summary_text(item)
+        Array(item["summary"]).filter_map do |part|
+          part["text"].to_s if part.is_a?(Hash) && part["text"]
+        end.join("\n")
+      end
+
+      def message_item_text(item)
+        Array(item["content"]).filter_map do |part|
+          part["text"].to_s if part.is_a?(Hash) && ["output_text", "text"].include?(part["type"])
+        end.join
+      end
+
+      def error_present?(error)
+        !error.nil? && error != false && !(error.respond_to?(:empty?) && error.empty?)
+      end
+
       def replay_blocks(message, capabilities)
         return [] unless capabilities&.replay_reasoning
 
         blocks = message[:reasoning_blocks] || message["reasoning_blocks"]
         return [] unless blocks.is_a?(Array)
 
-        blocks.grep(Hash).map { |b| b.each_with_object({}) { |(k, v), h| h[k.to_s] = v } }
+        # Cross-dialect guard: only Responses reasoning items may replay
+        # into a Responses request (Anthropic thinking blocks would 400).
+        # Whitelist the wire keys instead of copying the stored item,
+        # which may carry status and other non-wire fields.
+        blocks.grep(Hash).filter_map do |b|
+          item = b.each_with_object({}) { |(k, v), h| h[k.to_s] = v }
+          item.slice("type", "id", "summary", "encrypted_content") if item["type"] == "reasoning"
+        end
       end
 
       def message_item(role, content)
@@ -195,7 +385,15 @@ module Rubik
           url = b["url"] || (b["data"] ? "data:#{b['media_type'] || 'image/png'};base64,#{b['data']}" : nil)
           { "type" => "input_image", "image_url" => url.to_s }
         when "document"
-          { "type" => "input_text", "text" => (b["text"] || "").to_s }
+          document_part(b, role)
+        end
+      end
+
+      def document_part(block, role)
+        if ContentBlocks.present?(block["data"])
+          { "type" => "input_file", "file_data" => ContentBlocks.data_uri(block["data"], block["media_type"], "application/pdf") }
+        elsif ContentBlocks.present?(block["text"])
+          { "type" => role == "assistant" ? "output_text" : "input_text", "text" => block["text"].to_s }
         end
       end
 
@@ -205,14 +403,18 @@ module Rubik
         JSON.generate(args || {})
       end
 
+      # -> [args_hash, malformed_fragment_or_nil], mirroring
+      # OpenAICompatibleProvider#parse_tool_args: a truncated payload
+      # degrades to {} but carries the raw fragment on the row so the
+      # executor can echo it back instead of losing it silently.
       def parse_arguments(raw)
-        return raw if raw.is_a?(Hash)
-        return {} if raw.nil? || raw.to_s.empty?
+        return [raw, nil] if raw.is_a?(Hash)
+        return [{}, nil] if raw.nil? || raw.to_s.empty?
 
         parsed = JSON.parse(raw.to_s)
-        parsed.is_a?(Hash) ? parsed : {}
+        parsed.is_a?(Hash) ? [parsed, nil] : [{}, raw.to_s]
       rescue JSON::ParserError
-        {}
+        [{}, raw.to_s]
       end
 
       def in_band_message(error)

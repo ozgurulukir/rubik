@@ -19,7 +19,7 @@ module Rubik
       attr_reader :name, :endpoint, :api_key, :api_key_env, :headers, :model, :formatter,
                   :dialect, :capability_overrides, :catalog_capability_overrides
 
-      def self.normalize_endpoint(url)
+      def self.normalize_endpoint(url, capabilities: nil)
         raw = url.to_s.strip
         return DEFAULT_ENDPOINT if raw.empty?
 
@@ -29,20 +29,52 @@ module Rubik
           nil
         end
         return raw if parsed.nil? || !parsed.is_a?(URI::HTTP) || parsed.host.nil?
-        return raw if parsed.path.to_s.end_with?("/responses")
 
-        path = parsed.path.to_s.chomp("/")
+        # Strip ALL trailing slashes first: a "/responses/" path must be
+        # recognized as already-complete instead of earning a second
+        # "/responses" suffix (mirrors OpenAICompatibleProvider).
+        path = parsed.path.to_s
+        path = path.chomp("/") while path.end_with?("/") && path != "/"
         path = "" if path == "/"
+
+        profile_path = responses_profile_path(capabilities)
+        # Already-complete paths stay verbatim, including an already
+        # normalized custom profile path (init ran, then a later call
+        # re-normalizes @endpoint): never append another suffix.
+        already_complete = path.end_with?("/responses") || (profile_path && path.end_with?(profile_path))
+        normalized_path = if already_complete
+                            path
+                          elsif profile_path && path.empty?
+                            # Bare-root endpoints take the resolved
+                            # profile's endpoint_path; an explicit
+                            # non-bare endpoint path wins over it.
+                            profile_path
+                          elsif path.empty?
+                            "/v1/responses"
+                          elsif path.end_with?("/chat/completions")
+                            "#{path.sub(%r{/chat/completions\z}, '')}/responses"
+                          else
+                            "#{path}/responses"
+                          end
         rebuilt = parsed.dup
-        rebuilt.path = if path.empty?
-                         "/v1/responses"
-                       elsif path.end_with?("/chat/completions")
-                         "#{path.sub(%r{/chat/completions\z}, '')}/responses"
-                       else
-                         "#{path}/responses"
-                       end
+        rebuilt.path = normalized_path
         rebuilt.to_s
       end
+
+      # The resolved endpoint_path worth honoring on the wire: a leading
+      # "/" path from a Responses-shaped profile. Anthropic/Ollama
+      # profile paths speak different wire formats and stay
+      # informational here, and a bare "/" is no path at all.
+      def self.responses_profile_path(capabilities)
+        raw_path = capabilities&.endpoint_path
+        return nil unless raw_path&.start_with?("/")
+        return nil if ["anthropic", "ollama"].include?(capabilities&.profile_id)
+
+        cleaned = raw_path.dup
+        cleaned = cleaned.chomp("/") while cleaned.end_with?("/") && cleaned != "/"
+        cleaned.empty? || cleaned == "/" ? nil : cleaned
+      end
+      private_class_method :responses_profile_path
 
       def initialize(name: "openai_responses", endpoint: DEFAULT_ENDPOINT, api_key: nil, api_key_env: nil, headers: {},
                      model: Profiles::DEFAULT_MODELS["openai"], formatter: nil,
@@ -60,7 +92,7 @@ module Rubik
           model_name: @model, dialect: @dialect, endpoint: endpoint,
           provider_name: @name, provider_overrides: @capability_overrides
         )
-        @endpoint = self.class.normalize_endpoint(endpoint)
+        @endpoint = self.class.normalize_endpoint(endpoint, capabilities: @capabilities)
         @formatter = formatter || ResponsesFormatter.new
       end
 
@@ -71,7 +103,7 @@ module Rubik
         payload = build_payload(target_model, messages, opts, stream: false, capabilities: caps)
 
         res_json = HTTPClient.post_json(
-          endpoint_for(opts),
+          endpoint_for(opts, capabilities: caps),
           headers: build_headers(opts),
           payload: payload,
           timeout: opts[:timeout] || opts[:stream_timeout] || 120,
@@ -102,7 +134,7 @@ module Rubik
         # metadata across events of one response.
         formatter = @formatter.is_a?(ResponsesFormatter) ? ResponsesFormatter.new : @formatter
         HTTPClient.post_stream_json(
-          endpoint_for(opts),
+          endpoint_for(opts, capabilities: caps),
           headers: build_headers(opts),
           payload: payload,
           timeout: opts[:idle_timeout] || opts[:timeout] || opts[:stream_timeout] || 120,
@@ -120,9 +152,10 @@ module Rubik
 
       private
 
-      def endpoint_for(opts)
+      def endpoint_for(opts, capabilities: nil)
         ep = opts[:endpoint].to_s.strip
-        ep.empty? ? @endpoint : self.class.normalize_endpoint(ep)
+        target = ep.empty? ? @endpoint : ep
+        self.class.normalize_endpoint(target, capabilities: capabilities || @capabilities)
       end
 
       def build_headers(opts)

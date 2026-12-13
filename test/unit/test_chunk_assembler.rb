@@ -462,6 +462,19 @@ class TestChunkAssembler < Minitest::Test
     assert_equal({ input_tokens: 42, output_tokens: 17 }, res.usage)
   end
 
+  # S8: promoted_raw must not dig through a non-Hash delta/choices value
+  # (String#dig does not exist) when promoting the finish reason.
+  def test_finish_promotion_tolerates_non_hash_delta
+    chunks = [
+      Rubik::LLM::Chunk.new(raw: { "choices" => [{ "finish_reason" => "stop" }], "delta" => "weird" }),
+      Rubik::LLM::Chunk.new(raw: { "model" => "test-model" }, usage: { input_tokens: 10, output_tokens: 4 }, done: true)
+    ]
+    res = Rubik::LLM::ChunkAssembler.build(chunks)
+
+    assert_equal "stop", res.raw["finish_reason"]
+    assert_equal "test-model", res.raw["model"]
+  end
+
   def test_later_usage_value_wins_when_key_reappears
     chunks = [
       Rubik::LLM::Chunk.new(usage: { input_tokens: 10, output_tokens: 2 }),

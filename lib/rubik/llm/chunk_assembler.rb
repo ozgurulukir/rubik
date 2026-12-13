@@ -216,7 +216,7 @@ module Rubik
         def accumulate_reasoning_block(fragment)
           idx = fragment["index"] || fragment[:index] || 0
           start = fragment["block"] || fragment[:block]
-          if start.is_a?(Hash) && ["thinking", "redacted_thinking"].include?(start["type"] || start[:type])
+          if start.is_a?(Hash) && ["thinking", "redacted_thinking", "reasoning"].include?(start["type"] || start[:type])
             block = start.each_with_object({}) { |(k, v), h| h[k.to_s] = v }
             block["thinking"] ||= +"" if block["type"] == "thinking"
             block["signature"] ||= +"" if block["type"] == "thinking"
@@ -370,26 +370,32 @@ module Rubik
         end
 
         def promoted_raw
-          last_raw = @last_raw || {}
-          if @finish_raw && !extract_finish_value(last_raw)
+          last_raw = @last_raw.is_a?(Hash) ? @last_raw : {}
+          if @finish_raw.is_a?(Hash) && !extract_finish_value(last_raw)
             last_raw = last_raw.dup
-            finish_val = @finish_raw["finish_reason"] || @finish_raw.dig("choices", 0, "finish_reason")
+            finish_val = @finish_raw["finish_reason"] || choice_finish_value(@finish_raw)
             last_raw["finish_reason"] = finish_val if finish_val
-            stop_val = @finish_raw["stop_reason"] || @finish_raw.dig("delta", "stop_reason")
+            stop_val = @finish_raw["stop_reason"] || delta_stop_value(@finish_raw)
             last_raw["stop_reason"] = stop_val if stop_val
             last_raw["done_reason"] = @finish_raw["done_reason"] if @finish_raw["done_reason"]
           end
           last_raw
         end
 
+        def choice_finish_value(raw)
+          choices = raw["choices"]
+          choices[0]["finish_reason"] if choices.is_a?(Array) && choices[0].is_a?(Hash)
+        end
+
+        def delta_stop_value(raw)
+          delta = raw["delta"]
+          delta["stop_reason"] if delta.is_a?(Hash)
+        end
+
         def extract_finish_value(raw)
           return nil unless raw.is_a?(Hash)
 
-          choices = raw["choices"]
-          choice_finish = choices[0]["finish_reason"] if choices.is_a?(Array) && choices[0].is_a?(Hash)
-          delta = raw["delta"]
-          delta_stop = delta["stop_reason"] if delta.is_a?(Hash)
-          raw["finish_reason"] || choice_finish || raw["stop_reason"] || delta_stop || raw["done_reason"]
+          raw["finish_reason"] || choice_finish_value(raw) || raw["stop_reason"] || delta_stop_value(raw) || raw["done_reason"]
         end
       end
     end
