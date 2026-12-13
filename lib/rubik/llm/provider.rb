@@ -9,15 +9,19 @@ module Rubik
     # Aggregate response from a blocking `#complete` call.
     # Holds the full text, final usage stats, raw provider payload, and any tool calls.
     class Response
-      attr_reader :text, :usage, :raw, :tool_calls, :streamed, :thought
+      attr_reader :text, :usage, :raw, :tool_calls, :streamed, :thought, :reasoning_blocks
 
-      def initialize(text:, usage: {}, raw: {}, tool_calls: [], streamed: false, thought: nil)
+      def initialize(text:, usage: {}, raw: {}, tool_calls: [], streamed: false, thought: nil, reasoning_blocks: [])
         @text = text.to_s
         @usage = usage # { input_tokens: int, output_tokens: int }
         @raw = raw
         @tool_calls = tool_calls || []
         @streamed = streamed == true
         @thought = thought
+        # Verbatim provider reasoning blocks (issue #888: Anthropic thinking
+        # incl. signature, redacted_thinking; Responses reasoning items).
+        # Empty for dialects that never replay reasoning.
+        @reasoning_blocks = reasoning_blocks || []
       end
 
       def tool_calls?
@@ -33,15 +37,20 @@ module Rubik
     # or a terminator (`done: true`). Concrete providers normalize provider-
     # specific SSE/NDJSON events into `Chunk`s.
     class Chunk
-      attr_reader :text_delta, :tool_use_delta, :usage, :done, :raw, :reasoning_delta
+      attr_reader :text_delta, :tool_use_delta, :usage, :done, :raw, :reasoning_delta, :reasoning_block
 
-      def initialize(text_delta: nil, tool_use_delta: nil, usage: nil, done: false, raw: {}, reasoning_delta: nil)
+      def initialize(text_delta: nil, tool_use_delta: nil, usage: nil, done: false, raw: {}, reasoning_delta: nil, reasoning_block: nil)
         @text_delta = text_delta
         @tool_use_delta = tool_use_delta
         @usage = usage
         @done = done
         @raw = raw
         @reasoning_delta = reasoning_delta
+        # Incremental verbatim reasoning fragment (issue #888), e.g.
+        # {"index"=>i, "block"=>raw_start_block} or
+        # {"index"=>i, "thinking_delta"=>text} / {"signature_delta"=>sig}.
+        # The assembler accumulates these per content-block index.
+        @reasoning_block = reasoning_block
       end
 
       def text_delta?

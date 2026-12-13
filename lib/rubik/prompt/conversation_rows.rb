@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "../llm/formatter"
+
 module Rubik
   module Prompt
     # Single owner of the conversation-row wire dialect (Candidate 7,
@@ -82,6 +84,9 @@ module Rubik
 
         sanitized = { role: role, content: content }
         sanitized[:tool_calls] = tool_calls if tool_calls && !tool_calls.empty?
+        # Issue #888: only valid blocks survive restore (LLM::BaseFormatter.valid_reasoning_blocks).
+        blocks = Rubik::LLM::BaseFormatter.valid_reasoning_blocks(value_of(turn, :reasoning_blocks))
+        sanitized[:reasoning_blocks] = blocks unless blocks.empty?
         sanitized[:tool_call_id] = tool_call_id.to_s if tool_call_id
         sanitized[:tool_name] = tool_name.to_s if tool_name
         sanitized

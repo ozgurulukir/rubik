@@ -57,11 +57,12 @@ class TestModuleHygiene < Minitest::Test
   end
 
   def test_conversation_rows_stays_small
-    # 120: the conversation-row wire dialect SSOT (probes + the notice
+    # 124: the conversation-row wire dialect SSOT (probes + the notice
     # merge policy); a cap keeps provider-formatting concerns from
-    # accreting here (arch-deepening 2026-10-08 #7).
-    assert line_count("prompt/conversation_rows.rb") < 120,
-           "conversation_rows.rb must stay the row-dialect SSOT under 120 lines"
+    # accreting here (arch-deepening 2026-10-08 #7). Bumped from 120 for
+    # issue #888 (reasoning_blocks preservation on restore).
+    assert line_count("prompt/conversation_rows.rb") < 124,
+           "conversation_rows.rb must stay the row-dialect SSOT under 124 lines"
   end
 
   def test_orchestrator_collaborators_stay_small

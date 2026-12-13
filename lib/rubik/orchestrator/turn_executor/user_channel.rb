@@ -171,8 +171,10 @@ module Rubik
           @deps.loop_instance.turn_result(success: true, output: final_text)
         end
 
-        def append_tool_call_row(final_text, tool_calls)
-          @deps.history << { role: "assistant", content: final_text.empty? ? nil : final_text, tool_calls: tool_calls }
+        def append_tool_call_row(final_text, tool_calls, reasoning_blocks: [])
+          row = { role: "assistant", content: final_text.empty? ? nil : final_text, tool_calls: tool_calls }
+          row[:reasoning_blocks] = reasoning_blocks if reasoning_blocks && !reasoning_blocks.empty?
+          @deps.history << row
         end
 
         def on_finish(args, fallback_text)

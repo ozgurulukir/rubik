@@ -51,6 +51,30 @@ module Rubik
         message.to_s.empty? ? fallback : message.to_s
       end
 
+      # Canonical replay-validity rule for Anthropic reasoning blocks
+      # (issue #888): a block is replayable iff it is a Hash typed
+      # "thinking" with a non-empty signature, or "redacted_thinking"
+      # with non-empty data (string or symbol keys). The Anthropic
+      # replay gate, formatter extraction and session-restore
+      # sanitizing all share this rule so a malformed row cannot pass
+      # one layer and earn a permanent provider 400 at the next.
+      def self.valid_reasoning_blocks(blocks)
+        return [] unless blocks.is_a?(Array)
+
+        blocks.select { |block| valid_reasoning_block?(block) }
+      end
+
+      def self.valid_reasoning_block?(block)
+        return false unless block.is_a?(Hash)
+
+        key = case (block["type"] || block[:type]).to_s
+              when "thinking" then "signature"
+              when "redacted_thinking" then "data"
+              else return false
+              end
+        [block[key], block[key.to_sym]].any? { |value| !value.nil? && !value.to_s.empty? }
+      end
+
       protected
 
       def extract_role(message)
@@ -63,6 +87,21 @@ module Rubik
 
       def extract_tool_calls(message)
         message[:tool_calls] || message["tool_calls"]
+      end
+
+      # Verbatim reasoning blocks for replay (issue #888), string-keyed for
+      # the wire. Only emitted when the resolved profile sets
+      # replay_reasoning — the Anthropic formatter is the sole consumer.
+      # Only blocks passing the canonical validity rule
+      # (BaseFormatter.valid_reasoning_blocks) are emitted; a streamed
+      # thinking block whose signature never arrived is dropped here.
+      def extract_reasoning_blocks(message, capabilities)
+        return [] unless capabilities&.replay_reasoning
+
+        blocks = message[:reasoning_blocks] || message["reasoning_blocks"]
+        BaseFormatter.valid_reasoning_blocks(blocks).map do |b|
+          b.each_with_object({}) { |(k, v), h| h[k.to_s] = v }
+        end
       end
 
       # First non-empty id spelling on +item+, else +default+ (nil unless
@@ -289,7 +328,7 @@ module Rubik
     end
 
     class AnthropicFormatter < BaseFormatter
-      def format_messages(messages, capabilities: nil) # rubocop:disable Lint/UnusedMethodArgument -- shared formatter interface
+      def format_messages(messages, capabilities: nil)
         return [] if messages.nil?
 
         formatted = []
@@ -298,9 +337,14 @@ module Rubik
           role = extract_role(m)
           content = extract_content(m)
           tcs = extract_tool_calls(m)
+          # Issue #888: verbatim reasoning blocks replay only when the
+          # resolved profile opts in (replay_reasoning); generic dialects
+          # never reach this formatter, and rows without blocks emit none.
+          rblocks = extract_reasoning_blocks(m, capabilities)
 
-          if role == "assistant" && tool_calls_present?(tcs)
+          if role == "assistant" && (tool_calls_present?(tcs) || !rblocks.empty?)
             content_blocks = []
+            content_blocks.concat(rblocks)
             content_blocks << { "type" => "text", "text" => content } if content && !content.empty?
             (tcs || []).each_with_index do |tc, call_index|
               # Id-less legacy rows get a positional id (issue #885):
@@ -396,12 +440,30 @@ module Rubik
         chunk = nil
 
         case type
+        when "content_block_start"
+          cb = parsed["content_block"] || {}
+          if ["thinking", "redacted_thinking"].include?(cb["type"])
+            # Issue #888: capture the verbatim block (signature/redacted data
+            # included) so it can be replayed on the next tool-bearing turn.
+            chunk = Chunk.new(
+              reasoning_delta: cb["type"] == "thinking" && cb["thinking"] ? cb["thinking"].to_s : nil,
+              reasoning_block: { "index" => parsed["index"], "block" => cb },
+              raw: parsed
+            )
+          end
         when "content_block_delta"
           delta = parsed["delta"] || {}
           if delta["type"] == "text_delta" && delta["text"]
             chunk = Chunk.new(text_delta: delta["text"].to_s)
           elsif delta["type"] == "thinking_delta" && delta["thinking"]
-            chunk = Chunk.new(reasoning_delta: delta["thinking"].to_s)
+            chunk = Chunk.new(
+              reasoning_delta: delta["thinking"].to_s,
+              reasoning_block: { "index" => parsed["index"], "thinking_delta" => delta["thinking"].to_s }
+            )
+          elsif delta["type"] == "signature_delta" && delta["signature"]
+            chunk = Chunk.new(
+              reasoning_block: { "index" => parsed["index"], "signature_delta" => delta["signature"].to_s }
+            )
           elsif delta["type"] == "input_json_delta"
             chunk = Chunk.new(
               tool_use_delta: {
@@ -418,8 +480,10 @@ module Rubik
         when "message_start"
           usage = parsed.dig("message", "usage")
           chunk = Chunk.new(usage: usage, raw: parsed)
-        when "content_block_start", "content_block_stop"
+        when "content_block_stop"
           chunk = Chunk.new(raw: parsed)
+          # Non-reasoning block starts (text/tool_use) fall through to the
+          # raw-chunk default below so the assembler sees their index/id.
         end
 
         chunk || Chunk.new(raw: parsed)
