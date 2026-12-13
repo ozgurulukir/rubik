@@ -345,4 +345,33 @@ class TestLLMFormatter < Minitest::Test
     ollama = Rubik::LLM::OllamaFormatter.new.format_messages(messages)
     assert_equal [{ "role" => "assistant", "content" => "hi" }], ollama
   end
+
+  # Issue #885: an explicit tool_call_id consumes its pending entry, so a
+  # following id-less result pairs with the remaining unanswered call.
+  def test_explicit_tool_result_consumes_pending_before_id_less_pairing
+    messages = [
+      { role: "assistant", content: "",
+        tool_calls: [{ "tool" => "a", "args" => {} }, { "id" => "call_b", "tool" => "b", "args" => {} }] },
+      { role: "tool", tool_call_id: "call_b", content: "2" },
+      { role: "tool", content: "1" }
+    ]
+
+    formatted = Rubik::LLM::OpenAIFormatter.new.format_messages(messages)
+    assert_equal(["call_b", "call_fmt_0_0"], formatted[1..].map { |m| m["tool_call_id"] })
+  end
+
+  # Issue #885: orphan tool rows (no preceding call) get distinct
+  # positional ids instead of sharing one "call_default".
+  def test_orphan_tool_rows_get_distinct_positional_ids
+    messages = [
+      { role: "tool", content: "x" },
+      { role: "tool", content: "y" }
+    ]
+
+    openai = Rubik::LLM::OpenAIFormatter.new.format_messages(messages)
+    assert_equal(["call_fmt_0_0", "call_fmt_1_0"], openai.map { |m| m["tool_call_id"] })
+
+    anthropic = Rubik::LLM::AnthropicFormatter.new.format_messages(messages)
+    assert_equal(["call_fmt_0_0", "call_fmt_1_0"], anthropic.first["content"].map { |b| b["tool_use_id"] })
+  end
 end
