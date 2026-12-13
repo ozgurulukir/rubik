@@ -100,6 +100,12 @@ module Rubik
         timeout = opts[:timeout] || opts[:stream_timeout] || 120
         open_timeout = opts[:open_timeout] || 15
 
+        # Issue #882: the cache_control fallback below must run at most once.
+        # The flag lives outside the begin block so `retry` cannot reset it;
+        # without it, an endpoint that keeps naming `cache_control` in a 4xx
+        # (echoed field name, or a rejection independent of the payload)
+        # loops forever, flooding the log with one warn line per attempt.
+        cache_fallback_used = false
         begin
           res_json = HTTPClient.post_json(
             endpoint,
@@ -117,8 +123,13 @@ module Rubik
           # requests never hit this path (the field is accepted), so the
           # fallback rebuilds the payload once without the breakpoints and
           # resends — caching stays on for endpoints that support it.
+          # Issue #882: never fall back twice, and never fall back when the
+          # payload carried no breakpoints to drop (prompt_caching: false);
+          # a rebuild would be byte-identical and cannot fix the rejection.
+          raise if cache_fallback_used || !prompt_caching_enabled?(opts)
           raise unless cache_control_rejected?(e)
 
+          cache_fallback_used = true
           log_cache_control_fallback(e)
           payload = build_payload(target_model, user_msgs, system_text, opts.merge(prompt_caching: false), stream: false)
           retry
@@ -194,6 +205,10 @@ module Rubik
         timeout = opts[:idle_timeout] || opts[:timeout] || opts[:stream_timeout] || 120
         open_timeout = opts[:open_timeout] || 15
 
+        # Issue #882: bound the cache_control fallback to one attempt, same
+        # as #complete — see the flag comment there. Outside the begin block
+        # so `retry` cannot reset it.
+        cache_fallback_used = false
         begin
           HTTPClient.post_stream_json(
             endpoint,
@@ -214,8 +229,12 @@ module Rubik
           # Stream parity with #complete (issue #827 item 1): a 4xx arrives
           # before the first event (nothing has reached the consumer yet), so
           # the same one-shot fallback is safe and keeps proxied streams alive.
+          # Issue #882: the fallback runs at most once (and never when the
+          # payload had no breakpoints to drop), then the error propagates.
+          raise if cache_fallback_used || !prompt_caching_enabled?(opts)
           raise unless cache_control_rejected?(e)
 
+          cache_fallback_used = true
           log_cache_control_fallback(e)
           payload = build_payload(target_model, user_msgs, system_text, opts.merge(prompt_caching: false), stream: true)
           retry
