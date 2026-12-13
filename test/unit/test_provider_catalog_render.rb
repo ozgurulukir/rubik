@@ -38,7 +38,7 @@ class TestProviderCatalogRender < Minitest::Test
         Models  : (Default / dynamically requested via model name)
 
       • Provider: ANTHROPIC (AnthropicProvider)
-        Endpoint: cloud
+        Endpoint: https://api.anthropic.com/v1/messages
         Models  : (Default / dynamically requested via model name)
 
       • Provider: ACME (OpenAICompatibleProvider)

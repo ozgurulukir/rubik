@@ -9,7 +9,9 @@ require_relative "../log"
 module Rubik
   module LLM
     class AnthropicProvider < BaseProvider
-      attr_reader :name, :model, :formatter, :headers, :api_key, :api_key_env
+      DEFAULT_ENDPOINT = "https://api.anthropic.com/v1/messages"
+
+      attr_reader :name, :model, :endpoint, :formatter, :headers, :api_key, :api_key_env
 
       # Extended-thinking support by model line (Anthropic docs, 2026-10):
       #   :adaptive — 4.6+ and the 5.x/Fable lines: `thinking: {type: "adaptive"}`
@@ -36,11 +38,15 @@ module Rubik
         major > 4 || (major == 4 && minor >= 6) ? :adaptive : :legacy
       end
 
-      def initialize(name: nil, model: "claude-sonnet-5-5", formatter: AnthropicFormatter.new, headers: {},
+      def initialize(name: nil, model: "claude-sonnet-5-5", endpoint: DEFAULT_ENDPOINT, formatter: AnthropicFormatter.new, headers: {},
                      api_key: nil, api_key_env: nil)
         super()
         @name = name.to_s.downcase
         @model = model
+        # The endpoint is the full Messages URL, used verbatim (no path
+        # appending, unlike the OpenAI-compatible providers). Blank values
+        # from config forwarding fall back to the public endpoint.
+        @endpoint = endpoint.nil? || endpoint.to_s.empty? ? DEFAULT_ENDPOINT : endpoint
         @formatter = formatter || AnthropicFormatter.new
         @headers = headers || {}
         # Plan: Anthropic api_key / api_key_env were silently dropped from the
@@ -79,8 +85,7 @@ module Rubik
 
         messages = Rubik::LLM::MessageSanitizer.normalize(messages)
         target_model = opts[:model] || @model
-        # Allow endpoint override (opts[:endpoint] for tests/proxies)
-        endpoint = opts[:endpoint] || "https://api.anthropic.com/v1/messages"
+        endpoint = resolve_endpoint(opts)
 
         headers = {
           "x-api-key" => api_key,
@@ -182,9 +187,7 @@ module Rubik
 
         messages = Rubik::LLM::MessageSanitizer.normalize(messages)
         target_model = opts[:model] || @model
-        # Allow endpoint override (opts[:endpoint] for tests/proxies;
-        # default to the public Anthropic API).
-        endpoint = opts[:endpoint] || "https://api.anthropic.com/v1/messages"
+        endpoint = resolve_endpoint(opts)
 
         headers = {
           "x-api-key" => api_key,
@@ -328,6 +331,16 @@ module Rubik
 
       def format_tools(tools)
         @formatter.format_tools(tools)
+      end
+
+      # An explicit per-call opts[:endpoint] (tests/proxies) wins over the
+      # instance endpoint; blank values are treated as absent so an empty
+      # string never reaches the HTTP client.
+      def resolve_endpoint(opts)
+        ep = opts[:endpoint]
+        return ep unless ep.nil? || ep.to_s.empty?
+
+        @endpoint
       end
 
       # Issue #810 item 5: caching is on when the provider supports it and the

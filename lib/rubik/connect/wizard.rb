@@ -186,9 +186,10 @@ module Rubik
 
       # ── Step 2: endpoint ─────────────────────────────────────────────
       def ask_endpoint(plan)
-        # AnthropicProvider honors no endpoint parameter — asking would
-        # invite a gateway URL the registry silently ignores; custom
-        # gateways belong to the custom/openai_compatible branch.
+        # Anthropic stays on the public endpoint in the wizard — asking
+        # would invite a gateway URL most users do not need; hand-written
+        # config endpoints are honored (issue #884), and custom gateways
+        # belong to the custom/openai_compatible branch.
         return plan if plan[:type] == "anthropic"
 
         default = plan[:base_url] || (plan[:type] == "ollama" ? "http://localhost:11434" : "")
@@ -491,9 +492,9 @@ module Rubik
       end
 
       def spec_endpoint(plan)
-        # AnthropicProvider has no configurable endpoint (its base is fixed in
-        # the provider), so writing one makes the registry warn on every build
-        # that the value is ignored (issue #745).
+        # The wizard keeps anthropic on the public endpoint by design and
+        # never writes one; a hand-written providers.anthropic.endpoint is
+        # honored by the registry (issue #884).
         return nil if plan[:type] == "anthropic"
 
         if plan[:type] == "openai_compatible"

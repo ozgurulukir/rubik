@@ -95,6 +95,7 @@ module Rubik
         if @providers["anthropic"].instance_of?(AnthropicProvider)
           @providers["anthropic"] = AnthropicProvider.new(
             model: @providers["anthropic"]&.model || "claude-sonnet-5-5",
+            endpoint: @providers["anthropic"]&.endpoint,
             headers: global_headers
           )
         end
@@ -213,8 +214,12 @@ module Rubik
           OpenAIProvider.new(**openai_kwargs)
         when "anthropic"
           anthropic_headers = (custom.respond_to?(:headers) ? custom.headers : nil) || global_headers
+          # Same precedence as the openai branch (#556/#675): the registered
+          # provider's endpoint wins over a possibly stale role-spec copy so
+          # the provider's key is never carried to a different host.
           AnthropicProvider.new(
             model: model_name || "claude-sonnet-5-5",
+            endpoint: (custom.respond_to?(:endpoint) ? custom.endpoint : nil) || endpoint,
             headers: anthropic_headers,
             api_key: custom.respond_to?(:api_key) ? custom.api_key : nil,
             api_key_env: custom.respond_to?(:api_key_env) ? custom.api_key_env : nil
@@ -229,7 +234,7 @@ module Rubik
         m_str = model_name.to_s
 
         catalog_entry = @models_catalog["#{p_str}/#{m_str}"]
-        return catalog_entry[:context_limit] if catalog_entry && catalog_entry[:context_limit]
+        return catalog_entry[:context_limit] if catalog_entry && catalog_entry[:context_limit]&.positive?
 
         provider = get(p_str)
         return provider.default_context_limit if provider.is_a?(OpenAICompatibleProvider) && provider.default_context_limit&.positive?
@@ -242,7 +247,7 @@ module Rubik
         m_str = model_name.to_s
 
         catalog_entry = @models_catalog["#{p_str}/#{m_str}"]
-        return catalog_entry[:max_output_tokens] if catalog_entry && catalog_entry[:max_output_tokens]
+        return catalog_entry[:max_output_tokens] if catalog_entry && catalog_entry[:max_output_tokens]&.positive?
 
         provider = get(p_str)
         return provider.default_max_output_tokens if provider.is_a?(OpenAICompatibleProvider) && provider.default_max_output_tokens&.positive?
@@ -283,7 +288,7 @@ module Rubik
                       else
                         (instance.respond_to?(:host) ? instance.host : "cloud")
                       end,
-            models: models_for_p.map { |m| { name: m[:name], context_limit: m[:context_limit] } }
+            models: models_for_p.map { |m| { name: m[:name], context_limit: m[:context_limit], max_output_tokens: m[:max_output_tokens] } }
           }
         end
         result
@@ -325,14 +330,10 @@ module Rubik
             headers: headers
           )
         when "anthropic"
-          if endpoint && !endpoint.to_s.empty?
-            # AnthropicProvider has no configurable endpoint; do not echo the
-            # URL (it may carry userinfo) and do not silently drop the spec.
-            Rubik::Log.warn(:llm, "provider '#{p_name}' declares an endpoint but AnthropicProvider has no configurable endpoint; it is ignored")
-          end
           AnthropicProvider.new(
             name: p_name,
             model: default_model || "claude-sonnet-5-5",
+            endpoint: endpoint,
             # Honor the same api_key / api_key_env that
             # openai-compatible specs already forward;
             # otherwise Anthropic auth fails silently.
@@ -373,6 +374,7 @@ module Rubik
               provider: p_name,
               name: m_name,
               context_limit: c_limit&.to_i,
+              max_output_tokens: m_entry["max_output_tokens"]&.to_i,
               endpoint: endpoint
             }
           elsif m_entry.is_a?(String)
@@ -380,6 +382,7 @@ module Rubik
               provider: p_name,
               name: m_entry,
               context_limit: nil,
+              max_output_tokens: nil,
               endpoint: endpoint
             }
           end
