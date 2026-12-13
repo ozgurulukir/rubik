@@ -30,9 +30,10 @@ module Rubik
     # (tc["id"] || tc[:id] || mint) lives in one place now — the shared
     # TurnExecutor normalizer — while the mint policy per channel is
     # supplied through Channel#mint_call_id. Both channels receive fresh
-    # normalized {"id","tool","args"} hashes; the llm/ layer's dumb
-    # call_#{rand} fallbacks stay there: llm must never require
-    # orchestrator (layering).
+    # normalized {"id","tool","args"} hashes; the llm/ layer leaves a
+    # provider-less id nil and its formatters synthesize deterministic
+    # positional ids only for id-less legacy history rows (issue #885):
+    # llm must never require orchestrator (layering).
     module ToolCallId
       module_function
 

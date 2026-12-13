@@ -251,4 +251,98 @@ class TestLLMFormatter < Minitest::Test
     assert_equal 5, chunk.usage[:input_tokens]
     assert_equal 7, chunk.usage[:output_tokens]
   end
+
+  # Issue #885: id-less history rows get deterministic positional ids, so
+  # the same history formats identically on every request and the tool
+  # row pairs with its call instead of a mismatched "call_default".
+  def test_openai_id_less_call_and_result_pair_deterministically
+    formatter = Rubik::LLM::OpenAIFormatter.new
+    messages = [
+      { role: "assistant", content: "", tool_calls: [{ "tool" => "t", "args" => {} }] },
+      { role: "tool", content: "ok" }
+    ]
+
+    first = formatter.format_messages(messages)
+    assert_equal first, formatter.format_messages(messages), "same history must format identically across requests"
+    call_id = first[0]["tool_calls"].first["id"]
+    assert_equal "call_fmt_0_0", call_id
+    assert_equal call_id, first[1]["tool_call_id"]
+  end
+
+  def test_anthropic_id_less_call_and_result_pair_deterministically
+    formatter = Rubik::LLM::AnthropicFormatter.new
+    messages = [
+      { role: "assistant", content: "", tool_calls: [{ "tool" => "t", "args" => {} }] },
+      { role: "tool", content: "ok" }
+    ]
+
+    first = formatter.format_messages(messages)
+    assert_equal first, formatter.format_messages(messages), "same history must format identically across requests"
+    call_id = first[0]["content"].first["id"]
+    assert_equal "call_fmt_0_0", call_id
+    assert_equal call_id, first[1]["content"].first["tool_use_id"]
+  end
+
+  def test_id_less_parallel_calls_pair_with_results_in_order
+    messages = [
+      { role: "assistant", content: "",
+        tool_calls: [{ "tool" => "a", "args" => {} }, { "tool" => "b", "args" => {} }] },
+      { role: "tool", content: "1" },
+      { role: "tool", content: "2" }
+    ]
+
+    openai = Rubik::LLM::OpenAIFormatter.new.format_messages(messages)
+    assert_equal(["call_fmt_0_0", "call_fmt_0_1"], openai[0]["tool_calls"].map { |tc| tc["id"] })
+    assert_equal "call_fmt_0_0", openai[1]["tool_call_id"]
+    assert_equal "call_fmt_0_1", openai[2]["tool_call_id"]
+
+    anthropic = Rubik::LLM::AnthropicFormatter.new.format_messages(messages)
+    assert_equal(["call_fmt_0_0", "call_fmt_0_1"], anthropic[0]["content"].map { |b| b["id"] })
+    results = anthropic[1]["content"]
+    assert_equal "call_fmt_0_0", results[0]["tool_use_id"]
+    assert_equal "call_fmt_0_1", results[1]["tool_use_id"]
+  end
+
+  def test_id_less_tool_row_pairs_with_preceding_explicit_call_id
+    messages = [
+      { role: "assistant", content: "", tool_calls: [{ "id" => "call_x", "tool" => "t", "args" => {} }] },
+      { role: "tool", content: "ok" }
+    ]
+
+    openai = Rubik::LLM::OpenAIFormatter.new.format_messages(messages)
+    assert_equal "call_x", openai[1]["tool_call_id"]
+
+    anthropic = Rubik::LLM::AnthropicFormatter.new.format_messages(messages)
+    assert_equal "call_x", anthropic[1]["content"].first["tool_use_id"]
+  end
+
+  def test_empty_string_ids_are_treated_as_missing
+    messages = [
+      { role: "assistant", content: "", tool_calls: [{ "id" => "", "tool" => "t", "args" => {} }] },
+      { role: "tool", tool_call_id: "", content: "ok" }
+    ]
+
+    formatted = Rubik::LLM::OpenAIFormatter.new.format_messages(messages)
+    assert_equal "call_fmt_0_0", formatted[0]["tool_calls"].first["id"]
+    assert_equal "call_fmt_0_0", formatted[1]["tool_call_id"]
+  end
+
+  # Issue #885: tool_calls: [] must never reach the wire — strict
+  # providers 400 on "tool_calls": [] / "content": []. An assistant row
+  # left with neither content nor calls is skipped entirely.
+  def test_empty_tool_calls_never_reach_the_wire
+    messages = [
+      { role: "assistant", content: "", tool_calls: [] },
+      { role: "assistant", content: "hi", tool_calls: [] }
+    ]
+
+    openai = Rubik::LLM::OpenAIFormatter.new.format_messages(messages)
+    assert_equal [{ "role" => "assistant", "content" => "hi" }], openai
+
+    anthropic = Rubik::LLM::AnthropicFormatter.new.format_messages(messages)
+    assert_equal [{ "role" => "assistant", "content" => "hi" }], anthropic
+
+    ollama = Rubik::LLM::OllamaFormatter.new.format_messages(messages)
+    assert_equal [{ "role" => "assistant", "content" => "hi" }], ollama
+  end
 end

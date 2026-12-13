@@ -87,7 +87,8 @@ module Rubik
             args = {}
           end
           row = {
-            "id" => tc["id"] || "call_#{rand(1000..9999)}",
+            # No provider id → nil (issue #885); orchestrator mints ids.
+            "id" => tc["id"],
             "tool" => fn["name"],
             "args" => args || {}
           }

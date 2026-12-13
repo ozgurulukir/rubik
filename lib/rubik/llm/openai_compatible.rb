@@ -199,7 +199,8 @@ module Rubik
           fn = tc["function"] || {}
           args, malformed = parse_tool_args(fn["arguments"])
           row = {
-            "id" => tc["id"] || "call_#{rand(1000..9999)}",
+            # No provider id → nil (issue #885); orchestrator mints ids.
+            "id" => tc["id"],
             "tool" => fn["name"],
             "args" => args || {}
           }

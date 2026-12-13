@@ -145,7 +145,8 @@ module Rubik
         tool_blocks = content_blocks.select { |b| b["type"] == "tool_use" }
         parsed_tool_calls = tool_blocks.map do |b|
           {
-            "id" => b["id"] || "call_#{rand(1000..9999)}",
+            # No provider id → nil (issue #885); orchestrator mints ids.
+            "id" => b["id"],
             "tool" => b["name"],
             "args" => b["input"] || {}
           }
