@@ -67,19 +67,28 @@ module Rubik
         tool_call_id = value_of(turn, :tool_call_id)
         tool_name = value_of(turn, :tool_name)
 
-        empty_content = raw_content.nil? || raw_content.to_s.strip.empty?
+        empty_content = raw_content.nil? || (raw_content.is_a?(Array) ? raw_content.empty? : raw_content.to_s.strip.empty?)
         no_tools = (tool_calls.nil? || tool_calls.empty?) && tool_call_id.nil?
         return nil if empty_content && no_tools
 
-        content = raw_content.to_s
+        # Issue #889: block-array content passes through as blocks (never
+        # to_s); user-row escaping touches only text values inside blocks.
+        content = raw_content.is_a?(Array) ? raw_content : raw_content.to_s
         if role == "user"
           # Restored / externally supplied user rows may carry ANY structural
           # tag (<system_context>, <lsp_diagnostics>, <goal_ledger>, ...).
           # Escape all of them, not just the four originally listed (issue
           # #698); the pin tags stay consistently neutralized, matching
           # goal_message?/ledger_message?'s literal-tag recognition.
-          orientation_row = content.include?(ORIENTATION_OPEN_TAG) && content.include?(ORIENTATION_DEPTH_HINT)
-          content = content.gsub("<", "&lt;").gsub(">", "&gt;") unless orientation_row
+          probe = content.is_a?(Array) ? content.grep(Hash).map { |b| b["text"] || b[:text] }.compact.join("\n") : content
+          orientation_row = probe.include?(ORIENTATION_OPEN_TAG) && probe.include?(ORIENTATION_DEPTH_HINT)
+          unless orientation_row
+            content = if content.is_a?(Array)
+                        content.map { |b| b.is_a?(Hash) && (b["text"] || b[:text]) ? b.merge("text" => (b["text"] || b[:text]).gsub("<", "&lt;").gsub(">", "&gt;")) : b }
+                      else
+                        content.gsub("<", "&lt;").gsub(">", "&gt;")
+                      end
+          end
         end
 
         sanitized = { role: role, content: content }
