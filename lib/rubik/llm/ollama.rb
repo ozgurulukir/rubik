@@ -33,7 +33,7 @@ module Rubik
       def complete(messages, opts = {})
         target_model = opts[:model] || @model
         caps = capabilities_for(target_model, opts)
-        assert_structured_output_supported!(caps, opts)
+        assert_structured_output_unsupported!(opts)
         log_capabilities(caps, target_model)
         chat_endpoint = chat_endpoint_for(caps)
 
@@ -124,7 +124,7 @@ module Rubik
       def stream_chat(messages, opts = {}, &block)
         target_model = opts[:model] || @model
         caps = capabilities_for(target_model, opts)
-        assert_structured_output_supported!(caps, opts)
+        assert_structured_output_unsupported!(opts)
         log_capabilities(caps, target_model)
         chat_endpoint = chat_endpoint_for(caps)
 
@@ -166,6 +166,16 @@ module Rubik
       end
 
       private
+
+      # Ollama has no structured-output mapping at all, so response_schema
+      # always fails loud here — even if a capability override claims
+      # support, silently returning free text would be a forbidden fallback.
+      def assert_structured_output_unsupported!(opts)
+        return unless opts[:response_schema]
+
+        raise ClientError, "Cannot use response_schema because provider '#{capability_provider_name}' has no " \
+                           "structured-output support. To fix, choose a provider that supports it or remove the option."
+      end
 
       # Issue #886: the chat path is the profile's endpoint_path
       # ("/api/chat" for ollama); a pre-suffixed endpoint is used verbatim.

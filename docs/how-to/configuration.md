@@ -215,7 +215,8 @@ providers:
     # token_param, supports_temperature, reasoning (none|effort|adaptive|
     # budget), stream_usage, prompt_caching, mid_system_role (inline|
     # as_user), split_stream_index, replay_reasoning, context_limit,
-    # max_output_tokens, tool_native — and a model's own `capabilities:`
+    # max_output_tokens, tool_native, structured_output, tool_choice,
+    # parallel_tool_calls — and a model's own `capabilities:`
     # entry under models[] beats both. The resolved profile id is logged
     # at debug level on every request. Note: for type: anthropic,
     # `endpoint` is the full Messages URL used verbatim (no path is

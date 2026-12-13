@@ -120,6 +120,29 @@ module Rubik
         default
       end
 
+      # Honor top-level strict:true on a pre-formatted passthrough tool by
+      # copying it into its wire location: OpenAI nests it under
+      # function.strict, Anthropic carries it top-level. Caller hashes are
+      # dup'd, never mutated. Key spelling follows the existing key style.
+      def passthrough_strict(tool, nested_key)
+        strict = tool.key?(:strict) ? tool[:strict] : tool["strict"]
+        return tool unless strict == true
+
+        copy = tool.dup
+        if nested_key
+          fn_key = tool.key?(nested_key) ? nested_key : nested_key.to_s
+          fn = tool[fn_key]
+          return tool unless fn.is_a?(Hash)
+
+          fn_copy = fn.dup
+          fn_copy[fn_copy.keys.any?(String) ? "strict" : :strict] = true
+          copy[fn_key] = fn_copy
+        else
+          copy[tool.keys.any?(String) ? "strict" : :strict] = true
+        end
+        copy
+      end
+
       # [] is truthy in Ruby but must count as absent: strict providers
       # reject "tool_calls": [] / "content": [] shapes (issue #885).
       def tool_calls_present?(tcs)
@@ -202,7 +225,9 @@ module Rubik
               formatted << {
                 "role" => "tool",
                 "tool_call_id" => call_id,
-                "content" => ContentBlocks.translate(content, :openai)
+                # OpenAI tool messages accept text only — image/file parts
+                # would be invalid there, so project to plain text.
+                "content" => ContentBlocks.text_of(content)
               }
             else
               # Tool-native olmayan modeller için prefix'li user mesajı (Plan 85 D-5)
@@ -238,7 +263,7 @@ module Rubik
 
         tools.map do |tool|
           if tool.key?(:function) || tool.key?("function")
-            tool
+            passthrough_strict(tool, :function)
           else
             fn_name = tool[:name] || tool["name"]
             fn_desc = tool[:description] || tool["description"]
@@ -415,7 +440,7 @@ module Rubik
 
         tools.map do |tool|
           if tool.key?(:input_schema) || tool.key?("input_schema")
-            tool
+            passthrough_strict(tool, nil)
           else
             fn = tool[:function] || tool["function"]
             name = fn ? (fn[:name] || fn["name"]) : (tool[:name] || tool["name"])

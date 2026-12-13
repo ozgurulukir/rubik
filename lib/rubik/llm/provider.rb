@@ -244,12 +244,29 @@ module Rubik
       end
 
       # Normalize a response_schema opt ({name:, schema:, strict:} or a bare
-      # JSON Schema) into its three parts.
+      # JSON Schema) into its three parts. The resolved schema must be a
+      # Hash — a String schema, or a {name:} wrapper with no schema:, is a
+      # caller bug and fails loud instead of reaching the wire verbatim.
       def response_schema_parts(schema)
-        return [nil, schema, nil] unless schema.is_a?(Hash)
+        unless schema.is_a?(Hash)
+          raise ClientError, "Cannot use response_schema because it must be a Hash (a JSON Schema or " \
+                             "{name:, schema:}), got #{schema.class}. To fix, pass a Hash schema or remove the option."
+        end
 
         inner = schema[:schema] || schema["schema"]
-        return [nil, schema, nil] if inner.nil?
+        if inner.nil?
+          if schema.key?(:name) || schema.key?("name")
+            raise ClientError, "Cannot use response_schema because the wrapper has no schema: entry. " \
+                               "To fix, pass {name:, schema: <Hash>} or a bare Hash schema, or remove the option."
+          end
+
+          return [nil, schema, nil]
+        end
+
+        unless inner.is_a?(Hash)
+          raise ClientError, "Cannot use response_schema because the resolved schema must be a Hash, " \
+                             "got #{inner.class}. To fix, pass {name:, schema: <Hash>} or a bare Hash schema, or remove the option."
+        end
 
         [schema[:name] || schema["name"], inner, schema.key?(:strict) ? schema[:strict] : schema["strict"]]
       end
