@@ -27,7 +27,7 @@ module Rubik
         # Issue #890: provider failover list ("provider/model" strings,
         # tried after the primary exhausts its retry budget on transient
         # errors) and the per-provider circuit breaker knobs.
-        "llm.fallback" => { type: :array },
+        "llm.fallback" => { type: :array, element_type: :string },
         "llm.breaker.threshold" => { type: :integer, min: 1 },
         "llm.breaker.cooldown_seconds" => { type: :integer, min: 0 },
         "llm.thinking_budget_ratio" => { type: :float, min: 0.0, max: 0.8, nullable: true },

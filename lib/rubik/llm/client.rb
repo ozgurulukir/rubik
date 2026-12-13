@@ -298,7 +298,10 @@ module Rubik
         begin
           JSON.parse(res.body)
         rescue JSON::ParserError => e
-          raise ClientError, "Invalid JSON response from #{uri.host} (HTTP #{status}): #{e.message}"
+          raise ClientError.new(
+            "Invalid JSON response from #{uri.host} (HTTP #{status}): #{e.message}",
+            request_id: request_id_for(res)
+          )
         end
       end
 

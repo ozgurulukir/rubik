@@ -77,6 +77,19 @@ class TestLLMRetry < Minitest::Test
     assert_includes error.message, "request-id: req-abc-123"
   end
 
+  def test_request_id_attached_to_invalid_json_error
+    http = FakeHttp.new([FakeResponse.new(200, "not json", { "x-request-id" => "req-invalid-json" })])
+    error = assert_raises(Rubik::LLM::ClientError) do
+      Rubik::LLM::HTTPClient.post_json(
+        "https://api.example.com/v1/chat", payload: { model: "test" },
+                                           max_retries: 0, http_factory: ->(_uri) { http }
+      )
+    end
+
+    assert_equal "req-invalid-json", error.request_id
+    assert_includes error.message, "request-id: req-invalid-json"
+  end
+
   def test_wall_clock_cap_terminates_retry_early
     http = FakeHttp.new([
                           FakeResponse.new(503, "unavailable"),

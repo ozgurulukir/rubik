@@ -84,7 +84,9 @@ llm:
   fallback: []
 
   # Per-provider circuit breaker: opens after this many consecutive
-  # transient failures, half-open again after the cooldown.
+  # transient failures, half-open again after the cooldown. Only
+  # engages when fallback above is non-empty; with fallback: [] the
+  # breaker is never consulted.
   breaker:
     threshold: 3
     cooldown_seconds: 300

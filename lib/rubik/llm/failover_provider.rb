@@ -1,22 +1,36 @@
 # frozen_string_literal: true
 
 require_relative "provider"
+require_relative "client"
+require_relative "transient"
 require_relative "../log"
 
 module Rubik
   module LLM
     # Provider failover decorator (issue #890): tries the primary, then
-    # each fallback, but only on transient ClientErrors (after the
-    # provider's own retry budget is exhausted) or when a provider's
-    # circuit breaker is open. Permanent errors (4xx) never fail over,
-    # and a failure after any chunk was delivered never switches — the
-    # consumer already saw part of a response, so restarting on another
-    # provider would duplicate tool execution. Every switch is logged.
+    # each fallback, but only on transient errors (after the provider's
+    # own retry budget is exhausted) or when a provider's circuit
+    # breaker is open. Transient means a transient ClientError or a
+    # StandardError Rubik::LLM.transient_error? classifies as a
+    # transport hiccup; permanent errors (4xx, non-transient
+    # StandardErrors) never fail over, and a failure after any chunk
+    # was delivered never switches — the consumer already saw part of
+    # a response, so restarting on another provider would duplicate
+    # tool execution. Interrupt/SystemExit are not StandardErrors and
+    # always propagate untouched. Every switch is logged.
     #
-    # Unknown methods delegate to the last successful provider (primary
-    # until a fallback succeeds), so capability/predicate readers keep
-    # working through the decorator.
+    # Identity (name/model/capabilities and unknown methods) always
+    # delegates to the primary: a fallback success must not rescope
+    # the long-lived wrapper's knobs mid-session.
+    #
+    # Per-attempt opts are dup'd so a provider mutating its opts cannot
+    # poison later attempts, and fallback attempts drop the primary's
+    # routed model/limits (:model, :context_limit, :max_tokens,
+    # :max_output_tokens, :num_ctx) so the fallback instance's own
+    # model and defaults apply instead of the primary's.
     class FailoverProvider
+      FALLBACK_OPTS_TO_DROP = [:model, :context_limit, :max_tokens, :max_output_tokens, :num_ctx].freeze
+
       attr_reader :primary_key, :fallback_keys, :circuit_breaker
 
       def initialize(primary:, primary_key:, circuit_breaker:, fallbacks: [])
@@ -25,7 +39,6 @@ module Rubik
         @fallbacks = fallbacks # [[key, provider], ...]
         @fallback_keys = @fallbacks.map(&:first)
         @circuit_breaker = circuit_breaker
-        @current = primary
       end
 
       def stream_chat(messages, opts = {}, &block)
@@ -40,7 +53,7 @@ module Rubik
 
           delivered = false
           begin
-            result = provider.stream_chat(messages, opts) do |chunk|
+            result = provider.stream_chat(messages, attempt_opts(opts, primary: idx.zero?)) do |chunk|
               delivered = true
               block.call(chunk)
             end
@@ -51,12 +64,12 @@ module Rubik
               end
             end
             @circuit_breaker.record_success(key)
-            @current = provider
             return result
-          rescue ClientError => e
-            @circuit_breaker.record_failure(key) if e.transient?
+          rescue StandardError => e
+            transient = transient_failure?(e)
+            @circuit_breaker.record_failure(key) if transient
             last_error = e
-            raise if delivered || !e.transient?
+            raise if delivered || !transient
 
             log_switch(key, attempts[idx + 1]&.first, e)
           end
@@ -76,14 +89,14 @@ module Rubik
           end
 
           begin
-            result = provider.complete(messages, opts)
+            result = provider.complete(messages, attempt_opts(opts, primary: idx.zero?))
             @circuit_breaker.record_success(key)
-            @current = provider
             return result
-          rescue ClientError => e
-            @circuit_breaker.record_failure(key) if e.transient?
+          rescue StandardError => e
+            transient = transient_failure?(e)
+            @circuit_breaker.record_failure(key) if transient
             last_error = e
-            raise unless e.transient?
+            raise unless transient
 
             log_switch(key, attempts[idx + 1]&.first, e)
           end
@@ -95,35 +108,53 @@ module Rubik
       end
 
       def name
-        @current.respond_to?(:name) && @current.name && !@current.name.to_s.empty? ? @current.name : @primary_key
+        @primary.respond_to?(:name) && @primary.name && !@primary.name.to_s.empty? ? @primary.name : @primary_key
       end
 
       def model
-        @current.model if @current.respond_to?(:model)
+        @primary.model if @primary.respond_to?(:model)
       end
 
       def capabilities
-        @current.capabilities if @current.respond_to?(:capabilities)
+        @primary.capabilities if @primary.respond_to?(:capabilities)
       end
 
       def reuses_stream_index_for_new_call?
-        @current.respond_to?(:reuses_stream_index_for_new_call?) && @current.reuses_stream_index_for_new_call? == true
+        @primary.respond_to?(:reuses_stream_index_for_new_call?) && @primary.reuses_stream_index_for_new_call? == true
       end
 
       def method_missing(method_name, ...)
-        return @current.public_send(method_name, ...) if @current.respond_to?(method_name)
+        return @primary.public_send(method_name, ...) if @primary.respond_to?(method_name)
 
         super
       end
 
       def respond_to_missing?(method_name, include_private = false)
-        @current.respond_to?(method_name, include_private) || super
+        @primary.respond_to?(method_name, include_private) || super
       end
 
       private
 
       def attempts
         [[@primary_key, @primary]] + @fallbacks
+      end
+
+      # Fresh hash per attempt; fallbacks shed the primary's routed
+      # model/limit keys (symbol and string spellings) so their own
+      # instance model/defaults apply.
+      def attempt_opts(opts, primary:)
+        copy = (opts || {}).dup
+        return copy if primary
+
+        FALLBACK_OPTS_TO_DROP.each do |key|
+          copy.delete(key)
+          copy.delete(key.to_s)
+        end
+        copy
+      end
+
+      def transient_failure?(error)
+        (error.is_a?(ClientError) && error.transient?) || Rubik::LLM.transient_error?(error)
       end
 
       def log_switch(from_key, to_key, error)
