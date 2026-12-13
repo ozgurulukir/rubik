@@ -126,6 +126,31 @@ class TestLlmCapabilitiesProfiles < Minitest::Test
     refute_equal caps, caps.with(stream_usage: false)
   end
 
+  def test_capabilities_value_object_rejects_bogus_wire_values
+    caps = Rubik::LLM::Capabilities.new(token_param: "bogus", supports_temperature: "false")
+
+    assert_equal "max_tokens", caps.token_param
+    refute caps.supports_temperature
+    refute caps.with(supports_temperature: "false").supports_temperature
+  end
+
+  def test_provider_tool_native_false_formats_tool_results_as_user_rows
+    provider = Rubik::LLM::OpenAICompatibleProvider.new(
+      name: "custom", endpoint: "http://localhost:8000/v1", model: "m", tool_native: false
+    )
+    messages = [
+      { role: "assistant", content: "hi",
+        tool_calls: [{ id: "c1", type: "function", function: { name: "f", arguments: "{}" } }] },
+      { role: "tool", tool_call_id: "c1", content: "result" }
+    ]
+
+    formatted = provider.send(:format_messages, messages)
+
+    refute provider.capabilities.tool_native
+    assert_equal "user", formatted.last["role"]
+    assert_includes formatted.last["content"], "[Tool result:"
+  end
+
   # ── golden payloads (#883 acceptance) ───────────────────────────────
 
   def payload_for(provider, model, opts)
@@ -313,6 +338,30 @@ class TestLlmCapabilitiesProfiles < Minitest::Test
     assert_equal 64_000, registry.context_limit_for("deepseek", "deepseek-chat")
     assert_equal 200_000, registry.context_limit_for("anthropic", "claude-sonnet-5-5")
     assert_equal 16_384, registry.max_output_tokens_for("openai", "gpt-4o")
+  end
+
+  def test_dynamically_registered_deepseek_provider_keeps_its_profile_limit_in_the_registry
+    registry = Rubik::LLM::Registry.new
+    provider = Rubik::LLM::OpenAICompatibleProvider.new(
+      name: "deepseek", endpoint: "https://api.deepseek.com", model: "deepseek-chat"
+    )
+    registry.register("deepseek", provider)
+
+    assert_equal 64_000, provider.capabilities.context_limit
+    assert_equal 64_000, registry.context_limit_for("deepseek", "deepseek-chat")
+    assert_equal 64_000, registry.capabilities_for("deepseek", "deepseek-chat").context_limit
+  end
+
+  def test_anthropic_default_model_keeps_adaptive_thinking_when_routed_without_a_model_name
+    registry = Rubik::LLM::Registry.new
+    routed = registry.get_for("provider" => "anthropic")
+
+    assert_equal "claude-sonnet-5-5", routed.model
+    assert_equal :adaptive, routed.capabilities.reasoning
+
+    config_registry = Rubik::LLM::Registry.new
+    config_registry.load_from_config("providers" => { "anthropic" => { "type" => "anthropic" } })
+    assert_equal :adaptive, config_registry.get("anthropic").capabilities.reasoning
   end
 
   def test_catalog_endpoint_strips_embedded_userinfo

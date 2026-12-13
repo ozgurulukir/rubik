@@ -72,7 +72,7 @@ module Rubik
       # legacy tool_native key into the resolved set); per-request model
       # changes re-resolve from dialect + provider overrides.
       def initialize(name: "openai_compatible", endpoint: "https://api.openai.com/v1/chat/completions", api_key: nil, api_key_env: nil, headers: {},
-                     model: Profiles::DEFAULT_MODELS["openai"], default_context_limit: 32_768, default_max_output_tokens: nil, tool_native: true, formatter: nil,
+                     model: Profiles::DEFAULT_MODELS["openai"], default_context_limit: nil, default_max_output_tokens: nil, tool_native: nil, formatter: nil,
                      dialect: nil, capabilities: nil, capability_overrides: nil)
         super()
         @name = name.to_s.downcase
@@ -82,16 +82,29 @@ module Rubik
         @headers = headers || {}
         @model = model.to_s
         @dialect = Profiles.normalize_identifier(dialect)
-        @capability_overrides = capability_overrides
-        @default_context_limit = default_context_limit.to_i
+        # Legacy constructor knobs (tool_native:, default_context_limit:,
+        # default_max_output_tokens:, a custom formatter's tool_native) are
+        # level-2 capability overrides when explicitly given; the nil
+        # defaults leave the resolved profile in charge. An explicit
+        # capability_overrides hash wins over the legacy knobs, and a
+        # pre-resolved capabilities: set wins over both for the initial
+        # model (per-request re-resolution uses the merged overrides).
+        merged_overrides = {}
+        merged_overrides["tool_native"] = formatter.tool_native if formatter.respond_to?(:tool_native)
+        merged_overrides["tool_native"] = tool_native unless tool_native.nil?
+        merged_overrides["context_limit"] = default_context_limit unless default_context_limit.nil?
+        merged_overrides["max_output_tokens"] = default_max_output_tokens unless default_max_output_tokens.nil?
+        merged_overrides.merge!(capability_overrides.transform_keys(&:to_s)) if capability_overrides.is_a?(Hash)
+        @capability_overrides = merged_overrides.empty? ? capability_overrides : merged_overrides
+        @default_context_limit = default_context_limit&.to_i
         @default_max_output_tokens = default_max_output_tokens&.to_i
         @capabilities = capabilities || Profiles.resolve(
           model_name: @model, dialect: @dialect, endpoint: @endpoint,
           provider_name: @name, provider_overrides: @capability_overrides
         )
+        @default_context_limit ||= @capabilities.context_limit || 32_768
         # Plan 85 D-5: config'ten tool_native:false verilirse prefix'li user mesajı kullanılır.
-        effective_tool_native = capabilities ? @capabilities.tool_native : tool_native
-        @formatter = formatter || OpenAIFormatter.new(tool_native: effective_tool_native, capabilities: @capabilities)
+        @formatter = formatter || OpenAIFormatter.new(tool_native: @capabilities.tool_native, capabilities: @capabilities)
       end
 
       def complete(messages, opts = {})

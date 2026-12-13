@@ -257,13 +257,14 @@ module Rubik
           # otherwise a configured providers.ollama.endpoint is silently
           # overwritten by that default on every routed request (issue #556).
           ollama_endpoint = (custom.is_a?(OllamaProvider) ? custom.endpoint : nil) || endpoint || "http://localhost:11434"
+          routed_model = model_name || "llama3"
           OllamaProvider.new(
             endpoint: ollama_endpoint,
-            model: model_name || "llama3",
+            model: routed_model,
             num_ctx: spec["num_ctx"] || (custom.is_a?(OllamaProvider) ? custom.num_ctx : nil),
             headers: ollama_headers,
             dialect: stored_dialect_for(provider_name),
-            capabilities: capabilities_for(provider_name, model_name),
+            capabilities: capabilities_for(provider_name, routed_model),
             capability_overrides: stored_capability_overrides_for(provider_name)
           )
         when "openai"
@@ -272,15 +273,16 @@ module Rubik
           # credentials or its configured endpoint (issue #556). Only forward
           # keys the registered instance actually has, so an absent provider
           # still gets the constructor defaults.
+          routed_model = model_name || Profiles::DEFAULT_MODELS["openai"]
           openai_kwargs = {
-            model: model_name || Profiles::DEFAULT_MODELS["openai"],
+            model: routed_model,
             endpoint: (custom.respond_to?(:endpoint) ? custom.endpoint : nil) || endpoint || "https://api.openai.com/v1/chat/completions",
             headers: openai_headers
           }
           openai_kwargs[:api_key] = custom.api_key if custom.respond_to?(:api_key)
           openai_kwargs[:api_key_env] = custom.api_key_env if custom.respond_to?(:api_key_env)
           openai_kwargs[:dialect] = stored_dialect_for(provider_name)
-          openai_kwargs[:capabilities] = capabilities_for(provider_name, model_name)
+          openai_kwargs[:capabilities] = capabilities_for(provider_name, routed_model)
           openai_kwargs[:capability_overrides] = stored_capability_overrides_for(provider_name)
           OpenAIProvider.new(**openai_kwargs)
         when "anthropic"
@@ -288,14 +290,15 @@ module Rubik
           # Same precedence as the openai branch (#556/#675): the registered
           # provider's endpoint wins over a possibly stale role-spec copy so
           # the provider's key is never carried to a different host.
+          routed_model = model_name || Profiles::DEFAULT_MODELS["anthropic"]
           AnthropicProvider.new(
-            model: model_name || Profiles::DEFAULT_MODELS["anthropic"],
+            model: routed_model,
             endpoint: (custom.respond_to?(:endpoint) ? custom.endpoint : nil) || endpoint,
             headers: anthropic_headers,
             api_key: custom.respond_to?(:api_key) ? custom.api_key : nil,
             api_key_env: custom.respond_to?(:api_key_env) ? custom.api_key_env : nil,
             dialect: stored_dialect_for(provider_name),
-            capabilities: capabilities_for(provider_name, model_name),
+            capabilities: capabilities_for(provider_name, routed_model),
             capability_overrides: stored_capability_overrides_for(provider_name)
           )
         else
@@ -400,10 +403,19 @@ module Rubik
 
         # Issue #886: every branch carries the dialect + resolved
         # capabilities (the legacy tool_native key is merged into the
-        # resolved set by provider_capability_overrides).
+        # resolved set by provider_capability_overrides). Resolve for the
+        # model the branch actually constructs with: a nil default_model
+        # falls back to the branch default, whose profile patterns (e.g.
+        # anthropic thinking) must apply instead of the bare profile.
+        effective_model = case type
+                          when "ollama" then default_model || Profiles::DEFAULT_MODELS["ollama"]
+                          when "anthropic" then default_model || Profiles::DEFAULT_MODELS["anthropic"]
+                          when "openai_compatible", "openai" then default_model || Profiles::DEFAULT_MODELS["openai"]
+                          else default_model || "default"
+                          end
         capability_kwargs = {
           dialect: p_spec["dialect"],
-          capabilities: capabilities_for(p_name, default_model),
+          capabilities: capabilities_for(p_name, effective_model),
           capability_overrides: @provider_specs.dig(p_name, :capability_overrides)
         }
         case type
@@ -523,11 +535,22 @@ module Rubik
       def instance_capability_overrides(instance)
         return nil unless instance.is_a?(OpenAICompatibleProvider)
 
+        # The instance's own level-2 inputs win; its resolved capabilities
+        # supply the limits/tool_native an explicit capabilities: build
+        # encoded without overrides. The constructor defaults
+        # (default_context_limit & friends) are NOT re-injected: they are
+        # already merged into capability_overrides when explicitly given,
+        # and re-deriving them would let the generic 32k default shadow
+        # the profile limit (e.g. deepseek's 64k) the instance resolved.
         overrides = {}
-        overrides["context_limit"] = instance.default_context_limit if instance.default_context_limit&.positive?
-        overrides["max_output_tokens"] = instance.default_max_output_tokens if instance.default_max_output_tokens&.positive?
-        overrides["tool_native"] = instance.formatter.tool_native if instance.formatter.respond_to?(:tool_native)
-        overrides
+        overrides.merge!(instance.capability_overrides.transform_keys(&:to_s)) if instance.capability_overrides.is_a?(Hash)
+        overrides["tool_native"] = instance.formatter.tool_native if instance.formatter.respond_to?(:tool_native) && !overrides.key?("tool_native")
+        if instance.capabilities
+          overrides["context_limit"] = instance.capabilities.context_limit if instance.capabilities.context_limit && !overrides.key?("context_limit")
+          overrides["max_output_tokens"] = instance.capabilities.max_output_tokens if instance.capabilities.max_output_tokens && !overrides.key?("max_output_tokens")
+          overrides["tool_native"] = instance.capabilities.tool_native unless overrides.key?("tool_native")
+        end
+        overrides.empty? ? nil : overrides
       end
 
       # Level-1 overrides from a catalog entry: legacy top-level limits

@@ -526,7 +526,7 @@ module Rubik
           return base if base.end_with?("/v1/messages")
           return "#{base}/messages" if base.end_with?("/v1")
 
-          "#{base}/v1/messages"
+          return "#{base}/v1/messages"
         end
 
         if plan[:type] == "openai_compatible"

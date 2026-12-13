@@ -30,7 +30,7 @@ module Rubik
                      tool_native: true)
         @profile_id = profile_id.to_s
         @endpoint_path = endpoint_path&.to_s
-        @token_param = token_param.to_s
+        @token_param = ["max_tokens", "max_completion_tokens"].include?(token_param.to_s.strip) ? token_param.to_s.strip : "max_tokens"
         @supports_temperature = self.class.truthy(supports_temperature)
         @reasoning = REASONING_MODES.include?(reasoning.to_s.downcase.to_sym) ? reasoning.to_s.downcase.to_sym : :none
         @stream_usage = self.class.truthy(stream_usage)
@@ -71,7 +71,13 @@ module Rubik
       end
 
       def self.truthy(value)
-        value ? true : false
+        return value if [true, false].include?(value)
+        return !!value unless value.is_a?(String)
+
+        case value.strip.downcase
+        when "false", "no", "0", "off", "" then false
+        else true
+        end
       end
     end
 

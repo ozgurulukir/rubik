@@ -143,6 +143,16 @@ class TestConnectWizard < Minitest::Test
     assert_equal "claude-x", role["name"]
   end
 
+  def test_anthropic_spec_endpoint_promotes_a_bare_proxy_base_to_the_messages_url
+    wiz = wizard(ScriptedConnectPrompt.new([]))
+
+    assert_equal "https://proxy.example.com/v1/messages",
+                 wiz.send(:spec_endpoint, { type: "anthropic", base_url: "https://proxy.example.com" })
+    assert_equal "https://proxy.example.com/v1/messages",
+                 wiz.send(:spec_endpoint, { type: "anthropic", base_url: "https://proxy.example.com/v1" })
+    assert_nil wiz.send(:spec_endpoint, { type: "anthropic", base_url: "https://api.anthropic.com" })
+  end
+
   def test_ollama_happy_path_uses_live_tag_list_and_skips_key
     ui = ScriptedConnectPrompt.new([
                                      pick("Ollama"),
