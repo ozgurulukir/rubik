@@ -92,6 +92,15 @@ module Rubik
               fragment: fragment.to_s[0, 200],
               step: @deps.step_count, max_steps: @deps.max_steps
             )
+          },
+          # Issue #881: a likely second same-index call merged into the first
+          # slot surfaces on the same diagnostics channel (200-char cap).
+          on_suspected_second_call: lambda { |tool_name, fragment|
+            @deps.on_step&.call(
+              type: :malformed_tool_args, tool: tool_name,
+              fragment: fragment.to_s[0, 200],
+              step: @deps.step_count, max_steps: @deps.max_steps
+            )
           }
         )
       end

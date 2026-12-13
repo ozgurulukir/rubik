@@ -100,6 +100,44 @@ class TestChunkAssembler < Minitest::Test
     assert_equal "r2", split.tool_calls[1]["id"]
   end
 
+  # Issue #881: under the default merge polarity a likely second same-index
+  # call (changed id + different tool, or fresh "{" after complete args, or a
+  # wholesale args overwrite) fires the diagnostic once; dispatch still
+  # merges (first id/tool win) and the split path stays silent.
+  def test_suspected_second_call_diagnostic_fires_once_under_merge
+    events = []
+    on_second = ->(tool, fragment) { events << [tool, fragment] }
+    chunks = [
+      Rubik::LLM::Chunk.new(tool_use_delta: { "index" => 0, "id" => "a1", "name" => "read_file", "arguments_delta" => '{"a":1}' }),
+      Rubik::LLM::Chunk.new(tool_use_delta: { "index" => 0, "id" => "b2", "name" => "write_file", "arguments_delta" => '{"b":2}' }),
+      Rubik::LLM::Chunk.new(tool_use_delta: { "index" => 0, "id" => "b2", "name" => "write_file", "args" => { "b" => 3 } })
+    ]
+
+    merged = Rubik::LLM::ChunkAssembler.build(chunks, on_suspected_second_call: on_second)
+    assert_equal 1, merged.tool_calls.size
+    assert_equal "a1", merged.tool_calls[0]["id"], "merge keeps the first call id (observability only)"
+    assert_equal "read_file", merged.tool_calls[0]["tool"]
+    assert_equal 1, events.size, "diagnostic fires once per slot, got #{events.inspect}"
+    assert_equal "read_file", events[0][0]
+
+    events.clear
+    split = Rubik::LLM::ChunkAssembler.build(chunks, split_on_new_id: true, on_suspected_second_call: on_second)
+    assert_equal 2, split.tool_calls.size
+    assert_empty events, "the opt-in split path must not fire the merge diagnostic"
+  end
+
+  def test_legit_rotation_merge_stays_silent
+    events = []
+    chunks = [
+      Rubik::LLM::Chunk.new(tool_use_delta: { "index" => 0, "id" => "r1", "name" => "read_file", "arguments_delta" => '{"path":' }),
+      Rubik::LLM::Chunk.new(tool_use_delta: { "index" => 0, "id" => "r2", "name" => "read_file", "arguments_delta" => '"a.rb"}' })
+    ]
+
+    merged = Rubik::LLM::ChunkAssembler.build(chunks, on_suspected_second_call: ->(t, f) { events << [t, f] })
+    assert_equal({ "path" => "a.rb" }, merged.tool_calls[0]["args"])
+    assert_empty events
+  end
+
   # Issue #878 edge: BaseProvider#complete, predicate'i Assembler'a taşır.
   # Adsız/generic provider dönen id'yi birleştirir (1 call); adı "internlm"
   # ya da "lmdeploy" olan provider aynı index'i yeni call sayıp böler (2 call).
@@ -188,15 +226,17 @@ class TestChunkAssembler < Minitest::Test
   end
 
   def test_same_call_id_via_delta_and_raw_channels_dedupes_to_one_call
+    events = []
     chunks = [
       Rubik::LLM::Chunk.new(
         tool_use_delta: [{ "index" => 0, "id" => "call_dup2", "name" => "grep_search", "arguments_delta" => '{"pattern":"x"}' }],
         raw: { "message" => { "tool_calls" => [{ "id" => "call_dup2", "function" => { "name" => "grep_search", "arguments" => '{"pattern":"x"}' } }] } }
       )
     ]
-    res = Rubik::LLM::ChunkAssembler.build(chunks)
+    res = Rubik::LLM::ChunkAssembler.build(chunks, on_suspected_second_call: ->(tool, fragment) { events << [tool, fragment] })
     assert_equal 1, res.tool_calls.size
     assert_equal "call_dup2", res.tool_calls[0]["id"]
+    assert_empty events, "the same call echoed via a second channel must not fire the suspected-second-call diagnostic"
   end
 
   # Red-team B1: tool name'siz ama arguments üretilmiş yarım call, sessizce silinmek

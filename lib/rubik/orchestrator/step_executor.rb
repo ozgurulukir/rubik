@@ -35,7 +35,7 @@ module Rubik
       def execute_single_tool_call(tool_call, text_resp, auto_apply_mode = nil)
         tool_name = tool_call["tool"] || tool_call[:tool]
         tool_args = tool_call["args"] || tool_call[:args] || {}
-        call_id = tool_call["id"] || tool_call[:id] || ToolCallId.mint(@deps.step_count, unique: true)
+        call_id = ToolCallId.present_id(tool_call) || ToolCallId.mint(@deps.step_count, unique: true)
 
         tool_instance = @deps.respond_to?(:tool_registry) && @deps.tool_registry ? @deps.tool_registry.get(tool_name) : nil
         canonical_name = tool_instance ? tool_instance.name : tool_name.to_s.downcase

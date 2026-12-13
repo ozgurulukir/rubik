@@ -10,11 +10,32 @@ module Rubik
     class Router
       HEAVY_KEYWORDS = ["plan", "goal", "architect", "architecture", "refactor", "redesign", "benchmark", "security", "optimize"].freeze
       FAST_KEYWORDS = ["syntax", "typo", "lint", "diagnose", "format", "quick", "check", "helper"].freeze
+      # Common inflections (#896): plurals and -s/-ed/-ing forms classify like
+      # their base ("benchmarks", "planning", "linting"); a naive trailing
+      # (?:s|es|ing|ed)? would mint non-words ("optimizeing"), so e-drop verbs
+      # spell their stems out. Keywords absent here match exactly.
+      INFLECTIONS = {
+        "plan" => "plan(?:s|ned|ning)?", "goal" => "goals?",
+        "architect" => "architect(?:s|ed|ing)?", "architecture" => "architectures?",
+        "refactor" => "refactor(?:s|ed|ing)?", "redesign" => "redesign(?:s|ed|ing)?",
+        "benchmark" => "benchmark(?:s|ed|ing)?", "optimize" => "optimiz(?:e|es|ed|ing|ation)",
+        "syntax" => "syntax(?:es)?", "typo" => "typos?",
+        "lint" => "lint(?:s|ed|ing)?", "diagnose" => "diagnos(?:e|es|ed|ing)",
+        "format" => "format(?:s|ted|ting)?", "check" => "check(?:s|ed|ing)?",
+        "helper" => "helpers?"
+      }.freeze
       # Whole-word patterns built once at load: substring matching misrouted
       # prompts like "explanation" (contains "plan") or "information"
-      # (contains "format") to the advanced/fast roles.
-      HEAVY_PATTERN = /\b(?:#{HEAVY_KEYWORDS.map { |kw| Regexp.escape(kw) }.join('|')})\b/i
-      FAST_PATTERN = /\b(?:#{FAST_KEYWORDS.map { |kw| Regexp.escape(kw) }.join('|')})\b/i
+      # (contains "format") to the advanced/fast roles. Alphanumeric
+      # lookarounds (not \b) so "_" is a separator ("my_plan" matches) while
+      # letters/digits still block ("unplanned", "helperful" stay :default).
+      def self.keyword_pattern(keywords)
+        alts = keywords.map { |kw| INFLECTIONS.fetch(kw) { Regexp.escape(kw) } }.join("|")
+        /(?<![A-Za-z0-9])(?:#{alts})(?![A-Za-z0-9])/i
+      end
+
+      HEAVY_PATTERN = keyword_pattern(HEAVY_KEYWORDS)
+      FAST_PATTERN = keyword_pattern(FAST_KEYWORDS)
 
       attr_reader :config, :registry
 

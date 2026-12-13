@@ -30,8 +30,9 @@ module Rubik
         # via BaseProvider#reuses_stream_index_for_new_call? (#878). Default
         # false merges a rotated id at the same index into the base slot
         # (#876: one index per call, stable-or-rotating id for the call).
-        def initialize(split_on_new_id: false)
+        def initialize(split_on_new_id: false, on_suspected_second_call: nil)
           @split_on_new_id = split_on_new_id == true
+          @on_suspected_second_call = on_suspected_second_call
           @text = +""
           @thought = +""
           @tool_calls_map = {}
@@ -91,10 +92,13 @@ module Rubik
           d_tool = delta["tool"] || delta[:tool] || delta["name"] || delta[:name]
 
           key = resolve_slot(base_idx, d_id)
+          args_delta = (delta["arguments_delta"] || delta[:arguments_delta]).to_s
+          wholesale = delta["args"] || delta[:args]
+          notify_suspected_second_call(key, d_id, d_tool, args_delta: args_delta, wholesale: wholesale)
           @tool_calls_map[key]["id"] ||= d_id
           @tool_calls_map[key]["tool"] ||= d_tool
-          @tool_calls_map[key]["args_json"] += (delta["arguments_delta"] || delta[:arguments_delta]).to_s if delta["arguments_delta"] || delta[:arguments_delta]
-          @tool_calls_map[key]["args"] = delta["args"] || delta[:args] if delta["args"] || delta[:args]
+          @tool_calls_map[key]["args_json"] += args_delta if delta["arguments_delta"] || delta[:arguments_delta]
+          @tool_calls_map[key]["args"] = wholesale if wholesale
         end
 
         def process_raw_tool_calls(raw)
@@ -112,6 +116,7 @@ module Rubik
           raw["message"]["tool_calls"].each_with_index do |tc, idx|
             fn = tc["function"] || {}
             key = resolve_slot(idx, tc["id"])
+            notify_suspected_second_call(key, tc["id"], fn["name"], args_delta: fn["arguments"].to_s, wholesale: nil)
             @tool_calls_map[key]["id"] ||= tc["id"]
             @tool_calls_map[key]["tool"] ||= fn["name"]
             @tool_calls_map[key]["args"] ||= fn["arguments"]
@@ -151,6 +156,55 @@ module Rubik
           end
           @tool_calls_map[key] ||= { "id" => nil, "tool" => nil, "args_json" => "", "args" => nil }
           key
+        end
+
+        # Issue #881: under the default merge polarity a genuinely second
+        # same-index call is silently concatenated into the first. Surface a
+        # diagnostic (observability only — dispatch still merges, first
+        # id/tool win) when the incoming delta looks like a new call: changed
+        # id with a different tool, a fresh "{" after the slot's args already
+        # parse as a complete object, or a wholesale args hash overwriting a
+        # non-empty slot. Fires once per slot; legit rotation (same tool,
+        # incomplete args) stays silent.
+        def notify_suspected_second_call(key, new_id, new_tool, args_delta:, wholesale:)
+          return if @split_on_new_id
+
+          slot = @tool_calls_map[key]
+          return unless slot && !slot["_second_call_noted"]
+          return unless slot["id"] || slot["tool"] || slot["args"] || !slot["args_json"].to_s.strip.empty?
+
+          present = ->(v) { !v.nil? && !v.to_s.empty? }
+          changed_tool = present.call(new_id) && present.call(slot["id"]) && slot["id"] != new_id &&
+                         present.call(new_tool) && present.call(slot["tool"]) && slot["tool"] != new_tool
+          # Same call echoed via a second channel (delta + raw both carrying
+          # the same id/tool with complete args) is not a second call: gate
+          # fresh/overwrite on not-same-call so the echo stays silent.
+          # changed_tool already implies a different call.
+          same_call = present.call(new_id) && present.call(slot["id"]) && slot["id"] == new_id &&
+                      (!present.call(new_tool) || !present.call(slot["tool"]) || slot["tool"] == new_tool)
+          fresh = !same_call && args_delta.lstrip.start_with?("{") && complete_json_object?(slot["args_json"])
+          overwrite = !same_call && !wholesale.nil? && (slot["args"] || !slot["args_json"].to_s.strip.empty?)
+          return unless changed_tool || fresh || overwrite
+
+          slot["_second_call_noted"] = true
+          fragment = args_delta.empty? ? wholesale.to_s : args_delta
+          tool = slot["tool"] || new_tool
+          if @on_suspected_second_call
+            begin
+              @on_suspected_second_call.call(tool, fragment)
+            rescue StandardError => e
+              Rubik::Log.warn(:llm, "suspected-second-call callback failed: #{e.message}") if defined?(Rubik::Log)
+            end
+          elsif defined?(Rubik::Log)
+            Rubik::Log.warn(:llm, "suspected second tool call merged at same stream index (tool=#{tool}); " \
+                                  "arguments fragment: #{fragment.to_s[0, 200]}")
+          end
+        end
+
+        def complete_json_object?(str)
+          JSON.parse(str.to_s.strip).is_a?(Hash)
+        rescue JSON::ParserError
+          false
         end
 
         def parsed_tool_calls_with_degenerate(on_malformed_args)
@@ -320,8 +374,8 @@ module Rubik
 
       # Plan 87 E-2: build feeds the chunk list through the incremental
       # Chunk::Assembler — one assembly logic, two consumption styles.
-      def build(chunks, streamed: false, estimate_history: nil, estimate_text: nil, on_malformed_args: nil, split_on_new_id: false)
-        assembler = Chunk::Assembler.new(split_on_new_id: split_on_new_id)
+      def build(chunks, streamed: false, estimate_history: nil, estimate_text: nil, on_malformed_args: nil, split_on_new_id: false, on_suspected_second_call: nil)
+        assembler = Chunk::Assembler.new(split_on_new_id: split_on_new_id, on_suspected_second_call: on_suspected_second_call)
         chunks.each { |chunk| assembler.push(chunk) }
         assembler.finish(
           streamed: streamed,
