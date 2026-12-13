@@ -1,9 +1,17 @@
 name: CI
 
-# G17: the CI surface docs/development/testing.md's coverage recipe was waiting for.
-# Runs rubocop and the FULL suite (test:fast + test:slow — the slow file
-# exclusion that hid the Plan 111 MCP fixture regression for two days is
-# closed here), with simplecov coverage enabled and published as an artifact.
+# Tiered CI (see docs/development/testing.md):
+# - Pull requests run a fast gate: lint + Ubuntu 4.0 fast suite + integration.
+#   Draft PRs run lint only; docs-only diffs skip the test jobs entirely.
+# - Pushes to main run the FULL surface: the 4 OS/Ruby matrix combos (fast +
+#   slow + integration each), the serial hard-perf-budget job, and the soak
+#   validation. Platform-specific breakage is caught here, once per merge,
+#   instead of on every PR commit.
+# The `plan` job emits the test matrix (gate vs full) and the docs-only flag.
+#
+# G17: coverage is enabled on the Ubuntu 4.0 run and published as an artifact.
+# The slow-file exclusion that hid the Plan 111 MCP fixture regression for two
+# days stays closed: `test:slow` runs on every main push.
 
 on:
   push:
@@ -19,6 +27,45 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      docs_only: ${{ steps.plan.outputs.docs_only }}
+    steps:
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          full='[{"os":"ubuntu-latest","ruby":"3.4","tier":"full"},{"os":"ubuntu-latest","ruby":"4.0","tier":"full"},{"os":"macos-latest","ruby":"4.0","tier":"full"},{"os":"windows-latest","ruby":"4.0","tier":"full"}]'
+          gate='[{"os":"ubuntu-latest","ruby":"4.0","tier":"gate"}]'
+          if [ "$EVENT_NAME" = "push" ]; then
+            echo "matrix=$full" >> "$GITHUB_OUTPUT"
+            base="$BEFORE"; head="$AFTER"
+          else
+            echo "matrix=$gate" >> "$GITHUB_OUTPUT"
+            base="$BASE_SHA"; head="$HEAD_SHA"
+          fi
+          # Docs-only skip: every changed file is Markdown. Any doubt (API
+          # failure, empty or 300-file-truncated compare, zero-SHA base,
+          # fork head SHA unknown to this repo) leaves docs_only=false —
+          # skipping tests is the unsafe direction to err in.
+          docs_only=false
+          if [ -n "$base" ] && [ "$base" != "0000000000000000000000000000000000000000" ]; then
+            files="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${base}...${head}" --jq '.files[]?.filename' 2>/dev/null || true)"
+            count="$(printf '%s\n' "$files" | grep -c . || true)"
+            if [ "$count" -gt 0 ] && [ "$count" -lt 300 ] && ! printf '%s\n' "$files" | grep -qv '\.md$'; then
+              docs_only=true
+            fi
+          fi
+          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+
   lint:
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -35,16 +82,15 @@ jobs:
 
   test:
     name: Test (${{ matrix.os }}, Ruby ${{ matrix.ruby }})
+    needs: plan
+    # Draft PRs and docs-only diffs skip the suite; lint still runs.
+    if: ${{ needs.plan.outputs.docs_only != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     strategy:
       fail-fast: false
-      # Four jobs cover the minimum and selected current Ruby with bounded
-      # maintenance cost; this is not a full OS x Ruby Cartesian product.
-      matrix:
-        include:
-          - { os: ubuntu-latest, ruby: "3.4" }
-          - { os: ubuntu-latest, ruby: "4.0" }
-          - { os: macos-latest, ruby: "4.0" }
-          - { os: windows-latest, ruby: "4.0" }
+      # The plan job emits the matrix: the full 4-combo surface on main
+      # pushes (minimum + selected current Ruby, not a full Cartesian
+      # product), the single Ubuntu 4.0 gate combo on pull requests.
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     defaults:
@@ -106,7 +152,13 @@ jobs:
           else
             bundle exec ruby -v >> ci-results/install.log
           fi
+      # Skipped on Windows: the cleanroom `gem install` recompiles
+      # tree_sitter_language_pack from Rust source (~5 min, and an unpinned
+      # version newer than Gemfile.lock) while `bundle install` above already
+      # exercises the Windows native build. The smoke test still runs on
+      # Ubuntu and macOS, where platform gems install in seconds.
       - name: Build and install package in isolation
+        if: runner.os != 'Windows'
         id: package
         run: |
           bundle exec rake build 2>&1 | tee ci-results/build.log
@@ -117,24 +169,24 @@ jobs:
           gem install "pkg/rubik-${version}.gem" --no-document 2>&1 | tee ci-results/package-install.log
           ruby "$GEM_HOME/bin/rubik" --version 2>&1 | tee ci-results/cli-smoke.log
           ruby -e 'require "rubik"; puts Rubik::VERSION' 2>&1 | tee ci-results/require-smoke.log
-      # Full suite in two loaders: fast first (fails in ~2 min on the common
-      # case), then the measured-slow files in dev/slow_unit_files.rb that
-      # test:fast excludes. Each step reports coverage under its own
-      # simplecov command name so the final artifact merges all three suites
-      # instead of only the last.
+      # Two loaders: fast first (fails in ~2 min on the common case), then —
+      # on main pushes only (tier=full) — the measured-slow files in
+      # dev/slow_unit_files.rb that test:fast excludes. Each step reports
+      # coverage under its own simplecov command name so the final artifact
+      # merges all three suites instead of only the last.
       - name: Fast unit suite
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         run: bundle exec rake test:parallel:fast[2] 2>&1 | tee ci-results/fast.log
         env:
           RUBIK_COVERAGE_SUITE: fast
       - name: Slow unit suite
-        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
-        run: bundle exec rake test:slow TESTOPTS=-v 2>&1 | tee ci-results/slow.log
+        if: ${{ matrix.tier == 'full' && !cancelled() && steps.dependencies.outcome == 'success' }}
+        run: bundle exec rake test:slow 2>&1 | tee ci-results/slow.log
         env:
           RUBIK_COVERAGE_SUITE: slow
       - name: Integration suite
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
-        run: bundle exec rake test:integration TESTOPTS=-v 2>&1 | tee ci-results/integration.log
+        run: bundle exec rake test:integration 2>&1 | tee ci-results/integration.log
         env:
           RUBIK_COVERAGE_SUITE: integration
       - name: Publish test counts and skip reasons
@@ -167,6 +219,8 @@ jobs:
 
   performance:
     name: Serial performance budgets (Ubuntu, Ruby 4.0)
+    needs: plan
+    if: ${{ github.event_name == 'push' && needs.plan.outputs.docs_only != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     # GitHub's bash shell is `bash --noprofile --norc -eo pipefail`, so the
@@ -198,6 +252,8 @@ jobs:
 
   runtime-validation:
     name: Runtime Capacity & Soak Validation (Ubuntu, Ruby 3.4)
+    needs: plan
+    if: ${{ github.event_name == 'push' && needs.plan.outputs.docs_only != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

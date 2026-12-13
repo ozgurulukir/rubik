@@ -60,4 +60,40 @@ class TestCiWorkflow < Minitest::Test
 
     assert lint["timeout-minutes"], "a hung rubocop build must not burn the 6-hour default"
   end
+
+  def test_plan_job_emits_gate_and_full_matrices
+    plan = YAML.load_file(CI).dig("jobs", "plan")
+    script = plan.fetch("steps").first.fetch("run")
+
+    assert_includes script, '"tier":"gate"'
+    assert_includes script, '"tier":"full"'
+    assert_equal ["docs_only", "matrix"], plan.fetch("outputs").keys.sort
+  end
+
+  def test_test_job_consumes_the_plan_matrix
+    test = YAML.load_file(CI).dig("jobs", "test")
+
+    assert_includes Array(test.fetch("needs")), "plan"
+    assert_includes test.dig("strategy", "matrix"), "fromJSON(needs.plan.outputs.matrix)"
+    assert_includes test.fetch("if"), "draft"
+    assert_includes test.fetch("if"), "docs_only"
+  end
+
+  def test_slow_suite_and_package_smoke_are_tier_gated
+    steps = YAML.load_file(CI).dig("jobs", "test", "steps")
+    slow = steps.find { |candidate| candidate["name"]&.include?("Slow unit suite") }
+    package = steps.find { |candidate| candidate["name"]&.include?("Build and install package") }
+
+    assert_includes slow.fetch("if"), "matrix.tier == 'full'"
+    assert_includes package.fetch("if"), "Windows"
+  end
+
+  def test_heavy_jobs_run_on_main_pushes_only
+    ["performance", "runtime-validation"].each do |job_name|
+      job = YAML.load_file(CI).dig("jobs", job_name)
+
+      assert_includes job.fetch("if"), "github.event_name == 'push'", "#{job_name} must be push-only"
+      assert_includes Array(job.fetch("needs")), "plan"
+    end
+  end
 end

@@ -263,18 +263,26 @@ the Gemfile's dev/test group (`require: false`), and `test/test_helper.rb`
 starts it before any rubik code loads. Local runs without the env var are
 unchanged.
 
-`.github/workflows/ci.yml` runs rubocop and the FULL suite —
-`test:fast`, then the `SLOW_UNIT_FILES` in `test:slow`, then
-`test:integration` — with coverage enabled, publishing the HTML/JSON report
-under the `coverage-<os>-ruby-<version>` artifacts. Platform evidence is published
-as `platform-<os>-ruby-<version>` (environment, installation, package smoke and
-verbose suite logs with counts and skip reasons). All three suites run even if
-an earlier suite or package smoke fails, provided dependency installation succeeded.
-Linux runs Ruby 3.4 and 4.0; macOS and Windows run 4.0. This closes the blind spot that let
-`test_mcp_manager_composability` regress for two days: nothing regular ever
-ran the slow-excluded files. A separate serial `performance` job on Ubuntu/Ruby 4.0
-runs the full unit suite with `RUBIK_TEST_PERF_RELAX` unset, so performance-budget
-assertions remain hard failures, and publishes `ci-results/perf.log` as evidence.
+`.github/workflows/ci.yml` is tiered. Pull requests run a fast gate — rubocop
+plus the Ubuntu 4.0 `test:fast` and `test:integration` suites — while pushes
+to main run the FULL surface: `test:fast`, then the `SLOW_UNIT_FILES` in
+`test:slow`, then `test:integration` across Linux (Ruby 3.4 and 4.0), macOS
+and Windows (4.0), plus the serial `performance` job and the soak validation.
+Draft PRs run lint only, and docs-only diffs skip the test jobs (the `plan`
+job emits the matrix and the docs-only flag; any doubt about the diff keeps
+the full run). Coverage is enabled on the Ubuntu 4.0 run, publishing the
+HTML/JSON report under the `coverage-<os>-ruby-<version>` artifacts; platform
+evidence is published as `platform-<os>-ruby-<version>` (environment,
+installation, package smoke and suite logs with counts and skip reasons). All
+suites in a job run even if an earlier suite or package smoke fails, provided
+dependency installation succeeded. Running the slow files on every main push
+closes the blind spot that let `test_mcp_manager_composability` regress for
+two days: nothing regular ever ran the slow-excluded files. The serial
+`performance` job runs the full unit suite with `RUBIK_TEST_PERF_RELAX`
+unset, so performance-budget assertions remain hard failures, and publishes
+`ci-results/perf.log` as evidence. The cleanroom package smoke is skipped on
+Windows, where `bundle install` already exercises the native build and the
+cleanroom `gem install` would recompile the native extension from source.
 
 Each CI step reports under its own simplecov command name
 (`RUBIK_COVERAGE_SUITE` = fast/slow/integration): with one shared name every
