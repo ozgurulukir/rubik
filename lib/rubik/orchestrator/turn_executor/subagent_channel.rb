@@ -150,8 +150,10 @@ module Rubik
           { ok: true, completed: true }
         end
 
-        def append_tool_call_row(final_text, tool_calls)
-          @inst.history << { role: "assistant", content: final_text.empty? ? nil : final_text, tool_calls: tool_calls }
+        def append_tool_call_row(final_text, tool_calls, reasoning_blocks: [])
+          row = { role: "assistant", content: final_text.empty? ? nil : final_text, tool_calls: tool_calls }
+          row[:reasoning_blocks] = reasoning_blocks if reasoning_blocks && !reasoning_blocks.empty?
+          @inst.history << row
         end
 
         # The assistant row carrying the finish tool_use was already

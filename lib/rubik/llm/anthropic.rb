@@ -154,6 +154,9 @@ module Rubik
 
         thought_blocks = content_blocks.select { |b| b["type"] == "thinking" }.map { |b| b["thinking"] }
         thought = thought_blocks.empty? ? nil : thought_blocks.join("\n")
+        # Issue #888: keep thinking (with signature) and redacted_thinking
+        # blocks verbatim for replay on the next tool-bearing request.
+        reasoning_blocks = content_blocks.select { |b| ["thinking", "redacted_thinking"].include?(b["type"]) }
 
         tool_blocks = content_blocks.select { |b| b["type"] == "tool_use" }
         parsed_tool_calls = tool_blocks.map do |b|
@@ -180,7 +183,8 @@ module Rubik
           usage: usage_tokens,
           raw: res_json,
           tool_calls: parsed_tool_calls,
-          thought: thought
+          thought: thought,
+          reasoning_blocks: reasoning_blocks
         )
       end
 
@@ -263,7 +267,7 @@ module Rubik
         caching = prompt_caching_enabled?(opts, caps)
         payload = {
           model: target_model,
-          messages: format_messages(user_msgs),
+          messages: format_messages(user_msgs, capabilities: caps),
           max_tokens: max_tokens
         }
         payload[:stream] = true if stream
@@ -295,11 +299,14 @@ module Rubik
         thinking_disabled = [false, :disabled].include?(thinking_opt)
         # The Messages API requires the prior turn's thinking/redacted_thinking
         # blocks whenever a replayed assistant turn carries tool_use, and it
-        # verifies their signatures verbatim. Rubik's history rows keep only
-        # text + tool_calls, so a tool loop would be rejected with a 400.
-        # Use the API's documented alternative: disable thinking for turns
-        # that send tools (issue #674 finding 3).
-        thinking_disabled = true if payload[:tools] && !payload[:tools].empty?
+        # verifies their signatures verbatim. Issue #888 replay rule (fixed):
+        # on a tool-bearing request thinking stays enabled only when the
+        # profile replays reasoning AND every assistant row carrying tool
+        # calls also carries reasoning_blocks — no partial replay. Rows
+        # persisted before #888 have no blocks and fall back to disabled,
+        # exactly as before. A first tool request (no prior tool rows) is
+        # vacuously replayable.
+        thinking_disabled = true if payload[:tools] && !payload[:tools].empty? && !(caps.replay_reasoning && reasoning_replayable?(user_msgs))
         ratio = (opts[:thinking_budget_ratio] || 0.5).to_f
         # Thinking is on for every model line that supports it unless
         # explicitly disabled; thinking_budget_ratio only shapes the legacy
@@ -343,8 +350,23 @@ module Rubik
         payload
       end
 
-      def format_messages(messages)
-        @formatter.format_messages(messages)
+      def format_messages(messages, capabilities: nil)
+        @formatter.format_messages(messages, capabilities: capabilities)
+      end
+
+      # Issue #888: true when every tool-bearing assistant row in history
+      # carries non-empty reasoning_blocks (vacuously true with none).
+      def reasoning_replayable?(messages)
+        Array(messages).all? do |m|
+          next true unless m.is_a?(Hash)
+          next true unless (m[:role] || m["role"]).to_s == "assistant"
+
+          tcs = m[:tool_calls] || m["tool_calls"]
+          next true unless tcs.is_a?(Array) && !tcs.empty?
+
+          blocks = m[:reasoning_blocks] || m["reasoning_blocks"]
+          blocks.is_a?(Array) && !blocks.empty?
+        end
       end
 
       def format_tools(tools)

@@ -35,6 +35,7 @@ module Rubik
           @on_suspected_second_call = on_suspected_second_call
           @text = +""
           @thought = +""
+          @reasoning_blocks_map = {}
           @tool_calls_map = {}
           @last_usage = nil
           @last_raw = nil
@@ -52,6 +53,7 @@ module Rubik
           @pushed = true
           @text << chunk.text_delta.to_s unless chunk.text_delta.nil?
           @thought << chunk.reasoning_delta.to_s if chunk.respond_to?(:reasoning_delta?) && chunk.reasoning_delta? && !chunk.reasoning_delta.nil?
+          accumulate_reasoning_block(chunk.reasoning_block) if chunk.respond_to?(:reasoning_block) && chunk.reasoning_block.is_a?(Hash)
 
           deltas = chunk.tool_use_delta
           unless deltas.nil?
@@ -78,7 +80,8 @@ module Rubik
             raw: promoted_raw,
             tool_calls: tool_calls,
             streamed: streamed == true,
-            thought: @thought.empty? ? nil : @thought
+            thought: @thought.empty? ? nil : @thought,
+            reasoning_blocks: assembled_reasoning_blocks
           )
         end
 
@@ -205,6 +208,31 @@ module Rubik
           JSON.parse(str.to_s.strip).is_a?(Hash)
         rescue JSON::ParserError
           false
+        end
+
+        # Issue #888: accumulate verbatim reasoning fragments per
+        # content-block index (block start / thinking delta / signature
+        # delta) so the finished Response carries replayable blocks.
+        def accumulate_reasoning_block(fragment)
+          idx = fragment["index"] || fragment[:index] || 0
+          start = fragment["block"] || fragment[:block]
+          if start.is_a?(Hash) && ["thinking", "redacted_thinking"].include?(start["type"] || start[:type])
+            block = start.each_with_object({}) { |(k, v), h| h[k.to_s] = v }
+            block["thinking"] ||= +"" if block["type"] == "thinking"
+            block["signature"] ||= +"" if block["type"] == "thinking"
+            @reasoning_blocks_map[idx] = block
+            return
+          end
+
+          block = @reasoning_blocks_map[idx]
+          return unless block && block["type"] == "thinking"
+
+          block["thinking"] = "#{block['thinking']}#{fragment['thinking_delta'] || fragment[:thinking_delta]}" if fragment["thinking_delta"] || fragment[:thinking_delta]
+          block["signature"] = "#{block['signature']}#{fragment['signature_delta'] || fragment[:signature_delta]}" if fragment["signature_delta"] || fragment[:signature_delta]
+        end
+
+        def assembled_reasoning_blocks
+          @reasoning_blocks_map.keys.sort_by(&:to_s).map { |k| @reasoning_blocks_map[k] }
         end
 
         def parsed_tool_calls_with_degenerate(on_malformed_args)

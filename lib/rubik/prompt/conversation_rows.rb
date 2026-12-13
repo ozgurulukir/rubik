@@ -82,6 +82,10 @@ module Rubik
 
         sanitized = { role: role, content: content }
         sanitized[:tool_calls] = tool_calls if tool_calls && !tool_calls.empty?
+        # Issue #888: verbatim reasoning blocks must survive session restore
+        # so the Anthropic replay rule can see them on the next request.
+        blocks = value_of(turn, :reasoning_blocks)
+        sanitized[:reasoning_blocks] = blocks if blocks.is_a?(Array) && !blocks.empty?
         sanitized[:tool_call_id] = tool_call_id.to_s if tool_call_id
         sanitized[:tool_name] = tool_name.to_s if tool_name
         sanitized

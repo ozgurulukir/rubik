@@ -87,4 +87,16 @@ class TestConversationRows < Minitest::Test
   def test_append_notice_requires_an_array
     assert_raises(ArgumentError) { Rows.append_notice!(nil, "x") }
   end
+
+  # Issue #888: reasoning_blocks survive session restore verbatim.
+  def test_sanitize_preserves_reasoning_blocks
+    blocks = [{ "type" => "thinking", "thinking" => "hmm", "signature" => "sig" }]
+    row = Rows.sanitize_dialogue_turn(
+      { role: "assistant", content: "hi", tool_calls: [{ "id" => "t1" }], reasoning_blocks: blocks }
+    )
+    assert_equal blocks, row[:reasoning_blocks]
+
+    bare = Rows.sanitize_dialogue_turn({ role: "assistant", content: "hi", reasoning_blocks: [] })
+    refute bare.key?(:reasoning_blocks)
+  end
 end

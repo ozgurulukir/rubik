@@ -212,7 +212,7 @@ module Rubik
         # One stitched text for the assistant row AND tool dispatch, so a
         # bare finish after truncation sees the partial (issue #547).
         final = channel.final_text(res, text_resp)
-        channel.append_tool_call_row(final, tool_calls)
+        channel.append_tool_call_row(final, tool_calls, reasoning_blocks: res.respond_to?(:reasoning_blocks) ? res.reasoning_blocks : [])
         streamed = res.respond_to?(:streamed) && res.streamed == true
         channel.announce_llm_thought(text_resp, streamed: streamed) if !text_resp.empty? && tool_calls.none? { |tc| self.class.finish_call?(channel.tool_registry, tc) }
 
@@ -316,7 +316,7 @@ module Rubik
           raise NotImplementedError, "channel must build its text-completion terminal Hash"
         end
 
-        def append_tool_call_row(_final_text, _tool_calls)
+        def append_tool_call_row(_final_text, _tool_calls, reasoning_blocks: [])
           raise NotImplementedError, "channel must append the assistant tool-call row"
         end
 

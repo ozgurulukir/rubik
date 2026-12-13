@@ -154,8 +154,13 @@ class TestLLMStreamingEdgeCases < Minitest::Test
 
   def test_anthropic_disables_thinking_when_tools_are_present
     provider = Rubik::LLM::AnthropicProvider.new(model: "claude-sonnet-4-6")
+    history = [
+      { role: "user", content: "hi" },
+      { role: "assistant", content: nil, tool_calls: [{ "id" => "t1", "tool" => "calc", "args" => {} }] },
+      { role: "tool", content: "4", tool_call_id: "t1" }
+    ]
     payload = provider.send(
-      :build_payload, "claude-sonnet-4-6", [{ role: "user", content: "hi" }], "",
+      :build_payload, "claude-sonnet-4-6", history, "",
       { tools: [{ name: "calc", description: "d", parameters: {} }] }, stream: true
     )
 
@@ -166,11 +171,82 @@ class TestLLMStreamingEdgeCases < Minitest::Test
 
   def test_anthropic_disables_explicit_thinking_hash_when_tools_are_present
     provider = Rubik::LLM::AnthropicProvider.new(model: "claude-sonnet-4-6")
+    history = [
+      { role: "assistant", content: nil, tool_calls: [{ "id" => "t1", "tool" => "calc", "args" => {} }] }
+    ]
     payload = provider.send(
-      :build_payload, "claude-sonnet-4-6", [{ role: "user", content: "hi" }], "",
+      :build_payload, "claude-sonnet-4-6", history, "",
       { thinking: { type: "adaptive" }, tools: [{ name: "calc", description: "d", parameters: {} }] }, stream: true
     )
     assert_nil payload[:thinking]
+  end
+
+  # Issue #888: when every tool-bearing assistant row carries verbatim
+  # reasoning blocks, thinking stays enabled on tool-bearing requests and
+  # the blocks (signature included) replay ahead of text/tool_use.
+  def test_anthropic_replays_reasoning_blocks_and_keeps_thinking_with_tools
+    provider = Rubik::LLM::AnthropicProvider.new(model: "claude-sonnet-4-6")
+    blocks = [{ "type" => "thinking", "thinking" => "hmm", "signature" => "sig123" },
+              { "type" => "redacted_thinking", "data" => "opaque" }]
+    history = [
+      { role: "user", content: "hi" },
+      { role: "assistant", content: "checking", tool_calls: [{ "id" => "t1", "tool" => "calc", "args" => { "x" => 1 } }],
+        reasoning_blocks: blocks },
+      { role: "tool", content: "4", tool_call_id: "t1" }
+    ]
+    payload = provider.send(
+      :build_payload, "claude-sonnet-4-6", history, "",
+      { tools: [{ name: "calc", description: "d", parameters: {} }] }, stream: true
+    )
+
+    assert_equal({ type: "adaptive" }, payload[:thinking], "replayable history keeps thinking enabled in tool loops")
+    assistant = payload[:messages].find { |m| m["role"] == "assistant" }
+    assert_equal blocks, assistant["content"][0, 2], "reasoning blocks replay verbatim (signature round-trip)"
+    assert_equal "tool_use", assistant["content"][3]["type"]
+  end
+
+  def test_anthropic_first_tool_request_without_prior_tool_rows_keeps_thinking
+    provider = Rubik::LLM::AnthropicProvider.new(model: "claude-sonnet-4-6")
+    payload = provider.send(
+      :build_payload, "claude-sonnet-4-6", [{ role: "user", content: "hi" }], "",
+      { tools: [{ name: "calc", description: "d", parameters: {} }] }, stream: true
+    )
+
+    assert_equal({ type: "adaptive" }, payload[:thinking])
+  end
+
+  # Issue #888 capture: streaming thinking/signature/redacted fragments
+  # assemble into verbatim reasoning_blocks on the Response.
+  def test_streamed_thinking_blocks_assemble_with_signature
+    formatter = Rubik::LLM::AnthropicFormatter.new
+    events = [
+      { type: "content_block_start", data: '{"index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}' },
+      { type: "content_block_delta", data: '{"index":0,"delta":{"type":"thinking_delta","thinking":"deep "}}' },
+      { type: "content_block_delta", data: '{"index":0,"delta":{"type":"thinking_delta","thinking":"thought"}}' },
+      { type: "content_block_delta", data: '{"index":0,"delta":{"type":"signature_delta","signature":"sigABC"}}' },
+      { type: "content_block_start", data: '{"index":1,"content_block":{"type":"redacted_thinking","data":"opaque1"}}' }
+    ]
+    chunks = events.map { |e| formatter.parse_stream_event(e) }.compact
+    res = Rubik::LLM::ChunkAssembler.build(chunks)
+
+    assert_equal "deep thought", res.thought
+    assert_equal [
+      { "type" => "thinking", "thinking" => "deep thought", "signature" => "sigABC" },
+      { "type" => "redacted_thinking", "data" => "opaque1" }
+    ], res.reasoning_blocks
+  end
+
+  # Issue #888: the generic OpenAI-compatible dialect never sends reasoning
+  # input even when a history row carries reasoning_blocks.
+  def test_openai_formatter_never_emits_reasoning_input
+    formatter = Rubik::LLM::OpenAIFormatter.new
+    messages = formatter.format_messages([
+                                           { role: "assistant", content: "hi", tool_calls: [{ "id" => "t1", "tool" => "calc", "args" => {} }],
+                                             reasoning_blocks: [{ "type" => "thinking", "thinking" => "secret", "signature" => "s" }] }
+                                         ])
+
+    refute messages.to_s.include?("secret")
+    refute messages.to_s.include?("reasoning")
   end
 
   def test_anthropic_keeps_thinking_without_tools
