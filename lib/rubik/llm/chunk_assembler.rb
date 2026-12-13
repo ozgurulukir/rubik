@@ -232,7 +232,15 @@ module Rubik
         end
 
         def assembled_reasoning_blocks
-          @reasoning_blocks_map.keys.sort_by(&:to_s).map { |k| @reasoning_blocks_map[k] }
+          @reasoning_blocks_map.keys.sort_by { |k| reasoning_block_sort_key(k) }.map { |k| @reasoning_blocks_map[k] }
+        end
+
+        # Integer / numeric-string indexes sort numerically (index 10 must
+        # not precede index 2); anything else falls back to string order
+        # after the numeric keys.
+        def reasoning_block_sort_key(key)
+          str = key.to_s
+          str.match?(/\A-?\d+\z/) ? [0, str.to_i, str] : [1, 0, str]
         end
 
         def parsed_tool_calls_with_degenerate(on_malformed_args)

@@ -99,4 +99,35 @@ class TestConversationRows < Minitest::Test
     bare = Rows.sanitize_dialogue_turn({ role: "assistant", content: "hi", reasoning_blocks: [] })
     refute bare.key?(:reasoning_blocks)
   end
+
+  # Issue #888: malformed reasoning_blocks never survive restore — only
+  # blocks passing the canonical validity rule (LLM::BaseFormatter) stay.
+  def test_sanitize_drops_invalid_reasoning_blocks
+    valid = { "type" => "thinking", "thinking" => "hmm", "signature" => "sig" }
+    mixed = Rows.sanitize_dialogue_turn(
+      { role: "assistant", content: "hi", tool_calls: [{ "id" => "t1" }],
+        reasoning_blocks: ["junk", valid, { "type" => "thinking", "thinking" => "t" }] }
+    )
+    assert_equal [valid], mixed[:reasoning_blocks]
+
+    [
+      ["junk"],
+      [{ "type" => "thinking", "thinking" => "t" }],
+      [{ "type" => "thinking", "thinking" => "t", "signature" => "" }],
+      [{ "type" => "tool_use", "id" => "x" }],
+      [{ "type" => "redacted_thinking" }],
+      "junk",
+      nil
+    ].each do |shape|
+      row = Rows.sanitize_dialogue_turn(
+        { role: "assistant", content: "hi", tool_calls: [{ "id" => "t1" }], reasoning_blocks: shape }
+      )
+      refute row.key?(:reasoning_blocks), "shape #{shape.inspect} must be dropped"
+    end
+
+    symbol_keyed = Rows.sanitize_dialogue_turn(
+      { role: "assistant", content: "hi", reasoning_blocks: [{ type: "thinking", thinking: "t", signature: "s" }] }
+    )
+    assert_equal [{ type: "thinking", thinking: "t", signature: "s" }], symbol_keyed[:reasoning_blocks]
+  end
 end

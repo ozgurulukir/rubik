@@ -302,10 +302,12 @@ module Rubik
         # verifies their signatures verbatim. Issue #888 replay rule (fixed):
         # on a tool-bearing request thinking stays enabled only when the
         # profile replays reasoning AND every assistant row carrying tool
-        # calls also carries reasoning_blocks — no partial replay. Rows
-        # persisted before #888 have no blocks and fall back to disabled,
-        # exactly as before. A first tool request (no prior tool rows) is
-        # vacuously replayable.
+        # calls carries at least one valid reasoning block. When that fails
+        # only the thinking parameter is disabled — the formatter still
+        # emits whatever valid blocks each row carries, so blocks replay
+        # per row even on a mixed history. Rows persisted before #888 have
+        # no blocks and fall back to disabled, exactly as before. A first
+        # tool request (no prior tool rows) is vacuously replayable.
         thinking_disabled = true if payload[:tools] && !payload[:tools].empty? && !(caps.replay_reasoning && reasoning_replayable?(user_msgs))
         ratio = (opts[:thinking_budget_ratio] || 0.5).to_f
         # Thinking is on for every model line that supports it unless
@@ -355,7 +357,9 @@ module Rubik
       end
 
       # Issue #888: true when every tool-bearing assistant row in history
-      # carries non-empty reasoning_blocks (vacuously true with none).
+      # carries at least one valid reasoning block (vacuously true with
+      # none). Validity is the canonical BaseFormatter rule, shared with
+      # formatter extraction and session-restore sanitizing.
       def reasoning_replayable?(messages)
         Array(messages).all? do |m|
           next true unless m.is_a?(Hash)
@@ -365,7 +369,7 @@ module Rubik
           next true unless tcs.is_a?(Array) && !tcs.empty?
 
           blocks = m[:reasoning_blocks] || m["reasoning_blocks"]
-          blocks.is_a?(Array) && !blocks.empty?
+          !BaseFormatter.valid_reasoning_blocks(blocks).empty?
         end
       end
 

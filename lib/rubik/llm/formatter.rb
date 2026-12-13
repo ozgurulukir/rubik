@@ -51,6 +51,30 @@ module Rubik
         message.to_s.empty? ? fallback : message.to_s
       end
 
+      # Canonical replay-validity rule for Anthropic reasoning blocks
+      # (issue #888): a block is replayable iff it is a Hash typed
+      # "thinking" with a non-empty signature, or "redacted_thinking"
+      # with non-empty data (string or symbol keys). The Anthropic
+      # replay gate, formatter extraction and session-restore
+      # sanitizing all share this rule so a malformed row cannot pass
+      # one layer and earn a permanent provider 400 at the next.
+      def self.valid_reasoning_blocks(blocks)
+        return [] unless blocks.is_a?(Array)
+
+        blocks.select { |block| valid_reasoning_block?(block) }
+      end
+
+      def self.valid_reasoning_block?(block)
+        return false unless block.is_a?(Hash)
+
+        key = case (block["type"] || block[:type]).to_s
+              when "thinking" then "signature"
+              when "redacted_thinking" then "data"
+              else return false
+              end
+        [block[key], block[key.to_sym]].any? { |value| !value.nil? && !value.to_s.empty? }
+      end
+
       protected
 
       def extract_role(message)
@@ -68,13 +92,14 @@ module Rubik
       # Verbatim reasoning blocks for replay (issue #888), string-keyed for
       # the wire. Only emitted when the resolved profile sets
       # replay_reasoning — the Anthropic formatter is the sole consumer.
+      # Only blocks passing the canonical validity rule
+      # (BaseFormatter.valid_reasoning_blocks) are emitted; a streamed
+      # thinking block whose signature never arrived is dropped here.
       def extract_reasoning_blocks(message, capabilities)
         return [] unless capabilities&.replay_reasoning
 
         blocks = message[:reasoning_blocks] || message["reasoning_blocks"]
-        return [] unless blocks.is_a?(Array)
-
-        blocks.grep(Hash).map do |b|
+        BaseFormatter.valid_reasoning_blocks(blocks).map do |b|
           b.each_with_object({}) { |(k, v), h| h[k.to_s] = v }
         end
       end
