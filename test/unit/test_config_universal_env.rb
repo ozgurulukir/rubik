@@ -15,6 +15,27 @@ class TestConfigUniversalEnv < Minitest::Test
     FileUtils.remove_entry_secure(@temp_home) if @temp_home && File.directory?(@temp_home)
   end
 
+  # Issue #899: RUBIK_PROVIDERS_* whitelist shapes reach the open map.
+  def test_providers_env_whitelist_shapes
+    warnings = []
+    loaded = Rubik::Config::EnvLoader.load_env({
+                                                 "RUBIK_PROVIDERS_CUSTOM_DIALECT" => "deepseek",
+                                                 "RUBIK_PROVIDERS_CUSTOM_CAPABILITIES_TOKEN_PARAM" => "max_completion_tokens",
+                                                 "RUBIK_PROVIDERS_CUSTOM_CAPABILITIES_SPLIT_STREAM_INDEX" => "true",
+                                                 "RUBIK_PROVIDERS_OTHER_CAPABILITIES" => '{"context_limit": 99000}',
+                                                 "RUBIK_PROVIDERS_CUSTOM_API_KEY" => "sk-secret",
+                                                 "RUBIK_PROVIDERS_BAD_CAPABILITIES" => "not-json"
+                                               }, Rubik::Config::DEFAULT_CONFIG, warnings)
+
+    assert_equal "deepseek", loaded.dig("providers", "custom", "dialect")
+    assert_equal "max_completion_tokens", loaded.dig("providers", "custom", "capabilities", "token_param")
+    assert_equal "true", loaded.dig("providers", "custom", "capabilities", "split_stream_index")
+    assert_equal({ "context_limit" => 99_000 }, loaded.dig("providers", "other", "capabilities"))
+    refute loaded.dig("providers", "custom").key?("api_key"), "secret shapes must never reach the map via env"
+    assert(warnings.any? { |w| w.include?("RUBIK_PROVIDERS_CUSTOM_API_KEY") })
+    assert(warnings.any? { |w| w.include?("JSON object") })
+  end
+
   def test_universal_env_loader_resolves_dotted_keys
     simulated_env = {
       "RUBIK_LLM_STREAM" => "false",

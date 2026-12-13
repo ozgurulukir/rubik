@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "json"
+
 require_relative "schema"
 require_relative "defaults"
 
@@ -29,6 +31,15 @@ module Rubik
 
           stripped = k.delete_prefix("RUBIK_").downcase
           parts = stripped.split("_")
+          # Issue #899: the open providers map has no DEFAULT_CONFIG keys to
+          # walk, so RUBIK_PROVIDERS_* needs its own whitelist branch.
+          if parts.first == "providers" && parts.length >= 3
+            provider_env_value(parts, v, k, warnings) do |dotted_key, value|
+              deep_set(resolved, dotted_key, value)
+            end
+            next
+          end
+
           matching_key = match_schema_key(parts, schema)
           if matching_key
             coerced = Schema.coerce(matching_key, v, inferred_spec(matching_key, schema))
@@ -73,8 +84,41 @@ module Rubik
       # Env values arrive as Strings. Keys with no DEFINITIONS entry would
       # otherwise stay Strings even when their default is an Integer/Array.
       # Infer from the default instead of widening strict validation globally.
+      # Issue #899 whitelist for RUBIK_PROVIDERS_<KEY>_... env vars. Only
+      # three shapes reach the open providers map: _DIALECT (string),
+      # _CAPABILITIES (JSON object string), and _CAPABILITIES_<FIELD>
+      # (raw string; Profiles.normalize_overrides coerces/drops fields at
+      # consumption, mirroring YAML). Everything else — notably secret
+      # shapes like _API_KEY — is warned and ignored, so env-sourced
+      # provider secrets can never bypass SecretPolicy routing. Provider
+      # keys containing "-" are unreachable via env (documented).
+      def provider_env_value(parts, value, env_name, warnings)
+        rest = parts[1..]
+        if rest.last == "dialect" && rest.length >= 2
+          yield "providers.#{rest[0...-1].join('_')}.dialect", value.to_s
+        elsif rest.last == "capabilities" && rest.length >= 2
+          parsed = begin
+            JSON.parse(value.to_s)
+          rescue JSON::ParserError
+            nil
+          end
+          if parsed.is_a?(Hash)
+            yield "providers.#{rest[0...-1].join('_')}.capabilities", parsed
+          else
+            warnings << "[rubik] #{env_name} ignored: capabilities env value must be a JSON object string."
+          end
+        elsif (cap_idx = rest.index("capabilities")) && cap_idx >= 1 && cap_idx < rest.length - 1
+          # Field names carry underscores (token_param, context_limit), so
+          # everything after the capabilities segment joins back into one.
+          yield "providers.#{rest[0...cap_idx].join('_')}.capabilities.#{rest[(cap_idx + 1)..].join('_')}", value.to_s
+        else
+          warnings << "[rubik] #{env_name} ignored: only RUBIK_PROVIDERS_<KEY>_DIALECT and " \
+                      "RUBIK_PROVIDERS_<KEY>_CAPABILITIES[_<FIELD>] reach the providers map via env."
+        end
+      end
+
       def inferred_spec(key, schema)
-        spec = Schema::DEFINITIONS[key]
+        spec = Schema::DEFINITIONS[key] || Schema.spec_for(key)
         return spec if spec
 
         type = case deep_fetch(schema, key)
