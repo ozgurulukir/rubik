@@ -299,6 +299,29 @@ class TestLlmCapabilitiesProfiles < Minitest::Test
     assert provider.reuses_stream_index_for_new_call?
   end
 
+  # Issue #880 (remaining scope): a registry alias must not lose the
+  # profile-derived split flag the instance's own name selected, end-to-end
+  # through get_for. A bare `vllm` key with no lmdeploy/internlm segment
+  # merges by default — the documented opt-in is capabilities.split_stream_index.
+  def test_registry_alias_preserves_profile_split_stream_index
+    config = new_config
+    registry = Rubik::LLM::Registry.new(config)
+    provider = Rubik::LLM::OpenAICompatibleProvider.new(
+      name: "lmdeploy-internlm", endpoint: "http://localhost:8000/v1", model: "internlm2"
+    )
+    registry.register("myalias", provider)
+
+    routed = registry.get_for({ "provider" => "myalias", "name" => "internlm2" })
+    assert routed.reuses_stream_index_for_new_call?,
+           "alias rebuild must forward the instance's split_stream_index"
+
+    plain = Rubik::LLM::OpenAICompatibleProvider.new(
+      name: "vllm", endpoint: "http://localhost:8000/v1", model: "internlm2"
+    )
+    refute plain.reuses_stream_index_for_new_call?,
+           "plain vllm without a segment merges unless explicitly opted in"
+  end
+
   def test_generic_provider_merges_rotated_stream_ids
     provider = Rubik::LLM::OpenAICompatibleProvider.new(
       name: "custom", endpoint: "http://localhost:8000/v1", model: "m"

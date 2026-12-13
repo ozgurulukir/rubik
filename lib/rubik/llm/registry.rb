@@ -549,6 +549,12 @@ module Rubik
           overrides["context_limit"] = instance.capabilities.context_limit if instance.capabilities.context_limit && !overrides.key?("context_limit")
           overrides["max_output_tokens"] = instance.capabilities.max_output_tokens if instance.capabilities.max_output_tokens && !overrides.key?("max_output_tokens")
           overrides["tool_native"] = instance.capabilities.tool_native unless overrides.key?("tool_native")
+          # Issue #880: a registry alias rebuild resolves capabilities by the
+          # alias key, losing a profile-derived split flag the instance's own
+          # name selected — forward it like the limits above.
+          if instance.capabilities.respond_to?(:split_stream_index) && !overrides.key?("split_stream_index")
+            overrides["split_stream_index"] = instance.capabilities.split_stream_index
+          end
         end
         overrides.empty? ? nil : overrides
       end

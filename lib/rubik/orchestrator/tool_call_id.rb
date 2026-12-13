@@ -47,6 +47,13 @@ module Rubik
         id = "#{id}_#{rand(1000..9999)}" if unique
         id
       end
+
+      # First present (non-nil, non-empty) provider id in a call hash, or nil.
+      # "" is truthy in Ruby, so a bare `call["id"] || call[:id]` chain never
+      # reaches the mint fallback and persists "" as the history id (#893).
+      def present_id(call)
+        [call["id"], call[:id]].find { |v| !v.nil? && !v.to_s.empty? }
+      end
     end
   end
 end

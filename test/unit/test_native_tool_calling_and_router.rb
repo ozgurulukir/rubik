@@ -53,8 +53,13 @@ class TestNativeToolCallingAndRouter < Minitest::Test
     assert_equal :default, role_for.call("explanation please")
     assert_equal :default, role_for.call("give me information")
     assert_equal :default, role_for.call("checkpoint the file")
-    assert_equal :default, role_for.call("unplanned work and planning")
-    assert_equal :default, role_for.call("formatted output, helperful linting")
+    # Issue #896: inflections classify like their base, but a keyword buried
+    # inside a longer word ("unplanned", "helperful") still stays :default.
+    assert_equal :default, role_for.call("unplanned work")
+    assert_equal :default, role_for.call("helperful output")
+    assert_equal :advanced, role_for.call("planning the benchmarks and goals")
+    assert_equal :advanced, role_for.call("my_plan for optimizing diagnoses")
+    assert_equal :fast, role_for.call("formatted output, linting and quick checks")
 
     assert_equal :advanced, role_for.call("please plan this refactor")
     assert_equal :advanced, role_for.call("PLAN the migration")
