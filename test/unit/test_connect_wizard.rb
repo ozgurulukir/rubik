@@ -117,8 +117,8 @@ class TestConnectWizard < Minitest::Test
   end
 
   def test_anthropic_happy_path
-    # No endpoint question for anthropic: AnthropicProvider honors no
-    # endpoint parameter, so the wizard locks the base silently.
+    # No endpoint question for anthropic: the wizard keeps it on the
+    # public endpoint (a hand-written endpoint is honored, issue #884).
     ui = ScriptedConnectPrompt.new([
                                      pick("Anthropic"),
                                      pick("API key"),
@@ -132,9 +132,9 @@ class TestConnectWizard < Minitest::Test
     assert res[:ok]
     spec = @config.provider_spec("anthropic")
     assert_equal "anthropic", spec["type"]
-    # AnthropicProvider has no configurable endpoint; writing one makes the
-    # registry warn that it is ignored on every build (issue #745).
-    refute spec.key?("endpoint"), "anthropic spec must not carry an ignored endpoint"
+    # The wizard never writes an anthropic endpoint (public endpoint by
+    # design); hand-written config endpoints are honored (issue #884).
+    refute spec.key?("endpoint"), "anthropic spec must not carry an endpoint from the wizard"
     assert_equal [{ "name" => "claude-x", "context_limit" => 200_000 }], spec["models"]
     role = @config.fetch("models.advanced")
     assert_equal "anthropic", role["provider"]

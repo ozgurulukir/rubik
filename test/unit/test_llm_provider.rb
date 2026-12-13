@@ -204,6 +204,62 @@ class TestLLMProvider < Minitest::Test
     assert_equal "claude-sonnet-5-5", provider.model
   end
 
+  # Issue #884: the endpoint keyword defaults to the public Messages URL,
+  # and blank values forwarded from config fall back to it.
+  def test_anthropic_endpoint_defaults_and_blank_fallback
+    assert_equal "https://api.anthropic.com/v1/messages", Rubik::LLM::AnthropicProvider.new.endpoint
+    assert_equal "https://api.anthropic.com/v1/messages", Rubik::LLM::AnthropicProvider.new(endpoint: nil).endpoint
+    assert_equal "https://api.anthropic.com/v1/messages", Rubik::LLM::AnthropicProvider.new(endpoint: "").endpoint
+    # Whitespace-only is blank too, and surrounding whitespace is stripped
+    # (mirroring OpenAICompatibleProvider.normalize_endpoint) so a padded
+    # config value never reaches the HTTP client verbatim.
+    assert_equal "https://api.anthropic.com/v1/messages", Rubik::LLM::AnthropicProvider.new(endpoint: "   ").endpoint
+    assert_equal "https://gw.example.internal/v1/messages",
+                 Rubik::LLM::AnthropicProvider.new(endpoint: "  https://gw.example.internal/v1/messages  ").endpoint
+    assert_equal "https://gw.example.internal/v1/messages",
+                 Rubik::LLM::AnthropicProvider.new(endpoint: "https://gw.example.internal/v1/messages").endpoint
+  end
+
+  # Issue #884: complete posts to the instance endpoint, and an explicit
+  # per-call opts[:endpoint] still wins over it.
+  def test_anthropic_complete_uses_instance_endpoint_and_opts_override_wins
+    urls = []
+    stub_response = lambda do |url, **_kwargs|
+      urls << url
+      { "content" => [{ "type" => "text", "text" => "ok" }], "usage" => {} }
+    end
+
+    provider = Rubik::LLM::AnthropicProvider.new(endpoint: "https://gw.example.internal/v1/messages", api_key: "sk-test")
+    Rubik::LLM::HTTPClient.stub :post_json, stub_response do
+      provider.complete([{ role: "user", content: "hi" }])
+      provider.complete([{ role: "user", content: "hi" }], { endpoint: "https://explicit.example/v1/messages" })
+      provider.complete([{ role: "user", content: "hi" }], { endpoint: "" })
+      provider.complete([{ role: "user", content: "hi" }], { endpoint: "   " })
+    end
+
+    assert_equal ["https://gw.example.internal/v1/messages",
+                  "https://explicit.example/v1/messages",
+                  "https://gw.example.internal/v1/messages",
+                  "https://gw.example.internal/v1/messages"], urls
+  end
+
+  def test_anthropic_stream_uses_instance_endpoint_and_opts_override_wins
+    urls = []
+    stub_stream = lambda do |url, **_kwargs|
+      urls << url
+      :ok
+    end
+
+    provider = Rubik::LLM::AnthropicProvider.new(endpoint: "https://gw.example.internal/v1/messages", api_key: "sk-test")
+    Rubik::LLM::HTTPClient.stub :post_stream_json, stub_stream do
+      provider.stream_chat([{ role: "user", content: "hi" }]) { |_| }
+      provider.stream_chat([{ role: "user", content: "hi" }], { endpoint: "https://explicit.example/v1/messages" }) { |_| }
+    end
+
+    assert_equal ["https://gw.example.internal/v1/messages",
+                  "https://explicit.example/v1/messages"], urls
+  end
+
   def test_providers_pass_timeout_and_on_retry_to_post_json
     captured = []
     stub_response = lambda do |_url, **kwargs|

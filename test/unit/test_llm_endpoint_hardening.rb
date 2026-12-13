@@ -71,16 +71,67 @@ class TestLlmEndpointHardening < Minitest::Test
     assert_equal "http://localhost:8000/v1/chat/completions", registry.get("local_vllm").endpoint
   end
 
-  def test_anthropic_endpoint_is_reported_as_ignored
+  # Issue #884: a configured anthropic endpoint is honored (full Messages
+  # URL, used verbatim) instead of warned about and dropped.
+  def test_anthropic_endpoint_from_config_is_honored_without_warning
     config = new_config
     config.set("providers.anthropic", {
-                 "type" => "anthropic", "endpoint" => "https://anthropic.example.internal", "api_key" => "DUMMY"
+                 "type" => "anthropic", "endpoint" => "https://anthropic.example.internal/v1/messages", "api_key" => "DUMMY"
                })
 
-    _out, err = capture_io { Rubik::LLM::Registry.new(config) }
+    registry = nil
+    _out, err = capture_io { registry = Rubik::LLM::Registry.new(config) }
 
-    assert_includes err, "endpoint"
-    assert_includes err, "ignored"
+    refute_includes err, "ignored"
+    assert_equal "https://anthropic.example.internal/v1/messages", registry.get("anthropic").endpoint
+  end
+
+  def test_anthropic_without_configured_endpoint_keeps_public_default
+    registry = Rubik::LLM::Registry.new(new_config)
+
+    assert_equal "https://api.anthropic.com/v1/messages", registry.get("anthropic").endpoint
+  end
+
+  # refresh_llm_registry! reloads via load_from_config on any providers.*
+  # change; the builtin recreation must not drop the identity/credentials
+  # of a dynamically registered anthropic provider that has no config spec
+  # to rebuild it from.
+  def test_load_from_config_reload_preserves_dynamically_registered_anthropic_credentials
+    config = new_config
+    registry = Rubik::LLM::Registry.new(config)
+    formatter = Rubik::LLM::AnthropicFormatter.new
+    registry.register("anthropic", Rubik::LLM::AnthropicProvider.new(
+                                     name: "anthropic",
+                                     endpoint: "https://gw.example.internal/v1/messages",
+                                     formatter: formatter,
+                                     api_key: "DYN-KEY",
+                                     api_key_env: "DYN_ANTHROPIC_KEY_ENV"
+                                   ))
+
+    registry.load_from_config(config)
+
+    reloaded = registry.get("anthropic")
+    assert_equal "anthropic", reloaded.name
+    assert_equal "https://gw.example.internal/v1/messages", reloaded.endpoint
+    assert_equal "DYN-KEY", reloaded.api_key
+    assert_equal "DYN_ANTHROPIC_KEY_ENV", reloaded.api_key_env
+    assert_same formatter, reloaded.formatter
+  end
+
+  # Same #556/#675 precedence as the openai branch: the registered
+  # provider's endpoint (and key) win over a stale role-spec copy.
+  def test_get_for_anthropic_prefers_registered_endpoint_over_role_spec
+    config = new_config
+    config.set("providers.anthropic", {
+                 "type" => "anthropic", "endpoint" => "https://anthropic.example.internal/v1/messages", "api_key" => "DUMMY-KEY"
+               })
+    registry = Rubik::LLM::Registry.new(config)
+
+    routed = registry.get_for("provider" => "anthropic", "name" => "claude-x",
+                              "endpoint" => "https://api.anthropic.com/v1/messages")
+
+    assert_equal "https://anthropic.example.internal/v1/messages", routed.endpoint
+    assert_equal "DUMMY-KEY", routed.api_key
   end
 
   def test_normalize_endpoint_preserves_query_string_on_versioned_base

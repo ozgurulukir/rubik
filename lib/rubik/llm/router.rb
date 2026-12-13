@@ -10,6 +10,11 @@ module Rubik
     class Router
       HEAVY_KEYWORDS = ["plan", "goal", "architect", "architecture", "refactor", "redesign", "benchmark", "security", "optimize"].freeze
       FAST_KEYWORDS = ["syntax", "typo", "lint", "diagnose", "format", "quick", "check", "helper"].freeze
+      # Whole-word patterns built once at load: substring matching misrouted
+      # prompts like "explanation" (contains "plan") or "information"
+      # (contains "format") to the advanced/fast roles.
+      HEAVY_PATTERN = /\b(?:#{HEAVY_KEYWORDS.map { |kw| Regexp.escape(kw) }.join('|')})\b/i
+      FAST_PATTERN = /\b(?:#{FAST_KEYWORDS.map { |kw| Regexp.escape(kw) }.join('|')})\b/i
 
       attr_reader :config, :registry
 
@@ -116,10 +121,10 @@ module Rubik
       end
 
       def classify_prompt(prompt)
-        text = prompt.to_s.downcase
+        text = prompt.to_s
 
-        return :advanced if HEAVY_KEYWORDS.any? { |kw| text.include?(kw) }
-        return :fast if FAST_KEYWORDS.any? { |kw| text.include?(kw) }
+        return :advanced if text.match?(HEAVY_PATTERN)
+        return :fast if text.match?(FAST_PATTERN)
 
         :default
       end

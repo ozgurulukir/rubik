@@ -115,6 +115,74 @@ class TestDynamicLLMProviders < Minitest::Test
     assert_equal 200_000, registry.context_limit_for("acme", "unknown-model")
   end
 
+  # Issue #884: a per-model max_output_tokens in the catalog must be honored
+  # by max_output_tokens_for (it was stored nowhere and always fell through
+  # to the generic default).
+  def test_per_model_max_output_tokens_is_honored
+    @config.set("providers", {
+                  "acme" => {
+                    "type" => "openai_compatible",
+                    "endpoint" => "https://api.acme.dev/v1/chat/completions",
+                    "models" => [
+                      { "name" => "m-int", "max_output_tokens" => 99_999 },
+                      { "name" => "m-str", "max_output_tokens" => "7777" },
+                      { "name" => "m-none" },
+                      "m-bare"
+                    ]
+                  }
+                })
+    registry = Rubik::LLM::Registry.new(@config)
+
+    assert_equal 99_999, registry.max_output_tokens_for("acme", "m-int")
+    assert_equal 7777, registry.max_output_tokens_for("acme", "m-str")
+    # No own limit and no provider-level limit: the configured
+    # llm.default_max_output_tokens (4096) is the fallthrough.
+    assert_equal 4096, registry.max_output_tokens_for("acme", "m-none")
+    assert_equal 4096, registry.max_output_tokens_for("acme", "m-bare")
+
+    models = registry.catalog["acme"][:models].to_h { |m| [m[:name], m] }
+    assert_equal 99_999, models["m-int"][:max_output_tokens]
+    assert_nil models["m-bare"][:max_output_tokens]
+  end
+
+  # Issue #884: a per-model limit beats the provider-level one, and a
+  # model without its own falls through to it (same pattern as #745).
+  def test_provider_max_output_tokens_wins_over_models_without_their_own_limit
+    @config.set("providers", {
+                  "acme" => {
+                    "type" => "openai_compatible",
+                    "endpoint" => "https://api.acme.dev/v1/chat/completions",
+                    "max_output_tokens" => 32_768,
+                    "models" => ["m1", { "name" => "m2", "max_output_tokens" => 4096 }]
+                  }
+                })
+    registry = Rubik::LLM::Registry.new(@config)
+
+    assert_equal 32_768, registry.max_output_tokens_for("acme", "m1")
+    assert_equal 4096, registry.max_output_tokens_for("acme", "m2")
+  end
+
+  # Issue #884: zero/invalid catalog limits must not pin a nonsense ceiling;
+  # they fall through to the provider/generic defaults like a missing limit.
+  def test_nonpositive_catalog_limits_fall_through
+    @config.set("providers", {
+                  "acme" => {
+                    "type" => "openai_compatible",
+                    "endpoint" => "https://api.acme.dev/v1/chat/completions",
+                    "models" => [
+                      { "name" => "m-zero", "context_limit" => 0, "max_output_tokens" => 0 },
+                      { "name" => "m-junk", "context_limit" => "abc", "max_output_tokens" => "abc" }
+                    ]
+                  }
+                })
+    registry = Rubik::LLM::Registry.new(@config)
+
+    assert_equal 32_768, registry.context_limit_for("acme", "m-zero")
+    assert_equal 4096, registry.max_output_tokens_for("acme", "m-zero")
+    assert_equal 32_768, registry.context_limit_for("acme", "m-junk")
+    assert_equal 4096, registry.max_output_tokens_for("acme", "m-junk")
+  end
+
   def test_router_returns_context_limit
     @config.set("providers", {
                   "deepseek" => {

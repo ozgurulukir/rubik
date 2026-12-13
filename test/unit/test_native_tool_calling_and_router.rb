@@ -37,6 +37,34 @@ class TestNativeToolCallingAndRouter < Minitest::Test
     assert_equal :fast, auto_fast[:role]
   end
 
+  # Issue #884: keyword classification matches whole words only — prompts
+  # that merely contain a keyword as a substring ("explanation" ⊃ "plan",
+  # "information" ⊃ "format", "checkpoint" ⊃ "check") stay :default, while
+  # true positives and heavy-over-fast precedence are unchanged.
+  def test_router_classify_prompt_matches_whole_words_only
+    config = Rubik::Config.new(root_dir: @temp_dir, home_dir: @temp_home)
+    config.set_model_spec(:fast, provider: "ollama", name: "fast-model")
+    config.set_model_spec(:advanced, provider: "openai", name: "adv-model")
+    config.set_model_spec(:default, provider: "ollama", name: "default-model")
+    router = Rubik::LLM::Router.new(config: config)
+
+    role_for = ->(prompt) { router.route(task_type: :auto, prompt: prompt)[:role] }
+
+    assert_equal :default, role_for.call("explanation please")
+    assert_equal :default, role_for.call("give me information")
+    assert_equal :default, role_for.call("checkpoint the file")
+    assert_equal :default, role_for.call("unplanned work and planning")
+    assert_equal :default, role_for.call("formatted output, helperful linting")
+
+    assert_equal :advanced, role_for.call("please plan this refactor")
+    assert_equal :advanced, role_for.call("PLAN the migration")
+    assert_equal :advanced, role_for.call("re-plan the launch")
+    assert_equal :fast, role_for.call("fix the syntax")
+    assert_equal :fast, role_for.call("quick check, please")
+    assert_equal :advanced, role_for.call("quick check and plan")
+    assert_equal :default, role_for.call("")
+  end
+
   def test_router_manual_mode
     config = Rubik::Config.new(root_dir: @temp_dir, home_dir: @temp_home)
     config.set_model_spec(:default, provider: "ollama", name: "default-model")
