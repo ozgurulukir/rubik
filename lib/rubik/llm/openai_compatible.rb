@@ -317,6 +317,24 @@ module Rubik
         payload[:stream] = true if stream
         payload[:stream_options] = { include_usage: true } if stream && stream_usage_enabled?(caps, opts)
         payload[:tools] = format_tools(opts[:tools]) if opts[:tools] && !opts[:tools].empty?
+        # Issue #889: tool-call controls, sent only when the profile supports
+        # them AND tools are present. The choice itself is validated whenever
+        # supplied, so an invalid value fails loud instead of reaching the wire.
+        if opts.key?(:tool_choice) && !opts[:tool_choice].nil?
+          normalized_choice = openai_tool_choice(opts[:tool_choice])
+          payload[:tool_choice] = normalized_choice if caps.tool_choice && payload[:tools] && !payload[:tools].empty?
+        end
+        if opts.key?(:parallel_tool_calls) && caps.parallel_tool_calls && payload[:tools] && !payload[:tools].empty?
+          payload[:parallel_tool_calls] = opts[:parallel_tool_calls] == true
+        end
+        # Issue #889: structured output via response_format json_schema.
+        if opts[:response_schema]
+          assert_structured_output_supported!(caps, opts)
+          name, schema, strict = response_schema_parts(opts[:response_schema])
+          json_schema = { name: (name || "response").to_s, schema: schema }
+          json_schema[:strict] = true if strict == true
+          payload[:response_format] = { type: "json_schema", json_schema: json_schema }
+        end
 
         if caps.reasoning != :none || opts.key?(:reasoning_effort)
           tokens = opts[:max_completion_tokens] || opts[:max_tokens]
@@ -332,6 +350,22 @@ module Rubik
         end
 
         payload
+      end
+
+      # Issue #889: normalize a tool_choice opt (auto|required|none|{name:})
+      # to the OpenAI wire shape. Anything else (including non-String/Hash
+      # values such as Integer or Array) raises ClientError, never TypeError.
+      def openai_tool_choice(choice)
+        return choice.to_s if (choice.is_a?(String) || choice.is_a?(Symbol)) && ["auto", "required", "none"].include?(choice.to_s)
+
+        if choice.is_a?(Hash)
+          name = choice[:name] || choice["name"] || choice[:function] || choice["function"]
+          name = name[:name] || name["name"] if name.is_a?(Hash)
+          return { "type" => "function", "function" => { "name" => name.to_s } } unless name.nil? || name.to_s.strip.empty?
+        end
+
+        raise ClientError, "Cannot use tool_choice #{choice.inspect} because it is not a supported value. " \
+                           "To fix, pass 'auto', 'required', 'none', or a hash with a non-empty :name (e.g. {name: 'calc'})."
       end
 
       # Explicit per-call include_usage wins both ways; otherwise the

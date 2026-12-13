@@ -2,6 +2,7 @@
 
 require_relative "../prompt/conversation_rows"
 require_relative "../security/redactor"
+require_relative "content_blocks"
 
 module Rubik
   module LLM
@@ -107,7 +108,7 @@ module Rubik
         tc_key = Prompt::ConversationRows.resolve_key(copy, :tool_calls)
         if kept.empty?
           content = Prompt::ConversationRows.content_of(copy)
-          return nil if content.nil? || content.to_s.strip.empty?
+          return nil if ContentBlocks.empty?(content) || (content.is_a?(String) && content.strip.empty?)
 
           copy.delete(tc_key)
         else
@@ -173,7 +174,12 @@ module Rubik
         "MessageSanitizer: dropping non-hash message (class=#{msg.class}) #{preview}"
       end
 
+      # Issue #889: block arrays concatenate and never take to_s (which
+      # would corrupt them into a Ruby inspect string); String+String
+      # keeps the historical blank-line join byte-identical.
       def join_content(first, second)
+        return ContentBlocks.to_blocks(first) + ContentBlocks.to_blocks(second) if first.is_a?(Array) || second.is_a?(Array)
+
         first_str = first.to_s
         second_str = second.to_s
         return second_str if first_str.strip.empty?

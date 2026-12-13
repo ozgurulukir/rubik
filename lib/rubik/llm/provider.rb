@@ -232,6 +232,45 @@ module Rubik
         map[model_name.to_s] || map[Profiles.bare_model_name(model_name)]
       end
 
+      # Issue #889: structured output requires profile support; there is no
+      # text-parse fallback, so unsupported providers fail loud with the
+      # actionable message instead of silently returning free text.
+      def assert_structured_output_supported!(caps, opts)
+        return unless opts[:response_schema]
+        return if caps&.structured_output
+
+        raise ClientError, "Cannot use response_schema because provider '#{capability_provider_name}' has no " \
+                           "structured-output support. To fix, choose a provider that supports it or remove the option."
+      end
+
+      # Normalize a response_schema opt ({name:, schema:, strict:} or a bare
+      # JSON Schema) into its three parts. The resolved schema must be a
+      # Hash — a String schema, or a {name:} wrapper with no schema:, is a
+      # caller bug and fails loud instead of reaching the wire verbatim.
+      def response_schema_parts(schema)
+        unless schema.is_a?(Hash)
+          raise ClientError, "Cannot use response_schema because it must be a Hash (a JSON Schema or " \
+                             "{name:, schema:}), got #{schema.class}. To fix, pass a Hash schema or remove the option."
+        end
+
+        inner = schema[:schema] || schema["schema"]
+        if inner.nil?
+          if schema.key?(:name) || schema.key?("name")
+            raise ClientError, "Cannot use response_schema because the wrapper has no schema: entry. " \
+                               "To fix, pass {name:, schema: <Hash>} or a bare Hash schema, or remove the option."
+          end
+
+          return [nil, schema, nil]
+        end
+
+        unless inner.is_a?(Hash)
+          raise ClientError, "Cannot use response_schema because the resolved schema must be a Hash, " \
+                             "got #{inner.class}. To fix, pass {name:, schema: <Hash>} or a bare Hash schema, or remove the option."
+        end
+
+        [schema[:name] || schema["name"], inner, schema.key?(:strict) ? schema[:strict] : schema["strict"]]
+      end
+
       def normalize_capability_override(override)
         return override if override.is_a?(Capabilities)
         return @capabilities.with(Profiles.normalize_overrides(override)) if @capabilities && override.is_a?(Hash)

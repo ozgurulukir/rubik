@@ -2,6 +2,7 @@
 
 require "json"
 require_relative "../platform"
+require_relative "content_blocks"
 
 module Rubik
   module LLM
@@ -119,6 +120,29 @@ module Rubik
         default
       end
 
+      # Honor top-level strict:true on a pre-formatted passthrough tool by
+      # copying it into its wire location: OpenAI nests it under
+      # function.strict, Anthropic carries it top-level. Caller hashes are
+      # dup'd, never mutated. Key spelling follows the existing key style.
+      def passthrough_strict(tool, nested_key)
+        strict = tool.key?(:strict) ? tool[:strict] : tool["strict"]
+        return tool unless strict == true
+
+        copy = tool.dup
+        if nested_key
+          fn_key = tool.key?(nested_key) ? nested_key : nested_key.to_s
+          fn = tool[fn_key]
+          return tool unless fn.is_a?(Hash)
+
+          fn_copy = fn.dup
+          fn_copy[fn_copy.keys.any?(String) ? "strict" : :strict] = true
+          copy[fn_key] = fn_copy
+        else
+          copy[tool.keys.any?(String) ? "strict" : :strict] = true
+        end
+        copy
+      end
+
       # [] is truthy in Ruby but must count as absent: strict providers
       # reject "tool_calls": [] / "content": [] shapes (issue #885).
       def tool_calls_present?(tcs)
@@ -127,8 +151,9 @@ module Rubik
 
       # An assistant row with neither content nor calls is an empty shell;
       # sending it earns a strict-provider 400, so formatters skip it.
+      # Issue #889: an empty Array must count as empty (its to_s never is).
       def empty_assistant_shell?(role, content, tcs)
-        role == "assistant" && !tool_calls_present?(tcs) && (content.nil? || content.to_s.empty?)
+        role == "assistant" && !tool_calls_present?(tcs) && ContentBlocks.empty?(content)
       end
 
       # Wire id for a tool-result row (issue #885): an explicit id wins and
@@ -191,7 +216,7 @@ module Rubik
               }
             end
             msg = { "role" => "assistant", "tool_calls" => formatted_tcs }
-            msg["content"] = content if content && !content.empty?
+            msg["content"] = ContentBlocks.translate(content, :openai) unless ContentBlocks.empty?(content)
             formatted << msg
           elsif role == "tool"
             if tool_native
@@ -200,30 +225,33 @@ module Rubik
               formatted << {
                 "role" => "tool",
                 "tool_call_id" => call_id,
-                "content" => content
+                # OpenAI tool messages accept text only — image/file parts
+                # would be invalid there, so project to plain text.
+                "content" => ContentBlocks.text_of(content)
               }
             else
               # Tool-native olmayan modeller için prefix'li user mesajı (Plan 85 D-5)
               tool_name = (m[:tool_name] || m["tool_name"]).to_s
               label = tool_name.empty? ? "Tool" : tool_name
-              formatted << { "role" => "user", "content" => "[Tool result: #{label}]\n#{content}" }
+              formatted << { "role" => "user", "content" => "[Tool result: #{label}]\n#{ContentBlocks.text_of(content)}" }
             end
           elsif role == "system"
+            sys_text = ContentBlocks.text_of(content)
             formatted << if idx.zero? || mid_system_inline
-                           { "role" => "system", "content" => content }
+                           { "role" => "system", "content" => sys_text }
                          else
                            # Strict endpoints like DeepSeek/Groq reject mid-conversation system messages.
                            # Issue #886: profiles whose dialect accepts inline system rows
                            # (mid_system_role: inline) keep the role; the default as_user
                            # rewrite preserves the historical payload.
-                           { "role" => "user", "content" => "[System Notification]\n#{content}" }
+                           { "role" => "user", "content" => "[System Notification]\n#{sys_text}" }
                          end
           else
             next if empty_assistant_shell?(role, content, tcs)
 
             formatted << {
               "role" => role,
-              "content" => content
+              "content" => ContentBlocks.translate(content, :openai)
             }
           end
         end
@@ -235,19 +263,23 @@ module Rubik
 
         tools.map do |tool|
           if tool.key?(:function) || tool.key?("function")
-            tool
+            passthrough_strict(tool, :function)
           else
             fn_name = tool[:name] || tool["name"]
             fn_desc = tool[:description] || tool["description"]
             fn_params = tool[:params_schema] || tool["params_schema"] || tool[:parameters] || tool["parameters"] || { type: "object", properties: {} }
 
+            fn = {
+              name: fn_name,
+              description: fn_desc,
+              parameters: fn_params
+            }
+            # Issue #889: per-tool strict mode rides along when declared.
+            strict = tool.key?(:strict) ? tool[:strict] : tool["strict"]
+            fn[:strict] = true if strict == true
             {
               type: "function",
-              function: {
-                name: fn_name,
-                description: fn_desc,
-                parameters: fn_params
-              }
+              function: fn
             }
           end
         end
@@ -345,7 +377,11 @@ module Rubik
           if role == "assistant" && (tool_calls_present?(tcs) || !rblocks.empty?)
             content_blocks = []
             content_blocks.concat(rblocks)
-            content_blocks << { "type" => "text", "text" => content } if content && !content.empty?
+            if content.is_a?(Array)
+              content_blocks.concat(ContentBlocks.translate(content, :anthropic))
+            elsif content && !content.empty?
+              content_blocks << { "type" => "text", "text" => content }
+            end
             (tcs || []).each_with_index do |tc, call_index|
               # Id-less legacy rows get a positional id (issue #885):
               # deterministic across requests, unique within one history.
@@ -361,7 +397,7 @@ module Rubik
             formatted << { "role" => "assistant", "content" => content_blocks }
           elsif role == "tool"
             call_id = resolve_tool_result_id(m, pending_call_ids, idx)
-            block = { "type" => "tool_result", "tool_use_id" => call_id, "content" => content }
+            block = { "type" => "tool_result", "tool_use_id" => call_id, "content" => ContentBlocks.translate(content, :anthropic) }
             prev = formatted.last
             # Plan 61 D-6: parallel tool results must land in ONE user
             # message — the API rejects consecutive user turns.
@@ -375,19 +411,24 @@ module Rubik
           else
             next if empty_assistant_shell?(role, content, tcs)
 
+            wire = ContentBlocks.translate(content, :anthropic)
             prev = formatted.last
             # Consecutive plain same-role turns (compaction summaries,
             # restored histories) are merged to keep strict role alternation.
             if prev.is_a?(Hash) && prev["role"] == role && !role.to_s.empty? && role != "system"
-              if prev["content"].is_a?(String)
-                prev["content"] = "#{prev['content']}\n\n#{content}"
-              elsif !content.to_s.empty?
+              if prev["content"].is_a?(String) && wire.is_a?(String)
+                prev["content"] = "#{prev['content']}\n\n#{wire}"
+              elsif prev["content"].is_a?(String) && wire.is_a?(Array)
+                prev["content"] = [{ "type" => "text", "text" => prev["content"] }] + wire
+              elsif prev["content"].is_a?(Array) && wire.is_a?(String)
                 # A tool_result block array must never be stringified —
                 # fold the plain text in as an extra content block.
-                prev["content"] << { "type" => "text", "text" => content }
+                prev["content"] << { "type" => "text", "text" => wire } unless wire.empty?
+              elsif prev["content"].is_a?(Array) && wire.is_a?(Array)
+                prev["content"].concat(wire)
               end
             else
-              formatted << { "role" => role, "content" => content }
+              formatted << { "role" => role, "content" => wire }
             end
           end
         end
@@ -399,7 +440,7 @@ module Rubik
 
         tools.map do |tool|
           if tool.key?(:input_schema) || tool.key?("input_schema")
-            tool
+            passthrough_strict(tool, nil)
           else
             fn = tool[:function] || tool["function"]
             name = fn ? (fn[:name] || fn["name"]) : (tool[:name] || tool["name"])
@@ -409,11 +450,14 @@ module Rubik
                      else
                        tool[:params_schema] || tool["params_schema"] || tool[:parameters] || tool["parameters"] || {}
                      end
-            {
+            formatted_tool = {
               name: name,
               description: desc,
               input_schema: schema
             }
+            strict = tool.key?(:strict) ? tool[:strict] : tool["strict"]
+            formatted_tool[:strict] = true if strict == true
+            formatted_tool
           end
         end
       end
@@ -508,7 +552,7 @@ module Rubik
             # Prefix ile modelin tool sonucunu kullanıcı mesajıyla karıştırmaması
             # sağlanır. Ollama native tool calling'i olmayan modeller için açık
             # etiket kritik (Plan 85 D-1).
-            prefixed_content = "[Tool result: #{label}]\n#{content}"
+            prefixed_content = "[Tool result: #{label}]\n#{ContentBlocks.text_of(content)}"
             formatted << {
               "role" => "user",
               "content" => prefixed_content
@@ -524,14 +568,14 @@ module Rubik
               }
             end
             msg = { "role" => "assistant", "tool_calls" => formatted_tcs }
-            msg["content"] = content if content && !content.empty?
+            msg["content"] = ContentBlocks.text_of(content) unless ContentBlocks.empty?(content)
             formatted << msg
           elsif empty_assistant_shell?(role, content, tcs)
             next
           else
             formatted << {
               "role" => role,
-              "content" => content
+              "content" => ContentBlocks.text_of(content)
             }
           end
         end

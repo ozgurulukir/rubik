@@ -130,4 +130,43 @@ class TestConversationRows < Minitest::Test
     )
     assert_equal [{ type: "thinking", thinking: "t", signature: "s" }], symbol_keyed[:reasoning_blocks]
   end
+
+  # B2/S9/S10: non-String text values escape via to_s; symbol-keyed text
+  # blocks are rebuilt with stringified keys (no unescaped :text twin);
+  # String entries wrap as escaped text blocks, other non-Hash entries drop.
+  def test_sanitize_escapes_non_string_and_symbol_keyed_text_blocks
+    row = Rows.sanitize_dialogue_turn(
+      { role: "user", content: [
+        { type: :text, text: "a<b>" },
+        { "type" => "text", "text" => 123 },
+        "plain <x>",
+        123, nil,
+        { "type" => "image", "url" => "u" }
+      ] }
+    )
+
+    assert_equal [
+      { "type" => :text, "text" => "a&lt;b&gt;" },
+      { "type" => "text", "text" => "123" },
+      { "type" => "text", "text" => "plain &lt;x&gt;" },
+      { "type" => "image", "url" => "u" }
+    ], row[:content]
+    refute row[:content].first.key?(:text), "symbol-keyed block must not keep an unescaped :text twin"
+  end
+
+  # B4: appending a notice to a block-array row appends a text block on a
+  # new Array (the caller's original array is not mutated).
+  def test_append_notice_on_block_array_row_appends_text_block
+    original = [{ "type" => "text", "text" => "hi" }]
+    history = [{ role: "user", content: original }]
+
+    Rows.append_notice!(history, "NOTICE")
+
+    assert_equal [{ "type" => "text", "text" => "hi" }, { "type" => "text", "text" => "NOTICE" }], history.last[:content]
+    assert_equal 1, original.size, "the caller's original content array must not be mutated"
+
+    string_keyed = [{ "role" => "user", "content" => [{ "type" => "text", "text" => "hi" }] }]
+    Rows.append_notice!(string_keyed, "NOTICE")
+    assert_equal [{ "type" => "text", "text" => "hi" }, { "type" => "text", "text" => "NOTICE" }], string_keyed.last["content"]
+  end
 end

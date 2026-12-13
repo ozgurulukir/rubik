@@ -188,7 +188,8 @@ providers:
     # supports_temperature, reasoning (none|effort|adaptive|budget),
     # stream_usage, prompt_caching, mid_system_role (inline|as_user),
     # split_stream_index, replay_reasoning, context_limit,
-    # max_output_tokens, tool_native — ve modelin kendi `capabilities:`
+    # max_output_tokens, tool_native, structured_output, tool_choice,
+    # parallel_tool_calls — ve modelin kendi `capabilities:`
     # girişi (models[]) ikisini de yener. Çözülen profil kimliği her
     # istekte debug seviyesinde loglanır. Not: type: anthropic için
     # `endpoint` aynen kullanılan tam Messages URL'idir (path eklenmez) —

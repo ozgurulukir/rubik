@@ -14,12 +14,14 @@ module Rubik
       FIELDS = [
         :profile_id, :endpoint_path, :token_param, :supports_temperature, :reasoning,
         :stream_usage, :prompt_caching, :mid_system_role, :split_stream_index,
-        :replay_reasoning, :context_limit, :max_output_tokens, :tool_native
+        :replay_reasoning, :context_limit, :max_output_tokens, :tool_native,
+        :structured_output, :tool_choice, :parallel_tool_calls
       ].freeze
       REASONING_MODES = [:none, :effort, :adaptive, :budget].freeze
       MID_SYSTEM_ROLES = [:inline, :as_user].freeze
       BOOLEAN_FIELDS = [
-        :supports_temperature, :stream_usage, :prompt_caching, :split_stream_index, :replay_reasoning, :tool_native
+        :supports_temperature, :stream_usage, :prompt_caching, :split_stream_index, :replay_reasoning, :tool_native,
+        :structured_output, :tool_choice, :parallel_tool_calls
       ].freeze
 
       attr_reader(*FIELDS)
@@ -27,7 +29,7 @@ module Rubik
       def initialize(profile_id: "generic", endpoint_path: nil, token_param: "max_tokens", supports_temperature: true,
                      reasoning: :none, stream_usage: true, prompt_caching: false, mid_system_role: :as_user,
                      split_stream_index: false, replay_reasoning: false, context_limit: nil, max_output_tokens: nil,
-                     tool_native: true)
+                     tool_native: true, structured_output: false, tool_choice: false, parallel_tool_calls: false)
         @profile_id = profile_id.to_s
         endpoint_path_str = endpoint_path&.to_s
         @endpoint_path = endpoint_path_str.nil? || endpoint_path_str.strip.empty? ? nil : endpoint_path_str
@@ -42,6 +44,9 @@ module Rubik
         @context_limit = self.class.positive_int(context_limit)
         @max_output_tokens = self.class.positive_int(max_output_tokens)
         @tool_native = self.class.truthy(tool_native)
+        @structured_output = self.class.truthy(structured_output)
+        @tool_choice = self.class.truthy(tool_choice)
+        @parallel_tool_calls = self.class.truthy(parallel_tool_calls)
         freeze
       end
 
@@ -120,7 +125,8 @@ module Rubik
           models: [], hosts: [], connect: nil
         },
         "openai" => {
-          fields: { endpoint_path: "/v1/chat/completions", context_limit: 128_000, max_output_tokens: 16_384 },
+          fields: { endpoint_path: "/v1/chat/completions", context_limit: 128_000, max_output_tokens: 16_384,
+                    structured_output: true, tool_choice: true, parallel_tool_calls: true },
           models: [
             [/\Agpt-5\b/i, OPENAI_REASONING_OVERRIDE],
             [/\Ao[134](?:-[a-z0-9]+)?\b/i, OPENAI_REASONING_OVERRIDE]
@@ -131,7 +137,8 @@ module Rubik
         "anthropic" => {
           fields: {
             endpoint_path: "/v1/messages", reasoning: :none, prompt_caching: true, replay_reasoning: true,
-            mid_system_role: :inline, context_limit: 200_000, max_output_tokens: 16_384
+            mid_system_role: :inline, context_limit: 200_000, max_output_tokens: 16_384,
+            structured_output: true, tool_choice: true
           },
           models: [
             [/claude-3-7-sonnet/i, { reasoning: :budget }],

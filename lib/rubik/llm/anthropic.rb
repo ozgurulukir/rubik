@@ -2,6 +2,7 @@
 
 require_relative "provider"
 require_relative "client"
+require_relative "content_blocks"
 require_relative "formatter"
 require_relative "message_sanitizer"
 require_relative "profiles"
@@ -106,7 +107,7 @@ module Rubik
         # never sent inline.
         system_msgs, user_msgs = messages.partition { |m| m[:role] == "system" || m["role"] == "system" }
 
-        system_text = system_msgs.map { |m| m[:content] || m["content"] }.join("\n\n")
+        system_text = system_msgs.map { |m| ContentBlocks.text_of(m[:content] || m["content"]) }.join("\n\n")
         caps = capabilities_for(target_model, opts)
         log_capabilities(caps, target_model)
         payload = build_payload(target_model, user_msgs, system_text, opts, stream: false, capabilities: caps)
@@ -213,7 +214,7 @@ module Rubik
         # `system` field is allowed, so multiple system messages are
         # deliberately joined here rather than passed inline.
         system_msgs, user_msgs = messages.partition { |m| m[:role] == "system" || m["role"] == "system" }
-        system_text = system_msgs.map { |m| m[:content] || m["content"] }.join("\n\n")
+        system_text = system_msgs.map { |m| ContentBlocks.text_of(m[:content] || m["content"]) }.join("\n\n")
 
         caps = capabilities_for(target_model, opts)
         log_capabilities(caps, target_model)
@@ -292,6 +293,22 @@ module Rubik
             payload[:tools] = tools
           end
         end
+        # Issue #889: tool_choice control, sent only when the profile
+        # supports it AND tools are present. Anthropic has no
+        # parallel_tool_calls equivalent, so none is ever emitted. The
+        # choice is validated whenever supplied (fail loud on bad values).
+        if opts.key?(:tool_choice) && !opts[:tool_choice].nil?
+          normalized_choice = anthropic_tool_choice(opts[:tool_choice])
+          payload[:tool_choice] = normalized_choice if caps.tool_choice && payload[:tools] && !payload[:tools].empty?
+        end
+        # Issue #889: structured output via output_config.format (merged
+        # here and in the thinking branch so effort/format coexist).
+        if opts[:response_schema]
+          assert_structured_output_supported!(caps, opts)
+          _name, schema, _strict = response_schema_parts(opts[:response_schema])
+          payload[:output_config] = (payload[:output_config] || {}).merge(format: { type: "json_schema", schema: schema })
+        end
+
         # Incremental breakpoint on the newest turn so a retry reuses the
         # cached conversation prefix instead of re-billing full history.
         stamp_last_message_cache_control!(payload[:messages]) if caching
@@ -340,7 +357,7 @@ module Rubik
             # Adaptive models reject the legacy form outright, and for
             # unrecognized names adaptive is the modern-generation default.
             payload[:thinking] = { type: "adaptive" }
-            payload[:output_config] = { effort: "high" }
+            payload[:output_config] = (payload[:output_config] || {}).merge(effort: "high")
           end
         end
 
@@ -376,6 +393,25 @@ module Rubik
 
       def format_tools(tools)
         @formatter.format_tools(tools)
+      end
+
+      # Issue #889: normalize a tool_choice opt (auto|required|any|none|{name:})
+      # to the Anthropic wire shape. Anything else (including non-String/Hash
+      # values such as Integer or Array) raises ClientError, never TypeError.
+      def anthropic_tool_choice(choice)
+        if choice.is_a?(Hash)
+          name = choice[:name] || choice["name"]
+          return { type: "tool", name: name.to_s } unless name.nil? || name.to_s.strip.empty?
+        elsif choice.is_a?(String) || choice.is_a?(Symbol)
+          case choice.to_s
+          when "required", "any" then return { type: "any" }
+          when "none" then return { type: "none" }
+          when "auto" then return { type: "auto" }
+          end
+        end
+
+        raise ClientError, "Cannot use tool_choice #{choice.inspect} because it is not a supported value. " \
+                           "To fix, pass 'auto', 'required', 'any', 'none', or a hash with a non-empty :name (e.g. {name: 'calc'})."
       end
 
       # An explicit per-call opts[:endpoint] (tests/proxies) wins over the
