@@ -210,6 +210,12 @@ class TestLLMProvider < Minitest::Test
     assert_equal "https://api.anthropic.com/v1/messages", Rubik::LLM::AnthropicProvider.new.endpoint
     assert_equal "https://api.anthropic.com/v1/messages", Rubik::LLM::AnthropicProvider.new(endpoint: nil).endpoint
     assert_equal "https://api.anthropic.com/v1/messages", Rubik::LLM::AnthropicProvider.new(endpoint: "").endpoint
+    # Whitespace-only is blank too, and surrounding whitespace is stripped
+    # (mirroring OpenAICompatibleProvider.normalize_endpoint) so a padded
+    # config value never reaches the HTTP client verbatim.
+    assert_equal "https://api.anthropic.com/v1/messages", Rubik::LLM::AnthropicProvider.new(endpoint: "   ").endpoint
+    assert_equal "https://gw.example.internal/v1/messages",
+                 Rubik::LLM::AnthropicProvider.new(endpoint: "  https://gw.example.internal/v1/messages  ").endpoint
     assert_equal "https://gw.example.internal/v1/messages",
                  Rubik::LLM::AnthropicProvider.new(endpoint: "https://gw.example.internal/v1/messages").endpoint
   end
@@ -228,10 +234,12 @@ class TestLLMProvider < Minitest::Test
       provider.complete([{ role: "user", content: "hi" }])
       provider.complete([{ role: "user", content: "hi" }], { endpoint: "https://explicit.example/v1/messages" })
       provider.complete([{ role: "user", content: "hi" }], { endpoint: "" })
+      provider.complete([{ role: "user", content: "hi" }], { endpoint: "   " })
     end
 
     assert_equal ["https://gw.example.internal/v1/messages",
                   "https://explicit.example/v1/messages",
+                  "https://gw.example.internal/v1/messages",
                   "https://gw.example.internal/v1/messages"], urls
   end
 

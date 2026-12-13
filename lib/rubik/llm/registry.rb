@@ -93,9 +93,18 @@ module Rubik
           )
         end
         if @providers["anthropic"].instance_of?(AnthropicProvider)
+          # Forward every credential/identity field the recreation would
+          # otherwise drop: refresh_llm_registry! reloads on any
+          # providers.* change, and a dynamically registered anthropic
+          # provider (no config spec to rebuild it from) must keep its
+          # name, key source, and formatter across the reload.
           @providers["anthropic"] = AnthropicProvider.new(
+            name: @providers["anthropic"]&.name,
             model: @providers["anthropic"]&.model || "claude-sonnet-5-5",
             endpoint: @providers["anthropic"]&.endpoint,
+            formatter: @providers["anthropic"]&.formatter,
+            api_key: @providers["anthropic"]&.api_key,
+            api_key_env: @providers["anthropic"]&.api_key_env,
             headers: global_headers
           )
         end

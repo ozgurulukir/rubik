@@ -92,6 +92,32 @@ class TestLlmEndpointHardening < Minitest::Test
     assert_equal "https://api.anthropic.com/v1/messages", registry.get("anthropic").endpoint
   end
 
+  # refresh_llm_registry! reloads via load_from_config on any providers.*
+  # change; the builtin recreation must not drop the identity/credentials
+  # of a dynamically registered anthropic provider that has no config spec
+  # to rebuild it from.
+  def test_load_from_config_reload_preserves_dynamically_registered_anthropic_credentials
+    config = new_config
+    registry = Rubik::LLM::Registry.new(config)
+    formatter = Rubik::LLM::AnthropicFormatter.new
+    registry.register("anthropic", Rubik::LLM::AnthropicProvider.new(
+                                     name: "anthropic",
+                                     endpoint: "https://gw.example.internal/v1/messages",
+                                     formatter: formatter,
+                                     api_key: "DYN-KEY",
+                                     api_key_env: "DYN_ANTHROPIC_KEY_ENV"
+                                   ))
+
+    registry.load_from_config(config)
+
+    reloaded = registry.get("anthropic")
+    assert_equal "anthropic", reloaded.name
+    assert_equal "https://gw.example.internal/v1/messages", reloaded.endpoint
+    assert_equal "DYN-KEY", reloaded.api_key
+    assert_equal "DYN_ANTHROPIC_KEY_ENV", reloaded.api_key_env
+    assert_same formatter, reloaded.formatter
+  end
+
   # Same #556/#675 precedence as the openai branch: the registered
   # provider's endpoint (and key) win over a stale role-spec copy.
   def test_get_for_anthropic_prefers_registered_endpoint_over_role_spec

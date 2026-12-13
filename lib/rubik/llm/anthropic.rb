@@ -45,8 +45,10 @@ module Rubik
         @model = model
         # The endpoint is the full Messages URL, used verbatim (no path
         # appending, unlike the OpenAI-compatible providers). Blank values
-        # from config forwarding fall back to the public endpoint.
-        @endpoint = endpoint.nil? || endpoint.to_s.empty? ? DEFAULT_ENDPOINT : endpoint
+        # from config forwarding fall back to the public endpoint; surrounding
+        # whitespace is stripped, mirroring normalize_endpoint.
+        cleaned_endpoint = endpoint.to_s.strip
+        @endpoint = cleaned_endpoint.empty? ? DEFAULT_ENDPOINT : cleaned_endpoint
         @formatter = formatter || AnthropicFormatter.new
         @headers = headers || {}
         # Plan: Anthropic api_key / api_key_env were silently dropped from the
@@ -337,8 +339,8 @@ module Rubik
       # instance endpoint; blank values are treated as absent so an empty
       # string never reaches the HTTP client.
       def resolve_endpoint(opts)
-        ep = opts[:endpoint]
-        return ep unless ep.nil? || ep.to_s.empty?
+        ep = opts[:endpoint].to_s.strip
+        return ep unless ep.empty?
 
         @endpoint
       end
