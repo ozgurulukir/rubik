@@ -58,20 +58,85 @@ class TestChunkAssembler < Minitest::Test
 
   # Plan 85 / InternLM: lmdeploy streaming aynı index'i yeni bir call için
   # yeniden kullanabilir (aynı index, farklı id). Eski davranış arguments'ları
-  # tek args_json'e karıştırıp bozuk JSON üretiyordu; artık farklı id → ayrı slot.
+  # tek args_json'e karıştırıp bozuk JSON üretiyordu; farklı id → ayrı slot.
+  # Issue #878: split artık yalnızca split_on_new_id: true iken (lmdeploy/
+  # InternLM capability'si) açılır; varsayılan merge'dir (bkz. rotation testi).
   def test_same_index_new_call_id_splits_into_two_calls
     chunks = [
       Rubik::LLM::Chunk.new(tool_use_delta: { "index" => 0, "id" => "tA", "name" => "list_files", "arguments_delta" => '{"path":"."}' }),
       Rubik::LLM::Chunk.new(tool_use_delta: { "index" => 0, "id" => "tB", "name" => "read_file",   "arguments_delta" => '{"path":"a.rb"' }),
       Rubik::LLM::Chunk.new(tool_use_delta: { "index" => 0, "id" => "tB",                          "arguments_delta" => ',"line":10}' })
     ]
-    res = Rubik::LLM::ChunkAssembler.build(chunks)
+    res = Rubik::LLM::ChunkAssembler.build(chunks, split_on_new_id: true)
     assert_equal 2, res.tool_calls.size
     assert_equal "list_files", res.tool_calls[0]["tool"]
     assert_equal "read_file", res.tool_calls[1]["tool"]
     # arguments karışmamalı: tB iki delta ile birleşir, tA ayrı kalır.
     assert_equal({ "path" => "." }, res.tool_calls[0]["args"])
     assert_equal({ "path" => "a.rb", "line" => 10 }, res.tool_calls[1]["args"])
+  end
+
+  # Issue #876: çoğu OpenAI-compatible stream aynı index'te kalan call'ın
+  # id'sini döndürür (rotation). Varsayılan (split_on_new_id: false) ile aynı
+  # index + dönen id TEK call'a birleşir: ilk id kazanır, arguments parçaları
+  # arka arkaya eklenir ve geçerli JSON'a parse olur. Aynı chunk'lar
+  # split_on_new_id: true ile iki call verir (iki polarite de pinli).
+  def test_rotated_id_same_index_merges_by_default_and_splits_when_opted_in
+    chunks = [
+      Rubik::LLM::Chunk.new(tool_use_delta: { "index" => 0, "id" => "r1", "name" => "read_file", "arguments_delta" => '{"path":' }),
+      Rubik::LLM::Chunk.new(tool_use_delta: { "index" => 0, "id" => "r2", "name" => "read_file", "arguments_delta" => '"a.rb",' }),
+      Rubik::LLM::Chunk.new(tool_use_delta: { "index" => 0, "id" => "r2", "arguments_delta" => '"line":10}' })
+    ]
+
+    merged = Rubik::LLM::ChunkAssembler.build(chunks)
+    assert_equal 1, merged.tool_calls.size
+    assert_equal "r1", merged.tool_calls[0]["id"], "first id wins on rotation merge"
+    assert_equal "read_file", merged.tool_calls[0]["tool"]
+    assert_equal({ "path" => "a.rb", "line" => 10 }, merged.tool_calls[0]["args"])
+
+    split = Rubik::LLM::ChunkAssembler.build(chunks, split_on_new_id: true)
+    assert_equal 2, split.tool_calls.size
+    assert_equal "r1", split.tool_calls[0]["id"]
+    assert_equal "r2", split.tool_calls[1]["id"]
+  end
+
+  # Issue #878 edge: BaseProvider#complete, predicate'i Assembler'a taşır.
+  # Adsız/generic provider dönen id'yi birleştirir (1 call); adı "internlm"
+  # ya da "lmdeploy" olan provider aynı index'i yeni call sayıp böler (2 call).
+  def test_base_provider_complete_merges_rotated_ids_unless_internlm_or_lmdeploy
+    rotating_chunks = lambda do
+      [
+        Rubik::LLM::Chunk.new(tool_use_delta: { "index" => 0, "id" => "r1", "name" => "read_file", "arguments_delta" => '{"path":"a.rb"}' }),
+        Rubik::LLM::Chunk.new(tool_use_delta: { "index" => 0, "id" => "r2", "name" => "read_file", "arguments_delta" => "" })
+      ]
+    end
+    build_provider = lambda do |provider_name|
+      chunks = rotating_chunks.call
+      Class.new(Rubik::LLM::BaseProvider) do
+        define_method(:name) { provider_name } if provider_name
+        define_method(:stream_chat) do |_messages, _opts = {}, &block|
+          return chunks.to_enum unless block
+
+          chunks.each { |c| block.call(c) }
+        end
+      end.new
+    end
+
+    generic = build_provider.call(nil)
+    refute generic.reuses_stream_index_for_new_call?
+    assert_equal 1, generic.complete([{ role: "user", content: "hi" }]).tool_calls.size
+
+    internlm = build_provider.call("internlm")
+    assert internlm.reuses_stream_index_for_new_call?
+    assert_equal 2, internlm.complete([{ role: "user", content: "hi" }]).tool_calls.size
+
+    assert build_provider.call("InternLM").reuses_stream_index_for_new_call?,
+           "ProviderKey.derive downcases the explicit name"
+
+    lmdeploy = build_provider.call("lmdeploy")
+    assert lmdeploy.reuses_stream_index_for_new_call?,
+           "the lmdeploy server name is the other index-reusing spelling"
+    assert_equal 2, lmdeploy.complete([{ role: "user", content: "hi" }]).tool_calls.size
   end
 
   # ID'siz başlayan call'a ID sonradan gelirse, bu yeni bir call değil aynı call'dır
@@ -136,7 +201,8 @@ class TestChunkAssembler < Minitest::Test
   end
 
   # Red-team B2: content_block_start (Anthropic-style) yolu da aynı index üzerinde
-  # farklı id geldiğinde ayrı slot açmalı — tool_use_delta ile tutarlı.
+  # farklı id geldiğinde ayrı slot açmalı — tool_use_delta ile tutarlı
+  # (issue #878: split_on_new_id: true iken).
   def test_content_block_start_same_index_new_id_splits
     chunks = [
       Rubik::LLM::Chunk.new(raw: { "type" => "content_block_start", "index" => 0,
@@ -144,7 +210,7 @@ class TestChunkAssembler < Minitest::Test
       Rubik::LLM::Chunk.new(raw: { "type" => "content_block_start", "index" => 0,
                                    "content_block" => { "type" => "tool_use", "id" => "cB", "name" => "read_file" } })
     ]
-    res = Rubik::LLM::ChunkAssembler.build(chunks)
+    res = Rubik::LLM::ChunkAssembler.build(chunks, split_on_new_id: true)
     assert_equal 2, res.tool_calls.size
     assert_equal "list_files", res.tool_calls[0]["tool"]
     assert_equal "read_file", res.tool_calls[1]["tool"]
@@ -259,7 +325,7 @@ class TestChunkAssembler < Minitest::Test
   end
 
   def test_golden_composite_key_slot_split
-    res = Rubik::LLM::ChunkAssembler.build(fixture_b_chunks)
+    res = Rubik::LLM::ChunkAssembler.build(fixture_b_chunks, split_on_new_id: true)
     assert_equal [
       { "id" => "tA", "tool" => "list_files", "args" => { "path" => "." } },
       { "id" => "tB", "tool" => "read_file", "args" => { "path" => "a.rb", "line" => 10 } }
@@ -270,7 +336,7 @@ class TestChunkAssembler < Minitest::Test
   end
 
   def test_golden_raw_paths_produce_wholesale_args
-    res = Rubik::LLM::ChunkAssembler.build(fixture_c_chunks)
+    res = Rubik::LLM::ChunkAssembler.build(fixture_c_chunks, split_on_new_id: true)
     assert_equal [
       { "id" => "cA", "tool" => "list_files", "args" => {} },
       { "id" => "m1", "tool" => "run_tests", "args" => { "suite" => "unit" } }
@@ -288,7 +354,7 @@ class TestChunkAssembler < Minitest::Test
 
   def test_golden_malformed_and_degenerate_paths
     received = []
-    res = Rubik::LLM::ChunkAssembler.build(fixture_e_chunks, on_malformed_args: ->(tool, frag) { received << [tool, frag] })
+    res = Rubik::LLM::ChunkAssembler.build(fixture_e_chunks, split_on_new_id: true, on_malformed_args: ->(tool, frag) { received << [tool, frag] })
     assert_equal [["run_tests", '{"trunc']], received
     assert_equal({}, res.tool_calls[0]["args"])
     assert_empty res.tool_calls[1..]
@@ -307,8 +373,8 @@ class TestChunkAssembler < Minitest::Test
       "E: malformed+degenerate" => fixture_e_chunks
     }
     fixtures.each do |label, chunks|
-      via_build = Rubik::LLM::ChunkAssembler.build(chunks, streamed: true)
-      asm = Rubik::LLM::Chunk::Assembler.new
+      via_build = Rubik::LLM::ChunkAssembler.build(chunks, streamed: true, split_on_new_id: true)
+      asm = Rubik::LLM::Chunk::Assembler.new(split_on_new_id: true)
       chunks.each { |c| asm.push(c) }
       via_incremental = asm.finish(streamed: true)
 
