@@ -63,6 +63,20 @@ class TestLLMRetry < Minitest::Test
     assert delays.uniq.size > 1, "Delays should include jitter"
   end
 
+  # Issue #890: provider request ids ride on ClientError for support tickets.
+  def test_request_id_attached_to_client_error
+    http = FakeHttp.new([FakeResponse.new(500, "boom", { "x-request-id" => "req-abc-123" })])
+    error = assert_raises(Rubik::LLM::ClientError) do
+      Rubik::LLM::HTTPClient.post_json(
+        "https://api.example.com/v1/chat", payload: { model: "test" },
+        max_retries: 0, http_factory: ->(_uri) { http }
+      )
+    end
+
+    assert_equal "req-abc-123", error.request_id
+    assert_includes error.message, "request-id: req-abc-123"
+  end
+
   def test_wall_clock_cap_terminates_retry_early
     http = FakeHttp.new([
                           FakeResponse.new(503, "unavailable"),
