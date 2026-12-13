@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "provider_key"
+
 module Rubik
   module LLM
     # Aggregate response from a blocking `#complete` call.
@@ -99,7 +101,7 @@ module Rubik
       # sufficient and must keep tool calls intact — a stream-only provider
       # routed through batch mode may not lose them.
       def complete(messages, opts = {})
-        assembler = Rubik::LLM::Chunk::Assembler.new
+        assembler = Rubik::LLM::Chunk::Assembler.new(split_on_new_id: reuses_stream_index_for_new_call?)
         # Re-route through #stream_chat so we never duplicate provider logic.
         result = stream_chat(messages, opts) { |chunk| assembler.push(chunk) }
         # If the provider returned an Enumerator (no block given), drain it.
@@ -116,6 +118,25 @@ module Rubik
       # that has not opted in never emits a field the API would reject.
       def supports_prompt_caching?
         false
+      end
+
+      # Whether this provider genuinely reuses a stream index for a NEW
+      # logical call mid-stream (same index, different id) — when true the
+      # assembler opens a composite slot per id instead of merging into the
+      # base slot. Most OpenAI-compatible streams use one index per call and a
+      # stable id for the whole call, so a *changed* id at the same index is a
+      # rotated id for the same logical call (#876) and must merge. lmdeploy/
+      # InternLM is the documented exception: it genuinely reuses an index for
+      # a NEW call (Plan 85), so only "internlm" (via ProviderKey.derive, the
+      # identity SSOT — lmdeploy users instantiate generic
+      # OpenAICompatibleProvider with name: "internlm") keeps the split.
+      # Unknown/custom providers therefore merge on rotation — a deliberate,
+      # documented behavior change for non-internlm providers (previously
+      # everyone split), trading the theoretical "custom provider reuses
+      # index" risk for correct #876 handling; this predicate remains the
+      # opt-in seam (a custom provider subclass can override to true).
+      def reuses_stream_index_for_new_call?
+        Rubik::LLM::ProviderKey.derive(self) == "internlm"
       end
 
       # Token estimator: 3.8 chars/token matches Rubik::Prompt::TokenEstimator

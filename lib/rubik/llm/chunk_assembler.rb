@@ -25,7 +25,13 @@ module Rubik
       # as one raw message and one delta with DIFFERENT ids, the resulting
       # slot order may differ; runtime matching is by call id, not order.
       class Assembler
-        def initialize
+        # split_on_new_id: only providers that genuinely reuse a stream
+        # index for a NEW logical call (lmdeploy/InternLM, Plan 85) opt in
+        # via BaseProvider#reuses_stream_index_for_new_call? (#878). Default
+        # false merges a rotated id at the same index into the base slot
+        # (#876: one index per call, stable-or-rotating id for the call).
+        def initialize(split_on_new_id: false)
+          @split_on_new_id = split_on_new_id == true
           @text = +""
           @thought = +""
           @tool_calls_map = {}
@@ -119,6 +125,13 @@ module Rubik
         # katıştırmak arguments'ları karıştırıp bozuk JSON'a yol açar. Boş/nil id bir
         # call'ı tanımlamaz — split'i tetiklemez.
         #
+        # Issue #878 gating: split yalnızca @split_on_new_id (provider'ın
+        # reuses_stream_index_for_new_call? capability'si) true ise açılır.
+        # Varsayılan false (#876): aynı index'te değişen id, aynı logical
+        # call'ın döndürülmüş id'sidir — base slot'ta birleşir (ilk id kazanır,
+        # args_json parçaları arka arkaya eklenir). Yalnızca lmdeploy/InternLM
+        # gerçekten aynı index'i yeni call için yeniden kullanır.
+        #
         # Red-team notları (bilinen sınırlar):
         # - B3: `tool_calls_map` insertion-order üretir; interleaved delta sırası
         #   `values` sırasını değiştirebilir. Runtime'da zararsızdır çünkü sonraki
@@ -130,7 +143,7 @@ module Rubik
         #   farklı key'ler ayrı kalır (çakışma yok, çünkü tam-string eşleşmesi).
         def resolve_slot(base_idx, d_id)
           key = base_idx
-          if @tool_calls_map.key?(base_idx) &&
+          if @split_on_new_id && @tool_calls_map.key?(base_idx) &&
              !d_id.nil? && !d_id.to_s.empty? &&
              !@tool_calls_map[base_idx]["id"].nil? &&
              @tool_calls_map[base_idx]["id"] != d_id
@@ -289,7 +302,9 @@ module Rubik
     # D-4). Single source of truth shared by Orchestrator::StreamManager
     # (live agent loop) and BaseProvider#complete (batch fallback for
     # stream-only providers), so both paths produce identical text,
-    # tool_calls and usage — provider-agnostic assembly is the invariant.
+    # tool_calls and usage — assembly is provider-agnostic *given* the
+    # split_on_new_id capability flag resolved at the BaseProvider/
+    # StreamManager edge (#878).
     #
     # Optional callbacks:
     #   estimate_history::  ->( ) { Integer }   input-token fallback (loop history estimate)
@@ -302,8 +317,8 @@ module Rubik
 
       # Plan 87 E-2: build feeds the chunk list through the incremental
       # Chunk::Assembler — one assembly logic, two consumption styles.
-      def build(chunks, streamed: false, estimate_history: nil, estimate_text: nil, on_malformed_args: nil)
-        assembler = Chunk::Assembler.new
+      def build(chunks, streamed: false, estimate_history: nil, estimate_text: nil, on_malformed_args: nil, split_on_new_id: false)
+        assembler = Chunk::Assembler.new(split_on_new_id: split_on_new_id)
         chunks.each { |chunk| assembler.push(chunk) }
         assembler.finish(
           streamed: streamed,
