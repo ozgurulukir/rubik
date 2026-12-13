@@ -69,7 +69,7 @@ class TestLLMRetry < Minitest::Test
     error = assert_raises(Rubik::LLM::ClientError) do
       Rubik::LLM::HTTPClient.post_json(
         "https://api.example.com/v1/chat", payload: { model: "test" },
-        max_retries: 0, http_factory: ->(_uri) { http }
+                                           max_retries: 0, http_factory: ->(_uri) { http }
       )
     end
 
