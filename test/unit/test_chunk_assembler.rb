@@ -153,6 +153,20 @@ class TestChunkAssembler < Minitest::Test
     assert_equal({ "path" => "." }, res.tool_calls[0]["args"])
   end
 
+  # Issue #885: two id-less streamed calls must both survive — nil ids
+  # skip the dedupe step instead of minting random ids that can collide
+  # (p≈1/9000 per pair) and silently drop the second call.
+  def test_two_id_less_streamed_calls_both_survive_with_nil_ids
+    chunks = [
+      Rubik::LLM::Chunk.new(tool_use_delta: { "index" => 0, "name" => "read_file", "arguments_delta" => '{"path":"a.rb"}' }),
+      Rubik::LLM::Chunk.new(tool_use_delta: { "index" => 1, "name" => "list_files", "arguments_delta" => '{"path":"."}' })
+    ]
+    res = Rubik::LLM::ChunkAssembler.build(chunks)
+    assert_equal 2, res.tool_calls.size
+    assert_equal([nil, nil], res.tool_calls.map { |tc| tc["id"] })
+    assert_equal(["read_file", "list_files"], res.tool_calls.map { |tc| tc["tool"] })
+  end
+
   # Duplicate-id guard: a gateway can emit the SAME call id at two stream
   # indexes (or via both the delta and raw channels). Two slots with one id
   # make strict Responses-style gateways reject the NEXT request ("Duplicate

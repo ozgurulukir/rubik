@@ -101,6 +101,57 @@ class TestLLMProvider < Minitest::Test
     end
   end
 
+  # Issue #885: batch parsers no longer mint random ids for id-less
+  # provider calls — nil flows to the orchestrator normalizer, the
+  # single minting authority that keeps ids unique across turns.
+  def test_batch_parsers_leave_id_less_tool_calls_with_nil_id
+    ollama_response = {
+      "message" => {
+        "content" => "",
+        "tool_calls" => [{ "function" => { "name" => "search", "arguments" => { "q" => "ruby" } } }]
+      }
+    }
+    Rubik::LLM::HTTPClient.stub :post_json, ollama_response do
+      res = Rubik::LLM::OllamaProvider.new.complete([{ role: "user", content: "hi" }])
+      assert_nil res.tool_calls.first["id"]
+      assert_equal "search", res.tool_calls.first["tool"]
+    end
+
+    openai_response = {
+      "choices" => [
+        { "message" => {
+          "content" => "",
+          "tool_calls" => [{ "function" => { "name" => "calculate", "arguments" => '{"expr":"1+1"}' } }]
+        } }
+      ],
+      "usage" => { "prompt_tokens" => 1, "completion_tokens" => 1 }
+    }
+    Rubik::LLM::HTTPClient.stub :post_json, openai_response do
+      provider = Rubik::LLM::OpenAICompatibleProvider.new(
+        endpoint: "https://api.deepseek.com", api_key: "sk-test", model: "deepseek-chat"
+      )
+      res = provider.complete([{ role: "user", content: "hi" }])
+      assert_nil res.tool_calls.first["id"]
+      assert_equal "calculate", res.tool_calls.first["tool"]
+    end
+
+    anthropic_response = {
+      "content" => [{ "type" => "tool_use", "name" => "calculate", "input" => { "expr" => "1+1" } }],
+      "usage" => { "input_tokens" => 1, "output_tokens" => 1 }
+    }
+    old_key = ENV.fetch("ANTHROPIC_API_KEY", nil)
+    ENV["ANTHROPIC_API_KEY"] = "sk-ant-test"
+    begin
+      Rubik::LLM::HTTPClient.stub :post_json, anthropic_response do
+        res = Rubik::LLM::AnthropicProvider.new.complete([{ role: "user", content: "hi" }])
+        assert_nil res.tool_calls.first["id"]
+        assert_equal "calculate", res.tool_calls.first["tool"]
+      end
+    ensure
+      old_key ? ENV["ANTHROPIC_API_KEY"] = old_key : ENV.delete("ANTHROPIC_API_KEY")
+    end
+  end
+
   def test_openai_compatible_malformed_tool_args_carry_rejected_payload
     mock_response = {
       "choices" => [

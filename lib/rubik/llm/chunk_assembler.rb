@@ -196,7 +196,10 @@ module Rubik
             end
 
             row = {
-              "id" => tc_data["id"] || "call_#{rand(1000..9999)}",
+              # No provider id → nil, never a random mint (issue #885):
+              # the orchestrator normalizer mints turn-unique ids, and a
+              # random id here could collide and dedupe-drop a real call.
+              "id" => tc_data["id"],
               "tool" => tc_data["tool"],
               "args" => args || {}
             }

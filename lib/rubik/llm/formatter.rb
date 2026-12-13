@@ -63,8 +63,46 @@ module Rubik
         message[:tool_calls] || message["tool_calls"]
       end
 
-      def extract_call_id(item, default = "call_default")
-        (item[:tool_call_id] || item["tool_call_id"] || item[:call_id] || item["call_id"] || item[:id] || item["id"] || default).to_s
+      # First non-empty id spelling on +item+, else +default+ (nil unless
+      # the caller supplies a fallback). Empty strings count as missing:
+      # "" is truthy in Ruby, so a plain || chain would leak it to the wire.
+      def extract_call_id(item, default = nil)
+        return default unless item.is_a?(Hash)
+
+        [:tool_call_id, :call_id, :id].each do |key|
+          [key, key.to_s].each do |k|
+            value = item[k]
+            return value.to_s unless value.nil? || value.to_s.empty?
+          end
+        end
+        default
+      end
+
+      # [] is truthy in Ruby but must count as absent: strict providers
+      # reject "tool_calls": [] / "content": [] shapes (issue #885).
+      def tool_calls_present?(tcs)
+        !tcs.nil? && !(tcs.respond_to?(:empty?) && tcs.empty?)
+      end
+
+      # An assistant row with neither content nor calls is an empty shell;
+      # sending it earns a strict-provider 400, so formatters skip it.
+      def empty_assistant_shell?(role, content, tcs)
+        role == "assistant" && !tool_calls_present?(tcs) && (content.nil? || content.to_s.empty?)
+      end
+
+      # Wire id for a tool-result row (issue #885): an explicit id wins and
+      # consumes its pending entry; an id-less row pairs FIFO with the
+      # nearest preceding unanswered call; with none pending, a positional
+      # fallback unique within this history (message index is unique).
+      def resolve_tool_result_id(message, pending_call_ids, message_index)
+        explicit = extract_call_id(message)
+        if explicit
+          idx = pending_call_ids.index(explicit)
+          pending_call_ids.delete_at(idx) if idx
+          explicit
+        else
+          pending_call_ids.shift || "call_fmt_#{message_index}_0"
+        end
       end
     end
 
@@ -82,16 +120,20 @@ module Rubik
         return [] if messages.nil?
 
         formatted = []
+        pending_call_ids = []
         messages.each_with_index do |m, idx|
           role = extract_role(m)
           content = extract_content(m)
           tcs = extract_tool_calls(m)
 
-          if role == "assistant" && tcs
-            formatted_tcs = tcs.map do |tc|
+          if role == "assistant" && tool_calls_present?(tcs)
+            formatted_tcs = tcs.map.with_index do |tc, call_index|
               fn_args = tc["args"] || tc[:args] || {}
               args_str = fn_args.is_a?(String) ? Rubik::Platform.clean_utf8(fn_args) : Rubik::Platform.safe_json_generate(fn_args)
-              call_id = extract_call_id(tc, "call_#{rand(1000..9999)}")
+              # Id-less legacy rows get a positional id (issue #885):
+              # deterministic across requests, unique within one history.
+              call_id = extract_call_id(tc) || "call_fmt_#{idx}_#{call_index}"
+              pending_call_ids << call_id
               {
                 "id" => call_id,
                 "type" => "function",
@@ -107,7 +149,7 @@ module Rubik
           elsif role == "tool"
             if @tool_native
               # Standart OpenAI tool result formatı (mevcut davranış)
-              call_id = extract_call_id(m, "call_default")
+              call_id = resolve_tool_result_id(m, pending_call_ids, idx)
               formatted << {
                 "role" => "tool",
                 "tool_call_id" => call_id,
@@ -127,6 +169,8 @@ module Rubik
                            { "role" => "user", "content" => "[System Notification]\n#{content}" }
                          end
           else
+            next if empty_assistant_shell?(role, content, tcs)
+
             formatted << {
               "role" => role,
               "content" => content
@@ -238,16 +282,20 @@ module Rubik
         return [] if messages.nil?
 
         formatted = []
-        messages.each do |m|
+        pending_call_ids = []
+        messages.each_with_index do |m, idx|
           role = extract_role(m)
           content = extract_content(m)
           tcs = extract_tool_calls(m)
 
-          if role == "assistant" && tcs
+          if role == "assistant" && tool_calls_present?(tcs)
             content_blocks = []
             content_blocks << { "type" => "text", "text" => content } if content && !content.empty?
-            (tcs || []).each do |tc|
-              call_id = extract_call_id(tc, "call_#{rand(1000..9999)}")
+            (tcs || []).each_with_index do |tc, call_index|
+              # Id-less legacy rows get a positional id (issue #885):
+              # deterministic across requests, unique within one history.
+              call_id = extract_call_id(tc) || "call_fmt_#{idx}_#{call_index}"
+              pending_call_ids << call_id
               content_blocks << {
                 "type" => "tool_use",
                 "id" => call_id,
@@ -257,7 +305,7 @@ module Rubik
             end
             formatted << { "role" => "assistant", "content" => content_blocks }
           elsif role == "tool"
-            call_id = extract_call_id(m, "call_default")
+            call_id = resolve_tool_result_id(m, pending_call_ids, idx)
             block = { "type" => "tool_result", "tool_use_id" => call_id, "content" => content }
             prev = formatted.last
             # Plan 61 D-6: parallel tool results must land in ONE user
@@ -270,6 +318,8 @@ module Rubik
               formatted << { "role" => "user", "content" => [block] }
             end
           else
+            next if empty_assistant_shell?(role, content, tcs)
+
             prev = formatted.last
             # Consecutive plain same-role turns (compaction summaries,
             # restored histories) are merged to keep strict role alternation.
@@ -371,7 +421,8 @@ module Rubik
       def format_messages(messages)
         return [] if messages.nil?
 
-        messages.map do |m|
+        formatted = []
+        messages.each do |m|
           role = extract_role(m)
           content = extract_content(m)
           tcs = extract_tool_calls(m)
@@ -383,11 +434,11 @@ module Rubik
             # sağlanır. Ollama native tool calling'i olmayan modeller için açık
             # etiket kritik (Plan 85 D-1).
             prefixed_content = "[Tool result: #{label}]\n#{content}"
-            {
+            formatted << {
               "role" => "user",
               "content" => prefixed_content
             }
-          elsif role == "assistant" && tcs
+          elsif role == "assistant" && tool_calls_present?(tcs)
             formatted_tcs = tcs.map do |tc|
               fn_args = tc["args"] || tc[:args] || {}
               {
@@ -399,14 +450,17 @@ module Rubik
             end
             msg = { "role" => "assistant", "tool_calls" => formatted_tcs }
             msg["content"] = content if content && !content.empty?
-            msg
+            formatted << msg
+          elsif empty_assistant_shell?(role, content, tcs)
+            next
           else
-            {
+            formatted << {
               "role" => role,
               "content" => content
             }
           end
         end
+        formatted
       end
 
       def format_tools(tools)
