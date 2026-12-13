@@ -232,6 +232,28 @@ module Rubik
         map[model_name.to_s] || map[Profiles.bare_model_name(model_name)]
       end
 
+      # Issue #889: structured output requires profile support; there is no
+      # text-parse fallback, so unsupported providers fail loud with the
+      # actionable message instead of silently returning free text.
+      def assert_structured_output_supported!(caps, opts)
+        return unless opts[:response_schema]
+        return if caps&.structured_output
+
+        raise ClientError, "Cannot use response_schema because provider '#{capability_provider_name}' has no " \
+                           "structured-output support. To fix, choose a provider that supports it or remove the option."
+      end
+
+      # Normalize a response_schema opt ({name:, schema:, strict:} or a bare
+      # JSON Schema) into its three parts.
+      def response_schema_parts(schema)
+        return [nil, schema, nil] unless schema.is_a?(Hash)
+
+        inner = schema[:schema] || schema["schema"]
+        return [nil, schema, nil] if inner.nil?
+
+        [schema[:name] || schema["name"], inner, schema.key?(:strict) ? schema[:strict] : schema["strict"]]
+      end
+
       def normalize_capability_override(override)
         return override if override.is_a?(Capabilities)
         return @capabilities.with(Profiles.normalize_overrides(override)) if @capabilities && override.is_a?(Hash)

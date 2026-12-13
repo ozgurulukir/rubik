@@ -33,6 +33,7 @@ module Rubik
       def complete(messages, opts = {})
         target_model = opts[:model] || @model
         caps = capabilities_for(target_model, opts)
+        assert_structured_output_supported!(caps, opts)
         log_capabilities(caps, target_model)
         chat_endpoint = chat_endpoint_for(caps)
 
@@ -123,6 +124,7 @@ module Rubik
       def stream_chat(messages, opts = {}, &block)
         target_model = opts[:model] || @model
         caps = capabilities_for(target_model, opts)
+        assert_structured_output_supported!(caps, opts)
         log_capabilities(caps, target_model)
         chat_endpoint = chat_endpoint_for(caps)
 

@@ -294,8 +294,13 @@ module Rubik
         end
         # Issue #889: tool_choice control, sent only when the profile
         # supports it. Anthropic has no parallel_tool_calls equivalent.
-        if opts.key?(:tool_choice) && caps.tool_choice && !opts[:tool_choice].nil?
-          payload[:tool_choice] = anthropic_tool_choice(opts[:tool_choice])
+        payload[:tool_choice] = anthropic_tool_choice(opts[:tool_choice]) if opts.key?(:tool_choice) && caps.tool_choice && !opts[:tool_choice].nil?
+        # Issue #889: structured output via output_config.format (merged
+        # here and in the thinking branch so effort/format coexist).
+        if opts[:response_schema]
+          assert_structured_output_supported!(caps, opts)
+          _name, schema, _strict = response_schema_parts(opts[:response_schema])
+          payload[:output_config] = (payload[:output_config] || {}).merge(format: { type: "json_schema", schema: schema })
         end
 
         # Incremental breakpoint on the newest turn so a retry reuses the
@@ -346,7 +351,7 @@ module Rubik
             # Adaptive models reject the legacy form outright, and for
             # unrecognized names adaptive is the modern-generation default.
             payload[:thinking] = { type: "adaptive" }
-            payload[:output_config] = { effort: "high" }
+            payload[:output_config] = (payload[:output_config] || {}).merge(effort: "high")
           end
         end
 

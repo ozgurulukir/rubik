@@ -318,11 +318,15 @@ module Rubik
         payload[:stream_options] = { include_usage: true } if stream && stream_usage_enabled?(caps, opts)
         payload[:tools] = format_tools(opts[:tools]) if opts[:tools] && !opts[:tools].empty?
         # Issue #889: tool-call controls, sent only when the profile supports them.
-        if opts.key?(:tool_choice) && caps.tool_choice && !opts[:tool_choice].nil?
-          payload[:tool_choice] = openai_tool_choice(opts[:tool_choice])
-        end
-        if opts.key?(:parallel_tool_calls) && caps.parallel_tool_calls
-          payload[:parallel_tool_calls] = opts[:parallel_tool_calls] == true
+        payload[:tool_choice] = openai_tool_choice(opts[:tool_choice]) if opts.key?(:tool_choice) && caps.tool_choice && !opts[:tool_choice].nil?
+        payload[:parallel_tool_calls] = opts[:parallel_tool_calls] == true if opts.key?(:parallel_tool_calls) && caps.parallel_tool_calls
+        # Issue #889: structured output via response_format json_schema.
+        if opts[:response_schema]
+          assert_structured_output_supported!(caps, opts)
+          name, schema, strict = response_schema_parts(opts[:response_schema])
+          json_schema = { name: (name || "response").to_s, schema: schema }
+          json_schema[:strict] = true if strict == true
+          payload[:response_format] = { type: "json_schema", json_schema: json_schema }
         end
 
         if caps.reasoning != :none || opts.key?(:reasoning_effort)
