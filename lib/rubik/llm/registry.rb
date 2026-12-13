@@ -9,6 +9,8 @@ require_relative "ollama"
 require_relative "openai"
 require_relative "anthropic"
 require_relative "openai_responses"
+require_relative "circuit_breaker"
+require_relative "failover_provider"
 require_relative "profiles"
 require_relative "../prompt/context_compactor"
 require "uri"
@@ -29,6 +31,12 @@ module Rubik
       }.freeze
 
       attr_reader :providers, :models_catalog, :config
+
+      # Issue #890: one breaker per registry, built lazily from the
+      # current config so load_from_config-first flows pick up llm.breaker.*.
+      def circuit_breaker
+        @circuit_breaker ||= build_circuit_breaker(@config)
+      end
 
       def initialize(config = nil)
         @config = config
@@ -216,7 +224,53 @@ module Rubik
         val if val.positive?
       end
 
+      # Issue #890: routed providers are wrapped in a failover decorator
+      # when llm.fallback is configured — the shared seam for both the
+      # Router and the main loop (which resolves via Router#route).
       def get_for(spec)
+        provider = get_for_unwrapped(spec)
+        return provider if provider.nil? || provider.is_a?(FailoverProvider)
+
+        entries = fallback_entries
+        return provider if entries.empty?
+
+        fallbacks = entries.filter_map do |fb_provider, fb_model, fb_key|
+          resolved = get_for_unwrapped({ "provider" => fb_provider, "name" => fb_model })
+          [fb_key, resolved] if resolved
+        end
+        return provider if fallbacks.empty?
+
+        primary_key = spec["provider"].to_s.downcase
+        primary_key = ProviderKey.derive(provider) if primary_key.empty?
+        FailoverProvider.new(
+          primary: provider, primary_key: primary_key,
+          fallbacks: fallbacks, circuit_breaker: circuit_breaker
+        )
+      end
+
+      # Parsed llm.fallback entries: [[provider_key, model_or_nil, breaker_key], ...]
+      def fallback_entries
+        raw = Rubik::Storage::Layout.config_get(@config, "llm.fallback", [])
+        return [] unless raw.is_a?(Array)
+
+        raw.filter_map do |entry|
+          provider_key, model = entry.to_s.split("/", 2)
+          next if provider_key.nil? || provider_key.strip.empty?
+
+          [provider_key.strip.downcase, model&.strip, provider_key.strip.downcase]
+        end
+      end
+
+      def build_circuit_breaker(config)
+        threshold = Rubik::Storage::Layout.config_get(config, "llm.breaker.threshold", nil)
+        cooldown = Rubik::Storage::Layout.config_get(config, "llm.breaker.cooldown_seconds", nil)
+        CircuitBreaker.new(
+          threshold: threshold.nil? ? CircuitBreaker::DEFAULT_THRESHOLD : threshold,
+          cooldown_seconds: cooldown.nil? ? CircuitBreaker::DEFAULT_COOLDOWN_SECONDS : cooldown
+        )
+      end
+
+      def get_for_unwrapped(spec)
         return nil unless spec.is_a?(Hash)
 
         provider_name = spec["provider"].to_s.downcase
