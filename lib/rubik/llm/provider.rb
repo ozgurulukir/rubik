@@ -60,6 +60,10 @@ module Rubik
     end
 
     class BaseProvider
+      # Provider keys (ProviderKey.derive) that keep the same-index slot
+      # split; see reuses_stream_index_for_new_call? below.
+      STREAM_INDEX_REUSE_PROVIDER_KEYS = ["internlm", "lmdeploy"].freeze
+
       # Abstract: concrete providers must implement one of:
       #   - `#stream_chat` (preferred — enables both APIs via the `complete` fallback below)
       #   - `#complete` (legacy blocking-only path)
@@ -127,16 +131,21 @@ module Rubik
       # stable id for the whole call, so a *changed* id at the same index is a
       # rotated id for the same logical call (#876) and must merge. lmdeploy/
       # InternLM is the documented exception: it genuinely reuses an index for
-      # a NEW call (Plan 85), so only "internlm" (via ProviderKey.derive, the
-      # identity SSOT — lmdeploy users instantiate generic
-      # OpenAICompatibleProvider with name: "internlm") keeps the split.
+      # a NEW call (Plan 85), so only "internlm" and "lmdeploy" (via
+      # ProviderKey.derive, the identity SSOT) keep the split. Both spellings
+      # are recognized because the server product is lmdeploy while the
+      # model/provider identity is often configured as "internlm" — the
+      # behavior comes from the lmdeploy streaming server either way. A
+      # custom provider whose own name reflects the server (e.g.
+      # "vllm-internlm", "lmdeploy-internlm") does not match either key, so
+      # it merges; such a subclass can still override this predicate to true.
       # Unknown/custom providers therefore merge on rotation — a deliberate,
-      # documented behavior change for non-internlm providers (previously
+      # documented behavior change for non-lmdeploy providers (previously
       # everyone split), trading the theoretical "custom provider reuses
       # index" risk for correct #876 handling; this predicate remains the
       # opt-in seam (a custom provider subclass can override to true).
       def reuses_stream_index_for_new_call?
-        Rubik::LLM::ProviderKey.derive(self) == "internlm"
+        STREAM_INDEX_REUSE_PROVIDER_KEYS.include?(Rubik::LLM::ProviderKey.derive(self))
       end
 
       # Token estimator: 3.8 chars/token matches Rubik::Prompt::TokenEstimator

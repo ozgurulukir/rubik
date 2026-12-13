@@ -102,8 +102,8 @@ class TestChunkAssembler < Minitest::Test
 
   # Issue #878 edge: BaseProvider#complete, predicate'i Assembler'a taşır.
   # Adsız/generic provider dönen id'yi birleştirir (1 call); adı "internlm"
-  # olan (lmdeploy) provider aynı index'i yeni call sayıp böler (2 call).
-  def test_base_provider_complete_merges_rotated_ids_unless_internlm
+  # ya da "lmdeploy" olan provider aynı index'i yeni call sayıp böler (2 call).
+  def test_base_provider_complete_merges_rotated_ids_unless_internlm_or_lmdeploy
     rotating_chunks = lambda do
       [
         Rubik::LLM::Chunk.new(tool_use_delta: { "index" => 0, "id" => "r1", "name" => "read_file", "arguments_delta" => '{"path":"a.rb"}' }),
@@ -132,6 +132,11 @@ class TestChunkAssembler < Minitest::Test
 
     assert build_provider.call("InternLM").reuses_stream_index_for_new_call?,
            "ProviderKey.derive downcases the explicit name"
+
+    lmdeploy = build_provider.call("lmdeploy")
+    assert lmdeploy.reuses_stream_index_for_new_call?,
+           "the lmdeploy server name is the other index-reusing spelling"
+    assert_equal 2, lmdeploy.complete([{ role: "user", content: "hi" }]).tool_calls.size
   end
 
   # ID'siz başlayan call'a ID sonradan gelirse, bu yeni bir call değil aynı call'dır
