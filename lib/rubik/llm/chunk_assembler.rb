@@ -385,8 +385,11 @@ module Rubik
         def extract_finish_value(raw)
           return nil unless raw.is_a?(Hash)
 
-          raw["finish_reason"] || raw.dig("choices", 0, "finish_reason") ||
-            raw["stop_reason"] || raw.dig("delta", "stop_reason") || raw["done_reason"]
+          choices = raw["choices"]
+          choice_finish = choices[0]["finish_reason"] if choices.is_a?(Array) && choices[0].is_a?(Hash)
+          delta = raw["delta"]
+          delta_stop = delta["stop_reason"] if delta.is_a?(Hash)
+          raw["finish_reason"] || choice_finish || raw["stop_reason"] || delta_stop || raw["done_reason"]
         end
       end
     end

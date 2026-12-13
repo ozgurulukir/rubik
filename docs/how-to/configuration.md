@@ -209,7 +209,9 @@ providers:
     # session_header: x-opencode-session
     # Capability profile (issue #886): `dialect` names a built-in profile
     # (generic, openai, anthropic, ollama, deepseek, openrouter, lmdeploy,
-    # groq, gemini, cline, mistral, xai, opencode); without it the profile
+    # groq, gemini, cline, mistral, xai, opencode, openai_responses —
+    # the Responses API adapter, issue #887, stateless with store: false);
+    # without it the profile
     # is selected by the model's vendor/ prefix, then the endpoint host.
     # `capabilities` overrides individual profile fields per provider —
     # token_param, supports_temperature, reasoning (none|effort|adaptive|

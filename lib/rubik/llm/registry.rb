@@ -8,6 +8,7 @@ require_relative "../storage/layout"
 require_relative "ollama"
 require_relative "openai"
 require_relative "anthropic"
+require_relative "openai_responses"
 require_relative "profiles"
 require_relative "../prompt/context_compactor"
 require "uri"
@@ -224,8 +225,26 @@ module Rubik
 
         global_headers = extract_global_headers(@config)
 
-        # Check for registered custom provider
+        # Issue #887: dialect-selected Responses providers rebuild as
+        # Responses (never as Chat Completions), routed model included.
         custom = get(provider_name)
+        if stored_dialect_for(provider_name) == "openai_responses" || custom&.is_a?(OpenAIResponsesProvider)
+          routed_model = model_name || (custom.model if custom.respond_to?(:model)) || Profiles::DEFAULT_MODELS["openai"]
+          return OpenAIResponsesProvider.new(
+            name: custom.respond_to?(:name) && custom.name && !custom.name.to_s.empty? ? custom.name : provider_name,
+            endpoint: (custom.respond_to?(:endpoint) ? custom.endpoint : nil) || endpoint,
+            api_key: custom.respond_to?(:api_key) ? custom.api_key : nil,
+            api_key_env: custom.respond_to?(:api_key_env) ? custom.api_key_env : nil,
+            headers: global_headers.merge(custom.respond_to?(:headers) ? (custom.headers || {}) : {}),
+            model: routed_model,
+            dialect: "openai_responses",
+            capabilities: capabilities_for(provider_name, routed_model),
+            capability_overrides: stored_capability_overrides_for(provider_name),
+            catalog_capability_overrides: catalog_map_for(provider_name, custom)
+          )
+        end
+
+        # Check for registered custom provider
         if custom && custom.class != OllamaProvider && custom.class != OpenAIProvider && custom.class != AnthropicProvider
           return custom unless custom.instance_of?(OpenAICompatibleProvider)
 
@@ -426,6 +445,19 @@ module Rubik
           capability_overrides: @provider_specs.dig(p_name, :capability_overrides),
           catalog_capability_overrides: catalog_capability_overrides_map(p_name)
         }
+        # Issue #887: explicit dialect wins over the type switch.
+        if Profiles.normalize_identifier(p_spec["dialect"]) == "openai_responses"
+          return OpenAIResponsesProvider.new(
+            name: p_name,
+            endpoint: endpoint || OpenAIResponsesProvider::DEFAULT_ENDPOINT,
+            api_key: api_key,
+            api_key_env: api_key_env,
+            headers: headers,
+            model: default_model || Profiles::DEFAULT_MODELS["openai"],
+            **capability_kwargs
+          )
+        end
+
         case type
         when "openai_compatible", "openai"
           OpenAICompatibleProvider.new(

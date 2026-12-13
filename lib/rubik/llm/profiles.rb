@@ -33,7 +33,7 @@ module Rubik
         @profile_id = profile_id.to_s
         endpoint_path_str = endpoint_path&.to_s
         @endpoint_path = endpoint_path_str.nil? || endpoint_path_str.strip.empty? ? nil : endpoint_path_str
-        @token_param = ["max_tokens", "max_completion_tokens"].include?(token_param.to_s.strip) ? token_param.to_s.strip : "max_tokens"
+        @token_param = ["max_tokens", "max_completion_tokens", "max_output_tokens"].include?(token_param.to_s.strip) ? token_param.to_s.strip : "max_tokens"
         @supports_temperature = self.class.truthy(supports_temperature)
         @reasoning = REASONING_MODES.include?(reasoning.to_s.downcase.to_sym) ? reasoning.to_s.downcase.to_sym : :none
         @stream_usage = self.class.truthy(stream_usage)
@@ -196,6 +196,18 @@ module Rubik
         "cline" => {
           fields: { endpoint_path: "/api/v1/chat/completions", context_limit: 64_000 },
           models: [], hosts: ["api.cline.bot"], connect: nil
+        },
+        # Issue #887: Responses dialect — selected only by explicit
+        # providers.<key>.dialect: openai_responses (never auto-switched).
+        "openai_responses" => {
+          fields: { endpoint_path: "/v1/responses", token_param: "max_output_tokens", reasoning: :effort,
+                    replay_reasoning: true, structured_output: true, tool_choice: true, parallel_tool_calls: true,
+                    context_limit: 128_000, max_output_tokens: 16_384 },
+          models: [
+            [/\Agpt-5\b/i, OPENAI_REASONING_OVERRIDE.merge(token_param: "max_output_tokens")],
+            [/\Ao[134](?:-[a-z0-9]+)?\b/i, OPENAI_REASONING_OVERRIDE.merge(token_param: "max_output_tokens")]
+          ],
+          hosts: [], connect: nil
         }
       }.freeze
 
