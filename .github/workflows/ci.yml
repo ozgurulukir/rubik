@@ -43,8 +43,10 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          full='[{"os":"ubuntu-latest","ruby":"3.4","tier":"full"},{"os":"ubuntu-latest","ruby":"4.0","tier":"full"},{"os":"macos-latest","ruby":"4.0","tier":"full"},{"os":"windows-latest","ruby":"4.0","tier":"full"}]'
-          gate='[{"os":"ubuntu-latest","ruby":"4.0","tier":"gate"}]'
+          # The matrix must be an {"include": [...]} object: a bare JSON
+          # array silently expands to zero jobs (verified by probe runs).
+          full='{"include":[{"os":"ubuntu-latest","ruby":"3.4","tier":"full"},{"os":"ubuntu-latest","ruby":"4.0","tier":"full"},{"os":"macos-latest","ruby":"4.0","tier":"full"},{"os":"windows-latest","ruby":"4.0","tier":"full"}]}'
+          gate='{"include":[{"os":"ubuntu-latest","ruby":"4.0","tier":"gate"}]}'
           if [ "$EVENT_NAME" = "push" ]; then
             echo "matrix=$full" >> "$GITHUB_OUTPUT"
             base="$BEFORE"; head="$AFTER"

@@ -67,6 +67,9 @@ class TestCiWorkflow < Minitest::Test
 
     assert_includes script, '"tier":"gate"'
     assert_includes script, '"tier":"full"'
+    # A bare JSON array silently expands to zero jobs; the plan must emit
+    # the {"include": [...]} object form.
+    assert_includes script, '"include":['
     assert_equal ["docs_only", "matrix"], plan.fetch("outputs").keys.sort
   end
 
