@@ -141,4 +141,73 @@ class TestLLMPromptCaching < Minitest::Test
     assert_includes JSON.generate(calls.first), "cache_control"
     refute_includes JSON.generate(calls.last), "cache_control", "the fallback stream payload drops every breakpoint"
   end
+
+  # Issue #882: an endpoint that keeps naming `cache_control` in a 4xx even
+  # for the cache-free fallback payload must not loop forever. Both paths
+  # make exactly two requests (original + one fallback), then re-raise.
+  def test_complete_raises_after_one_fallback_when_rejection_persists
+    calls = []
+    impl = lambda do |_endpoint, payload:, **_kw|
+      calls << payload
+      raise Rubik::LLM::ClientError, CACHE_REJECTION_400
+    end
+
+    assert_raises(Rubik::LLM::ClientError) do
+      Rubik::LLM::HTTPClient.stub :post_json, impl do
+        anthropic.complete([{ role: "user", content: "hello" }], api_key: "k")
+      end
+    end
+
+    assert_equal 2, calls.size, "exactly one fallback attempt, then the rejection propagates"
+    assert_includes JSON.generate(calls.first), "cache_control"
+    refute_includes JSON.generate(calls.last), "cache_control", "the fallback payload drops every breakpoint"
+  end
+
+  def test_stream_chat_raises_after_one_fallback_when_rejection_persists
+    calls = []
+    impl = lambda do |_endpoint, payload:, **_kw|
+      calls << payload
+      raise Rubik::LLM::ClientError, CACHE_REJECTION_400
+    end
+
+    assert_raises(Rubik::LLM::ClientError) do
+      Rubik::LLM::HTTPClient.stub :post_stream_json, impl do
+        anthropic.stream_chat([{ role: "user", content: "hello" }], api_key: "k") { |_chunk| nil }
+      end
+    end
+
+    assert_equal 2, calls.size, "exactly one fallback attempt, then the rejection propagates"
+    assert_includes JSON.generate(calls.first), "cache_control"
+    refute_includes JSON.generate(calls.last), "cache_control", "the fallback stream payload drops every breakpoint"
+  end
+
+  def test_complete_does_not_fallback_when_caching_was_already_off
+    calls = 0
+    impl = lambda do |_endpoint, **_kw|
+      calls += 1
+      raise Rubik::LLM::ClientError, CACHE_REJECTION_400
+    end
+
+    assert_raises(Rubik::LLM::ClientError) do
+      Rubik::LLM::HTTPClient.stub :post_json, impl do
+        anthropic.complete([{ role: "user", content: "hello" }], api_key: "k", prompt_caching: false)
+      end
+    end
+    assert_equal 1, calls, "a cache-free payload has no breakpoint to drop, so no retry is spent"
+  end
+
+  def test_stream_chat_does_not_fallback_when_caching_was_already_off
+    calls = 0
+    impl = lambda do |_endpoint, **_kw|
+      calls += 1
+      raise Rubik::LLM::ClientError, CACHE_REJECTION_400
+    end
+
+    assert_raises(Rubik::LLM::ClientError) do
+      Rubik::LLM::HTTPClient.stub :post_stream_json, impl do
+        anthropic.stream_chat([{ role: "user", content: "hello" }], api_key: "k", prompt_caching: false) { |_chunk| nil }
+      end
+    end
+    assert_equal 1, calls, "a cache-free stream payload has no breakpoint to drop, so no retry is spent"
+  end
 end
