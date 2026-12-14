@@ -3,6 +3,7 @@
 require_relative "../test_helper"
 require "rubik/prompt/context_compactor"
 require "rubik/prompt/emergency_compactor"
+require "rubik/repl/pruner/rules"
 require "rubik/orchestrator/continuation_manager"
 require "rubik/orchestrator/subagent/transcript_formatter"
 require "rubik/orchestrator/goal_ledger/observation_projection"
@@ -53,6 +54,18 @@ class TestPromptBlockContentSafety < Minitest::Test
     refute_includes history[0][:content], "=>"
   end
 
+  def test_prune_reduces_an_image_only_block_payload_to_empty_string
+    content = [{ "type" => "image", "data" => "A" * 100_000 }]
+    history = [{ role: "tool", tool_call_id: "c1", content: content }]
+
+    Rubik::Prompt::ContextCompactor.prune_intermediate_tool_results(
+      history, preserve_first_n: 0, preserve_last_n: 0, max_chars: 100
+    )
+
+    assert_equal 1, history.size, "the row survives; only its payload is reduced"
+    assert_equal "", history[0][:content]
+  end
+
   def test_trim_oversized_projects_block_content_to_text
     history = [{ role: "assistant", content: block_content("B" * 500) }]
 
@@ -71,6 +84,16 @@ class TestPromptBlockContentSafety < Minitest::Test
 
     assert_kind_of String, history[0][:content]
     refute_includes history[0][:content], "=>"
+  end
+
+  def test_trim_reduces_an_image_only_block_payload_to_empty_string
+    content = [{ "type" => "image", "data" => "A" * 100_000 }]
+    history = [{ role: "assistant", content: content }]
+
+    Rubik::Prompt::ContextCompactor.trim_oversized_messages(history, threshold: 0, min_len: 10)
+
+    assert_equal 1, history.size, "the row survives; only its payload is reduced"
+    assert_equal "", history[0][:content]
   end
 
   def test_goal_ledger_and_drift_detection_reads_block_text
@@ -105,6 +128,16 @@ class TestPromptBlockContentSafety < Minitest::Test
 
     assert_kind_of String, history[0][:content]
     refute_includes history[0][:content], "=>"
+  end
+
+  def test_emergency_compactor_reduces_an_image_only_block_payload_to_empty_string
+    content = [{ "type" => "image", "data" => "A" * 100_000 }]
+    history = [{ role: "tool", content: content }]
+
+    Rubik::Prompt::EmergencyCompactor.compact!(history)
+
+    assert_equal 1, history.size, "the row survives; only its payload is reduced"
+    assert_equal "", history[0][:content]
   end
 
   # ---------- ContinuationManager ----------
@@ -171,5 +204,19 @@ class TestPromptBlockContentSafety < Minitest::Test
 
     refute projection.send(:prune_banked_assistant!, row)
     assert_equal content, row[:content]
+  end
+
+  # ---------- Pruner::Rules canonical_row ----------
+
+  def test_canonical_row_digest_matches_across_content_dialects
+    rules = Rubik::REPL::Pruner::Rules
+    string_row = { role: "user", content: "hello" }
+    string_keyed = { role: "user", content: [{ "type" => "text", "text" => "hello" }] }
+    symbol_keyed = { role: "user", content: [{ type: "text", text: "hello" }] }
+
+    assert_equal "hello", rules.canonical_row(string_row)["content"],
+                 "text_of(String) == to_s, so String rows keep their existing digest"
+    assert_equal rules.unit_digest([string_row]), rules.unit_digest([string_keyed])
+    assert_equal rules.unit_digest([string_row]), rules.unit_digest([symbol_keyed])
   end
 end
