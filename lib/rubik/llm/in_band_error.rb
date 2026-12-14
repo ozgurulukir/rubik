@@ -25,7 +25,9 @@ module Rubik
         "server error", "internal error", "api error",
         "service unavailable", "temporarily unavailable",
         "timeout error", "request timeout", "timed out",
-        "deadline exceeded"
+        "gateway timeout", "connection timeout", "connect timeout",
+        "read timeout", "network timeout", "upstream timeout",
+        "operation timeout", "deadline exceeded"
       ].freeze
 
       module_function
@@ -37,9 +39,10 @@ module Rubik
         return true if status && transient_status?(status)
 
         # Accept a full in-band envelope ({"error" => {...}}) as well as the
-        # inner error hash that most raise sites pass.
+        # inner error hash that most raise sites pass. A nested transient
+        # error wins; otherwise the outer type/code still gets a chance.
         nested = error["error"] || error[:error]
-        return transient?(nested) if nested.is_a?(Hash)
+        return true if nested.is_a?(Hash) && transient?(nested)
 
         transient_text?(field_text(error))
       end
