@@ -365,7 +365,7 @@ module Rubik
       end
 
       def calculate_usage(usage, messages, text)
-        in_tokens = usage["prompt_tokens"] || usage["input_tokens"] || estimate_tokens(messages.map { |m| ContentBlocks.text_of(m[:content] || m["content"]) }.join)
+        in_tokens = usage["prompt_tokens"] || usage["input_tokens"] || estimate_tokens(history_text(messages))
         out_tokens = usage["completion_tokens"] || usage["output_tokens"] || estimate_tokens(text)
         [in_tokens, out_tokens]
       end

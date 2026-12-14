@@ -348,6 +348,17 @@ class TestLLMProvider < Minitest::Test
     end
   end
 
+  # Issue #930: the shared history-text estimator skips junk/nil rows
+  # and tolerates a nil history instead of raising on row access.
+  def test_history_text_skips_junk_rows_and_tolerates_nil
+    provider = Rubik::LLM::OllamaProvider.new
+
+    assert_equal "hiyo", provider.history_text(["junk", { role: "user", content: "hi" }, nil, 42, { "content" => "yo" }])
+    assert_equal "", provider.history_text(nil)
+    assert_equal "", provider.history_text([])
+    assert_equal "ab", provider.history_text([{ content: "a" }, { "content" => "b" }])
+  end
+
   # PR #926 review: a non-Hash Anthropic usage body counts as missing
   # usage, so both fields estimate instead of raising on lookup.
   def test_anthropic_non_hash_usage_estimates_both_fields

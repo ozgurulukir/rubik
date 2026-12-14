@@ -188,7 +188,7 @@ module Rubik
         # the Ollama/OpenAI-compatible dialects instead of reporting 0,
         # which silently undercounts budget accounting.
         usage_tokens = {
-          input_tokens: usage["input_tokens"] || estimate_tokens(messages.map { |m| ContentBlocks.text_of(m[:content] || m["content"]) }.join),
+          input_tokens: usage["input_tokens"] || estimate_tokens(history_text(messages)),
           output_tokens: usage["output_tokens"] || estimate_tokens(text)
         }
         # Prompt caching reports cached prompt tokens separately; keep them so

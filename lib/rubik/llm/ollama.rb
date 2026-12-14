@@ -77,7 +77,7 @@ module Rubik
         end
 
         msg_content = res_json.dig("message", "content") || ""
-        in_tokens = res_json["prompt_eval_count"] || estimate_tokens(messages.map { |m| ContentBlocks.text_of(m[:content] || m["content"]) }.join)
+        in_tokens = res_json["prompt_eval_count"] || estimate_tokens(history_text(messages))
         out_tokens = res_json["eval_count"] || estimate_tokens(msg_content)
 
         raw_tool_calls = res_json.dig("message", "tool_calls") || []
