@@ -439,19 +439,19 @@ class TestLLMFormatter < Minitest::Test
     openai_ids = openai[0]["tool_calls"].map { |tc| tc["id"] }
     assert_equal "call_fmt_0_1", openai_ids.first
     refute_equal openai_ids.first, openai_ids.last
-    assert_equal openai_ids, openai[1..].map { |m| m["tool_call_id"] }
+    assert_equal(openai_ids, openai[1..].map { |m| m["tool_call_id"] })
 
     anthropic = Rubik::LLM::AnthropicFormatter.new.format_messages(messages)
     anthropic_ids = anthropic[0]["content"].map { |b| b["id"] }
     assert_equal "call_fmt_0_1", anthropic_ids.first
     refute_equal anthropic_ids.first, anthropic_ids.last
-    assert_equal anthropic_ids, anthropic[1]["content"].map { |b| b["tool_use_id"] }
+    assert_equal(anthropic_ids, anthropic[1]["content"].map { |b| b["tool_use_id"] })
 
     _instructions, items = Rubik::LLM::ResponsesFormatter.new.format_input(messages)
     responses_ids = items.select { |i| i["type"] == "function_call" }.map { |i| i["call_id"] }
     assert_equal "call_fmt_0_1", responses_ids.first
     refute_equal responses_ids.first, responses_ids.last
-    assert_equal responses_ids, items.select { |i| i["type"] == "function_call_output" }.map { |i| i["call_id"] }
+    assert_equal(responses_ids, items.select { |i| i["type"] == "function_call_output" }.map { |i| i["call_id"] })
   end
 
   # Issue #929: the collision guard covers already-answered ids (orphan
@@ -477,6 +477,6 @@ class TestLLMFormatter < Minitest::Test
     ids = openai[0]["tool_calls"].map { |tc| tc["id"] }
     assert_equal "call_fmt_0_0", ids.last
     refute_equal ids.first, ids.last
-    assert_equal ids, openai[1..].map { |m| m["tool_call_id"] }
+    assert_equal(ids, openai[1..].map { |m| m["tool_call_id"] })
   end
 end

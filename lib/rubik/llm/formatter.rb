@@ -239,8 +239,8 @@ module Rubik
       # wins; a positional fallback is suffixed until it collides with
       # nothing already emitted in this history. The chosen id is
       # registered in +seen_call_ids+ either way.
-      def wire_call_id(tc, fallback_base, seen_call_ids)
-        call_id = extract_call_id(tc) || unique_fallback_id(fallback_base, seen_call_ids)
+      def wire_call_id(tool_call, fallback_base, seen_call_ids)
+        call_id = extract_call_id(tool_call) || unique_fallback_id(fallback_base, seen_call_ids)
         seen_call_ids << call_id
         call_id
       end
