@@ -3,6 +3,7 @@
 require "json"
 require_relative "../platform"
 require_relative "content_blocks"
+require_relative "in_band_error"
 
 module Rubik
   module LLM
@@ -52,6 +53,13 @@ module Rubik
         message.to_s.empty? ? fallback : message.to_s
       end
 
+      # In-band errors carry their own severity in status/code/type fields
+      # (#910). Shared so every dialect's raise site decides transient vs
+      # permanent the same way and failover can switch on a 200-body outage.
+      def self.in_band_error_transient?(error)
+        Rubik::LLM::InBandError.transient?(error)
+      end
+
       # Canonical replay-validity rule for Anthropic reasoning blocks
       # (issue #888): a block is replayable iff it is a Hash typed
       # "thinking" with a non-empty signature, or "redacted_thinking"
@@ -74,6 +82,28 @@ module Rubik
               else return false
               end
         [block[key], block[key.to_sym]].any? { |value| !value.nil? && !value.to_s.empty? }
+      end
+
+      # Restore-validity union (issue #909): Responses reasoning items
+      # survive dialogue/session sanitizing alongside Anthropic thinking
+      # blocks. Each formatter still narrows to its own dialect on replay
+      # (ResponsesFormatter whitelists type "reasoning"; Anthropic
+      # extraction uses valid_reasoning_blocks), so accepting the union
+      # here cannot leak one dialect's item into the other's request.
+      def self.restorable_reasoning_blocks(blocks)
+        return [] unless blocks.is_a?(Array)
+
+        blocks.select { |block| valid_reasoning_block?(block) || valid_responses_reasoning_block?(block) }
+      end
+
+      def self.valid_responses_reasoning_block?(block)
+        return false unless block.is_a?(Hash)
+        return false unless (block["type"] || block[:type]).to_s == "reasoning"
+
+        ["id", "encrypted_content", "summary"].any? do |key|
+          value = block[key] || block[key.to_sym]
+          !value.nil? && !(value.respond_to?(:empty?) && value.empty?)
+        end
       end
 
       protected
@@ -300,7 +330,10 @@ module Rubik
         # check the event is silently dropped and the turn ends as a partial
         # success (issue #674 finding 2).
         if (error = parsed["error"])
-          raise ClientError, BaseFormatter.in_band_error_message(error, fallback: "OpenAI streaming error")
+          raise ClientError.new(
+            BaseFormatter.in_band_error_message(error, fallback: "OpenAI streaming error"),
+            transient: BaseFormatter.in_band_error_transient?(error)
+          )
         end
 
         choices = parsed["choices"] || []
@@ -477,7 +510,7 @@ module Rubik
             { "error" => { "message" => data } }
           end
           msg = parsed_err.dig("error", "message") || parsed_err["message"] || "Anthropic streaming error"
-          raise ClientError, msg
+          raise ClientError.new(msg, transient: BaseFormatter.in_band_error_transient?(parsed_err["error"] || parsed_err))
         end
 
         parsed = JSON.parse(data)
@@ -619,7 +652,10 @@ module Rubik
         # degrades into a bare chunk with no text/done/error, so the turn ends
         # empty with nothing to report (issue #556).
         if (error = parsed["error"])
-          raise ClientError, BaseFormatter.in_band_error_message(error, fallback: "Ollama streaming error")
+          raise ClientError.new(
+            BaseFormatter.in_band_error_message(error, fallback: "Ollama streaming error"),
+            transient: BaseFormatter.in_band_error_transient?(error)
+          )
         end
 
         chat_msg = parsed["message"].is_a?(Hash) ? parsed["message"] : {}

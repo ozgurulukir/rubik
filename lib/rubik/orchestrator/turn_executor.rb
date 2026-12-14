@@ -203,6 +203,10 @@ module Rubik
       end
 
       def final_text_turn(res, text_resp)
+        # Issue #909 decision: reasoning blocks are scoped to tool-bearing
+        # turns. A text-only turn is terminal (there is no tool loop that
+        # would replay the blocks into a follow-up request), so its blocks
+        # are intentionally not persisted; the next request starts fresh.
         channel.nudge_policy.reset!
         channel.final_text_result(channel.final_text(res, text_resp))
       end

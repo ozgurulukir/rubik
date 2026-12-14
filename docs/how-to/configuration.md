@@ -80,13 +80,17 @@ llm:
 
   # Provider failover (issue #890): ordered "provider/model" strings tried
   # only after the primary exhausts its retry budget on a transient error
-  # (or its circuit breaker is open); permanent 4xx errors never fail over.
+  # (or its circuit breaker is open). A permanent error from the primary
+  # never fails over; a permanent error from a fallback continues to the
+  # next fallback (issue #910).
   fallback: []
 
   # Per-provider circuit breaker: opens after this many consecutive
   # transient failures, half-open again after the cooldown. Only
   # engages when fallback above is non-empty; with fallback: [] the
-  # breaker is never consulted.
+  # breaker is never consulted. cooldown_seconds: 0 effectively
+  # disables the breaker (the cooldown is always already elapsed, so
+  # the next attempt proceeds immediately).
   breaker:
     threshold: 3
     cooldown_seconds: 300

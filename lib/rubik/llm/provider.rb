@@ -2,6 +2,7 @@
 
 require_relative "provider_key"
 require_relative "profiles"
+require_relative "tool_call_id"
 require_relative "../log"
 
 module Rubik
@@ -37,9 +38,9 @@ module Rubik
     # or a terminator (`done: true`). Concrete providers normalize provider-
     # specific SSE/NDJSON events into `Chunk`s.
     class Chunk
-      attr_reader :text_delta, :tool_use_delta, :usage, :done, :raw, :reasoning_delta, :reasoning_block
+      attr_reader :text_delta, :tool_use_delta, :usage, :done, :raw, :reasoning_delta, :reasoning_block, :reasoning_blocks
 
-      def initialize(text_delta: nil, tool_use_delta: nil, usage: nil, done: false, raw: {}, reasoning_delta: nil, reasoning_block: nil)
+      def initialize(text_delta: nil, tool_use_delta: nil, usage: nil, done: false, raw: {}, reasoning_delta: nil, reasoning_block: nil, reasoning_blocks: nil)
         @text_delta = text_delta
         @tool_use_delta = tool_use_delta
         @usage = usage
@@ -51,6 +52,10 @@ module Rubik
         # {"index"=>i, "thinking_delta"=>text} / {"signature_delta"=>sig}.
         # The assembler accumulates these per content-block index.
         @reasoning_block = reasoning_block
+        # Several reasoning fragments recovered at once (issue #909): the
+        # Responses completed/incomplete fallback can carry one per output
+        # index, unlike the single-fragment streaming events.
+        @reasoning_blocks = reasoning_blocks
       end
 
       def text_delta?
@@ -87,7 +92,9 @@ module Rubik
                   tc_deltas = res.tool_calls.map.with_index do |tc, idx|
                     {
                       "index" => idx,
-                      "id" => tc["id"] || tc[:id],
+                      # "" is provider noise, not an id: normalize to nil so
+                      # the assembler cannot pin an empty id on the slot (#908).
+                      "id" => ToolCallId.present(tc["id"]) || ToolCallId.present(tc[:id]),
                       "name" => tc["tool"] || tc[:tool] || tc["name"] || tc[:name],
                       "args" => tc["args"] || tc[:args]
                     }

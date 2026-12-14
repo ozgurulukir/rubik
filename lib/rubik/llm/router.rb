@@ -36,6 +36,7 @@ module Rubik
 
       HEAVY_PATTERN = keyword_pattern(HEAVY_KEYWORDS)
       FAST_PATTERN = keyword_pattern(FAST_KEYWORDS)
+      private_class_method :keyword_pattern
 
       attr_reader :config, :registry
 
@@ -52,7 +53,8 @@ module Rubik
         provider = @registry.get_for(spec)
         unless provider
           fallback_spec = @config.model_spec(:default)
-          provider = @registry.get_for(fallback_spec) || @registry.get("ollama")
+          provider = @registry.get_for(fallback_spec) ||
+                     failover_ollama || @registry.get("ollama")
           spec = fallback_spec
         end
 
@@ -80,7 +82,14 @@ module Rubik
       # it, behavior is unchanged.
       def stream_chat(messages, task_type: :auto, prompt: "", provider: nil, session_key: nil, **opts, &block)
         chosen_route = if provider
-                         resolved = provider.respond_to?(:stream_chat) ? provider : @registry.get(provider)
+                         # #910: an explicit provider key must still go
+                         # through the failover seam (llm.fallback); only a
+                         # ready provider object bypasses the registry.
+                         resolved = if provider.respond_to?(:stream_chat)
+                                      provider
+                                    else
+                                      failover_for_key(provider)
+                                    end
                          { provider: resolved }
                        else
                          route(task_type: task_type, prompt: prompt)
@@ -117,6 +126,23 @@ module Rubik
       end
 
       private
+
+      # Rebuild a routed provider through the failover seam, carrying the
+      # registered instance's model so the rebuild does not reset a built-in
+      # provider to its constructor default (#910 review). Endpoint and
+      # credentials are already preserved by Registry#get_for_unwrapped.
+      def failover_for_key(provider_key)
+        registered = @registry.get(provider_key)
+        spec = { "provider" => provider_key.to_s }
+        model = registered.model if registered.respond_to?(:model)
+        spec["name"] = model if model && !model.to_s.empty?
+        @registry.get_for(spec) || registered
+      end
+
+      # Same model-preserving rebuild for the no-role-provider fallback.
+      def failover_ollama
+        failover_for_key("ollama")
+      end
 
       def determine_role(task_type, prompt, mode)
         # router.mode fast/advanced (issue #588): schema-valid enum values
