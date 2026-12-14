@@ -306,7 +306,10 @@ module Rubik
         vendor = vendor_prefix(model_name)
         if vendor
           resolved_vendor = PROFILE_ALIASES.fetch(vendor, vendor)
-          return resolved_vendor if PROFILES.key?(resolved_vendor)
+          # Issue #913: same guard as profile_id_for_provider_name — a
+          # model vendor prefix named openai_responses must not select
+          # the Responses profile without an explicit dialect.
+          return resolved_vendor if PROFILES.key?(resolved_vendor) && resolved_vendor != "openai_responses"
         end
 
         host = host_for(endpoint)
@@ -341,8 +344,7 @@ module Rubik
         name = model_name.to_s
         return nil unless name.include?("/")
 
-        prefix = name.split("/", 2).first.to_s.strip.downcase
-        prefix.empty? ? nil : prefix
+        normalize_identifier(name.split("/", 2).first)
       end
 
       # Model name with any `vendor/` prefix stripped, for profile

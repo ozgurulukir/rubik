@@ -101,6 +101,18 @@ class TestLLMProfilesResponsesHardening < Minitest::Test
     assert_equal "openai_responses", explicit.profile_id
   end
 
+  def test_vendor_prefixed_openai_responses_does_not_select_the_profile_without_dialect
+    caps = Profiles.resolve(model_name: "openai_responses/gpt-5", provider_name: "x")
+    refute_equal "openai_responses", caps.profile_id
+    refute_equal "max_output_tokens", caps.token_param
+
+    hyphenated = Profiles.resolve(model_name: "openai-responses/gpt-5", provider_name: "x")
+    refute_equal "openai_responses", hyphenated.profile_id
+
+    explicit = Profiles.resolve(model_name: "openai_responses/gpt-5", dialect: "openai_responses")
+    assert_equal "openai_responses", explicit.profile_id
+  end
+
   # ---------- #913: temperature ----------
 
   def test_responses_payload_keeps_temperature_when_supported
