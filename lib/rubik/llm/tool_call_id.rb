@@ -37,11 +37,29 @@ module Rubik
       # Invalid byte sequences (a mis-decoding gateway) cannot run the
       # Unicode regex — and ASCII strip raises on them too — so a
       # garbage-encoding id counts as missing (nil) instead of
-      # detonating the formatter that asked.
+      # detonating the formatter that asked. Valid ids in non-UTF-8
+      # encodings (UTF-16, Latin-1, BINARY) are transcoded to UTF-8 and
+      # trimmed instead; only genuinely invalid byte sequences count as
+      # missing.
       def trim_unicode_whitespace(text)
-        text.gsub(/\A[\p{White_Space}\uFEFF]+|[\p{White_Space}\uFEFF]+\z/, "")
+        unicode_trim(text)
+      rescue Encoding::CompatibilityError
+        transcode_and_trim(text)
       rescue ArgumentError, EncodingError
         nil
+      end
+
+      def transcode_and_trim(text)
+        unicode_trim(text.encode(Encoding::UTF_8, invalid: :replace, undef: :replace))
+      rescue ArgumentError, EncodingError
+        nil
+      end
+
+      # Two anchored subs instead of one alternation gsub: the alternation
+      # form is polynomial on FEFF-heavy input (CodeQL rb/redos, PR #932
+      # review) while each anchored run is linear.
+      def unicode_trim(text)
+        text.sub(/\A[\p{White_Space}\uFEFF]+/, "").sub(/[\p{White_Space}\uFEFF]+\z/, "")
       end
     end
   end

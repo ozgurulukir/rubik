@@ -48,6 +48,25 @@ class TestLLMToolCallId < Minitest::Test
     assert_equal "abc", Rubik::LLM::ToolCallId.present("  abc  ".b)
   end
 
+  def test_present_preserves_and_trims_utf16le_ids
+    assert_equal "call-1", Rubik::LLM::ToolCallId.present("  call-1  ".encode("UTF-16LE"))
+    assert_equal "call-1", Rubik::LLM::ToolCallId.present("call-1".encode("UTF-16LE"))
+  end
+
+  def test_present_preserves_latin1_non_ascii_ids
+    assert_equal "café", Rubik::LLM::ToolCallId.present("café".encode("ISO-8859-1"))
+  end
+
+  def test_present_preserves_zero_width_space
+    # U+200B ZERO WIDTH SPACE is not Unicode White_Space, so it is kept:
+    # the deliberate scope of the Unicode trim is White_Space + U+FEFF only.
+    assert_equal "\u200B", Rubik::LLM::ToolCallId.present("\u200B")
+  end
+
+  def test_present_preserves_interior_unicode_whitespace
+    assert_equal "a\u00A0b", Rubik::LLM::ToolCallId.present("a\u00A0b")
+  end
+
   def test_present_returns_a_stripped_copy_of_a_frozen_id
     frozen = "  c1  " # frozen by the magic comment at the top of this file
     assert frozen.frozen?
