@@ -136,6 +136,64 @@ class TestLLMProfilesResponsesHardening < Minitest::Test
     assert_nil registry.get("proxy")
   end
 
+  # Issue #919: a dynamically registered provider (Registry#register,
+  # plugins/tests) is not config-owned, so an unrelated reload must not
+  # evict it — including when it was registered after a config
+  # declaration of the same key left that key in the previous specs.
+  def test_reload_preserves_dynamically_registered_provider
+    registry = Registry.new
+    dynamic = OpenAICompatibleProvider.new(
+      name: "plugin", endpoint: "https://plugin.example/v1/chat/completions", model: "m-plugin"
+    )
+    registry.register("plugin", dynamic)
+
+    registry.load_from_config({ "providers" => {} })
+
+    assert_same dynamic, registry.get("plugin")
+    assert_includes registry.list, "plugin"
+    assert_equal dynamic.endpoint, registry.get_for({ "provider" => "plugin", "name" => "m-plugin" }).endpoint
+
+    declared = {
+      "providers" => {
+        "plugin" => { "endpoint" => "https://declared.example/v1/chat/completions", "models" => [{ "name" => "m-plugin" }] }
+      }
+    }
+    registry.load_from_config(declared)
+    registry.register("plugin", dynamic)
+
+    registry.load_from_config({ "providers" => {} })
+
+    assert_same dynamic, registry.get("plugin")
+    assert_includes registry.list, "plugin"
+  end
+
+  # Issue #919: once config declares the key it owns it — a later reload
+  # without the declaration evicts the provider even though it was
+  # originally registered dynamically.
+  def test_reload_evicts_provider_after_config_takes_ownership
+    registry = Registry.new
+    dynamic = OpenAICompatibleProvider.new(
+      name: "plugin", endpoint: "https://plugin.example/v1/chat/completions", model: "m-plugin"
+    )
+    registry.register("plugin", dynamic)
+
+    declared = {
+      "providers" => {
+        "plugin" => { "endpoint" => "https://declared.example/v1/chat/completions", "models" => [{ "name" => "m-plugin" }] }
+      }
+    }
+    registry.load_from_config(declared)
+
+    refute_same dynamic, registry.get("plugin")
+    assert_includes registry.list, "plugin"
+
+    registry.load_from_config({ "providers" => {} })
+
+    assert_nil registry.get("plugin")
+    refute_includes registry.list, "plugin"
+    assert_nil registry.get_for({ "provider" => "plugin", "name" => "m-plugin" })
+  end
+
   def test_reload_restores_default_instance_for_removed_builtin_override
     config = {
       "providers" => {
