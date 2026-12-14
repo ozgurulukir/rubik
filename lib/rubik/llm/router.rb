@@ -3,6 +3,7 @@
 require_relative "provider_key"
 require_relative "registry"
 require_relative "session_header"
+require_relative "../log"
 require_relative "../storage/layout"
 
 module Rubik
@@ -53,7 +54,23 @@ module Rubik
         provider = @registry.get_for(spec)
         unless provider
           fallback_spec = @config.model_spec(:default)
-          provider = @registry.get_for(fallback_spec) || failover_ollama
+          default_provider = @registry.get_for(fallback_spec)
+          provider = default_provider || failover_ollama
+          substituted = if default_provider
+                          "#{fallback_spec['provider']}/#{fallback_spec['name']}"
+                        elsif provider
+                          "ollama (failover)"
+                        else
+                          "no provider (ollama failover also unresolved)"
+                        end
+          # Issue #924: a stale role spec (e.g. a provider evicted by a
+          # config reload) must not silently change which model answers.
+          # warn_once keyed by role + requested -> substituted: route()
+          # also runs on the statusline before every prompt read, so a
+          # plain warn would repeat the same line indefinitely.
+          requested = "#{spec['provider']}/#{spec['name']}"
+          Rubik::Log.warn_once("router_fallback_#{role}:#{requested}->#{substituted}", :llm,
+                               "router: role #{role} requested #{requested}, which did not resolve; falling back to #{substituted}")
           spec = fallback_spec
         end
 

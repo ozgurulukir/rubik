@@ -228,6 +228,75 @@ class TestLLMProvider < Minitest::Test
     end
   end
 
+  # Issue #923: Anthropic and Responses align with the other dialects —
+  # a missing usage field estimates from content instead of reporting 0.
+  # An explicit usage value (including 0) is preserved verbatim.
+  def test_anthropic_and_responses_missing_usage_estimates_from_content
+    # 3+4 chars: joined with "\n" (8) and joined bare (7) ceil to
+    # different counts (3 vs 2), so a separator regression cannot pass.
+    blocks = [{ "type" => "text", "text" => "aaa" }, { "type" => "text", "text" => "bbbb" }]
+    expected_in = ("aaa\nbbbb".length / 3.8).ceil
+    expected_out = ("bbbb".length / 3.8).ceil
+    messages = [{ role: "user", content: blocks }]
+
+    old_key = ENV.fetch("ANTHROPIC_API_KEY", nil)
+    ENV["ANTHROPIC_API_KEY"] = "sk-ant-test"
+    begin
+      anthropic_response = { "content" => [{ "type" => "text", "text" => "bbbb" }] }
+      Rubik::LLM::HTTPClient.stub :post_json, anthropic_response do
+        res = Rubik::LLM::AnthropicProvider.new.complete(messages)
+        assert_equal expected_in, res.usage[:input_tokens]
+        assert_equal expected_out, res.usage[:output_tokens]
+      end
+
+      anthropic_usage = { "content" => [{ "type" => "text", "text" => "bbbb" }],
+                          "usage" => { "input_tokens" => 7, "output_tokens" => 3 } }
+      Rubik::LLM::HTTPClient.stub :post_json, anthropic_usage do
+        res = Rubik::LLM::AnthropicProvider.new.complete(messages)
+        assert_equal 7, res.usage[:input_tokens]
+        assert_equal 3, res.usage[:output_tokens]
+      end
+
+      anthropic_zero = { "content" => [{ "type" => "text", "text" => "bbbb" }],
+                         "usage" => { "input_tokens" => 0, "output_tokens" => 5 } }
+      Rubik::LLM::HTTPClient.stub :post_json, anthropic_zero do
+        res = Rubik::LLM::AnthropicProvider.new.complete(messages)
+        assert_equal 0, res.usage[:input_tokens], "an explicit 0 is provider-reported, not missing"
+        assert_equal 5, res.usage[:output_tokens]
+      end
+
+      anthropic_partial = { "content" => [{ "type" => "text", "text" => "bbbb" }],
+                            "usage" => { "input_tokens" => 7 } }
+      Rubik::LLM::HTTPClient.stub :post_json, anthropic_partial do
+        res = Rubik::LLM::AnthropicProvider.new.complete(messages)
+        assert_equal 7, res.usage[:input_tokens]
+        assert_equal expected_out, res.usage[:output_tokens], "only the missing field is estimated"
+      end
+    ensure
+      old_key ? ENV["ANTHROPIC_API_KEY"] = old_key : ENV.delete("ANTHROPIC_API_KEY")
+    end
+
+    responses_provider = Rubik::LLM::OpenAIResponsesProvider.new(
+      endpoint: "https://api.openai.com/v1/responses", api_key: "sk-test", model: "gpt-5"
+    )
+    responses_response = {
+      "status" => "completed",
+      "output" => [{ "type" => "message", "content" => [{ "type" => "output_text", "text" => "bbbb" }] }]
+    }
+    Rubik::LLM::HTTPClient.stub :post_json, responses_response do
+      res = responses_provider.complete(messages)
+      assert_equal expected_in, res.usage[:input_tokens]
+      assert_equal expected_out, res.usage[:output_tokens]
+    end
+
+    responses_zero = responses_response.merge("usage" => { "input_tokens" => 0, "output_tokens" => 0 })
+    Rubik::LLM::HTTPClient.stub :post_json, responses_zero do
+      res = responses_provider.complete(messages)
+      assert_equal 0, res.usage[:input_tokens], "an explicit 0 is provider-reported, not missing"
+      assert_equal 0, res.usage[:output_tokens]
+    end
+  end
+
   def test_openai_compatible_malformed_tool_args_carry_rejected_payload
     mock_response = {
       "choices" => [

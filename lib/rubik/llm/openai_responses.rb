@@ -2,6 +2,7 @@
 
 require_relative "provider"
 require_relative "client"
+require_relative "content_blocks"
 require_relative "message_sanitizer"
 require_relative "profiles"
 require_relative "responses_formatter"
@@ -112,9 +113,17 @@ module Rubik
           **HTTPClient.retry_opts_from(opts)
         )
         parts = @formatter.parse_response(res_json)
+        # Issue #923: the formatter is a pure wire parser and reports 0
+        # when usage is absent; estimate here like the other dialects so
+        # batch budget accounting does not undercount. An explicit 0 in
+        # the body is truthy and preserved.
+        raw_usage = res_json["usage"].is_a?(Hash) ? res_json["usage"] : {}
+        usage = (parts[:usage] || {}).dup
+        usage[:input_tokens] = estimate_tokens(messages.map { |m| ContentBlocks.text_of(m[:content] || m["content"]) }.join) unless raw_usage["input_tokens"]
+        usage[:output_tokens] = estimate_tokens(parts[:text]) unless raw_usage["output_tokens"]
         Response.new(
           text: parts[:text],
-          usage: parts[:usage],
+          usage: usage,
           raw: res_json,
           tool_calls: parts[:tool_calls],
           thought: parts[:thought],

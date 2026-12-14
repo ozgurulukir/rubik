@@ -70,6 +70,55 @@ class TestLlmCapabilitiesProfiles < Minitest::Test
     assert_equal "/chat/completions", caps.endpoint_path
   end
 
+  # Issue #925: schemeless endpoints resolve their host profile exactly
+  # like the https:// form — port, userinfo, query/fragment, path, and
+  # case must not hide the host.
+  def test_schemeless_endpoint_host_selects_the_profile
+    [
+      "api.deepseek.com",
+      "api.deepseek.com/v1",
+      "api.deepseek.com:443",
+      "api.deepseek.com:443/v1",
+      "user:pass@api.deepseek.com/v1",
+      "user@api.deepseek.com",
+      "api.deepseek.com?api-version=2024-06-01",
+      "api.deepseek.com#frag",
+      "api.deepseek.com/v1?x=1#f",
+      "API.DEEPSEEK.COM",
+      "Api.DeepSeek.Com/v1",
+      "  api.deepseek.com  ",
+      "//api.deepseek.com/v1"
+    ].each do |endpoint|
+      caps = Profiles.resolve(model_name: "deepseek-chat", endpoint: endpoint)
+      assert_equal "deepseek", caps.profile_id, "endpoint #{endpoint.inspect} must resolve the deepseek profile"
+      assert_equal "/chat/completions", caps.endpoint_path
+      assert_equal 64_000, caps.context_limit
+      assert_equal 16_384, caps.max_output_tokens
+    end
+  end
+
+  def test_schemeless_host_keeps_precedence_and_generic_fallbacks
+    # Dialect and vendor prefix still beat the host.
+    assert_equal "groq", Profiles.resolve(model_name: "x", dialect: "groq", endpoint: "api.deepseek.com").profile_id
+    assert_equal "groq", Profiles.resolve(model_name: "groq/model", endpoint: "api.deepseek.com").profile_id
+    # Host beats provider name, matching the https:// form.
+    assert_equal "deepseek", Profiles.resolve(model_name: "x", endpoint: "api.deepseek.com", provider_name: "groq").profile_id
+    # Provider name still applies behind an unknown schemeless host.
+    assert_equal "deepseek", Profiles.resolve(model_name: "x", endpoint: "proxy.internal/v1", provider_name: "deepseek").profile_id
+
+    ["localhost:11434", "localhost:8000/v1", "ollama", "[::1]:11434", "http://[::1]:11434/v1", "", nil].each do |endpoint|
+      caps = Profiles.resolve(model_name: "some-model", endpoint: endpoint)
+      assert_equal "generic", caps.profile_id, "endpoint #{endpoint.inspect} must stay generic"
+    end
+  end
+
+  def test_host_for_extracts_bracketed_ipv6_with_userinfo
+    assert_equal "[::1]", Profiles.host_for("[::1]:11434")
+    assert_equal "[::1]", Profiles.host_for("user:pass@[::1]:11434/v1")
+    assert_equal "[2001:db8::1]", Profiles.host_for("user@[2001:db8::1]:443/x")
+    assert_equal "[::1]", Profiles.host_for("http://[::1]:11434/v1")
+  end
+
   def test_provider_name_selects_the_profile_behind_a_proxy_host
     caps = Profiles.resolve(model_name: "x", endpoint: "https://proxy.internal/v1", provider_name: "deepseek")
 

@@ -4,6 +4,7 @@ require "json"
 require_relative "../platform"
 require_relative "content_blocks"
 require_relative "in_band_error"
+require_relative "tool_call_id"
 
 module Rubik
   module LLM
@@ -137,15 +138,16 @@ module Rubik
       end
 
       # First non-empty id spelling on +item+, else +default+ (nil unless
-      # the caller supplies a fallback). Empty strings count as missing:
-      # "" is truthy in Ruby, so a plain || chain would leak it to the wire.
+      # the caller supplies a fallback). Empty and whitespace-only strings
+      # count as missing (#923): "" is truthy in Ruby, so a plain || chain
+      # would leak it to the wire.
       def extract_call_id(item, default = nil)
         return default unless item.is_a?(Hash)
 
         [:tool_call_id, :call_id, :id].each do |key|
           [key, key.to_s].each do |k|
-            value = item[k]
-            return value.to_s unless value.nil? || value.to_s.empty?
+            value = ToolCallId.present(item[k])
+            return value if value
           end
         end
         default
@@ -371,7 +373,7 @@ module Rubik
           tool_deltas = delta["tool_calls"].map do |tc|
             {
               "index" => tc["index"],
-              "id" => tc["id"],
+              "id" => ToolCallId.present(tc["id"]),
               "name" => tc.dig("function", "name"),
               "arguments_delta" => tc.dig("function", "arguments").to_s
             }
@@ -669,7 +671,7 @@ module Rubik
         if chat_msg["tool_calls"].is_a?(Array) && !chat_msg["tool_calls"].empty?
           tool_deltas = chat_msg["tool_calls"].map.with_index do |tc, idx|
             fn = tc["function"] || {}
-            delta = { "index" => idx, "id" => tc["id"], "name" => fn["name"] }
+            delta = { "index" => idx, "id" => ToolCallId.present(tc["id"]), "name" => fn["name"] }
             # Ollama sends complete argument objects, not partial JSON.
             args = fn["arguments"]
             delta["args"] = args if args.is_a?(Hash) || args.is_a?(String)

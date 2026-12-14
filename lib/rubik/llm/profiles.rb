@@ -356,8 +356,33 @@ module Rubik
         name.split("/", 2).last.to_s
       end
 
+      # Endpoint host, downcased. URI handles schemed and
+      # protocol-relative forms; schemeless endpoints ("api.deepseek.com",
+      # "api.deepseek.com:443/v1?x=1") carry no URI host, so fall back to
+      # manual authority extraction (issue #925): drop any ?query/#fragment
+      # and path, then userinfo and port. Bracketed IPv6 literals keep
+      # their brackets so the port split cannot mangle them.
       def host_for(endpoint)
-        URI.parse(endpoint.to_s).host&.downcase
+        raw = endpoint.to_s.strip
+        return nil if raw.empty?
+
+        host = uri_host(raw)
+        return host if host
+
+        authority = raw.split(/[?#]/, 2).first.to_s
+                       .sub(%r{\A[a-z][a-z0-9+.-]*://}i, "")
+                       .sub(%r{\A//}, "")
+                       .split("/", 2).first.to_s
+        # Userinfo first: a bracketed IPv6 literal after "@" must not be
+        # mangled by the port split below.
+        authority = authority.split("@").last.to_s
+        authority = authority[/\A\[[^\]]+\]/] || authority.split(":").first.to_s
+        host = authority.strip.downcase
+        host.empty? ? nil : host
+      end
+
+      def uri_host(raw)
+        URI.parse(raw).host&.downcase
       rescue URI::Error
         nil
       end

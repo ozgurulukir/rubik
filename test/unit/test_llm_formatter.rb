@@ -327,6 +327,23 @@ class TestLLMFormatter < Minitest::Test
     assert_equal "call_fmt_0_0", formatted[1]["tool_call_id"]
   end
 
+  # Issue #923: whitespace-only ids count as missing on the history
+  # replay edge, so the positional fallback engages like "" does.
+  def test_whitespace_only_ids_are_treated_as_missing
+    messages = [
+      { role: "assistant", content: "", tool_calls: [{ "id" => "   ", "tool" => "t", "args" => {} }] },
+      { role: "tool", tool_call_id: "   ", content: "ok" }
+    ]
+
+    formatted = Rubik::LLM::OpenAIFormatter.new.format_messages(messages)
+    assert_equal "call_fmt_0_0", formatted[0]["tool_calls"].first["id"]
+    assert_equal "call_fmt_0_0", formatted[1]["tool_call_id"]
+
+    _instructions, items = Rubik::LLM::ResponsesFormatter.new.format_input(messages)
+    call_item = items.find { |i| i["type"] == "function_call" }
+    assert_equal "call_fmt_0_0", call_item["call_id"]
+  end
+
   # Issue #885: tool_calls: [] must never reach the wire — strict
   # providers 400 on "tool_calls": [] / "content": []. An assistant row
   # left with neither content nor calls is skipped entirely.

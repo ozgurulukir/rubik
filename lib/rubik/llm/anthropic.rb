@@ -184,9 +184,12 @@ module Rubik
         end
 
         usage = res_json["usage"] || {}
+        # Issue #923: a missing usage field estimates from content like
+        # the Ollama/OpenAI-compatible dialects instead of reporting 0,
+        # which silently undercounts budget accounting.
         usage_tokens = {
-          input_tokens: usage["input_tokens"] || 0,
-          output_tokens: usage["output_tokens"] || 0
+          input_tokens: usage["input_tokens"] || estimate_tokens(messages.map { |m| ContentBlocks.text_of(m[:content] || m["content"]) }.join),
+          output_tokens: usage["output_tokens"] || estimate_tokens(text)
         }
         # Prompt caching reports cached prompt tokens separately; keep them so
         # budget accounting does not undercount a cached Anthropic response.

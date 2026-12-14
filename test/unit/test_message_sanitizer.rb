@@ -113,6 +113,30 @@ class TestMessageSanitizer < Minitest::Test
     assert_equal 2, out.size, "id-less results cannot be duplicates; dropping them would lose outcomes"
   end
 
+  # Issue #923: whitespace-only ids are missing ids, not a shared
+  # identity — results carrying them must never dedupe against each other.
+  def test_tool_results_with_whitespace_ids_are_never_dropped
+    msgs = [
+      { role: "tool", tool_call_id: "   ", content: "anon-1" },
+      { role: "tool", tool_call_id: "   ", content: "anon-2" }
+    ]
+    out = Rubik::LLM::MessageSanitizer.normalize(msgs)
+    assert_equal 2, out.size, "blank ids cannot be duplicates; dropping them would lose outcomes"
+  end
+
+  # Issue #923: a blank tool_call_id spelling must fall through to a
+  # real call_id on the same row, or the row dedupes on nothing while
+  # the formatters resolve it to the real id downstream.
+  def test_tool_result_with_blank_tool_call_id_dedupes_on_call_id
+    msgs = [
+      { role: "tool", tool_call_id: "   ", call_id: "c1", content: "result-1" },
+      { role: "tool", tool_call_id: "c1", content: "result-1-duplicate" }
+    ]
+    out = Rubik::LLM::MessageSanitizer.normalize(msgs)
+    assert_equal 1, out.size, "the second row answers the same call and must be dropped"
+    assert_equal "result-1", out[0][:content]
+  end
+
   def test_dangling_trailing_user_is_left_untouched
     msgs = [{ role: "user", content: "unanswered question" }]
     out = Rubik::LLM::MessageSanitizer.normalize(msgs)

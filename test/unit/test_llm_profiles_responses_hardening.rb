@@ -65,6 +65,17 @@ class TestLLMProfilesResponsesHardening < Minitest::Test
                  OpenAICompatibleProvider.normalize_endpoint("localhost:8000/v1/chat/completions?x=1")
   end
 
+  # Issue #925: a direct no-caps schemeless construction resolves the
+  # host profile's capabilities, not generic ones.
+  def test_schemeless_direct_provider_resolves_host_profile_capabilities
+    provider = OpenAICompatibleProvider.new(endpoint: "api.deepseek.com", model: "deepseek-chat")
+
+    assert_equal "deepseek", provider.capabilities.profile_id
+    assert_equal 64_000, provider.capabilities.context_limit
+    assert_equal "api.deepseek.com/chat/completions", provider.endpoint
+    assert_equal "deepseek", provider.capabilities_for("other-model").profile_id
+  end
+
   def test_legacy_endpoint_chat_tail_and_plain_api_root
     assert_equal "localhost:8000/deployments/chat/completions",
                  OpenAICompatibleProvider.normalize_endpoint("localhost:8000/deployments/chat")
