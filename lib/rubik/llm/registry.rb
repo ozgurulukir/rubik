@@ -30,6 +30,12 @@ module Rubik
         "ollama" => "http://localhost:11434"
       }.freeze
 
+      # Builtin provider keys (issue #919): reloads never evict these. A
+      # builtin a previous config declared but the new one no longer does
+      # reverts to its canonical default instance instead of keeping the
+      # custom endpoint/credentials the removed spec built it with.
+      BUILTIN_PROVIDER_KEYS = ["ollama", "openai", "anthropic"].freeze
+
       attr_reader :providers, :models_catalog, :config
 
       # Issue #890: one breaker per registry, built lazily from the
@@ -48,6 +54,10 @@ module Rubik
         }
         @models_catalog = {}
         @provider_specs = {}
+        # Issue #919: keys registered through #register (plugins/tests)
+        # are dynamically owned and survive config reloads; config
+        # declaration takes ownership back (see register_provider_spec).
+        @dynamic_provider_keys = Set.new
         load_from_config(config) if config
       end
 
@@ -75,14 +85,22 @@ module Rubik
         # memoized from the previous config (stale threshold/cooldown
         # and failure counts keyed to the old setup).
         @circuit_breaker = nil
-        return unless config
-
+        # Issue #919: snapshot the previously declared spec keys before
+        # clearing, so providers the new config no longer declares can
+        # be evicted below instead of staying routable on stale
+        # instances. The clear runs even for a nil reload — returning
+        # early used to leave the previous catalog/specs serving.
+        previous_spec_keys = @provider_specs.keys
         # Issue #912: a reload must not keep serving catalog entries or
         # stored specs for providers/models the new config no longer
         # declares; catalog_map_for prefers the catalog map over the
         # instance map, so a stale entry would win over a live instance.
         @models_catalog = {}
         @provider_specs = {}
+        unless config
+          evict_removed_providers(previous_spec_keys, [])
+          return
+        end
 
         global_headers = extract_global_headers(config)
         # Issue #895: the ollama/openai recreations must forward identity,
@@ -102,7 +120,7 @@ module Rubik
             dialect: old.dialect,
             capabilities: old.capabilities,
             capability_overrides: old.capability_overrides,
-            catalog_capability_overrides: old.respond_to?(:catalog_capability_overrides) ? old.catalog_capability_overrides : nil
+            catalog_capability_overrides: preserved_catalog_map("ollama", old)
           )
         end
         if @providers["openai"].instance_of?(OpenAIProvider)
@@ -117,7 +135,7 @@ module Rubik
             dialect: old.dialect,
             capabilities: old.capabilities,
             capability_overrides: old.capability_overrides,
-            catalog_capability_overrides: old.respond_to?(:catalog_capability_overrides) ? old.catalog_capability_overrides : nil
+            catalog_capability_overrides: preserved_catalog_map("openai", old)
           )
         end
         if @providers["anthropic"].instance_of?(AnthropicProvider)
@@ -137,18 +155,22 @@ module Rubik
             dialect: @providers["anthropic"]&.dialect,
             capabilities: @providers["anthropic"]&.capabilities,
             capability_overrides: @providers["anthropic"]&.capability_overrides,
-            catalog_capability_overrides: catalog_map_for("anthropic", @providers["anthropic"])
+            catalog_capability_overrides: preserved_catalog_map("anthropic", @providers["anthropic"])
           )
         end
 
         custom_providers = Rubik::Storage::Layout.config_get(config, "providers", {})
-        return unless custom_providers.is_a?(Hash)
+        unless custom_providers.is_a?(Hash)
+          evict_removed_providers(previous_spec_keys, [])
+          return
+        end
 
         custom_providers.each do |p_name, p_spec|
           next unless p_spec.is_a?(Hash)
 
           register_provider_spec(p_name.to_s.downcase, p_spec)
         end
+        evict_removed_providers(previous_spec_keys, @provider_specs.keys)
       end
 
       def register_provider_spec(p_name, p_spec)
@@ -170,10 +192,53 @@ module Rubik
         }
         register_models_catalog(p_name, models, endpoint)
         @providers[p_name] = build_provider_instance(p_name, p_spec, headers, default_model, endpoint)
+        # Issue #919: config declaration takes ownership of the key; a
+        # later reload without the declaration evicts/restores it even
+        # if it was dynamically registered before being declared.
+        @dynamic_provider_keys.delete(p_name.to_s.downcase)
       end
 
       def register(provider_name, provider_instance)
-        @providers[provider_name.to_s.downcase] = provider_instance
+        key = provider_name.to_s.downcase
+        @providers[key] = provider_instance
+        @dynamic_provider_keys << key
+      end
+
+      # Issue #919: a builtin recreation forwards the previous instance's
+      # per-model catalog overrides only when that instance is dynamically
+      # owned. A config-declared builtin is either re-declared (the
+      # registration loop rebuilds it with the fresh catalog map) or was
+      # removed (the stale map must not survive on the restored default).
+      def preserved_catalog_map(p_str, instance)
+        return nil unless instance && @dynamic_provider_keys.include?(p_str)
+
+        instance.catalog_capability_overrides if instance.respond_to?(:catalog_capability_overrides)
+      end
+
+      # Issue #919: providers a previous config declared that the new one
+      # no longer does must stop routing. Config-declared instances are
+      # evicted from the registry; dynamically registered ones survive
+      # (tested contract); builtins revert to their canonical default
+      # instance so list/get_for invariants for builtin keys hold.
+      def evict_removed_providers(previous_spec_keys, current_spec_keys)
+        removed = previous_spec_keys - current_spec_keys - @dynamic_provider_keys.to_a
+        removed.each do |key|
+          if BUILTIN_PROVIDER_KEYS.include?(key)
+            @providers[key] = default_builtin_instance(key)
+            Rubik::Log.warn(:llm, "registry: provider '#{key}' removed from config; restored the default builtin instance")
+          elsif @providers.delete(key)
+            Rubik::Log.warn(:llm, "registry: provider '#{key}' removed from config; evicted its registered instance")
+          end
+        end
+      end
+
+      def default_builtin_instance(key)
+        global_headers = extract_global_headers(@config)
+        case key
+        when "ollama" then OllamaProvider.new(model: Profiles::DEFAULT_MODELS["ollama"], headers: global_headers)
+        when "openai" then OpenAIProvider.new(model: Profiles::DEFAULT_MODELS["openai"], headers: global_headers)
+        else AnthropicProvider.new(model: Profiles::DEFAULT_MODELS["anthropic"], headers: global_headers)
+        end
       end
 
       def get(provider_name)

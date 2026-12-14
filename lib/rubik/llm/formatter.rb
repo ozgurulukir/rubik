@@ -64,9 +64,10 @@ module Rubik
       # (issue #888): a block is replayable iff it is a Hash typed
       # "thinking" with a non-empty signature, or "redacted_thinking"
       # with non-empty data (string or symbol keys). The Anthropic
-      # replay gate, formatter extraction and session-restore
-      # sanitizing all share this rule so a malformed row cannot pass
-      # one layer and earn a permanent provider 400 at the next.
+      # replay gate and formatter extraction share this rule so a
+      # malformed row cannot pass one layer and earn a permanent
+      # provider 400 at the next; session-restore sanitizing uses the
+      # wider restorable_reasoning_blocks union below (issue #919).
       def self.valid_reasoning_blocks(blocks)
         return [] unless blocks.is_a?(Array)
 

@@ -52,6 +52,26 @@ class TestLLMProfilesResponsesHardening < Minitest::Test
                  OpenAICompatibleProvider.normalize_endpoint("localhost:8000/v1", capabilities: caps)
   end
 
+  # Issue #919: the legacy branch mirrors the parseable host rule and
+  # decides on the bare base, reattaching any query/fragment.
+  def test_legacy_endpoint_mirrors_parseable_host_and_query_rules
+    assert_equal "api.deepseek.com/chat/completions",
+                 OpenAICompatibleProvider.normalize_endpoint("api.deepseek.com")
+    assert_equal "api.cline.bot/api/v1/chat/completions",
+                 OpenAICompatibleProvider.normalize_endpoint("api.cline.bot/api")
+    assert_equal "gw.example.com/v1/chat/completions?api-version=2024-06-01",
+                 OpenAICompatibleProvider.normalize_endpoint("gw.example.com/v1?api-version=2024-06-01")
+    assert_equal "localhost:8000/v1/chat/completions?x=1",
+                 OpenAICompatibleProvider.normalize_endpoint("localhost:8000/v1/chat/completions?x=1")
+  end
+
+  def test_legacy_endpoint_chat_tail_and_plain_api_root
+    assert_equal "localhost:8000/deployments/chat/completions",
+                 OpenAICompatibleProvider.normalize_endpoint("localhost:8000/deployments/chat")
+    assert_equal "localhost:8000/api/chat/completions",
+                 OpenAICompatibleProvider.normalize_endpoint("localhost:8000/api")
+  end
+
   def test_reload_drops_catalog_entries_for_removed_providers
     config = {
       "providers" => {
@@ -81,6 +101,71 @@ class TestLLMProfilesResponsesHardening < Minitest::Test
 
     refute registry.models_catalog.key?("proxy/m1")
     assert registry.models_catalog.key?("proxy/m2")
+  end
+
+  # Issue #919: a provider removed from config is evicted, not just
+  # dropped from the catalog — list/catalog/get/get_for must not route
+  # to its stale endpoint/key any more.
+  def test_reload_evicts_removed_provider_from_registry
+    config = {
+      "providers" => {
+        "proxy" => {
+          "endpoint" => "https://proxy.example", "dialect" => "generic",
+          "models" => [{ "name" => "m1", "context_limit" => 1234 }]
+        }
+      }
+    }
+    registry = Registry.new(config)
+    assert_includes registry.list, "proxy"
+
+    registry.load_from_config({ "providers" => {} })
+
+    refute_includes registry.list, "proxy"
+    refute registry.catalog.key?("proxy")
+    assert_nil registry.get("proxy")
+    assert_nil registry.get_for({ "provider" => "proxy", "name" => "m1" })
+  end
+
+  def test_reload_with_nil_config_clears_catalog_and_evicts_providers
+    config = { "providers" => { "proxy" => { "endpoint" => "https://proxy.example", "models" => [{ "name" => "m1" }] } } }
+    registry = Registry.new(config)
+
+    registry.load_from_config(nil)
+
+    assert_empty registry.models_catalog
+    assert_nil registry.get("proxy")
+  end
+
+  def test_reload_restores_default_instance_for_removed_builtin_override
+    config = {
+      "providers" => {
+        "openai" => { "type" => "openai_compatible", "endpoint" => "https://custom.example/v1/chat/completions",
+                      "api_key" => "K", "models" => [{ "name" => "m1" }] }
+      }
+    }
+    registry = Registry.new(config)
+    assert_instance_of OpenAICompatibleProvider, registry.get("openai")
+
+    registry.load_from_config({ "providers" => {} })
+
+    restored = registry.get("openai")
+    assert_instance_of OpenAIProvider, restored
+    assert_equal "https://api.openai.com/v1/chat/completions", restored.endpoint
+    assert_nil restored.api_key
+  end
+
+  def test_reload_applies_redeclared_catalog_override_values
+    config = lambda do |limit|
+      { "providers" => { "proxy" => { "endpoint" => "https://proxy.example", "models" => [{ "name" => "m1", "context_limit" => limit }] } } }
+    end
+    registry = Registry.new(config.call(1234))
+    assert_equal 1234, registry.context_limit_for("proxy", "m1")
+
+    registry.load_from_config(config.call(9999))
+
+    assert_equal 9999, registry.context_limit_for("proxy", "m1")
+    routed = registry.get_for({ "provider" => "proxy", "name" => "m1" })
+    assert_equal 9999, routed.catalog_capability_overrides["m1"]["context_limit"]
   end
 
   # ---------- #913: dialect alias + provider-name edge ----------
@@ -137,6 +222,28 @@ class TestLLMProfilesResponsesHardening < Minitest::Test
     )
 
     refute payload.key?(:temperature)
+  end
+
+  # Issue #919: temperature gating through resolved profile caps, not
+  # hand-built ones — gpt-5's pattern drops it, gpt-4o keeps it.
+  def test_responses_payload_temperature_follows_resolved_model_caps
+    gpt5_caps = Profiles.resolve(model_name: "gpt-5", dialect: "openai_responses")
+    refute gpt5_caps.supports_temperature
+    provider5 = OpenAIResponsesProvider.new(model: "gpt-5", capabilities: gpt5_caps)
+    payload5 = provider5.send(
+      :build_payload, "gpt-5", [{ role: "user", content: "hi" }],
+      { temperature: 0.3, max_tokens: 10 }, stream: false, capabilities: gpt5_caps
+    )
+    refute payload5.key?(:temperature)
+
+    gpt4_caps = Profiles.resolve(model_name: "gpt-4o", dialect: "openai_responses")
+    assert gpt4_caps.supports_temperature
+    provider4 = OpenAIResponsesProvider.new(model: "gpt-4o", capabilities: gpt4_caps)
+    payload4 = provider4.send(
+      :build_payload, "gpt-4o", [{ role: "user", content: "hi" }],
+      { temperature: 0.3, max_tokens: 10 }, stream: false, capabilities: gpt4_caps
+    )
+    assert_in_delta 0.3, payload4[:temperature]
   end
 
   # ---------- #913: incomplete status ----------
@@ -244,6 +351,25 @@ class TestLLMProfilesResponsesHardening < Minitest::Test
     assert_equal 1, result.reasoning_blocks.size
   end
 
+  # Issue #919: completed-fallback suppression is per output index — a
+  # reasoning item that never streamed its done chunk is still recovered.
+  def test_completed_fallback_recovers_reasoning_items_that_never_streamed
+    formatter = ResponsesFormatter.new
+    rs1 = { "type" => "reasoning", "id" => "rs_1", "encrypted_content" => "e1" }
+    rs2 = { "type" => "reasoning", "id" => "rs_2", "encrypted_content" => "e2" }
+    first = formatter.parse_stream_event(
+      type: "response.output_item.done", data: JSON.generate("output_index" => 0, "item" => rs1)
+    )
+    final = formatter.parse_stream_event(
+      type: "response.completed",
+      data: JSON.generate("response" => { "status" => "completed",
+                                          "output" => [rs1, { "type" => "message", "content" => [{ "type" => "output_text", "text" => "hi" }] }, rs2] })
+    )
+    result = ChunkAssembler.build([first, final], streamed: true)
+
+    assert_equal(["rs_1", "rs_2"], result.reasoning_blocks.map { |block| block["id"] })
+  end
+
   def test_sanitize_keeps_responses_reasoning_blocks_across_turns
     row = {
       role: "assistant", content: "calling",
@@ -263,5 +389,41 @@ class TestLLMProfilesResponsesHardening < Minitest::Test
     formatter = Rubik::LLM::AnthropicFormatter.new
 
     assert_empty formatter.send(:extract_reasoning_blocks, message, caps)
+  end
+
+  # Issue #919: the other direction — Responses replay narrows to its
+  # own reasoning items and drops Anthropic thinking blocks.
+  def test_responses_replay_ignores_anthropic_thinking_blocks
+    history = [
+      { role: "assistant", content: "calling", tool_calls: [{ "id" => "c1", "tool" => "calc", "args" => {} }],
+        reasoning_blocks: [{ "type" => "thinking", "thinking" => "t", "signature" => "s" },
+                           { "type" => "redacted_thinking", "data" => "d" }] }
+    ]
+    original = Marshal.load(Marshal.dump(history))
+
+    _instructions, items = ResponsesFormatter.new.format_input(
+      history, capabilities: Capabilities.new(profile_id: "openai_responses", replay_reasoning: true)
+    )
+
+    refute(items.any? { |item| item["type"] == "reasoning" })
+    assert_equal original, history, "replay narrowing must not mutate stored history"
+  end
+
+  # Issue #919: Anthropic cap-off strips thinking without mutating the
+  # stored row (the Responses direction is pinned by
+  # test_replay_cap_is_the_single_gate_and_does_not_mutate_history).
+  def test_anthropic_replay_cap_off_does_not_mutate_history
+    history = [
+      { role: "assistant", content: "calling", tool_calls: [{ "id" => "c1", "tool" => "calc", "args" => {} }],
+        reasoning_blocks: [{ "type" => "thinking", "thinking" => "t", "signature" => "s" }] }
+    ]
+    original = Marshal.load(Marshal.dump(history))
+
+    messages = Rubik::LLM::AnthropicFormatter.new.format_messages(
+      history, capabilities: Capabilities.new(profile_id: "anthropic", replay_reasoning: false)
+    )
+
+    refute messages.to_s.include?("thinking")
+    assert_equal original, history
   end
 end
