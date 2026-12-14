@@ -132,11 +132,11 @@ module Rubik
       end
       private_class_method :split_endpoint_suffix
 
-      # Host portion of a legacy (unparseable) endpoint: scheme stripped,
-      # userinfo/port dropped like URI#host on the parseable branch.
+      # Host portion of a legacy (unparseable) endpoint. Delegates to
+      # Profiles.host_for (issue #925) so the schemeless authority rules
+      # live in exactly one place.
       def self.legacy_host(clean)
-        authority = clean.sub(%r{\A[a-z][a-z0-9+.-]*://}i, "").split("/", 2).first.to_s
-        authority.split("@").last.to_s.split(":").first
+        Profiles.host_for(clean).to_s
       end
       private_class_method :legacy_host
 

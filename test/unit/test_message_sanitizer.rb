@@ -113,6 +113,103 @@ class TestMessageSanitizer < Minitest::Test
     assert_equal 2, out.size, "id-less results cannot be duplicates; dropping them would lose outcomes"
   end
 
+  # Issue #923: whitespace-only ids are missing ids, not a shared
+  # identity — results carrying them must never dedupe against each other.
+  def test_tool_results_with_whitespace_ids_are_never_dropped
+    msgs = [
+      { role: "tool", tool_call_id: "   ", content: "anon-1" },
+      { role: "tool", tool_call_id: "   ", content: "anon-2" }
+    ]
+    out = Rubik::LLM::MessageSanitizer.normalize(msgs)
+    assert_equal 2, out.size, "blank ids cannot be duplicates; dropping them would lose outcomes"
+  end
+
+  # Issue #923: a blank tool_call_id spelling must fall through to a
+  # real call_id on the same row, or the row dedupes on nothing while
+  # the formatters resolve it to the real id downstream.
+  def test_tool_result_with_blank_tool_call_id_dedupes_on_call_id
+    msgs = [
+      { role: "tool", tool_call_id: "   ", call_id: "c1", content: "result-1" },
+      { role: "tool", tool_call_id: "c1", content: "result-1-duplicate" }
+    ]
+    out = Rubik::LLM::MessageSanitizer.normalize(msgs)
+    assert_equal 1, out.size, "the second row answers the same call and must be dropped"
+    assert_equal "result-1", out[0][:content]
+  end
+
+  # PR #926 review: dual-twin spellings on one row — the blank symbol
+  # spelling must fall through per-spelling to the real string spelling,
+  # so a later row answering that id is the duplicate that drops.
+  def test_tool_result_with_dual_twin_blank_and_real_tool_call_id_dedupes_on_the_real_spelling
+    msgs = [
+      { role: "tool", tool_call_id: "   ", "tool_call_id" => "c1", content: "result-1" },
+      { role: "tool", tool_call_id: "c1", content: "result-1-duplicate" }
+    ]
+    out = Rubik::LLM::MessageSanitizer.normalize(msgs)
+    assert_equal 1, out.size, "the second row answers the same call and must be dropped"
+    assert_equal "result-1", out[0][:content]
+  end
+
+  # PR #926 review: id-only tool rows (no tool_call_id/call_id spelling)
+  # dedupe on id, the last spelling in the formatter order.
+  def test_tool_results_with_only_an_id_dedupe_on_that_id
+    msgs = [
+      { role: "tool", id: "c1", content: "result-1" },
+      { role: "tool", id: "c1", content: "result-1-duplicate" }
+    ]
+    out = Rubik::LLM::MessageSanitizer.normalize(msgs)
+    assert_equal 1, out.size, "the second row answers the same call and must be dropped"
+    assert_equal "result-1", out[0][:content]
+  end
+
+  # PR #926 review: blank ids never dedupe on the assistant side either —
+  # two whitespace-only tool_calls in one row are two distinct calls.
+  def test_assistant_tool_calls_with_whitespace_ids_are_never_deduped
+    msgs = [
+      { role: "assistant", content: nil,
+        tool_calls: [
+          { "id" => "   ", "tool" => "read_file", "args" => {} },
+          { "id" => "   ", "tool" => "read_file", "args" => {} }
+        ] }
+    ]
+    out = Rubik::LLM::MessageSanitizer.normalize(msgs)
+    assert_equal 1, out.size
+    assert_equal 2, out[0][:tool_calls].size, "blank ids cannot be duplicates; both calls must survive"
+  end
+
+  # PR #926 review: padded and bare spellings of one id are the same id
+  # on the assistant side — the second entry drops, the first wins.
+  def test_assistant_tool_calls_with_padded_ids_dedupe_on_the_stripped_id
+    msgs = [
+      { role: "assistant", content: nil,
+        tool_calls: [
+          { "id" => " c1 ", "tool" => "read_file", "args" => {} },
+          { "id" => "c1", "tool" => "read_file", "args" => {} }
+        ] }
+    ]
+    out = Rubik::LLM::MessageSanitizer.normalize(msgs)
+    assert_equal 1, out.size
+    assert_equal 1, out[0][:tool_calls].size
+    assert_equal " c1 ", out[0][:tool_calls].first["id"], "the first claim wins verbatim"
+  end
+
+  # PR #926 review: when spellings disagree, the sanitizer resolves the
+  # id in formatter order (tool_call_id before id) — A and C are distinct
+  # calls even though both rows also carry id B, so both survive.
+  def test_assistant_tool_calls_with_disagreeing_id_spellings_are_both_kept
+    msgs = [
+      { role: "assistant", content: nil,
+        tool_calls: [
+          { "id" => "B", "tool_call_id" => "A", "tool" => "read_file", "args" => {} },
+          { "id" => "B", "tool_call_id" => "C", "tool" => "read_file", "args" => {} }
+        ] }
+    ]
+    out = Rubik::LLM::MessageSanitizer.normalize(msgs)
+    assert_equal 1, out.size
+    assert_equal ["A", "C"], out[0][:tool_calls].map { |tc| tc["tool_call_id"] },
+                 "formatter order resolves A vs C; neither call is a duplicate"
+  end
+
   def test_dangling_trailing_user_is_left_untouched
     msgs = [{ role: "user", content: "unanswered question" }]
     out = Rubik::LLM::MessageSanitizer.normalize(msgs)

@@ -75,6 +75,24 @@ class TestLLMStreamParse < Minitest::Test
     assert_equal "{\"city\":", chunk.tool_use_delta.first["arguments_delta"]
   end
 
+  # Issue #923: blank streaming ids normalize to nil at the formatter
+  # edge, matching the batch ToolCallId.present contract.
+  def test_openai_tool_call_delta_blank_id_normalizes_to_nil
+    ["", "   "].each do |blank|
+      data = JSON.dump("choices" => [{
+                         "delta" => {
+                           "tool_calls" => [{
+                             "index" => 0,
+                             "id" => blank,
+                             "function" => { "name" => "get_weather", "arguments" => "{}" }
+                           }]
+                         }
+                       }])
+      chunk = Rubik::LLM::OpenAIFormatter.parse_stream_event(type: "message", data: data)
+      assert_nil chunk.tool_use_delta.first["id"], "blank id #{blank.inspect} must normalize to nil"
+    end
+  end
+
   def test_openai_malformed_json_returns_nil
     chunk = Rubik::LLM::OpenAIFormatter.parse_stream_event(type: "message", data: "{not json")
     assert_nil chunk
@@ -175,6 +193,18 @@ class TestLLMStreamParse < Minitest::Test
     assert chunk.done?
     assert_equal 20, chunk.usage[:input_tokens]
     assert_equal 8, chunk.usage[:output_tokens]
+  end
+
+  # Issue #923: blank Ollama streaming ids normalize to nil.
+  def test_ollama_tool_call_delta_blank_id_normalizes_to_nil
+    ["", "   "].each do |blank|
+      data = JSON.dump(
+        "message" => { "tool_calls" => [{ "id" => blank, "function" => { "name" => "f", "arguments" => {} } }] },
+        "done" => false
+      )
+      chunk = Rubik::LLM::OllamaFormatter.parse_stream_event(type: "message", data: data)
+      assert_nil chunk.tool_use_delta.first["id"], "blank id #{blank.inspect} must normalize to nil"
+    end
   end
 
   def test_ollama_empty_response_field_no_text_delta

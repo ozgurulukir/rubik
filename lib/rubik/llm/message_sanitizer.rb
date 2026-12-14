@@ -3,6 +3,7 @@
 require_relative "../prompt/conversation_rows"
 require_relative "../security/redactor"
 require_relative "content_blocks"
+require_relative "tool_call_id"
 
 module Rubik
   module LLM
@@ -50,8 +51,13 @@ module Rubik
           # for an already-answered call_id would reach the wire as a
           # duplicate function_call_output and 400 the whole request.
           if role == "tool"
-            output_id = Prompt::ConversationRows.value_of(msg, :tool_call_id)
-            output_id = Prompt::ConversationRows.value_of(msg, :call_id) if output_id.nil?
+            # Per-spelling fallthrough in formatter order (tool_call_id ->
+            # call_id -> id): dual-twin rows (blank symbol spelling shadowing
+            # a real string twin) and id-only rows must dedupe on the id the
+            # formatters resolve downstream.
+            output_id = ToolCallId.present(msg[:tool_call_id]) || ToolCallId.present(msg["tool_call_id"]) ||
+                        ToolCallId.present(msg[:call_id]) || ToolCallId.present(msg["call_id"]) ||
+                        ToolCallId.present(msg[:id]) || ToolCallId.present(msg["id"])
             next if seen_output?(seen_output_ids, output_id)
           end
 
@@ -77,8 +83,8 @@ module Rubik
       # ids never dedupe: a result without an id cannot be a duplicate of
       # another, and dropping it would silently lose a tool outcome.
       def seen_output?(seen, id)
-        key = id.to_s
-        return false if key.empty?
+        key = ToolCallId.present(id)
+        return false if key.nil?
         return true if seen.key?(key)
 
         seen[key] = true
@@ -124,8 +130,9 @@ module Rubik
       def extract_call_id(item)
         return nil unless item.is_a?(Hash)
 
-        (item[:id] || item["id"] || item[:tool_call_id] || item["tool_call_id"] ||
-         item[:call_id] || item["call_id"])&.to_s
+        ToolCallId.present(item[:tool_call_id]) || ToolCallId.present(item["tool_call_id"]) ||
+          ToolCallId.present(item[:call_id]) || ToolCallId.present(item["call_id"]) ||
+          ToolCallId.present(item[:id]) || ToolCallId.present(item["id"])
       end
 
       def mergeable?(prev, role, msg)

@@ -32,6 +32,107 @@ class TestRouterAndRegistryFailureEdges < Minitest::Test
     end
   end
 
+  # Issue #924: an unresolvable role provider still substitutes the
+  # default spec, but the substitution is logged with both endpoints.
+  # The warning goes through warn_once (route also runs on the
+  # statusline per prompt read), keyed by role + requested -> substituted.
+  def test_route_warns_when_role_provider_unresolvable_and_falls_back_to_default
+    config = Rubik::Config.new(root_dir: @temp_dir)
+    config.set_model_spec(:advanced, provider: "nope", name: "adv-model")
+    config.set_model_spec(:default, provider: "ollama", name: "default-model")
+    router = Rubik::LLM::Router.new(config: config)
+
+    warnings = []
+    routed = nil
+    Rubik::Log.stub(:warn_once, ->(key, channel, msg) { warnings << [key, channel, msg] }) do
+      routed = router.route(task_type: :advanced)
+    end
+
+    assert_equal "default-model", routed[:model]
+    assert_equal :advanced, routed[:role]
+    warning = warnings.find { |_key, channel, _msg| channel == :llm }
+    refute_nil warning, "falling back silently would hide the stale role spec"
+    assert_includes warning[0], "advanced:nope/adv-model->ollama/default-model"
+    assert_includes warning[2], "advanced"
+    assert_includes warning[2], "nope/adv-model"
+    assert_includes warning[2], "ollama/default-model"
+  end
+
+  def test_route_warns_naming_ollama_failover_when_default_also_unresolvable
+    config = Rubik::Config.new(root_dir: @temp_dir)
+    config.set_model_spec(:advanced, provider: "nope", name: "adv-model")
+    config.set_model_spec(:default, provider: "gone", name: "default-model")
+    registry = Rubik::LLM::Registry.new(config)
+    router = Rubik::LLM::Router.new(config: config, registry: registry)
+    fake_ollama = Object.new
+    resolver = ->(spec) { spec["provider"] == "ollama" ? fake_ollama : nil }
+
+    warnings = []
+    routed = nil
+    registry.stub(:get_for, resolver) do
+      Rubik::Log.stub(:warn_once, ->(key, channel, msg) { warnings << [key, channel, msg] }) do
+        routed = router.route(task_type: :advanced)
+      end
+    end
+
+    assert_same fake_ollama, routed[:provider]
+    warning = warnings.find { |_key, channel, _msg| channel == :llm }
+    refute_nil warning
+    assert_includes warning[0], "advanced:nope/adv-model->ollama (failover)"
+    assert_includes warning[2], "nope/adv-model"
+    assert_includes warning[2], "ollama (failover)"
+  end
+
+  def test_route_warns_no_provider_when_ollama_failover_also_unresolvable
+    config = Rubik::Config.new(root_dir: @temp_dir)
+    config.set_model_spec(:advanced, provider: "nope", name: "adv-model")
+    config.set_model_spec(:default, provider: "gone", name: "default-model")
+    registry = Rubik::LLM::Registry.new(config)
+    router = Rubik::LLM::Router.new(config: config, registry: registry)
+
+    warnings = []
+    routed = nil
+    registry.stub(:get_for, nil) do
+      registry.stub(:get, nil) do
+        Rubik::Log.stub(:warn_once, ->(key, channel, msg) { warnings << [key, channel, msg] }) do
+          routed = router.route(task_type: :advanced)
+        end
+      end
+    end
+
+    assert_equal "default-model", routed[:model]
+    assert_nil routed[:provider]
+    warning = warnings.find { |_key, channel, _msg| channel == :llm }
+    refute_nil warning
+    assert_includes warning[0], "advanced:nope/adv-model->no provider (ollama failover also unresolved)"
+    assert_includes warning[2], "nope/adv-model"
+    assert_includes warning[2], "no provider (ollama failover also unresolved)"
+  end
+
+  # PR #926 review: a role provider that resolves routes directly — the
+  # fallback warning must not fire at all.
+  def test_route_does_not_warn_when_role_provider_resolves
+    config = Rubik::Config.new(root_dir: @temp_dir)
+    config.set_model_spec(:advanced, provider: "ollama", name: "adv-model")
+    config.set_model_spec(:default, provider: "ollama", name: "default-model")
+    registry = Rubik::LLM::Registry.new(config)
+    router = Rubik::LLM::Router.new(config: config, registry: registry)
+    fake_provider = Object.new
+    resolver = ->(spec) { spec["provider"] == "ollama" && spec["name"] == "adv-model" ? fake_provider : nil }
+
+    warnings = []
+    routed = nil
+    registry.stub(:get_for, resolver) do
+      Rubik::Log.stub(:warn_once, ->(key, channel, msg) { warnings << [key, channel, msg] }) do
+        routed = router.route(task_type: :advanced)
+      end
+    end
+
+    assert_same fake_provider, routed[:provider]
+    assert_equal "adv-model", routed[:model]
+    assert_empty warnings, "a resolving role provider must not emit a fallback warning"
+  end
+
   class NeedsDatabase
     REQUIRES = [:database].freeze
 
