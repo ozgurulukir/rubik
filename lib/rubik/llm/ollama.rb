@@ -4,6 +4,7 @@ require_relative "provider"
 require_relative "client"
 require_relative "formatter"
 require_relative "profiles"
+require_relative "content_blocks"
 require "json"
 
 module Rubik
@@ -76,7 +77,7 @@ module Rubik
         end
 
         msg_content = res_json.dig("message", "content") || ""
-        in_tokens = res_json["prompt_eval_count"] || estimate_tokens(messages.map { |m| m[:content] || m["content"] }.join)
+        in_tokens = res_json["prompt_eval_count"] || estimate_tokens(messages.map { |m| ContentBlocks.text_of(m[:content] || m["content"]) }.join)
         out_tokens = res_json["eval_count"] || estimate_tokens(msg_content)
 
         raw_tool_calls = res_json.dig("message", "tool_calls") || []
@@ -105,7 +106,7 @@ module Rubik
           end
           row = {
             # No provider id → nil (issue #885); orchestrator mints ids.
-            "id" => tc["id"],
+            "id" => ToolCallId.present(tc["id"]),
             "tool" => fn["name"],
             "args" => args || {}
           }

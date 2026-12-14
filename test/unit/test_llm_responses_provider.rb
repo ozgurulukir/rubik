@@ -348,6 +348,23 @@ class TestLLMResponsesProvider < Minitest::Test
     assert_equal '{"path":', parts[:tool_calls].first["malformed_args"]
   end
 
+  # Issue #917: an empty call_id must not shadow a real item id, and a
+  # fully blank id normalizes to nil like the other batch parsers.
+  def test_batch_empty_call_id_falls_back_to_item_id_and_blank_becomes_nil
+    formatter = Rubik::LLM::ResponsesFormatter.new
+    parts = formatter.parse_response({
+                                       "output" => [
+                                         { "type" => "function_call", "id" => "fc_1", "call_id" => "", "name" => "read_file",
+                                           "arguments" => "{}" },
+                                         { "type" => "function_call", "id" => "  ", "name" => "write_file",
+                                           "arguments" => "{}" }
+                                       ]
+                                     })
+
+    assert_equal "fc_1", parts[:tool_calls][0]["id"]
+    assert_nil parts[:tool_calls][1]["id"]
+  end
+
   def test_document_block_with_data_emits_input_file_and_without_data_is_skipped
     formatter = Rubik::LLM::ResponsesFormatter.new
     _instructions, items = formatter.format_input([

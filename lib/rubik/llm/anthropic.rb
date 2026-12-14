@@ -177,7 +177,7 @@ module Rubik
         parsed_tool_calls = tool_blocks.map do |b|
           {
             # No provider id → nil (issue #885); orchestrator mints ids.
-            "id" => b["id"],
+            "id" => ToolCallId.present(b["id"]),
             "tool" => b["name"],
             "args" => b["input"] || {}
           }

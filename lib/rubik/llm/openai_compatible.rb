@@ -5,6 +5,7 @@ require_relative "client"
 require_relative "formatter"
 require_relative "message_sanitizer"
 require_relative "profiles"
+require_relative "content_blocks"
 require "json"
 
 module Rubik
@@ -300,7 +301,7 @@ module Rubik
           args, malformed = parse_tool_args(fn["arguments"])
           row = {
             # No provider id → nil (issue #885); orchestrator mints ids.
-            "id" => tc["id"],
+            "id" => ToolCallId.present(tc["id"]),
             "tool" => fn["name"],
             "args" => args || {}
           }
@@ -334,7 +335,7 @@ module Rubik
       end
 
       def calculate_usage(usage, messages, text)
-        in_tokens = usage["prompt_tokens"] || usage["input_tokens"] || estimate_tokens(messages.map { |m| m[:content] || m["content"] }.join)
+        in_tokens = usage["prompt_tokens"] || usage["input_tokens"] || estimate_tokens(messages.map { |m| ContentBlocks.text_of(m[:content] || m["content"]) }.join)
         out_tokens = usage["completion_tokens"] || usage["output_tokens"] || estimate_tokens(text)
         [in_tokens, out_tokens]
       end

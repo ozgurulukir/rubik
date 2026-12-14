@@ -128,7 +128,7 @@ module Rubik
           when "function_call"
             args, malformed = parse_arguments(item["arguments"])
             row = {
-              "id" => item["call_id"] || item["id"],
+              "id" => ToolCallId.present(item["call_id"]) || ToolCallId.present(item["id"]),
               "tool" => item["name"],
               "args" => args
             }
@@ -251,7 +251,7 @@ module Rubik
         @emitted_tool = true
         @call_meta[item["id"].to_s] = { "call_id" => item["call_id"], "name" => item["name"] }
         record_tool_index(item["call_id"] || item["id"], idx)
-        delta = { "index" => idx, "id" => item["call_id"] || item["id"], "name" => item["name"] }
+        delta = { "index" => idx, "id" => ToolCallId.present(item["call_id"]) || ToolCallId.present(item["id"]), "name" => item["name"] }
         arguments = item["arguments"]
         # Wholesale overwrite: the assembler replaces streamed args_json
         # with a wholesale "args" value, so a complete done item cannot

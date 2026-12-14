@@ -176,7 +176,7 @@ module Rubik
 
         kind = transient ? "failed transiently" : "returned a permanent error"
         Rubik::Log.warn(:llm, "failover: provider '#{from_key}' #{kind} (#{error.class}: #{error.message.to_s[0, 160]}); " \
-                              "next in chain: '#{to_key}'")
+                              "following attempt in chain: '#{to_key}' (skipped if its circuit is open)")
       end
 
       # #910: the vendor request id is already appended to the ClientError

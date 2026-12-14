@@ -152,6 +152,76 @@ class TestLLMProvider < Minitest::Test
     end
   end
 
+  # Issue #917: blank batch ids normalize to nil at the wire layer,
+  # matching the streaming ToolCallId.present contract.
+  def test_batch_parsers_normalize_blank_tool_call_ids_to_nil
+    ollama_response = {
+      "message" => {
+        "content" => "",
+        "tool_calls" => [{ "id" => "", "function" => { "name" => "search", "arguments" => {} } }]
+      }
+    }
+    Rubik::LLM::HTTPClient.stub :post_json, ollama_response do
+      res = Rubik::LLM::OllamaProvider.new.complete([{ role: "user", content: "hi" }])
+      assert_nil res.tool_calls.first["id"]
+    end
+
+    openai_response = {
+      "choices" => [
+        { "message" => {
+          "content" => "",
+          "tool_calls" => [{ "id" => "   ", "function" => { "name" => "calculate", "arguments" => "{}" } }]
+        } }
+      ],
+      "usage" => { "prompt_tokens" => 1, "completion_tokens" => 1 }
+    }
+    Rubik::LLM::HTTPClient.stub :post_json, openai_response do
+      provider = Rubik::LLM::OpenAICompatibleProvider.new(
+        endpoint: "https://api.deepseek.com", api_key: "sk-test", model: "deepseek-chat"
+      )
+      res = provider.complete([{ role: "user", content: "hi" }])
+      assert_nil res.tool_calls.first["id"]
+    end
+
+    anthropic_response = {
+      "content" => [{ "type" => "tool_use", "id" => "", "name" => "calculate", "input" => {} }],
+      "usage" => { "input_tokens" => 1, "output_tokens" => 1 }
+    }
+    old_key = ENV.fetch("ANTHROPIC_API_KEY", nil)
+    ENV["ANTHROPIC_API_KEY"] = "sk-ant-test"
+    begin
+      Rubik::LLM::HTTPClient.stub :post_json, anthropic_response do
+        res = Rubik::LLM::AnthropicProvider.new.complete([{ role: "user", content: "hi" }])
+        assert_nil res.tool_calls.first["id"]
+      end
+    ensure
+      old_key ? ENV["ANTHROPIC_API_KEY"] = old_key : ENV.delete("ANTHROPIC_API_KEY")
+    end
+  end
+
+  # Issue #917: the usage-missing fallback estimate measures block text,
+  # not the Ruby inspect string of the block array.
+  def test_fallback_token_estimate_measures_block_text_not_inspect
+    blocks = [{ "type" => "text", "text" => "aaaa" }, { "type" => "text", "text" => "bbbb" }]
+    expected = ("aaaa\nbbbb".length / 3.8).ceil
+    messages = [{ role: "user", content: blocks }]
+
+    ollama_response = { "message" => { "content" => "ok" } }
+    Rubik::LLM::HTTPClient.stub :post_json, ollama_response do
+      res = Rubik::LLM::OllamaProvider.new.complete(messages)
+      assert_equal expected, res.usage[:input_tokens]
+    end
+
+    openai_response = { "choices" => [{ "message" => { "content" => "ok" } }] }
+    Rubik::LLM::HTTPClient.stub :post_json, openai_response do
+      provider = Rubik::LLM::OpenAICompatibleProvider.new(
+        endpoint: "https://api.deepseek.com", api_key: "sk-test", model: "deepseek-chat"
+      )
+      res = provider.complete(messages)
+      assert_equal expected, res.usage[:input_tokens]
+    end
+  end
+
   def test_openai_compatible_malformed_tool_args_carry_rejected_payload
     mock_response = {
       "choices" => [
