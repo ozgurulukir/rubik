@@ -18,11 +18,14 @@ module Rubik
       # Vendor-neutral fragments seen in `type` / `code` / `status` fields.
       # Separators are normalized to spaces before matching, so both
       # "rate_limit_exceeded" and "rate limit exceeded" classify alike.
+      # Bare "timeout" is deliberately absent: a validation code such as
+      # "unsupported_timeout_value" must stay permanent.
       TRANSIENT_FRAGMENTS = [
         "overloaded", "rate limit", "ratelimit",
-        "server error", "internal error",
+        "server error", "internal error", "api error",
         "service unavailable", "temporarily unavailable",
-        "timeout", "deadline exceeded"
+        "timeout error", "request timeout", "timed out",
+        "deadline exceeded"
       ].freeze
 
       module_function
@@ -33,6 +36,11 @@ module Rubik
         status = numeric_status(error)
         return true if status && transient_status?(status)
 
+        # Accept a full in-band envelope ({"error" => {...}}) as well as the
+        # inner error hash that most raise sites pass.
+        nested = error["error"] || error[:error]
+        return transient?(nested) if nested.is_a?(Hash)
+
         transient_text?(field_text(error))
       end
 
@@ -41,7 +49,7 @@ module Rubik
       end
 
       def numeric_status(error)
-        ["status", "status_code", "http_status", :status, :status_code, :http_status].each do |key|
+        ["status", "status_code", "http_status", "code", :status, :status_code, :http_status, :code].each do |key|
           value = error[key]
           next if value.nil?
 
@@ -62,7 +70,7 @@ module Rubik
       end
 
       def transient_text?(text)
-        normalized = text.to_s.downcase.tr("_-", " ")
+        normalized = text.to_s.downcase.gsub(/[\s_-]+/, " ").strip
         return false if normalized.empty?
 
         TRANSIENT_FRAGMENTS.any? { |fragment| normalized.include?(fragment) }

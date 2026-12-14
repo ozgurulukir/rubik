@@ -54,8 +54,7 @@ module Rubik
         unless provider
           fallback_spec = @config.model_spec(:default)
           provider = @registry.get_for(fallback_spec) ||
-                     @registry.get_for({ "provider" => "ollama" }) ||
-                     @registry.get("ollama")
+                     failover_ollama || @registry.get("ollama")
           spec = fallback_spec
         end
 
@@ -89,7 +88,7 @@ module Rubik
                          resolved = if provider.respond_to?(:stream_chat)
                                       provider
                                     else
-                                      @registry.get_for({ "provider" => provider.to_s }) || @registry.get(provider)
+                                      failover_for_key(provider)
                                     end
                          { provider: resolved }
                        else
@@ -127,6 +126,23 @@ module Rubik
       end
 
       private
+
+      # Rebuild a routed provider through the failover seam, carrying the
+      # registered instance's model so the rebuild does not reset a built-in
+      # provider to its constructor default (#910 review). Endpoint and
+      # credentials are already preserved by Registry#get_for_unwrapped.
+      def failover_for_key(provider_key)
+        registered = @registry.get(provider_key)
+        spec = { "provider" => provider_key.to_s }
+        model = registered.model if registered.respond_to?(:model)
+        spec["name"] = model if model && !model.to_s.empty?
+        @registry.get_for(spec) || registered
+      end
+
+      # Same model-preserving rebuild for the no-role-provider fallback.
+      def failover_ollama
+        failover_for_key("ollama")
+      end
 
       def determine_role(task_type, prompt, mode)
         # router.mode fast/advanced (issue #588): schema-valid enum values

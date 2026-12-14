@@ -13,11 +13,13 @@ module Rubik
     # breaker is open. Transient means a transient ClientError or a
     # StandardError Rubik::LLM.transient_error? classifies as a
     # transport hiccup; permanent errors (4xx, non-transient
-    # StandardErrors) never fail over, and a failure after any chunk
-    # was delivered never switches — the consumer already saw part of
-    # a response, so restarting on another provider would duplicate
-    # tool execution. Interrupt/SystemExit are not StandardErrors and
-    # always propagate untouched. Every switch is logged.
+    # StandardErrors) never fail over from the primary, but a permanent
+    # error from a *fallback* continues to the next fallback (#910). A
+    # failure after any chunk was delivered never switches — the
+    # consumer already saw part of a response, so restarting on another
+    # provider would duplicate tool execution. Interrupt/SystemExit are
+    # not StandardErrors and always propagate untouched. Every switch
+    # is logged.
     #
     # Identity (name/model/capabilities and unknown methods) always
     # delegates to the primary: a fallback success must not rescope
@@ -42,7 +44,7 @@ module Rubik
       end
 
       def stream_chat(messages, opts = {}, &block)
-        return to_enum { |y| stream_chat(messages, opts) { |chunk| y << chunk } } unless block
+        return Enumerator.new { |y| stream_chat(messages, opts) { |chunk| y << chunk } } unless block
 
         last_error = nil
         attempts.each_with_index do |(key, provider), idx|
@@ -174,7 +176,7 @@ module Rubik
 
         kind = transient ? "failed transiently" : "returned a permanent error"
         Rubik::Log.warn(:llm, "failover: provider '#{from_key}' #{kind} (#{error.class}: #{error.message.to_s[0, 160]}); " \
-                              "trying '#{to_key}'")
+                              "next in chain: '#{to_key}'")
       end
 
       # #910: the vendor request id is already appended to the ClientError

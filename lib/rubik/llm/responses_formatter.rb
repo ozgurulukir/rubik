@@ -182,8 +182,13 @@ module Rubik
         when "response.completed"
           completed_chunk(parsed)
         when "response.failed", "error"
-          failure = parsed["error"] || parsed
-          raise ClientError.new(in_band_message(failure), transient: InBandError.transient?(failure))
+          # Issue #910 review: a real response.failed event nests the error
+          # under "response" ({"response":{"status":"failed","error":...}});
+          # classify that envelope too so a 500-shaped failure can switch.
+          envelope = parsed["response"].is_a?(Hash) ? parsed["response"] : parsed
+          failure = envelope["error"] || parsed["error"] || envelope
+          transient = InBandError.transient?(failure) || InBandError.transient?(envelope)
+          raise ClientError.new(in_band_message(failure), transient: transient)
         else
           Chunk.new(raw: parsed)
         end

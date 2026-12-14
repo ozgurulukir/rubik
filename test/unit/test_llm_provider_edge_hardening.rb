@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../test_helper"
+require "json"
 require "rubik/llm/chunk_assembler"
 require "rubik/llm/failover_provider"
 require "rubik/llm/circuit_breaker"
@@ -56,6 +57,14 @@ class TestLLMProviderEdgeHardening < Minitest::Test
     assert_equal "calc", seen.first.first
   end
 
+  def test_empty_id_rows_at_distinct_indexes_both_dispatch
+    assembler = Chunk::Assembler.new
+    assembler.push(Chunk.new(tool_use_delta: { "index" => 0, "id" => "", "tool" => "calc", "arguments_delta" => '{"x":1}' }))
+    assembler.push(Chunk.new(tool_use_delta: { "index" => 1, "id" => "", "tool" => "calc", "arguments_delta" => '{"x":2}' }))
+
+    assert_equal 2, assembler.finish.tool_calls.size
+  end
+
   def test_router_keyword_pattern_is_not_public_api
     assert_raises(NoMethodError) { Router.keyword_pattern(["plan"]) }
   end
@@ -67,8 +76,11 @@ class TestLLMProviderEdgeHardening < Minitest::Test
     assert InBandError.transient?({ "status" => "429" })
     assert InBandError.transient?({ "code" => "rate_limit_exceeded" })
     assert InBandError.transient?(%({"error":"service unavailable"}))
+    assert InBandError.transient?({ "type" => "api_error" })
+    assert InBandError.transient?({ "error" => { "code" => 429 } })
     refute InBandError.transient?({ "status" => 400, "type" => "invalid_request_error" })
     refute InBandError.transient?({ "type" => "authentication_error" })
+    refute InBandError.transient?({ "code" => "unsupported_timeout_value" })
     refute InBandError.transient?({})
   end
 
@@ -123,8 +135,15 @@ class TestLLMProviderEdgeHardening < Minitest::Test
 
   def test_responses_formatter_classifies_in_band_errors
     formatter = ResponsesFormatter.new
+    nested_failure = {
+      "type" => "response.failed",
+      "response" => {
+        "status" => "failed",
+        "error" => { "code" => "server_error", "status" => 503, "message" => "busy" }
+      }
+    }
     error = assert_raises(ClientError) do
-      formatter.parse_stream_event(type: "response.failed", data: '{"error":{"status":503,"message":"busy"}}')
+      formatter.parse_stream_event(type: "response.failed", data: JSON.generate(nested_failure))
     end
     assert error.transient?
 
@@ -181,6 +200,67 @@ class TestLLMProviderEdgeHardening < Minitest::Test
     assert_equal 0, fallback.calls
   end
 
+  def test_permanent_error_from_the_last_fallback_raises
+    breaker = CircuitBreaker.new
+    primary = FakeProvider.new(ClientError.new("boom", transient: true))
+    fallback = FakeProvider.new(ClientError.new("bad key", transient: false))
+    decorator = FailoverProvider.new(
+      primary: primary, primary_key: "primary",
+      fallbacks: [["fallback", fallback]], circuit_breaker: breaker
+    )
+
+    assert_raises(ClientError) { decorator.complete([{ role: "user", content: "hi" }]) }
+    assert_equal 1, fallback.calls
+  end
+
+  class FakeStreamProvider < Rubik::LLM::BaseProvider
+    attr_reader :calls
+
+    def initialize(error)
+      super()
+      @error = error
+      @calls = 0
+    end
+
+    def stream_chat(_messages, _opts = {})
+      @calls += 1
+      raise @error if @error
+
+      [Rubik::LLM::Chunk.new(text_delta: "ok", done: true)].each
+    end
+  end
+
+  def test_stream_permanent_error_from_a_fallback_continues_to_the_next_fallback
+    breaker = CircuitBreaker.new
+    primary = FakeStreamProvider.new(ClientError.new("boom", transient: true))
+    fallback_one = FakeStreamProvider.new(ClientError.new("bad key", transient: false))
+    fallback_two = FakeStreamProvider.new(nil)
+    decorator = FailoverProvider.new(
+      primary: primary, primary_key: "primary",
+      fallbacks: [["fallback_one", fallback_one], ["fallback_two", fallback_two]],
+      circuit_breaker: breaker
+    )
+
+    chunks = decorator.stream_chat([{ role: "user", content: "hi" }]).to_a
+    assert_equal ["ok"], chunks.map(&:text_delta)
+    assert_equal 1, fallback_two.calls
+  end
+
+  def test_stream_permanent_error_from_the_last_fallback_raises
+    breaker = CircuitBreaker.new
+    primary = FakeStreamProvider.new(ClientError.new("boom", transient: true))
+    fallback = FakeStreamProvider.new(ClientError.new("bad key", transient: false))
+    decorator = FailoverProvider.new(
+      primary: primary, primary_key: "primary",
+      fallbacks: [["fallback", fallback]], circuit_breaker: breaker
+    )
+
+    assert_raises(ClientError) do
+      decorator.stream_chat([{ role: "user", content: "hi" }]) { |_chunk| nil }
+    end
+    assert_equal 1, fallback.calls
+  end
+
   def test_request_id_is_written_to_debug_log
     breaker = CircuitBreaker.new
     primary = FakeProvider.new(ClientError.new("boom", transient: true, request_id: "req-42"))
@@ -206,19 +286,21 @@ class TestLLMProviderEdgeHardening < Minitest::Test
     refute breaker.open?("primary"), "cooldown_seconds: 0 must allow the next attempt immediately"
   end
 
-  def test_router_explicit_provider_key_uses_the_failover_seam
+  def test_router_explicit_provider_key_uses_the_failover_seam_and_keeps_the_model
     calls = []
+    registered = FakeProvider.new(nil)
+    def registered.model = "qwen2.5-coder:7b"
     resolved = FakeProvider.new(nil)
     registry = Object.new
+    registry.define_singleton_method(:get) { |name| name == "ollama" ? registered : nil }
     registry.define_singleton_method(:get_for) do |spec|
       calls << spec
       resolved
     end
-    registry.define_singleton_method(:get) { |_name| flunk "bare registry.get must not be used for an explicit key" }
     router = Router.new(config: nil, registry: registry)
 
-    router.stream_chat([{ role: "user", content: "hi" }], provider: "openai") { |_chunk| nil }
-    assert_equal [{ "provider" => "openai" }], calls
+    router.stream_chat([{ role: "user", content: "hi" }], provider: "ollama") { |_chunk| nil }
+    assert_equal [{ "provider" => "ollama", "name" => "qwen2.5-coder:7b" }], calls
   end
 
   def test_router_ready_provider_object_bypasses_the_registry

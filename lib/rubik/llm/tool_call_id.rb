@@ -6,7 +6,9 @@ module Rubik
     # "" and whitespace-only ids are provider noise, not identities — a bare
     # `||` chain treats "" as present and can block a later real id for the
     # same logical call. Pass-through layers normalize through here so the
-    # assembler only ever sees nil or a real id.
+    # assembler only ever sees nil or a real id. The orchestrator keeps its
+    # own Rubik::Orchestrator::ToolCallId (mint + presence) for the history
+    # side; this module is the LLM wire-edge spelling only.
     module ToolCallId
       module_function
 
@@ -15,13 +17,6 @@ module Rubik
 
         text = value.to_s
         text.strip.empty? ? nil : text
-      end
-
-      # First non-empty id on a tool-call-shaped Hash (string or symbol key).
-      def from(item)
-        return nil unless item.is_a?(Hash)
-
-        present(item["id"] || item[:id])
       end
     end
   end
