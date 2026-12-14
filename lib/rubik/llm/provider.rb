@@ -94,7 +94,7 @@ module Rubik
                       "index" => idx,
                       # "" is provider noise, not an id: normalize to nil so
                       # the assembler cannot pin an empty id on the slot (#908).
-                      "id" => ToolCallId.present(tc["id"] || tc[:id]),
+                      "id" => ToolCallId.present(tc["id"]) || ToolCallId.present(tc[:id]),
                       "name" => tc["tool"] || tc[:tool] || tc["name"] || tc[:name],
                       "args" => tc["args"] || tc[:args]
                     }

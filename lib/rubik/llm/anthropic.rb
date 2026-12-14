@@ -150,6 +150,19 @@ module Rubik
           retry
         end
 
+        # Anthropic gateways can report failures inside an HTTP 200 body
+        # ({"type":"error","error":{...}}); the stream path raises for the
+        # same shape, so the batch path must not degrade it into an empty
+        # response or failover never engages.
+        error = res_json["error"]
+        error = nil if error.respond_to?(:empty?) && error.empty?
+        if error
+          raise ClientError.new(
+            BaseFormatter.in_band_error_message(error, fallback: "Anthropic response error"),
+            transient: BaseFormatter.in_band_error_transient?(error)
+          )
+        end
+
         content_blocks = res_json["content"] || []
         text_blocks = content_blocks.select { |b| b["type"] == "text" }.map { |b| b["text"] }
         text = text_blocks.join("\n")

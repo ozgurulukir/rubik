@@ -101,7 +101,7 @@ module Rubik
           # #908: "" and whitespace-only ids are "no id", never identities.
           # Normalizing here keeps `slot["id"] ||= d_id` from pinning "" and
           # blocking a later real id for the same logical call.
-          d_id = ToolCallId.present(delta["id"] || delta[:id])
+          d_id = ToolCallId.present(delta["id"]) || ToolCallId.present(delta[:id])
           d_tool = delta["tool"] || delta[:tool] || delta["name"] || delta[:name]
 
           key = resolve_slot(base_idx, d_id)
