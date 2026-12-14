@@ -256,7 +256,7 @@ module Rubik
       # openrouter-shaped profiles, whose base URL historically stops
       # there). nil means "use the generic path rules".
       def host_endpoint_path(host, path)
-        profile_id = HOST_TO_PROFILE[host.to_s.strip.downcase]
+        profile_id = HOST_TO_PROFILE[host.to_s.strip.downcase.delete_suffix(".")]
         return nil unless profile_id
 
         endpoint_path = PROFILES.dig(profile_id, :fields, :endpoint_path)
@@ -361,13 +361,19 @@ module Rubik
       # "api.deepseek.com:443/v1?x=1") carry no URI host, so fall back to
       # manual authority extraction (issue #925): drop any ?query/#fragment
       # and path, then userinfo and port. Bracketed IPv6 literals keep
-      # their brackets so the port split cannot mangle them.
+      # their brackets so the port split cannot mangle them. A single
+      # trailing dot (valid FQDN root form, issue #928) is stripped at
+      # lookup time only — no profile key ends in a dot, and the dotted
+      # host stays in the rebuilt wire URL.
       def host_for(endpoint)
         raw = endpoint.to_s.strip
         return nil if raw.empty?
 
         host = uri_host(raw)
-        return host if host && !host.empty?
+        if host && !host.empty?
+          host = host.delete_suffix(".")
+          return host.empty? ? nil : host
+        end
 
         authority = raw.split(/[?#]/, 2).first.to_s
                        .sub(%r{\A[a-z][a-z0-9+.-]*://}i, "")
@@ -377,7 +383,7 @@ module Rubik
         # mangled by the port split below.
         authority = authority.split("@", -1).last.to_s
         authority = authority[/\A\[[^\]]+\]/] || authority.split(":").first.to_s
-        host = authority.strip.downcase
+        host = authority.strip.downcase.delete_suffix(".")
         host.empty? ? nil : host
       end
 
