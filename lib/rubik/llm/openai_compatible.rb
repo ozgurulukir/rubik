@@ -83,16 +83,26 @@ module Rubik
         clean = raw
         clean = clean.delete_suffix("/") while clean.end_with?("/")
         profile_path = legacy_profile_path(capabilities)
+        profile_id = capabilities&.profile_id
         return clean if clean.end_with?("/chat/completions") || clean.end_with?("/completions")
         return clean if profile_path && clean.end_with?(profile_path)
 
-        # Issue #912: the unparseable-URL path must honor the same resolved
-        # endpoint_path the parseable path does; otherwise a dialect/name
-        # selected profile is silently ignored for bare-ish endpoints.
-        return "#{strip_duplicate_version(clean, profile_path)}#{profile_path}" if profile_path
+        # Issue #912: mirror the parseable branch's decision tree on the
+        # unparseable-URL path. The resolved profile path drives a bare base
+        # (empty path) and openrouter/cline's /api root; a versioned or
+        # otherwise non-empty path keeps the generic suffix rules so the
+        # profile path is never appended twice.
+        path = legacy_path(clean)
+        base = clean[0, clean.length - path.length]
+        if profile_path
+          return "#{base}#{profile_path}" if path.empty?
+          return "#{base}#{profile_path}" if path == "/api" && ["openrouter", "cline"].include?(profile_id)
+        end
 
-        if clean.match?(%r{/v\d+\z}i) || clean.end_with?("/api") || clean.end_with?("/openai")
+        if path.match?(%r{/v\d+\z}i) || path.end_with?("/api") || path.end_with?("/openai")
           "#{clean}/chat/completions"
+        elsif path.end_with?("/chat")
+          "#{clean}/completions"
         else
           "#{clean}/v1/chat/completions"
         end
@@ -111,16 +121,14 @@ module Rubik
       end
       private_class_method :legacy_profile_path
 
-      # Avoid appending a second version segment when the raw base already
-      # ends with the profile path's leading "/vN" (e.g. "host/v1" +
-      # "/v1/chat/completions").
-      def self.strip_duplicate_version(clean, profile_path)
-        version = profile_path[%r{\A(/v\d+)}, 1]
-        return clean unless version && clean.match?(/#{Regexp.escape(version)}\z/i)
+      # Path portion of a legacy endpoint string ("" when the base has no
+      # path), ignoring any scheme://host or bare host:port prefix.
+      def self.legacy_path(clean)
+        return "" unless clean.include?("/")
 
-        clean.sub(/#{Regexp.escape(version)}\z/i, "")
+        clean.sub(%r{\A(?:[a-z][a-z0-9+.-]*://[^/]+|[^/]+)}, "")
       end
-      private_class_method :strip_duplicate_version
+      private_class_method :legacy_path
 
       # Issue #886: +dialect:+ / +capabilities:+ / +capability_overrides:+
       # carry the config-driven profile selection. A pre-resolved

@@ -38,10 +38,27 @@ class TestLLMProfilesResponsesHardening < Minitest::Test
                  OpenAICompatibleProvider.normalize_endpoint("localhost:8000", capabilities: caps)
   end
 
+  def test_legacy_endpoint_mirrors_the_openrouter_api_root
+    caps = Capabilities.new(profile_id: "openrouter", endpoint_path: "/api/v1/chat/completions")
+
+    assert_equal "localhost:8000/api/v1/chat/completions",
+                 OpenAICompatibleProvider.normalize_endpoint("localhost:8000/api", capabilities: caps)
+  end
+
+  def test_legacy_endpoint_does_not_stack_a_profile_on_a_versioned_base
+    caps = Capabilities.new(profile_id: "openrouter", endpoint_path: "/api/v1/chat/completions")
+
+    assert_equal "localhost:8000/v1/chat/completions",
+                 OpenAICompatibleProvider.normalize_endpoint("localhost:8000/v1", capabilities: caps)
+  end
+
   def test_reload_drops_catalog_entries_for_removed_providers
     config = {
       "providers" => {
-        "proxy" => { "endpoint" => "https://proxy.example", "models" => [{ "name" => "m1", "context_limit" => 1234 }] }
+        "proxy" => {
+          "endpoint" => "https://proxy.example", "dialect" => "generic",
+          "models" => [{ "name" => "m1", "context_limit" => 1234 }]
+        }
       }
     }
     registry = Registry.new(config)
@@ -50,7 +67,20 @@ class TestLLMProfilesResponsesHardening < Minitest::Test
     registry.load_from_config({ "providers" => {} })
 
     assert_empty registry.models_catalog
-    assert_nil registry.send(:stored_dialect_for, "proxy")
+    assert_empty registry.instance_variable_get(:@provider_specs)
+  end
+
+  def test_reload_refreshes_the_catalog_for_a_redeclared_provider
+    config = lambda do |model|
+      { "providers" => { "proxy" => { "endpoint" => "https://proxy.example", "models" => [{ "name" => model }] } } }
+    end
+    registry = Registry.new(config.call("m1"))
+    assert registry.models_catalog.key?("proxy/m1")
+
+    registry.load_from_config(config.call("m2"))
+
+    refute registry.models_catalog.key?("proxy/m1")
+    assert registry.models_catalog.key?("proxy/m2")
   end
 
   # ---------- #913: dialect alias + provider-name edge ----------
@@ -127,13 +157,16 @@ class TestLLMProfilesResponsesHardening < Minitest::Test
     }
 
     chunk = nil
-    Rubik::Log.stub(:warn, ->(_area, _message) {}) do
+    warnings = []
+    Rubik::Log.stub(:warn, ->(area, message) { warnings << [area, message] }) do
       chunk = formatter.parse_stream_event(type: "response.incomplete", data: JSON.generate("response" => response))
     end
 
     refute_nil chunk
     assert chunk.done?
     assert_equal "partial", chunk.text_delta
+    diagnostic = warnings.any? { |_, message| message.include?("incomplete") && message.include?("max_output_tokens") }
+    assert diagnostic
   end
 
   # ---------- #909: reasoning replay decisions ----------
@@ -181,5 +214,42 @@ class TestLLMProfilesResponsesHardening < Minitest::Test
     assert_equal ["rs_1", "rs_2"], ids
     assert_equal "hi", result.text
     assert_equal "c1", result.tool_calls.first["id"]
+  end
+
+  def test_output_item_done_and_completed_do_not_duplicate_a_reasoning_block
+    formatter = ResponsesFormatter.new
+    item = { "type" => "reasoning", "id" => "rs_1", "encrypted_content" => "e" }
+
+    first = formatter.parse_stream_event(
+      type: "response.output_item.done", data: JSON.generate("output_index" => 0, "item" => item)
+    )
+    final = formatter.parse_stream_event(
+      type: "response.completed",
+      data: JSON.generate("response" => { "status" => "completed", "output" => [item] })
+    )
+    result = ChunkAssembler.build([first, final], streamed: true)
+
+    assert_equal 1, result.reasoning_blocks.size
+  end
+
+  def test_sanitize_keeps_responses_reasoning_blocks_across_turns
+    row = {
+      role: "assistant", content: "calling",
+      tool_calls: [{ "id" => "c1", "tool" => "calc", "args" => {} }],
+      reasoning_blocks: [{ "type" => "reasoning", "id" => "rs_1", "encrypted_content" => "e" }]
+    }
+
+    sanitized = Rubik::Prompt::ConversationRows.sanitize_dialogue_turn(row)
+
+    refute_nil sanitized
+    assert_equal "rs_1", sanitized[:reasoning_blocks].first["id"]
+  end
+
+  def test_anthropic_replay_ignores_responses_reasoning_items
+    caps = Capabilities.new(profile_id: "anthropic", replay_reasoning: true)
+    message = { role: "assistant", content: "x", reasoning_blocks: [{ "type" => "reasoning", "id" => "rs_1" }] }
+    formatter = Rubik::LLM::AnthropicFormatter.new
+
+    assert_empty formatter.send(:extract_reasoning_blocks, message, caps)
   end
 end
