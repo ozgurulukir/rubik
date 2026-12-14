@@ -119,7 +119,7 @@ module Rubik
         # the body is truthy and preserved.
         raw_usage = res_json["usage"].is_a?(Hash) ? res_json["usage"] : {}
         usage = (parts[:usage] || {}).dup
-        usage[:input_tokens] = estimate_tokens(messages.map { |m| ContentBlocks.text_of(m[:content] || m["content"]) }.join) unless raw_usage["input_tokens"]
+        usage[:input_tokens] = estimate_tokens(Array(messages).grep(Hash).map { |m| ContentBlocks.text_of(m[:content] || m["content"]) }.join) unless raw_usage["input_tokens"]
         usage[:output_tokens] = estimate_tokens(parts[:text]) unless raw_usage["output_tokens"]
         Response.new(
           text: parts[:text],

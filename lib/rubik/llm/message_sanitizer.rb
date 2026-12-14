@@ -51,11 +51,13 @@ module Rubik
           # for an already-answered call_id would reach the wire as a
           # duplicate function_call_output and 400 the whole request.
           if role == "tool"
-            # Blank spellings fall through to the next key (#923): a row
-            # carrying tool_call_id "   " plus a real call_id must dedupe
-            # on the real id the formatters will resolve downstream.
-            output_id = ToolCallId.present(Prompt::ConversationRows.value_of(msg, :tool_call_id)) ||
-                        ToolCallId.present(Prompt::ConversationRows.value_of(msg, :call_id))
+            # Per-spelling fallthrough in formatter order (tool_call_id ->
+            # call_id -> id): dual-twin rows (blank symbol spelling shadowing
+            # a real string twin) and id-only rows must dedupe on the id the
+            # formatters resolve downstream.
+            output_id = ToolCallId.present(msg[:tool_call_id]) || ToolCallId.present(msg["tool_call_id"]) ||
+                        ToolCallId.present(msg[:call_id]) || ToolCallId.present(msg["call_id"]) ||
+                        ToolCallId.present(msg[:id]) || ToolCallId.present(msg["id"])
             next if seen_output?(seen_output_ids, output_id)
           end
 
@@ -128,9 +130,9 @@ module Rubik
       def extract_call_id(item)
         return nil unless item.is_a?(Hash)
 
-        ToolCallId.present(item[:id]) || ToolCallId.present(item["id"]) ||
-          ToolCallId.present(item[:tool_call_id]) || ToolCallId.present(item["tool_call_id"]) ||
-          ToolCallId.present(item[:call_id]) || ToolCallId.present(item["call_id"])
+        ToolCallId.present(item[:tool_call_id]) || ToolCallId.present(item["tool_call_id"]) ||
+          ToolCallId.present(item[:call_id]) || ToolCallId.present(item["call_id"]) ||
+          ToolCallId.present(item[:id]) || ToolCallId.present(item["id"])
       end
 
       def mergeable?(prev, role, msg)

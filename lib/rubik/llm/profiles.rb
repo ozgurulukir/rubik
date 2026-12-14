@@ -367,7 +367,7 @@ module Rubik
         return nil if raw.empty?
 
         host = uri_host(raw)
-        return host if host
+        return host if host && !host.empty?
 
         authority = raw.split(/[?#]/, 2).first.to_s
                        .sub(%r{\A[a-z][a-z0-9+.-]*://}i, "")
@@ -375,7 +375,7 @@ module Rubik
                        .split("/", 2).first.to_s
         # Userinfo first: a bracketed IPv6 literal after "@" must not be
         # mangled by the port split below.
-        authority = authority.split("@").last.to_s
+        authority = authority.split("@", -1).last.to_s
         authority = authority[/\A\[[^\]]+\]/] || authority.split(":").first.to_s
         host = authority.strip.downcase
         host.empty? ? nil : host

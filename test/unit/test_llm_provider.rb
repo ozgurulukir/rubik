@@ -297,6 +297,80 @@ class TestLLMProvider < Minitest::Test
     end
   end
 
+  # PR #926 review: Responses per-field partial usage keeps the reported
+  # field verbatim and estimates only the missing one.
+  def test_responses_partial_usage_estimates_only_the_missing_field
+    responses_provider = Rubik::LLM::OpenAIResponsesProvider.new(
+      endpoint: "https://api.openai.com/v1/responses", api_key: "sk-test", model: "gpt-5"
+    )
+    expected_out = ("bbbb".length / 3.8).ceil
+    responses_response = {
+      "status" => "completed",
+      "output" => [{ "type" => "message", "content" => [{ "type" => "output_text", "text" => "bbbb" }] }],
+      "usage" => { "input_tokens" => 7 }
+    }
+
+    Rubik::LLM::HTTPClient.stub :post_json, responses_response do
+      res = responses_provider.complete([{ role: "user", content: "hi" }])
+      assert_equal 7, res.usage[:input_tokens], "the reported field stays verbatim"
+      assert_equal expected_out, res.usage[:output_tokens], "only the missing field is estimated"
+      assert_operator res.usage[:output_tokens], :>, 0
+    end
+  end
+
+  # PR #926 review: the Responses estimate runs over Hash rows only, so
+  # junk-string rows and a nil history estimate instead of raising.
+  def test_responses_complete_tolerates_junk_and_nil_messages
+    responses_provider = Rubik::LLM::OpenAIResponsesProvider.new(
+      endpoint: "https://api.openai.com/v1/responses", api_key: "sk-test", model: "gpt-5"
+    )
+    expected_in = ("hi".length / 3.8).ceil
+    expected_out = ("bbbb".length / 3.8).ceil
+    responses_response = {
+      "status" => "completed",
+      "output" => [{ "type" => "message", "content" => [{ "type" => "output_text", "text" => "bbbb" }] }]
+    }
+
+    Rubik::LLM::HTTPClient.stub :post_json, responses_response do
+      res = responses_provider.complete(["junk-string", { role: "user", content: "hi" }])
+      assert_instance_of Rubik::LLM::Response, res
+      assert_equal "bbbb", res.text
+      assert_equal expected_in, res.usage[:input_tokens], "junk rows are skipped; the Hash row is estimated"
+      assert_equal expected_out, res.usage[:output_tokens]
+    end
+
+    Rubik::LLM::HTTPClient.stub :post_json, responses_response do
+      res = responses_provider.complete(nil)
+      assert_instance_of Rubik::LLM::Response, res
+      assert_equal "bbbb", res.text
+      assert_equal 0, res.usage[:input_tokens], "a nil history estimates to zero input tokens"
+      assert_equal expected_out, res.usage[:output_tokens]
+    end
+  end
+
+  # PR #926 review: a non-Hash Anthropic usage body counts as missing
+  # usage, so both fields estimate instead of raising on lookup.
+  def test_anthropic_non_hash_usage_estimates_both_fields
+    blocks = [{ "type" => "text", "text" => "aaa" }, { "type" => "text", "text" => "bbbb" }]
+    expected_in = ("aaa\nbbbb".length / 3.8).ceil
+    expected_out = ("bbbb".length / 3.8).ceil
+    messages = [{ role: "user", content: blocks }]
+
+    old_key = ENV.fetch("ANTHROPIC_API_KEY", nil)
+    ENV["ANTHROPIC_API_KEY"] = "sk-ant-test"
+    begin
+      anthropic_response = { "content" => [{ "type" => "text", "text" => "bbbb" }], "usage" => ["junk"] }
+      Rubik::LLM::HTTPClient.stub :post_json, anthropic_response do
+        res = Rubik::LLM::AnthropicProvider.new.complete(messages)
+        assert_equal "bbbb", res.text
+        assert_equal expected_in, res.usage[:input_tokens]
+        assert_equal expected_out, res.usage[:output_tokens]
+      end
+    ensure
+      old_key ? ENV["ANTHROPIC_API_KEY"] = old_key : ENV.delete("ANTHROPIC_API_KEY")
+    end
+  end
+
   def test_openai_compatible_malformed_tool_args_carry_rejected_payload
     mock_response = {
       "choices" => [

@@ -183,7 +183,7 @@ module Rubik
           }
         end
 
-        usage = res_json["usage"] || {}
+        usage = res_json["usage"].is_a?(Hash) ? res_json["usage"] : {}
         # Issue #923: a missing usage field estimates from content like
         # the Ollama/OpenAI-compatible dialects instead of reporting 0,
         # which silently undercounts budget accounting.

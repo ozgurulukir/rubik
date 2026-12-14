@@ -119,6 +119,17 @@ class TestLlmCapabilitiesProfiles < Minitest::Test
     assert_equal "[::1]", Profiles.host_for("http://[::1]:11434/v1")
   end
 
+  # PR #926 review: schemed endpoints with an empty host and trailing-@
+  # authorities have no host — they must not resolve a profile by host.
+  def test_host_for_returns_nil_for_empty_schemed_and_trailing_at_hosts
+    assert_nil Profiles.host_for("https:///v1")
+    assert_nil Profiles.host_for("https://:443/v1")
+    assert_nil Profiles.host_for("user@")
+    assert_nil Profiles.host_for("api.deepseek.com@")
+    assert_equal "generic", Profiles.resolve(model_name: "deepseek-chat", endpoint: "api.deepseek.com@").profile_id,
+                 "a trailing @ must not smuggle the deepseek host past the parser"
+  end
+
   def test_provider_name_selects_the_profile_behind_a_proxy_host
     caps = Profiles.resolve(model_name: "x", endpoint: "https://proxy.internal/v1", provider_name: "deepseek")
 
