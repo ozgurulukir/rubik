@@ -254,6 +254,31 @@ class TestVakanuvisOrientation < Minitest::Test
     ctx&.dispose
   end
 
+  # Issue #918: orientation detection reads block-array content (tags
+  # split across blocks included) and rejects non-user/empty rows.
+  def test_orientation_message_detects_block_rows
+    orientation = Rubik::Storage::Vakanuvis::Orientation
+    open_tag = orientation::TAG_OPEN
+    hint = orientation::DEPTH_HINT
+
+    single = { role: "user", content: [{ "type" => "text", "text" => "#{open_tag}\n#{hint}" }] }
+    split = { role: "user", content: [{ "type" => "text", "text" => open_tag }, { "type" => "text", "text" => hint }] }
+    string_keyed = { "role" => "user", "content" => [{ "type" => "text", "text" => "#{open_tag} #{hint}" }] }
+    assistant = { role: "assistant", content: [{ "type" => "text", "text" => "#{open_tag} #{hint}" }] }
+
+    assert orientation.orientation_message?(single)
+    assert orientation.orientation_message?(split), "tags split across blocks still join via text_of"
+    assert orientation.orientation_message?(string_keyed)
+    refute orientation.orientation_message?(assistant)
+    refute orientation.orientation_message?({ role: "user", content: nil })
+    refute orientation.orientation_message?({ role: "user", content: [] })
+    refute orientation.orientation_message?(nil)
+
+    history = [single, { role: "user", content: "keep me" }]
+    orientation.strip_orientation_messages!(history)
+    assert_equal [{ role: "user", content: "keep me" }], history
+  end
+
   # ---- 7. Subagent isolation & system prompt byte-identity ------------------
 
   def test_subagent_compaction_never_receives_orientation_and_system_prompt_is_byte_identical

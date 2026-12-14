@@ -275,6 +275,34 @@ class TestStorageAbsorb < Minitest::Test
     refute_includes record["body"], "noise", "transcript chatter stays out of the indexed body"
   end
 
+  # Issue #918: the indexed [task] line reads block-array user content
+  # straight from the transcript file (blank block rows are skipped).
+  def test_transcript_index_body_reads_block_user_task
+    path = File.join(@workdir, "block_probe", "transcript.jsonl")
+    FileUtils.mkdir_p(File.dirname(path))
+    lines = [
+      { "role" => "system", "content" => "ASSEMBLED-BOILERPLATE-never-indexed" },
+      { "role" => "user", "content" => [{ "type" => "text", "text" => "" }] },
+      { "role" => "user", "content" => [{ "type" => "text", "text" => "do the block task" }] },
+      { "role" => "assistant", "content" => nil }
+    ].map { |row| JSON.generate(row) }
+    File.write(path, "#{lines.join("\n")}\n")
+
+    inst = Object.new
+    inst.define_singleton_method(:type_name) { "research" }
+    inst.define_singleton_method(:role) { "scout" }
+    inst.define_singleton_method(:id) { "subagent-13" }
+    inst.define_singleton_method(:state) { :completed }
+    inst.define_singleton_method(:storage_id) { "sid-13" }
+    inst.define_singleton_method(:result) { "VERDICT: green" }
+    inst.define_singleton_method(:transcript_uri) { path }
+    Rubik::Storage::TranscriptIndexer.index(@store, inst)
+
+    record = @store.get(type: "transcript", id: "subagent-sid-13")
+    refute_nil record, "ref subagent-<storage-id> must resolve"
+    assert_includes record["body"], "[task] do the block task"
+  end
+
   def test_failed_transcript_index_still_builds_body_with_state_line
     inst = Object.new
     def inst.type_name = "coder"

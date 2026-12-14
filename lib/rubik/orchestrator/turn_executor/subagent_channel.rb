@@ -187,7 +187,7 @@ module Rubik
 
         def last_assistant_text
           row = @inst.history.reverse_each.find do |m|
-            next false unless m.is_a?(Hash) && m[:role] == "assistant"
+            next false unless m.is_a?(Hash) && (m[:role] || m["role"]) == "assistant"
 
             !Rubik::LLM::ContentBlocks.text_of(m[:content] || m["content"]).strip.empty?
           end

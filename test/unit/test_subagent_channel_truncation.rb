@@ -99,4 +99,19 @@ class TestSubagentChannelTruncation < Minitest::Test
     assert_includes @inst.result, "findings: A, B, C"
     assert_nil @inst.failure
   end
+
+  # Issue #918: salvage reads block-array content through the plain-text
+  # projection, skips blank block rows, and matches string-keyed rows.
+  def test_second_empty_strike_salvages_block_assistant_text
+    executor = build
+    @inst.history << { role: "assistant", content: [{ "type" => "text", "text" => "block findings" }] }
+    @inst.history << { "role" => "assistant", "content" => [{ "type" => "text", "text" => "later block findings" }] }
+    @inst.history << { role: "assistant", content: [{ "type" => "text", "text" => "  " }] }
+    assert_nil executor.call(stop_resp(""))
+    result = executor.call(stop_resp(""))
+    assert_equal({ ok: true, completed: true }, result)
+    assert_includes @inst.result, "later block findings"
+    refute_includes @inst.result, "=>"
+    assert_nil @inst.failure
+  end
 end
