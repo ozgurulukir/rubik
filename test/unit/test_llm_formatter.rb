@@ -439,18 +439,21 @@ class TestLLMFormatter < Minitest::Test
     openai_ids = openai[0]["tool_calls"].map { |tc| tc["id"] }
     assert_equal "call_fmt_0_1", openai_ids.first
     refute_equal openai_ids.first, openai_ids.last
+    assert_equal "call_fmt_0_1_2", openai_ids.last
     assert_equal(openai_ids, openai[1..].map { |m| m["tool_call_id"] })
 
     anthropic = Rubik::LLM::AnthropicFormatter.new.format_messages(messages)
     anthropic_ids = anthropic[0]["content"].map { |b| b["id"] }
     assert_equal "call_fmt_0_1", anthropic_ids.first
     refute_equal anthropic_ids.first, anthropic_ids.last
+    assert_equal "call_fmt_0_1_2", anthropic_ids.last
     assert_equal(anthropic_ids, anthropic[1]["content"].map { |b| b["tool_use_id"] })
 
     _instructions, items = Rubik::LLM::ResponsesFormatter.new.format_input(messages)
     responses_ids = items.select { |i| i["type"] == "function_call" }.map { |i| i["call_id"] }
     assert_equal "call_fmt_0_1", responses_ids.first
     refute_equal responses_ids.first, responses_ids.last
+    assert_equal "call_fmt_0_1_2", responses_ids.last
     assert_equal(responses_ids, items.select { |i| i["type"] == "function_call_output" }.map { |i| i["call_id"] })
   end
 
@@ -478,5 +481,36 @@ class TestLLMFormatter < Minitest::Test
     assert_equal "call_fmt_0_0", ids.last
     refute_equal ids.first, ids.last
     assert_equal(ids, openai[1..].map { |m| m["tool_call_id"] })
+  end
+
+  # Issue #929: the suffix counter keeps climbing past a second collision
+  # (the blank third call's base call_fmt_0_2 and its _2 form are both
+  # already taken by explicit ids, so it lands on _3).
+  def test_positional_fallback_suffixes_past_two_collisions
+    messages = [
+      { role: "assistant", content: "",
+        tool_calls: [{ "id" => "call_fmt_0_2", "tool" => "a", "args" => {} },
+                     { "id" => "call_fmt_0_2_2", "tool" => "b", "args" => {} },
+                     { "id" => "   ", "tool" => "c", "args" => {} }] },
+      { role: "tool", content: "1" },
+      { role: "tool", content: "2" },
+      { role: "tool", content: "3" }
+    ]
+
+    openai = Rubik::LLM::OpenAIFormatter.new.format_messages(messages)
+    assert_equal(["call_fmt_0_2", "call_fmt_0_2_2", "call_fmt_0_2_3"], openai[0]["tool_calls"].map { |tc| tc["id"] })
+    assert_equal(["call_fmt_0_2", "call_fmt_0_2_2", "call_fmt_0_2_3"], openai[1..].map { |m| m["tool_call_id"] })
+  end
+
+  def test_nbsp_only_call_id_counts_as_missing_and_gets_positional_fallback
+    messages = [
+      { role: "assistant", content: "",
+        tool_calls: [{ "id" => "\u00A0", "tool" => "a", "args" => {} }] },
+      { role: "tool", content: "1" }
+    ]
+
+    openai = Rubik::LLM::OpenAIFormatter.new.format_messages(messages)
+    assert_equal(["call_fmt_0_0"], openai[0]["tool_calls"].map { |tc| tc["id"] })
+    assert_equal(["call_fmt_0_0"], openai[1..].map { |m| m["tool_call_id"] })
   end
 end

@@ -192,7 +192,8 @@ module Rubik
       # Wire id for a tool-result row (issue #885): an explicit id wins and
       # consumes its pending entry; an id-less row pairs FIFO with the
       # nearest preceding unanswered call; with none pending, a positional
-      # fallback unique within this history (message index is unique).
+      # fallback suffixed via unique_fallback_id until unique against every
+      # id already seen in this history (issue #929).
       def resolve_tool_result_id(message, pending_call_ids, message_index, seen_call_ids)
         explicit = extract_call_id(message)
         if explicit
@@ -213,7 +214,7 @@ module Rubik
       # anywhere in the history — earlier, already-answered, or later
       # (issue #929).
       def seeded_seen_call_ids(messages)
-        seen = []
+        seen = Set.new
         Array(messages).each do |m|
           next unless m.is_a?(Hash)
 
