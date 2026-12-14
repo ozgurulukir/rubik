@@ -68,6 +68,7 @@ class TestRouterAndRegistryFailureEdges < Minitest::Test
     assert_equal "default-model", routed[:spec]["name"]
     assert_equal [[:context, "ollama", "default-model"], [:max, "ollama", "default-model"]], limit_calls
     assert_equal 111, routed[:context_limit]
+    assert_equal 222, routed[:max_output_tokens]
     assert_equal :advanced, routed[:role]
     warning = warnings.find { |_key, channel, _msg| channel == :llm }
     refute_nil warning, "falling back silently would hide the stale role spec"
@@ -103,6 +104,8 @@ class TestRouterAndRegistryFailureEdges < Minitest::Test
     assert_equal "qwen2.5-coder:7b", routed[:model]
     assert_equal({ "provider" => "ollama", "name" => "qwen2.5-coder:7b" }, routed[:spec])
     assert_equal [[:context, "ollama", "qwen2.5-coder:7b"], [:max, "ollama", "qwen2.5-coder:7b"]], limit_calls
+    assert_equal 111, routed[:context_limit]
+    assert_equal 222, routed[:max_output_tokens]
     warning = warnings.find { |_key, channel, _msg| channel == :llm }
     refute_nil warning
     assert_includes warning[0], "advanced:nope/adv-model->ollama (failover)"
@@ -133,6 +136,8 @@ class TestRouterAndRegistryFailureEdges < Minitest::Test
     assert_equal "gone", routed[:spec]["provider"]
     assert_equal "default-model", routed[:spec]["name"]
     assert_equal [[:context, "gone", "default-model"], [:max, "gone", "default-model"]], limit_calls
+    assert_equal 111, routed[:context_limit]
+    assert_equal 222, routed[:max_output_tokens]
     assert_nil routed[:provider]
     warning = warnings.find { |_key, channel, _msg| channel == :llm }
     refute_nil warning
