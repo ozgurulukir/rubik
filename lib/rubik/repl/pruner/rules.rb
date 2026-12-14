@@ -4,6 +4,7 @@ require "json"
 require "digest"
 require_relative "../../platform"
 require_relative "../../prompt/context_compactor"
+require_relative "../../llm/content_blocks"
 
 module Rubik
   module REPL
@@ -55,12 +56,16 @@ module Rubik
 
         # İki satır diyalektini (symbol/string anahtar) tek kanonik şekle
         # indirir — nil okumalar "" olur, anahtar sırası hash'i değiştirmez.
+        # Blok-dizi içerik metin projeksiyonundan geçer (Array#to_s inspect
+        # üretir): String, string-anahtarlı ve symbol-anahtarlı bloklar aynı
+        # metni taşıyorsa aynı digest'i paylaşır; text_of(String) == to_s
+        # olduğundan String satırların digest'i değişmez.
         def canonical_row(row)
           return { "row" => "" } unless Prompt::ConversationRows.row?(row)
 
           {
             "role" => Prompt::ConversationRows.role_of(row),
-            "content" => Prompt::ConversationRows.content_of(row).to_s,
+            "content" => Rubik::LLM::ContentBlocks.text_of(Prompt::ConversationRows.content_of(row)),
             "tool_call_id" => Prompt::ConversationRows.value_of(row, :tool_call_id).to_s,
             "tool_name" => Prompt::ConversationRows.value_of(row, :tool_name).to_s,
             "status" => Prompt::ConversationRows.value_of(row, :status).to_s,

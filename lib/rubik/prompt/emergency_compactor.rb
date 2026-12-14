@@ -2,6 +2,7 @@
 
 require_relative "context_compactor"
 require_relative "conversation_rows"
+require_relative "../llm/content_blocks"
 require_relative "../tools/truncator"
 
 module Rubik
@@ -66,14 +67,20 @@ module Rubik
 
           role = ConversationRows.role_of(msg)
           content_key = ConversationRows.content_key_of(msg)
-          content = msg[content_key].to_s
+          # Issue #911: project block-array content to text instead of
+          # #to_s (which yields a Ruby inspect string); this hard tier only
+          # runs when the structural tier could not meet the budget. Size is
+          # measured like TokenEstimator does so a large non-text payload is
+          # still reduced (to its text projection) instead of passing through.
+          content = Rubik::LLM::ContentBlocks.text_of(msg[content_key])
+          size = Rubik::Prompt::ContextCompactor.content_size(msg[content_key])
 
           if ["tool", "tool_result"].include?(role)
-            if content.length > 300
+            if size > 300
               trunc = Rubik::Tools::Truncator.truncate(content, max_chars: 300, max_lines: 10, strategy: strategy)
               msg[content_key] = trunc[:text]
             end
-          elsif role == "assistant" && content.length > 1000
+          elsif role == "assistant" && size > 1000
             trunc = Rubik::Tools::Truncator.truncate(content, max_chars: 1000, max_lines: 30, strategy: strategy)
             msg[content_key] = trunc[:text]
           end

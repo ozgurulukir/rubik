@@ -1,0 +1,222 @@
+# frozen_string_literal: true
+
+require_relative "../test_helper"
+require "rubik/prompt/context_compactor"
+require "rubik/prompt/emergency_compactor"
+require "rubik/repl/pruner/rules"
+require "rubik/orchestrator/continuation_manager"
+require "rubik/orchestrator/subagent/transcript_formatter"
+require "rubik/orchestrator/goal_ledger/observation_projection"
+
+# Issue #911: block-array content must survive compaction/detection paths as
+# its plain-text projection, never as a Ruby inspect string (`to_s` on the
+# Array corrupts the row).
+class TestPromptBlockContentSafety < Minitest::Test
+  def block_content(text, **extra)
+    [{ "type" => "text", "text" => text }.merge(extra.transform_keys(&:to_s))]
+  end
+
+  # ---------- ContextCompactor ----------
+
+  def test_prune_projects_block_content_to_text
+    history = [{ role: "tool", tool_call_id: "c1", content: block_content("A" * 2_000) }]
+
+    Rubik::Prompt::ContextCompactor.prune_intermediate_tool_results(
+      history, preserve_first_n: 0, preserve_last_n: 0, max_chars: 100
+    )
+
+    content = history[0][:content]
+    assert_kind_of String, content
+    refute_includes content, "=>"
+    refute_includes content, '"type"'
+  end
+
+  def test_prune_leaves_short_block_content_as_blocks
+    content = block_content("short")
+    history = [{ role: "tool", tool_call_id: "c1", content: content }]
+
+    Rubik::Prompt::ContextCompactor.prune_intermediate_tool_results(
+      history, preserve_first_n: 0, preserve_last_n: 0, max_chars: 100
+    )
+
+    assert_equal content, history[0][:content]
+  end
+
+  def test_prune_reduces_a_large_non_text_block_payload
+    content = [{ "type" => "text", "text" => "ok" }, { "type" => "image", "data" => "A" * 100_000 }]
+    history = [{ role: "tool", tool_call_id: "c1", content: content }]
+
+    Rubik::Prompt::ContextCompactor.prune_intermediate_tool_results(
+      history, preserve_first_n: 0, preserve_last_n: 0, max_chars: 100
+    )
+
+    assert_kind_of String, history[0][:content]
+    refute_includes history[0][:content], "=>"
+  end
+
+  def test_prune_reduces_an_image_only_block_payload_to_empty_string
+    content = [{ "type" => "image", "data" => "A" * 100_000 }]
+    history = [{ role: "tool", tool_call_id: "c1", content: content }]
+
+    Rubik::Prompt::ContextCompactor.prune_intermediate_tool_results(
+      history, preserve_first_n: 0, preserve_last_n: 0, max_chars: 100
+    )
+
+    assert_equal 1, history.size, "the row survives; only its payload is reduced"
+    assert_equal "", history[0][:content]
+  end
+
+  def test_trim_oversized_projects_block_content_to_text
+    history = [{ role: "assistant", content: block_content("B" * 500) }]
+
+    Rubik::Prompt::ContextCompactor.trim_oversized_messages(history, threshold: 0, min_len: 10)
+
+    content = history[0][:content]
+    assert_kind_of String, content
+    refute_includes content, "=>"
+  end
+
+  def test_trim_reduces_a_large_non_text_block_payload
+    content = [{ "type" => "text", "text" => "ok" }, { "type" => "image", "data" => "A" * 100_000 }]
+    history = [{ role: "assistant", content: content }]
+
+    Rubik::Prompt::ContextCompactor.trim_oversized_messages(history, threshold: 0, min_len: 10)
+
+    assert_kind_of String, history[0][:content]
+    refute_includes history[0][:content], "=>"
+  end
+
+  def test_trim_reduces_an_image_only_block_payload_to_empty_string
+    content = [{ "type" => "image", "data" => "A" * 100_000 }]
+    history = [{ role: "assistant", content: content }]
+
+    Rubik::Prompt::ContextCompactor.trim_oversized_messages(history, threshold: 0, min_len: 10)
+
+    assert_equal 1, history.size, "the row survives; only its payload is reduced"
+    assert_equal "", history[0][:content]
+  end
+
+  def test_goal_ledger_and_drift_detection_reads_block_text
+    assert Rubik::Prompt::ContextCompactor.goal_message?(
+      { role: "user", content: block_content("<user_task>do it</user_task>") }
+    )
+    assert Rubik::Prompt::ContextCompactor.ledger_message?(
+      { role: "user", content: block_content('<goal_ledger rev="1">x</goal_ledger>') }
+    )
+    assert Rubik::Prompt::ContextCompactor.drift_message?(
+      { role: "user", content: block_content('<ledger_drift rev="1">x</ledger_drift>') }
+    )
+  end
+
+  # ---------- EmergencyCompactor ----------
+
+  def test_emergency_compactor_projects_block_content_to_text
+    history = [{ role: "tool", content: block_content("Z" * 1_000) }]
+
+    Rubik::Prompt::EmergencyCompactor.compact!(history)
+
+    content = history[0][:content]
+    assert_kind_of String, content
+    refute_includes content, "=>"
+  end
+
+  def test_emergency_compactor_reduces_a_large_non_text_block_payload
+    content = [{ "type" => "text", "text" => "ok" }, { "type" => "image", "data" => "A" * 100_000 }]
+    history = [{ role: "tool", content: content }]
+
+    Rubik::Prompt::EmergencyCompactor.compact!(history)
+
+    assert_kind_of String, history[0][:content]
+    refute_includes history[0][:content], "=>"
+  end
+
+  def test_emergency_compactor_reduces_an_image_only_block_payload_to_empty_string
+    content = [{ "type" => "image", "data" => "A" * 100_000 }]
+    history = [{ role: "tool", content: content }]
+
+    Rubik::Prompt::EmergencyCompactor.compact!(history)
+
+    assert_equal 1, history.size, "the row survives; only its payload is reduced"
+    assert_equal "", history[0][:content]
+  end
+
+  # ---------- ContinuationManager ----------
+
+  def test_nudge_detection_reads_block_text
+    manager = Rubik::Orchestrator::ContinuationManager.new(config: {}, max_auto_continues: 1)
+    prefix = Rubik::Orchestrator::ContinuationManager::NUDGE_PREFIXES.first
+
+    row = { role: "user", content: block_content("#{prefix} — keep going") }
+    assert manager.continuation_nudge_row?(row)
+  end
+
+  # ---------- TranscriptFormatter ----------
+
+  def test_transcript_renders_block_content_in_every_role
+    system_out = Rubik::Orchestrator::Subagent::TranscriptFormatter.format_entry(
+      role: "system", content: block_content("system block")
+    )
+    user_out = Rubik::Orchestrator::Subagent::TranscriptFormatter.format_entry(
+      role: "user", content: block_content("user block")
+    )
+    assistant_out = Rubik::Orchestrator::Subagent::TranscriptFormatter.format_entry(
+      role: "assistant", content: block_content("assistant block")
+    )
+    tool_out = Rubik::Orchestrator::Subagent::TranscriptFormatter.format_entry(
+      role: "tool", tool_name: "calc", content: block_content("hello block")
+    )
+
+    [system_out, user_out, assistant_out, tool_out].each do |out|
+      assert_includes out, "block"
+      refute_includes out, "=>"
+    end
+  end
+
+  # ---------- ObservationProjection ----------
+
+  def test_observation_tombstone_handles_block_content
+    projection = Rubik::Orchestrator::GoalLedger::ObservationProjection::Directive.allocate
+    row = { role: "tool", tool_name: "calc", content: block_content("data") }
+
+    assert projection.send(:tombstone!, row, 1)
+    assert_includes row[:content], "<absorbed_into_ledger"
+    refute projection.send(:tombstone!, row, 2), "a tombstoned string row must be idempotent"
+  end
+
+  def test_observation_tombstone_is_idempotent_on_a_block_row
+    projection = Rubik::Orchestrator::GoalLedger::ObservationProjection::Directive.allocate
+    row = { role: "tool", tool_name: "calc", content: block_content('<absorbed_into_ledger rev="1" />') }
+
+    refute projection.send(:tombstone!, row, 2)
+  end
+
+  def test_observation_prune_protects_block_rows_carrying_the_goal
+    projection = Rubik::Orchestrator::GoalLedger::ObservationProjection::Directive.allocate
+    row = { role: "assistant", content: block_content("<user_task>x</user_task>"), tool_calls: [{ "id" => "1" }] }
+
+    refute projection.send(:prune_banked_assistant!, row)
+  end
+
+  def test_observation_prune_keeps_image_only_block_content
+    projection = Rubik::Orchestrator::GoalLedger::ObservationProjection::Directive.allocate
+    content = [{ "type" => "image", "data" => "A" }]
+    row = { role: "assistant", content: content, tool_calls: [{ "id" => "1" }] }
+
+    refute projection.send(:prune_banked_assistant!, row)
+    assert_equal content, row[:content]
+  end
+
+  # ---------- Pruner::Rules canonical_row ----------
+
+  def test_canonical_row_digest_matches_across_content_dialects
+    rules = Rubik::REPL::Pruner::Rules
+    string_row = { role: "user", content: "hello" }
+    string_keyed = { role: "user", content: [{ "type" => "text", "text" => "hello" }] }
+    symbol_keyed = { role: "user", content: [{ type: "text", text: "hello" }] }
+
+    assert_equal "hello", rules.canonical_row(string_row)["content"],
+                 "text_of(String) == to_s, so String rows keep their existing digest"
+    assert_equal rules.unit_digest([string_row]), rules.unit_digest([string_keyed])
+    assert_equal rules.unit_digest([string_row]), rules.unit_digest([symbol_keyed])
+  end
+end

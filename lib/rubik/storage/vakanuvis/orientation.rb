@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../layout"
+require_relative "../../llm/content_blocks"
 
 module Rubik
   module Storage
@@ -222,7 +223,7 @@ module Rubik
           role = (msg[:role] || msg["role"]).to_s
           return false unless role == "user"
 
-          content = (msg[:content] || msg["content"]).to_s
+          content = Rubik::LLM::ContentBlocks.text_of(msg[:content] || msg["content"])
           content.include?(TAG_OPEN) && content.include?(DEPTH_HINT)
         end
 

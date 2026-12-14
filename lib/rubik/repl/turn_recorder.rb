@@ -4,6 +4,7 @@ require_relative "../events"
 require_relative "../storage/layout"
 require_relative "../prompt/context_compactor"
 require_relative "../coeffects"
+require_relative "../llm/content_blocks"
 
 module Rubik
   module REPL
@@ -285,7 +286,7 @@ module Rubik
       end
 
       def compacted_summary_content(row)
-        (row[:content] || row["content"]).to_s
+        Rubik::LLM::ContentBlocks.text_of(row[:content] || row["content"])
       end
     end
   end

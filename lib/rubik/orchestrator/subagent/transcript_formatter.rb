@@ -7,6 +7,7 @@ require_relative "../../log"
 require_relative "../../security/redactor"
 require_relative "../../storage/layout"
 require_relative "../../tools/truncator"
+require_relative "../../llm/content_blocks"
 
 module Rubik
   module Orchestrator
@@ -105,7 +106,7 @@ module Rubik
 
         def self.system_prompt_stub(entry)
           content = entry[:content] || entry["content"]
-          digest = Digest::SHA256.hexdigest(content.to_s)
+          digest = Digest::SHA256.hexdigest(Rubik::LLM::ContentBlocks.text_of(content))
           "[assembled system prompt omitted] prompt_sha256=#{digest[0, 16]}"
         end
 
@@ -142,7 +143,7 @@ module Rubik
 
         def self.format_entry(entry)
           role = entry[:role] || entry["role"]
-          content = entry[:content] || entry["content"]
+          content = Rubik::LLM::ContentBlocks.text_of(entry[:content] || entry["content"])
           case role
           when "system" then "[SYSTEM PROMPT]\n#{content}\n---"
           when "user" then "[USER PROMPT]\n#{content}\n---"
@@ -150,14 +151,13 @@ module Rubik
             tcs = entry[:tool_calls] || entry["tool_calls"]
             tc_desc = tcs&.map { |tc| "  • #{tc['tool'] || tc[:tool]}(#{tc['args'] || tc[:args]})" }&.join("\n")
             out = []
-            out << "[ASSISTANT]\n#{content}" if content && !content.empty?
+            out << "[ASSISTANT]\n#{content}" unless content.empty?
             out << "[TOOL CALLS]\n#{tc_desc}" if tc_desc
             out << "---"
             out.join("\n")
           when "tool"
             t_name = entry[:tool_name] || entry["tool_name"]
-            text = content.to_s
-            truncated = Rubik::Tools::Truncator.clip(text, 2000, separator: "\n")
+            truncated = Rubik::Tools::Truncator.clip(content, 2000, separator: "\n")
             "[TOOL RESULT: #{t_name}]\n#{truncated}\n---"
           end
         end
