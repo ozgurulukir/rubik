@@ -348,6 +348,83 @@ class TestLLMProvider < Minitest::Test
     end
   end
 
+  # Issue #933: the Anthropic batch path estimates missing usage over
+  # Hash rows only, so junk/nil history rows degrade instead of raising.
+  def test_anthropic_complete_tolerates_junk_and_nil_messages
+    provider = Rubik::LLM::AnthropicProvider.new(api_key: "sk-test")
+    expected_in = ("hi".length / 3.8).ceil
+    expected_out = ("bbbb".length / 3.8).ceil
+    anthropic_response = { "content" => [{ "type" => "text", "text" => "bbbb" }] }
+
+    Rubik::LLM::HTTPClient.stub :post_json, anthropic_response do
+      res = provider.complete(["junk", nil, { role: "user", content: "hi" }])
+      assert_instance_of Rubik::LLM::Response, res
+      assert_equal "bbbb", res.text
+      assert_equal expected_in, res.usage[:input_tokens], "junk rows are skipped; the Hash row is estimated"
+      assert_equal expected_out, res.usage[:output_tokens]
+    end
+
+    Rubik::LLM::HTTPClient.stub :post_json, anthropic_response do
+      res = provider.complete(nil)
+      assert_instance_of Rubik::LLM::Response, res
+      assert_equal "bbbb", res.text
+      assert_equal 0, res.usage[:input_tokens], "a nil history estimates to zero input tokens"
+      assert_equal expected_out, res.usage[:output_tokens]
+    end
+  end
+
+  # Issue #933: Ollama does not run MessageSanitizer upstream, so its
+  # formatter must skip junk/nil rows itself; missing counts estimate.
+  def test_ollama_complete_tolerates_junk_and_nil_messages
+    provider = Rubik::LLM::OllamaProvider.new
+    expected_in = ("hi".length / 3.8).ceil
+    expected_out = ("bbbb".length / 3.8).ceil
+    ollama_response = { "message" => { "content" => "bbbb" } }
+
+    Rubik::LLM::HTTPClient.stub :post_json, ollama_response do
+      res = provider.complete(["junk", nil, { role: "user", content: "hi" }, 42])
+      assert_instance_of Rubik::LLM::Response, res
+      assert_equal "bbbb", res.text
+      assert_equal expected_in, res.usage[:input_tokens], "junk rows are skipped; the Hash row is estimated"
+      assert_equal expected_out, res.usage[:output_tokens]
+    end
+
+    Rubik::LLM::HTTPClient.stub :post_json, ollama_response do
+      res = provider.complete(nil)
+      assert_instance_of Rubik::LLM::Response, res
+      assert_equal "bbbb", res.text
+      assert_equal 0, res.usage[:input_tokens], "a nil history estimates to zero input tokens"
+      assert_equal expected_out, res.usage[:output_tokens]
+    end
+  end
+
+  # Issue #933: the OpenAI-compatible batch path estimates missing usage
+  # over Hash rows only, so junk/nil history rows degrade instead of raising.
+  def test_openai_compatible_complete_tolerates_junk_and_nil_messages
+    provider = Rubik::LLM::OpenAICompatibleProvider.new(
+      endpoint: "https://api.deepseek.com", api_key: "sk-test", model: "deepseek-chat"
+    )
+    expected_in = ("hi".length / 3.8).ceil
+    expected_out = ("bbbb".length / 3.8).ceil
+    openai_response = { "choices" => [{ "message" => { "content" => "bbbb" } }] }
+
+    Rubik::LLM::HTTPClient.stub :post_json, openai_response do
+      res = provider.complete(["junk", nil, { role: "user", content: "hi" }])
+      assert_instance_of Rubik::LLM::Response, res
+      assert_equal "bbbb", res.text
+      assert_equal expected_in, res.usage[:input_tokens], "junk rows are skipped; the Hash row is estimated"
+      assert_equal expected_out, res.usage[:output_tokens]
+    end
+
+    Rubik::LLM::HTTPClient.stub :post_json, openai_response do
+      res = provider.complete(nil)
+      assert_instance_of Rubik::LLM::Response, res
+      assert_equal "bbbb", res.text
+      assert_equal 0, res.usage[:input_tokens], "a nil history estimates to zero input tokens"
+      assert_equal expected_out, res.usage[:output_tokens]
+    end
+  end
+
   # Issue #930: the shared history-text estimator skips junk/nil rows
   # and tolerates a nil history instead of raising on row access.
   def test_history_text_skips_junk_rows_and_tolerates_nil
