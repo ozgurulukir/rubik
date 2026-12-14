@@ -28,8 +28,20 @@ module Rubik
       def present(value)
         return nil unless value.is_a?(String) || value.is_a?(Symbol) || value.is_a?(Numeric)
 
-        text = value.to_s.gsub(/\A[\p{White_Space}\uFEFF]+|[\p{White_Space}\uFEFF]+\z/, "")
+        text = trim_unicode_whitespace(value.to_s)
+        return nil if text.nil?
+
         text.empty? ? nil : text
+      end
+
+      # Invalid byte sequences (a mis-decoding gateway) cannot run the
+      # Unicode regex — and ASCII strip raises on them too — so a
+      # garbage-encoding id counts as missing (nil) instead of
+      # detonating the formatter that asked.
+      def trim_unicode_whitespace(text)
+        text.gsub(/\A[\p{White_Space}\uFEFF]+|[\p{White_Space}\uFEFF]+\z/, "")
+      rescue ArgumentError, EncodingError
+        nil
       end
     end
   end

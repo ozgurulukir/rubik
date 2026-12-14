@@ -40,6 +40,14 @@ class TestLLMToolCallId < Minitest::Test
     assert_equal "a b", Rubik::LLM::ToolCallId.present("  a b  ")
   end
 
+  def test_present_treats_invalid_encoding_ids_as_missing
+    bad = "abc".dup.force_encoding("UTF-8")
+    bad.setbyte(0, 0xFF)
+
+    assert_nil Rubik::LLM::ToolCallId.present(bad)
+    assert_equal "abc", Rubik::LLM::ToolCallId.present("  abc  ".b)
+  end
+
   def test_present_returns_a_stripped_copy_of_a_frozen_id
     frozen = "  c1  " # frozen by the magic comment at the top of this file
     assert frozen.frozen?
