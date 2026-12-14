@@ -51,6 +51,20 @@ class TestLLMCircuitBreaker < Minitest::Test
     assert_nil breaker.stats["openai"]
   end
 
+  # Issue #917: cooldown_seconds: 0 compares with strict >, so the
+  # circuit is still open at the exact failure instant and only
+  # elapses once any positive time has passed.
+  def test_zero_cooldown_still_open_at_exact_failure_instant
+    now = 1_000.0
+    breaker = Rubik::LLM::CircuitBreaker.new(threshold: 1, cooldown_seconds: 0, clock: -> { now })
+    breaker.record_failure("openai")
+
+    assert breaker.open?("openai"), "0 > 0 is false: still open at the same monotonic instant"
+
+    now += 0.001
+    refute breaker.open?("openai"), "any positive elapsed time exceeds a zero cooldown"
+  end
+
   def test_failed_trial_reopens_immediately_without_full_threshold
     now = 1_000.0
     breaker = Rubik::LLM::CircuitBreaker.new(threshold: 3, cooldown_seconds: 60, clock: -> { now })

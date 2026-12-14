@@ -89,8 +89,9 @@ llm:
   # transient failures, half-open again after the cooldown. Only
   # engages when fallback above is non-empty; with fallback: [] the
   # breaker is never consulted. cooldown_seconds: 0 effectively
-  # disables the breaker (the cooldown is always already elapsed, so
-  # the next attempt proceeds immediately).
+  # disables the breaker (any positive elapsed time already exceeds
+  # the cooldown, so the next attempt proceeds immediately; at the
+  # exact same monotonic instant the circuit is still open).
   breaker:
     threshold: 3
     cooldown_seconds: 300

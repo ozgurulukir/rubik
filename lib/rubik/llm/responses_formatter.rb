@@ -128,7 +128,7 @@ module Rubik
           when "function_call"
             args, malformed = parse_arguments(item["arguments"])
             row = {
-              "id" => item["call_id"] || item["id"],
+              "id" => ToolCallId.present(item["call_id"]) || ToolCallId.present(item["id"]),
               "tool" => item["name"],
               "args" => args
             }
@@ -211,11 +211,12 @@ module Rubik
         return Chunk.new(raw: parsed) unless item.is_a?(Hash)
         return Chunk.new(raw: parsed) unless item["type"] == "function_call"
 
-        @call_meta[item["id"].to_s] = { "call_id" => item["call_id"], "name" => item["name"] }
-        record_tool_index(item["call_id"], parsed["output_index"])
+        call_id = ToolCallId.present(item["call_id"]) || ToolCallId.present(item["id"])
+        @call_meta[item["id"].to_s] = { "call_id" => call_id, "name" => item["name"] }
+        record_tool_index(call_id, parsed["output_index"])
         idx = parsed["output_index"] || 0
         Chunk.new(
-          tool_use_delta: { "index" => idx, "id" => item["call_id"], "name" => item["name"], "arguments_delta" => "" },
+          tool_use_delta: { "index" => idx, "id" => call_id, "name" => item["name"], "arguments_delta" => "" },
           raw: parsed
         )
       end
@@ -249,9 +250,10 @@ module Rubik
 
       def function_call_done_chunk(item, idx, parsed)
         @emitted_tool = true
-        @call_meta[item["id"].to_s] = { "call_id" => item["call_id"], "name" => item["name"] }
-        record_tool_index(item["call_id"] || item["id"], idx)
-        delta = { "index" => idx, "id" => item["call_id"] || item["id"], "name" => item["name"] }
+        call_id = ToolCallId.present(item["call_id"]) || ToolCallId.present(item["id"])
+        @call_meta[item["id"].to_s] = { "call_id" => call_id, "name" => item["name"] }
+        record_tool_index(call_id, idx)
+        delta = { "index" => idx, "id" => call_id, "name" => item["name"] }
         arguments = item["arguments"]
         # Wholesale overwrite: the assembler replaces streamed args_json
         # with a wholesale "args" value, so a complete done item cannot
@@ -321,7 +323,7 @@ module Rubik
           args_value = tc["malformed_args"] || tc["args"]
           {
             "index" => positions[tc["id"].to_s] || @tool_output_indexes[tc["id"].to_s] || i,
-            "id" => tc["id"], "name" => tc["tool"], "args" => args_value
+            "id" => ToolCallId.present(tc["id"]), "name" => tc["tool"], "args" => args_value
           }
         end
       end
@@ -357,7 +359,7 @@ module Rubik
 
           next unless item["type"] == "function_call"
 
-          call_id = item["call_id"] || item["id"]
+          call_id = ToolCallId.present(item["call_id"]) || ToolCallId.present(item["id"])
           positions[call_id.to_s] = pos unless call_id.nil?
         end
         positions

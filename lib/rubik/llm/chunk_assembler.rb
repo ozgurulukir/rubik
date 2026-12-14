@@ -35,12 +35,11 @@ module Rubik
         # (#876: one index per call, stable-or-rotating id for the call).
         def initialize(split_on_new_id: false, on_suspected_second_call: nil)
           @split_on_new_id = split_on_new_id == true
-          @on_suspected_second_call = on_suspected_second_call
           @text = +""
           @thought = +""
           @reasoning = ReasoningAccumulator.new
           @second_call = SuspectedSecondCall.new(
-            split_on_new_id: @split_on_new_id, on_suspected_second_call: @on_suspected_second_call
+            split_on_new_id: @split_on_new_id, on_suspected_second_call: on_suspected_second_call
           )
           @tool_calls_map = {}
           @last_usage = nil
