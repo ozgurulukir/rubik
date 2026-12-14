@@ -1,0 +1,3 @@
+Temporary probe for #941: verifies a green PR is no longer BLOCKED
+by branch protection contexts the PR gate never emits.
+This file is deleted with the probe branch; never merged.
