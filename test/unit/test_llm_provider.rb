@@ -416,6 +416,9 @@ class TestLLMProvider < Minitest::Test
     assert_equal "https://api.deepseek.com./chat/completions", norm.call("https://api.deepseek.com.")
     assert_equal "https://api.deepseek.com./v1/chat/completions", norm.call("https://api.deepseek.com./v1")
     assert_equal "api.deepseek.com./chat/completions", norm.call("api.deepseek.com.")
+    # Double trailing dot misses the profile in both branches (generic suffix).
+    assert_equal "https://api.deepseek.com../v1/chat/completions", norm.call("https://api.deepseek.com../v1")
+    assert_equal "api.deepseek.com../v1/chat/completions", norm.call("api.deepseek.com..")
     assert_equal "https://openrouter.ai/api/v1/chat/completions", norm.call("https://openrouter.ai/api/v1")
     assert_equal "https://openrouter.ai/api/v1/chat/completions", norm.call("https://openrouter.ai")
     assert_equal "https://api.openai.com/v1/chat/completions", norm.call("https://api.openai.com/v1")

@@ -115,12 +115,14 @@ class TestLlmCapabilitiesProfiles < Minitest::Test
       assert_equal 64_000, caps.context_limit
     end
 
-    assert_equal "api.deepseek.com", Profiles.host_for("https://api.deepseek.com./v1")
-    assert_equal "api.deepseek.com", Profiles.host_for("api.deepseek.com.:443/v1")
+    assert_equal "api.deepseek.com.", Profiles.host_for("https://api.deepseek.com./v1")
+    assert_equal "api.deepseek.com.", Profiles.host_for("api.deepseek.com.:443/v1")
     assert_equal "/chat/completions", Profiles.host_endpoint_path("api.deepseek.com.", "")
-    # Only a single trailing dot is stripped.
-    assert_equal "api.deepseek.com.", Profiles.host_for("api.deepseek.com..")
+    # Lookups strip exactly one trailing dot; extraction strips none.
+    assert_equal "api.deepseek.com..", Profiles.host_for("api.deepseek.com..")
+    assert_nil Profiles.host_endpoint_path("api.deepseek.com..", "")
     assert_equal "generic", Profiles.resolve(model_name: "deepseek-chat", endpoint: "api.deepseek.com..").profile_id
+    assert_equal "generic", Profiles.resolve(model_name: "deepseek-chat", endpoint: "https://api.deepseek.com../v1").profile_id
   end
 
   def test_schemeless_host_keeps_precedence_and_generic_fallbacks
