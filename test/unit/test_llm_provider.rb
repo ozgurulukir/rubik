@@ -348,6 +348,17 @@ class TestLLMProvider < Minitest::Test
     end
   end
 
+  # Issue #930: the shared history-text estimator skips junk/nil rows
+  # and tolerates a nil history instead of raising on row access.
+  def test_history_text_skips_junk_rows_and_tolerates_nil
+    provider = Rubik::LLM::OllamaProvider.new
+
+    assert_equal "hiyo", provider.history_text(["junk", { role: "user", content: "hi" }, nil, 42, { "content" => "yo" }])
+    assert_equal "", provider.history_text(nil)
+    assert_equal "", provider.history_text([])
+    assert_equal "ab", provider.history_text([{ content: "a" }, { "content" => "b" }])
+  end
+
   # PR #926 review: a non-Hash Anthropic usage body counts as missing
   # usage, so both fields estimate instead of raising on lookup.
   def test_anthropic_non_hash_usage_estimates_both_fields
@@ -401,6 +412,13 @@ class TestLLMProvider < Minitest::Test
 
     assert_equal "https://api.deepseek.com/chat/completions", norm.call("https://api.deepseek.com")
     assert_equal "https://api.deepseek.com/chat/completions", norm.call("https://api.deepseek.com/")
+    # Issue #928: trailing-dot FQDN forms resolve the same profile path.
+    assert_equal "https://api.deepseek.com./chat/completions", norm.call("https://api.deepseek.com.")
+    assert_equal "https://api.deepseek.com./v1/chat/completions", norm.call("https://api.deepseek.com./v1")
+    assert_equal "api.deepseek.com./chat/completions", norm.call("api.deepseek.com.")
+    # Double trailing dot misses the profile in both branches (generic suffix).
+    assert_equal "https://api.deepseek.com../v1/chat/completions", norm.call("https://api.deepseek.com../v1")
+    assert_equal "api.deepseek.com../v1/chat/completions", norm.call("api.deepseek.com..")
     assert_equal "https://openrouter.ai/api/v1/chat/completions", norm.call("https://openrouter.ai/api/v1")
     assert_equal "https://openrouter.ai/api/v1/chat/completions", norm.call("https://openrouter.ai")
     assert_equal "https://api.openai.com/v1/chat/completions", norm.call("https://api.openai.com/v1")

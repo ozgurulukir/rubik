@@ -256,7 +256,7 @@ module Rubik
       # openrouter-shaped profiles, whose base URL historically stops
       # there). nil means "use the generic path rules".
       def host_endpoint_path(host, path)
-        profile_id = HOST_TO_PROFILE[host.to_s.strip.downcase]
+        profile_id = HOST_TO_PROFILE[host.to_s.strip.downcase.delete_suffix(".")]
         return nil unless profile_id
 
         endpoint_path = PROFILES.dig(profile_id, :fields, :endpoint_path)
@@ -312,7 +312,7 @@ module Rubik
           return resolved_vendor if PROFILES.key?(resolved_vendor) && resolved_vendor != "openai_responses"
         end
 
-        host = host_for(endpoint)
+        host = host_for(endpoint)&.delete_suffix(".")
         return HOST_TO_PROFILE[host] if host && HOST_TO_PROFILE.key?(host)
 
         profile_id_for_provider_name(provider_name) || "generic"
@@ -361,13 +361,20 @@ module Rubik
       # "api.deepseek.com:443/v1?x=1") carry no URI host, so fall back to
       # manual authority extraction (issue #925): drop any ?query/#fragment
       # and path, then userinfo and port. Bracketed IPv6 literals keep
-      # their brackets so the port split cannot mangle them.
+      # their brackets so the port split cannot mangle them. Extraction
+      # does not normalize: a trailing dot (valid FQDN root form, issue
+      # #928) is NOT stripped here — the lookup sites (select_profile_id,
+      # host_endpoint_path) each strip a single trailing dot, so composing
+      # host_for into host_endpoint_path can never double-strip (PR #932
+      # review).
       def host_for(endpoint)
         raw = endpoint.to_s.strip
         return nil if raw.empty?
 
         host = uri_host(raw)
-        return host if host && !host.empty?
+        if host && !host.empty?
+          return host.empty? ? nil : host
+        end
 
         authority = raw.split(/[?#]/, 2).first.to_s
                        .sub(%r{\A[a-z][a-z0-9+.-]*://}i, "")

@@ -97,6 +97,34 @@ class TestLlmCapabilitiesProfiles < Minitest::Test
     end
   end
 
+  # Issue #928: a trailing dot is the valid FQDN root form — schemed,
+  # schemeless, and port forms must resolve like their dotless twins.
+  def test_trailing_dot_fqdn_endpoint_host_selects_the_profile
+    [
+      "https://api.deepseek.com./v1",
+      "https://api.deepseek.com.",
+      "api.deepseek.com.",
+      "api.deepseek.com.:443/v1",
+      "api.deepseek.com./v1",
+      "//api.deepseek.com./v1",
+      "user@api.deepseek.com./v1"
+    ].each do |endpoint|
+      caps = Profiles.resolve(model_name: "deepseek-chat", endpoint: endpoint)
+      assert_equal "deepseek", caps.profile_id, "endpoint #{endpoint.inspect} must resolve the deepseek profile"
+      assert_equal "/chat/completions", caps.endpoint_path
+      assert_equal 64_000, caps.context_limit
+    end
+
+    assert_equal "api.deepseek.com.", Profiles.host_for("https://api.deepseek.com./v1")
+    assert_equal "api.deepseek.com.", Profiles.host_for("api.deepseek.com.:443/v1")
+    assert_equal "/chat/completions", Profiles.host_endpoint_path("api.deepseek.com.", "")
+    # Lookups strip exactly one trailing dot; extraction strips none.
+    assert_equal "api.deepseek.com..", Profiles.host_for("api.deepseek.com..")
+    assert_nil Profiles.host_endpoint_path("api.deepseek.com..", "")
+    assert_equal "generic", Profiles.resolve(model_name: "deepseek-chat", endpoint: "api.deepseek.com..").profile_id
+    assert_equal "generic", Profiles.resolve(model_name: "deepseek-chat", endpoint: "https://api.deepseek.com../v1").profile_id
+  end
+
   def test_schemeless_host_keeps_precedence_and_generic_fallbacks
     # Dialect and vendor prefix still beat the host.
     assert_equal "groq", Profiles.resolve(model_name: "x", dialect: "groq", endpoint: "api.deepseek.com").profile_id

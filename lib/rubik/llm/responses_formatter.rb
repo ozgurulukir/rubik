@@ -33,6 +33,7 @@ module Rubik
         instructions = []
         items = []
         pending_call_ids = []
+        seen_call_ids = seeded_seen_call_ids(messages)
         Array(messages).each_with_index do |m, idx|
           next unless m.is_a?(Hash)
 
@@ -44,7 +45,7 @@ module Rubik
             text = ContentBlocks.text_of(content)
             instructions << text unless text.empty?
           when "tool"
-            call_id = resolve_tool_result_id(m, pending_call_ids, idx)
+            call_id = resolve_tool_result_id(m, pending_call_ids, idx, seen_call_ids)
             items << { "type" => "function_call_output", "call_id" => call_id,
                        "output" => ContentBlocks.text_of(content) }
           when "assistant"
@@ -58,9 +59,10 @@ module Rubik
               items << message_item("assistant", text) unless text.empty?
               hash_tcs.each_with_index do |tc, call_index|
                 # Id-less legacy rows get a positional id (issue #885):
-                # deterministic across requests, unique within one history.
+                # deterministic across requests, unique within one history
+                # (#929: suffixed past any real id it would collide with).
                 # Empty-string ids count as missing via extract_call_id.
-                call_id = extract_call_id(tc) || "call_fmt_#{idx}_#{call_index}"
+                call_id = wire_call_id(tc, "call_fmt_#{idx}_#{call_index}", seen_call_ids)
                 pending_call_ids << call_id
                 items << {
                   "type" => "function_call",
