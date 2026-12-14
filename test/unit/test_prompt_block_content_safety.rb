@@ -98,11 +98,14 @@ class TestPromptBlockContentSafety < Minitest::Test
 
   # Issue #918: short block content keeps its original shape outside the
   # prune tier too (trim and emergency only project oversized payloads).
+  # threshold: 0 forces trim past its estimate early-break; min_len: 100
+  # then excludes the 39-char inspect form via the eligible filter, so
+  # idx is nil and the block array is left untouched (not stringified).
   def test_trim_leaves_short_block_content_as_blocks
     content = block_content("short")
     history = [{ role: "assistant", content: content }]
 
-    Rubik::Prompt::ContextCompactor.trim_oversized_messages(history, threshold: 100, min_len: 10)
+    Rubik::Prompt::ContextCompactor.trim_oversized_messages(history, threshold: 0, min_len: 100)
 
     assert_same content, history[0][:content]
   end
