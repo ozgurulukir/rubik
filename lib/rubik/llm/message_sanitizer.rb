@@ -3,6 +3,7 @@
 require_relative "../prompt/conversation_rows"
 require_relative "../security/redactor"
 require_relative "content_blocks"
+require_relative "formatter"
 require_relative "tool_call_id"
 
 module Rubik
@@ -35,12 +36,10 @@ module Rubik
       module_function
 
       def normalize(messages)
-        return [] if messages.nil?
-
         merged = []
         seen_output_ids = {}
         seen_call_ids = {}
-        messages.each do |msg|
+        BaseFormatter.history_rows(messages).each do |msg|
           unless Prompt::ConversationRows.row?(msg)
             Rubik::Platform.debug_warn(rejection_detail(msg))
             next
@@ -63,8 +62,10 @@ module Rubik
 
           # A repeated tool_calls entry (same id twice in one list, or the
           # same id claimed by a later assistant row) would pair with two
-          # outputs downstream — keep only the first claim.
-          if extract_tool_calls(msg).is_a?(Array)
+          # outputs downstream — keep only the first claim. Junk shapes
+          # (issue #938: a non-Array value or non-Hash entries) are dropped
+          # here too so formatters never see them.
+          unless extract_tool_calls(msg).nil?
             msg = dedupe_tool_calls(msg, seen_call_ids)
             next if msg.nil?
           end
@@ -93,22 +94,23 @@ module Rubik
 
       # Returns a shallow copy of +msg+ without tool_calls entries whose id
       # was already claimed by an earlier row (or an earlier entry in the
-      # same list); the first claim wins. Returns nil when ALL entries are
-      # duplicates AND the row carries no other content — an assistant row
-      # reduced to pure duplicate calls is dropped entirely rather than
-      # sent as an empty shell. Rows that still carry content survive with
-      # their remaining calls.
+      # same list); the first claim wins. Junk entries (non-Hash) and
+      # non-Array tool_calls values are dropped the same way (issue #938).
+      # Returns nil when no call survives AND the row carries no other
+      # content — an assistant row reduced to empty shells is dropped
+      # entirely rather than sent. Rows that still carry content survive
+      # with their remaining calls.
       def dedupe_tool_calls(msg, seen)
-        tcs = extract_tool_calls(msg) || []
-        kept = tcs.reject do |tc|
+        raw = extract_tool_calls(msg)
+        tcs = BaseFormatter.valid_tool_calls(raw)
+        kept = tcs.each_with_object([]) do |tc, out|
           id = extract_call_id(tc)
-          next false if id.nil? || id.empty?
-          next true if seen.key?(id)
+          next if id && !id.empty? && seen.key?(id)
 
-          seen[id] = true
-          false
+          seen[id] = true if id && !id.empty?
+          out << tc
         end
-        return msg if kept.size == tcs.size
+        return msg if raw.is_a?(Array) && kept.size == raw.size
 
         copy = msg.dup
         tc_key = Prompt::ConversationRows.resolve_key(copy, :tool_calls)

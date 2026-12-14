@@ -571,4 +571,119 @@ class TestLLMFormatter < Minitest::Test
     assert_equal(["call_fmt_0_0"], openai[0]["tool_calls"].map { |tc| tc["id"] })
     assert_equal(["call_fmt_0_0"], openai[1..].map { |m| m["tool_call_id"] })
   end
+
+  # Issue #938: junk tool-call entries (non-Hash) are dropped instead of
+  # crashing the per-dialect tool/args lookups; valid entries in the same
+  # row survive verbatim.
+  def test_formatters_drop_junk_tool_call_entries_and_keep_valid_ones
+    messages = [
+      { role: "assistant", content: "hi",
+        tool_calls: ["junk", nil, { "id" => "c1", "tool" => "read_file", "args" => { "path" => "a.rb" } }] }
+    ]
+
+    openai = Rubik::LLM::OpenAIFormatter.new.format_messages(messages)
+    assert_equal(["c1"], openai.first["tool_calls"].map { |tc| tc["id"] })
+    assert_equal "read_file", openai.first["tool_calls"].first.dig("function", "name")
+
+    anthropic = Rubik::LLM::AnthropicFormatter.new.format_messages(messages)
+    tool_use = anthropic.first["content"].find { |b| b["type"] == "tool_use" }
+    assert_equal "c1", tool_use["id"]
+    assert_equal "read_file", tool_use["name"]
+
+    ollama = Rubik::LLM::OllamaFormatter.new.format_messages(messages)
+    assert_equal(["read_file"], ollama.first["tool_calls"].map { |tc| tc.dig("function", "name") })
+
+    _instructions, items = Rubik::LLM::ResponsesFormatter.new.format_input(messages)
+    assert_equal(["c1"], items.select { |i| i["type"] == "function_call" }.map { |i| i["call_id"] })
+  end
+
+  # Issue #938: a row whose tool_calls hold only junk must not emit an
+  # empty `tool_calls: []` shell (strict providers 400 on it); it degrades
+  # to content-only and is dropped when it has neither content nor calls.
+  def test_all_junk_tool_calls_never_emit_an_empty_tool_calls_shell
+    messages = [{ role: "assistant", content: "", tool_calls: ["junk", nil] }]
+
+    assert_empty Rubik::LLM::OpenAIFormatter.new.format_messages(messages)
+    assert_empty Rubik::LLM::AnthropicFormatter.new.format_messages(messages)
+    assert_empty Rubik::LLM::OllamaFormatter.new.format_messages(messages)
+    _instructions, items = Rubik::LLM::ResponsesFormatter.new.format_input(messages)
+    assert_empty items
+
+    with_content = [{ role: "assistant", content: "hi", tool_calls: ["junk"] }]
+    expected = [{ "role" => "assistant", "content" => "hi" }]
+    assert_equal expected, Rubik::LLM::OpenAIFormatter.new.format_messages(with_content)
+    assert_equal expected, Rubik::LLM::AnthropicFormatter.new.format_messages(with_content)
+    assert_equal expected, Rubik::LLM::OllamaFormatter.new.format_messages(with_content)
+  end
+
+  # Issue #938: a non-Array tool_calls value (String/Hash) is junk too and
+  # must not crash any dialect or leave an empty shell behind.
+  def test_non_array_tool_calls_values_are_treated_as_no_calls
+    messages = [
+      { role: "assistant", content: "hi", tool_calls: "junk" },
+      { role: "assistant", content: "", tool_calls: { "tool" => "read_file", "args" => {} } }
+    ]
+
+    expected = [{ "role" => "assistant", "content" => "hi" }]
+    assert_equal expected, Rubik::LLM::OpenAIFormatter.new.format_messages(messages)
+    assert_equal expected, Rubik::LLM::AnthropicFormatter.new.format_messages(messages)
+    assert_equal expected, Rubik::LLM::OllamaFormatter.new.format_messages(messages)
+
+    _instructions, items = Rubik::LLM::ResponsesFormatter.new.format_input(messages)
+    assert_equal [{ "role" => "assistant", "content" => [{ "type" => "output_text", "text" => "hi" }] }], items
+  end
+
+  # Issue #938: a non-Array top-level history must not raise in any dialect
+  # (Responses tolerated it already); a bare Hash is a one-row history.
+  def test_non_array_history_is_tolerated_by_all_dialects
+    assert_empty Rubik::LLM::OpenAIFormatter.new.format_messages("junk")
+    assert_empty Rubik::LLM::AnthropicFormatter.new.format_messages("junk")
+    assert_empty Rubik::LLM::OllamaFormatter.new.format_messages("junk")
+    _instructions, items = Rubik::LLM::ResponsesFormatter.new.format_input("junk")
+    assert_empty items
+
+    single = { role: "user", content: "hi" }
+    expected = [{ "role" => "user", "content" => "hi" }]
+    assert_equal expected, Rubik::LLM::OpenAIFormatter.new.format_messages(single)
+    assert_equal expected, Rubik::LLM::AnthropicFormatter.new.format_messages(single)
+    assert_equal expected, Rubik::LLM::OllamaFormatter.new.format_messages(single)
+    _instructions, items = Rubik::LLM::ResponsesFormatter.new.format_input(single)
+    assert_equal [{ "role" => "user", "content" => [{ "type" => "input_text", "text" => "hi" }] }], items
+  end
+
+  # Issue #938: junk and nil rows are skipped by every dialect instead of
+  # crashing row access.
+  def test_junk_rows_are_skipped_across_all_dialects
+    messages = ["junk", nil, 42, { role: "user", content: "hi" }]
+
+    expected = [{ "role" => "user", "content" => "hi" }]
+    assert_equal expected, Rubik::LLM::OpenAIFormatter.new.format_messages(messages)
+    assert_equal expected, Rubik::LLM::AnthropicFormatter.new.format_messages(messages)
+    assert_equal expected, Rubik::LLM::OllamaFormatter.new.format_messages(messages)
+    _instructions, items = Rubik::LLM::ResponsesFormatter.new.format_input(messages)
+    assert_equal [{ "role" => "user", "content" => [{ "type" => "input_text", "text" => "hi" }] }], items
+  end
+
+  # Issue #938 follow-up: non-Hash tool definitions are dropped with a warn
+  # by every dialect instead of crashing `tool.key?`; a single Hash tool
+  # and a non-Array tools value are tolerated too.
+  def test_format_tools_skips_junk_entries_across_dialects
+    tools = ["junk", nil, { name: "calc", description: "d", params_schema: { type: "object", properties: {} } }]
+
+    capture_io do
+      assert_equal(["calc"], Rubik::LLM::OpenAIFormatter.new.format_tools(tools).map { |t| t.dig(:function, :name) })
+      assert_equal(["calc"], Rubik::LLM::AnthropicFormatter.new.format_tools(tools).map { |t| t[:name] })
+      assert_equal(["calc"], Rubik::LLM::OllamaFormatter.new.format_tools(tools).map { |t| t.dig(:function, :name) })
+      assert_equal(["calc"], Rubik::LLM::ResponsesFormatter.new.format_tools(tools).map { |t| t["name"] })
+    end
+
+    single = { name: "calc" }
+    assert_equal 1, Rubik::LLM::OpenAIFormatter.new.format_tools(single).size
+    assert_equal 1, Rubik::LLM::AnthropicFormatter.new.format_tools(single).size
+    assert_equal 1, Rubik::LLM::OllamaFormatter.new.format_tools(single).size
+    assert_equal 1, Rubik::LLM::ResponsesFormatter.new.format_tools(single).size
+    capture_io do
+      assert_empty Rubik::LLM::OpenAIFormatter.new.format_tools("junk")
+    end
+  end
 end

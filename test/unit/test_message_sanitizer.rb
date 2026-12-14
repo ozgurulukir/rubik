@@ -253,6 +253,48 @@ class TestMessageSanitizer < Minitest::Test
     ENV["RUBIK_DEBUG"] = old
   end
 
+  # Issue #938: junk tool-call entries are dropped before formatters see
+  # them; valid entries in the same row survive verbatim.
+  def test_junk_tool_call_entries_are_dropped_without_losing_valid_calls
+    msgs = [
+      { role: "assistant", content: nil,
+        tool_calls: ["junk", nil, { "id" => "c1", "tool" => "read_file", "args" => {} }] }
+    ]
+    out = Rubik::LLM::MessageSanitizer.normalize(msgs)
+    assert_equal 1, out.size
+    assert_equal 1, out[0][:tool_calls].size
+    assert_equal "c1", out[0][:tool_calls].first["id"]
+  end
+
+  # Issue #938: a row whose tool_calls hold only junk and no content is
+  # dropped entirely rather than sent as an empty shell.
+  def test_junk_only_assistant_row_is_dropped
+    msgs = [
+      { role: "assistant", content: nil, tool_calls: ["junk", nil] },
+      { role: "user", content: "hi" }
+    ]
+    out = Rubik::LLM::MessageSanitizer.normalize(msgs)
+    assert_equal(["user"], out.map { |m| m[:role] })
+  end
+
+  # Issue #938: a non-Array tool_calls value is dropped; content survives.
+  def test_non_array_tool_calls_value_is_dropped_with_content_preserved
+    msgs = [{ role: "assistant", content: "hi", tool_calls: "junk" }]
+    out = Rubik::LLM::MessageSanitizer.normalize(msgs)
+    assert_equal 1, out.size
+    assert_equal "hi", out[0][:content]
+    refute out[0].key?(:tool_calls)
+  end
+
+  # Issue #938: non-Array top-level history is tolerated like the
+  # formatters do; a bare Hash is a one-row history.
+  def test_non_array_history_is_tolerated
+    assert_empty Rubik::LLM::MessageSanitizer.normalize("junk")
+    out = Rubik::LLM::MessageSanitizer.normalize({ role: "user", content: "hi" })
+    assert_equal 1, out.size
+    assert_equal "user", out[0][:role]
+  end
+
   def test_rejected_message_preview_escapes_control_characters
     evil = Object.new
     evil.define_singleton_method(:inspect) { "ok\n[WARN] forged \e[31mred\e[0m" }
