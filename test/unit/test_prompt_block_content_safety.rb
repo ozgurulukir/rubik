@@ -96,6 +96,52 @@ class TestPromptBlockContentSafety < Minitest::Test
     assert_equal "", history[0][:content]
   end
 
+  # Issue #918: short block content keeps its original shape outside the
+  # prune tier too (trim and emergency only project oversized payloads).
+  # threshold: 0 forces trim past its estimate early-break; min_len: 100
+  # then excludes the 39-char inspect form via the eligible filter, so
+  # idx is nil and the block array is left untouched (not stringified).
+  def test_trim_leaves_short_block_content_as_blocks
+    content = block_content("short")
+    history = [{ role: "assistant", content: content }]
+
+    Rubik::Prompt::ContextCompactor.trim_oversized_messages(history, threshold: 0, min_len: 100)
+
+    assert_same content, history[0][:content]
+  end
+
+  def test_emergency_compactor_leaves_short_block_content_as_blocks
+    content = block_content("short")
+    history = [{ role: "tool", content: content }]
+
+    Rubik::Prompt::EmergencyCompactor.compact!(history)
+
+    assert_same content, history[0][:content]
+  end
+
+  # Issue #918: nil / [] / missing content must not crash any tier and
+  # the rows pass through untouched.
+  def test_compaction_tiers_tolerate_nil_and_empty_content
+    history = [
+      { role: "tool", tool_call_id: "c1", content: nil },
+      { role: "tool", tool_call_id: "c2", content: [] },
+      { role: "assistant", content: nil },
+      { role: "user" }
+    ]
+
+    Rubik::Prompt::ContextCompactor.prune_intermediate_tool_results(
+      history, preserve_first_n: 0, preserve_last_n: 0, max_chars: 100
+    )
+    Rubik::Prompt::ContextCompactor.trim_oversized_messages(history, threshold: 0, min_len: 10)
+    Rubik::Prompt::EmergencyCompactor.compact!(history)
+
+    assert_equal 4, history.size, "nil/[] content rows survive every tier"
+    assert_nil history[0][:content]
+    assert_equal [], history[1][:content]
+    assert_nil history[2][:content]
+    refute history[3].key?(:content)
+  end
+
   def test_goal_ledger_and_drift_detection_reads_block_text
     assert Rubik::Prompt::ContextCompactor.goal_message?(
       { role: "user", content: block_content("<user_task>do it</user_task>") }
@@ -105,6 +151,20 @@ class TestPromptBlockContentSafety < Minitest::Test
     )
     assert Rubik::Prompt::ContextCompactor.drift_message?(
       { role: "user", content: block_content('<ledger_drift rev="1">x</ledger_drift>') }
+    )
+  end
+
+  # Issue #918: goal/ledger/drift detection also fires on string-keyed
+  # rows carrying block content (JSON-shaped histories).
+  def test_goal_detection_reads_string_keyed_block_rows
+    assert Rubik::Prompt::ContextCompactor.goal_message?(
+      { "role" => "user", "content" => block_content("<user_task>do it</user_task>") }
+    )
+    assert Rubik::Prompt::ContextCompactor.ledger_message?(
+      { "role" => "user", "content" => block_content('<goal_ledger rev="1">x</goal_ledger>') }
+    )
+    assert Rubik::Prompt::ContextCompactor.drift_message?(
+      { "role" => "user", "content" => block_content('<ledger_drift rev="1">x</ledger_drift>') }
     )
   end
 

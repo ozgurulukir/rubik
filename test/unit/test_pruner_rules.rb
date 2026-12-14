@@ -283,6 +283,23 @@ class TestPrunerRules < Minitest::Test
     assert_nil brief, "oversized briefs decline; the deterministic trim stays in charge"
   end
 
+  # Issue #918: brief rendering projects block-array content to text —
+  # never the Ruby inspect string — for every role shape.
+  def test_brief_renders_block_rows
+    brief = Rubik::REPL::Pruner::Brief
+
+    assert_equal "[user] hello brief",
+                 brief.render_row({ role: "user", content: [{ "type" => "text", "text" => "hello brief" }] })
+    assert_equal "[assistant] (tool_calls: read_file) did it",
+                 brief.render_row({ role: "assistant", content: [{ "type" => "text", "text" => "did it" }],
+                                    tool_calls: [{ "tool" => "read_file" }] })
+    assert_equal "[tool calc status=ok] 42",
+                 brief.render_row({ "role" => "tool", "tool_name" => "calc", "status" => "ok",
+                                    "content" => [{ "type" => "text", "text" => "42" }] })
+    assert_equal "[user] ", brief.render_row({ role: "user", content: nil })
+    assert_equal "[user] ", brief.render_row({ role: "user", content: [{ "type" => "image", "data" => "AAAA" }] })
+  end
+
   def test_brief_budget_scales_with_the_ceiling_for_large_context_models
     # Review 2026-10-09: 128k-bağlamlı modellerde sabit 200k brif her denemeyi
     # reddediyordu — bütçe tavanla ölçeklenir (zemin 200k).

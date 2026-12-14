@@ -154,6 +154,20 @@ class TestTurnWindowBudget < Minitest::Test
     assert_includes summaries.first[:content], 'count="17"'
   end
 
+  # Issue #918: compacted-summary markers carried as block content merge
+  # with the same count arithmetic as string markers.
+  def test_trim_merges_block_compacted_summary_markers
+    window = build_pairs(25)
+    window.insert(2, { role: "user", content: [{ "type" => "text", "text" => '<compacted_summary count="7" />' }] })
+    harness = TrimHarness.new(window, nil)
+
+    harness.trim_conversation_window!
+
+    summaries = harness.conversation_history.select { |row| row[:content].to_s.include?("<compacted_summary") }
+    assert_equal 1, summaries.size, "block markers from other compaction paths merge into one"
+    assert_includes summaries.first[:content], 'count="17"'
+  end
+
   def test_trim_summary_survives_repeated_trims_in_a_long_session
     harness = TrimHarness.new(build_pairs(25), nil)
     harness.trim_conversation_window!

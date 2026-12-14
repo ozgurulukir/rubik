@@ -126,6 +126,26 @@ class TestOrchestratorContinuationManager < Minitest::Test
     assert_empty history, "both partial rows AND their consumed nudges are absorbed (issue #678)"
   end
 
+  # Issue #918: absorb matching reads block-array content on both the
+  # partial row and its anchoring nudge; unanchored duplicates survive.
+  def test_absorb_partial_rows_matches_block_content
+    @manager.handle_truncation(
+      finish_reason: "length", text_resp: "keep me", tool_calls: [], max_tokens: 4096
+    )
+    history = [
+      { role: "assistant", content: [{ "type" => "text", "text" => "keep me" }] },
+      { role: "user",
+        content: [{ "type" => "text",
+                    "text" => "Your previous response was cut off because it reached the output token limit. Continue." }] },
+      { role: "assistant", content: "keep me" }
+    ]
+
+    @manager.absorb_partial_rows!(history)
+
+    assert_equal [{ role: "assistant", content: "keep me" }], history,
+                 "only the nudge-anchored block partial (and its nudge) is absorbed"
+  end
+
   def test_stitch_and_reset
     @manager.handle_truncation(
       finish_reason: "length",

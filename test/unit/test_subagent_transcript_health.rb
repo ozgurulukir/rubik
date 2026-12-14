@@ -58,6 +58,20 @@ class TestSubagentTranscriptHealth < Minitest::Test
     assert_equal "do the thing", parsed.last["content"], "rows after the system row pass through verbatim"
   end
 
+  # Issue #918: the stub digest projects block content to the same text
+  # (and therefore the same sha256) as the equivalent string prompt.
+  def test_builtin_block_prompt_serializes_as_meta_stub_with_same_sha256
+    prompt = "You are a specialized subagent. BUILTIN-BOILERPLATE-7f3a"
+    rows = [{ role: "system", content: [{ "type" => "text", "text" => prompt }] }, { role: "user", content: "do the thing" }]
+
+    save_rows!(rows, prompt_reconstructible: true)
+
+    parsed = read_rows(transcript_path("sid-h"))
+    expected = Digest::SHA256.hexdigest(prompt)[0, 16]
+    assert_equal "[assembled system prompt omitted] prompt_sha256=#{expected}", parsed.first["content"]
+    refute_includes File.read(transcript_path("sid-h")), "BUILTIN-BOILERPLATE-7f3a"
+  end
+
   def test_save_without_the_kwarg_keeps_the_verbatim_copy
     rows = [{ role: "system", content: "GENERIC-CALLER-RECORD" }, { role: "user", content: "t" }]
 
