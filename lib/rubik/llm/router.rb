@@ -71,7 +71,23 @@ module Rubik
           requested = "#{spec['provider']}/#{spec['name']}"
           Rubik::Log.warn_once("router_fallback_#{role}:#{requested}->#{substituted}", :llm,
                                "router: role #{role} requested #{requested}, which did not resolve; falling back to #{substituted}")
-          spec = fallback_spec
+          # Issue #927: when ollama failover supplies the provider, the
+          # routed spec must describe that provider — keeping the default
+          # spec would send its model name to ollama and query the wrong
+          # provider's context limit. A failover spec built from a
+          # provider-only key may carry no model name; fill it from the
+          # resolved provider (get_for defaults ollama's model, and a
+          # FailoverProvider delegates #model to its primary).
+          spec = if default_provider || provider.nil?
+                   fallback_spec
+                 else
+                   failover_spec = failover_spec_for_key("ollama")
+                   if failover_spec["name"].to_s.empty? && provider.respond_to?(:model)
+                     model = provider.model
+                     failover_spec["name"] = model if model && !model.to_s.empty?
+                   end
+                   failover_spec
+                 end
         end
 
         context_limit = @registry.context_limit_for(spec["provider"], spec["name"])
@@ -149,10 +165,17 @@ module Rubik
       # credentials are already preserved by Registry#get_for_unwrapped.
       def failover_for_key(provider_key)
         registered = @registry.get(provider_key)
+        spec = failover_spec_for_key(provider_key, registered)
+        @registry.get_for(spec) || registered
+      end
+
+      # Spec half of the failover seam (#910/#927): provider key plus the
+      # registered instance's model, when it has one.
+      def failover_spec_for_key(provider_key, registered = @registry.get(provider_key))
         spec = { "provider" => provider_key.to_s }
         model = registered.model if registered.respond_to?(:model)
         spec["name"] = model if model && !model.to_s.empty?
-        @registry.get_for(spec) || registered
+        spec
       end
 
       # Same model-preserving rebuild for the no-role-provider fallback.

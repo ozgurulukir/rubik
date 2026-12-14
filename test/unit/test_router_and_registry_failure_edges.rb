@@ -41,6 +41,9 @@ class TestRouterAndRegistryFailureEdges < Minitest::Test
     config.set_model_spec(:advanced, provider: "nope", name: "adv-model")
     config.set_model_spec(:default, provider: "ollama", name: "default-model")
     router = Rubik::LLM::Router.new(config: config)
+    limit_calls = []
+    router.registry.define_singleton_method(:context_limit_for) { |p, m| limit_calls << [:context, p, m]; 111 }
+    router.registry.define_singleton_method(:max_output_tokens_for) { |p, m = nil| limit_calls << [:max, p, m]; 222 }
 
     warnings = []
     routed = nil
@@ -49,6 +52,10 @@ class TestRouterAndRegistryFailureEdges < Minitest::Test
     end
 
     assert_equal "default-model", routed[:model]
+    assert_equal "ollama", routed[:spec]["provider"]
+    assert_equal "default-model", routed[:spec]["name"]
+    assert_equal [[:context, "ollama", "default-model"], [:max, "ollama", "default-model"]], limit_calls
+    assert_equal 111, routed[:context_limit]
     assert_equal :advanced, routed[:role]
     warning = warnings.find { |_key, channel, _msg| channel == :llm }
     refute_nil warning, "falling back silently would hide the stale role spec"
@@ -65,7 +72,11 @@ class TestRouterAndRegistryFailureEdges < Minitest::Test
     registry = Rubik::LLM::Registry.new(config)
     router = Rubik::LLM::Router.new(config: config, registry: registry)
     fake_ollama = Object.new
+    fake_ollama.define_singleton_method(:model) { "qwen2.5-coder:7b" }
     resolver = ->(spec) { spec["provider"] == "ollama" ? fake_ollama : nil }
+    limit_calls = []
+    registry.define_singleton_method(:context_limit_for) { |p, m| limit_calls << [:context, p, m]; 111 }
+    registry.define_singleton_method(:max_output_tokens_for) { |p, m = nil| limit_calls << [:max, p, m]; 222 }
 
     warnings = []
     routed = nil
@@ -76,6 +87,11 @@ class TestRouterAndRegistryFailureEdges < Minitest::Test
     end
 
     assert_same fake_ollama, routed[:provider]
+    # Issue #927: routed model/spec (and the limit lookups) must describe
+    # the ollama failover provider, not the unresolvable default spec.
+    assert_equal "qwen2.5-coder:7b", routed[:model]
+    assert_equal({ "provider" => "ollama", "name" => "qwen2.5-coder:7b" }, routed[:spec])
+    assert_equal [[:context, "ollama", "qwen2.5-coder:7b"], [:max, "ollama", "qwen2.5-coder:7b"]], limit_calls
     warning = warnings.find { |_key, channel, _msg| channel == :llm }
     refute_nil warning
     assert_includes warning[0], "advanced:nope/adv-model->ollama (failover)"
@@ -89,6 +105,9 @@ class TestRouterAndRegistryFailureEdges < Minitest::Test
     config.set_model_spec(:default, provider: "gone", name: "default-model")
     registry = Rubik::LLM::Registry.new(config)
     router = Rubik::LLM::Router.new(config: config, registry: registry)
+    limit_calls = []
+    registry.define_singleton_method(:context_limit_for) { |p, m| limit_calls << [:context, p, m]; 111 }
+    registry.define_singleton_method(:max_output_tokens_for) { |p, m = nil| limit_calls << [:max, p, m]; 222 }
 
     warnings = []
     routed = nil
@@ -101,6 +120,9 @@ class TestRouterAndRegistryFailureEdges < Minitest::Test
     end
 
     assert_equal "default-model", routed[:model]
+    assert_equal "gone", routed[:spec]["provider"]
+    assert_equal "default-model", routed[:spec]["name"]
+    assert_equal [[:context, "gone", "default-model"], [:max, "gone", "default-model"]], limit_calls
     assert_nil routed[:provider]
     warning = warnings.find { |_key, channel, _msg| channel == :llm }
     refute_nil warning
