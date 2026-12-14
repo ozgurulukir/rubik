@@ -22,7 +22,10 @@ module Rubik
         @emitted_text = false
         @emitted_tool = false
         @emitted_reasoning_delta = false
-        @emitted_reasoning_block = false
+        # Issue #919: emitted reasoning is tracked per output index, not
+        # per type — a completed fallback must recover every item whose
+        # own index never streamed a done chunk.
+        @emitted_reasoning_indexes = Set.new
       end
 
       # History rows -> [instructions_string_or_nil, input_items].
@@ -128,7 +131,7 @@ module Rubik
           when "function_call"
             args, malformed = parse_arguments(item["arguments"])
             row = {
-              "id" => item["call_id"] || item["id"],
+              "id" => ToolCallId.present(item["call_id"]) || ToolCallId.present(item["id"]),
               "tool" => item["name"],
               "args" => args
             }
@@ -211,11 +214,12 @@ module Rubik
         return Chunk.new(raw: parsed) unless item.is_a?(Hash)
         return Chunk.new(raw: parsed) unless item["type"] == "function_call"
 
-        @call_meta[item["id"].to_s] = { "call_id" => item["call_id"], "name" => item["name"] }
-        record_tool_index(item["call_id"], parsed["output_index"])
+        call_id = ToolCallId.present(item["call_id"]) || ToolCallId.present(item["id"])
+        @call_meta[item["id"].to_s] = { "call_id" => call_id, "name" => item["name"] }
+        record_tool_index(call_id, parsed["output_index"])
         idx = parsed["output_index"] || 0
         Chunk.new(
-          tool_use_delta: { "index" => idx, "id" => item["call_id"], "name" => item["name"], "arguments_delta" => "" },
+          tool_use_delta: { "index" => idx, "id" => call_id, "name" => item["name"], "arguments_delta" => "" },
           raw: parsed
         )
       end
@@ -235,7 +239,7 @@ module Rubik
 
       def reasoning_done_chunk(item, idx, parsed)
         block = item.each_with_object({}) { |(k, v), h| h[k.to_s] = v }
-        @emitted_reasoning_block = true
+        @emitted_reasoning_indexes << idx
         reasoning_delta = nil
         unless @emitted_reasoning_delta
           summary = reasoning_summary_text(item)
@@ -249,9 +253,10 @@ module Rubik
 
       def function_call_done_chunk(item, idx, parsed)
         @emitted_tool = true
-        @call_meta[item["id"].to_s] = { "call_id" => item["call_id"], "name" => item["name"] }
-        record_tool_index(item["call_id"] || item["id"], idx)
-        delta = { "index" => idx, "id" => item["call_id"] || item["id"], "name" => item["name"] }
+        call_id = ToolCallId.present(item["call_id"]) || ToolCallId.present(item["id"])
+        @call_meta[item["id"].to_s] = { "call_id" => call_id, "name" => item["name"] }
+        record_tool_index(call_id, idx)
+        delta = { "index" => idx, "id" => call_id, "name" => item["name"] }
         arguments = item["arguments"]
         # Wholesale overwrite: the assembler replaces streamed args_json
         # with a wholesale "args" value, so a complete done item cannot
@@ -300,13 +305,20 @@ module Rubik
 
         # Issue #909: recover every reasoning block at its own output index,
         # not just the first, so a multi-message stream can replay all items.
+        # Issue #919: suppression is per-index — an item that streamed its
+        # done chunk is skipped, but later items that never streamed are
+        # still recovered instead of being dropped with the first.
         reasoning_blocks = nil
-        unless @emitted_reasoning_block || parts[:reasoning_blocks].empty?
+        unless parts[:reasoning_blocks].empty?
           positions = completed_reasoning_positions(response)
-          reasoning_blocks = parts[:reasoning_blocks].each_with_index.map do |block, i|
-            { "index" => positions[i] || i, "block" => block }
+          recovered = parts[:reasoning_blocks].each_with_index.filter_map do |block, i|
+            pos = positions[i] || i
+            next if @emitted_reasoning_indexes.include?(pos)
+
+            @emitted_reasoning_indexes << pos
+            { "index" => pos, "block" => block }
           end
-          @emitted_reasoning_block = true
+          reasoning_blocks = recovered unless recovered.empty?
         end
 
         Chunk.new(
@@ -321,7 +333,7 @@ module Rubik
           args_value = tc["malformed_args"] || tc["args"]
           {
             "index" => positions[tc["id"].to_s] || @tool_output_indexes[tc["id"].to_s] || i,
-            "id" => tc["id"], "name" => tc["tool"], "args" => args_value
+            "id" => ToolCallId.present(tc["id"]), "name" => tc["tool"], "args" => args_value
           }
         end
       end
@@ -357,7 +369,7 @@ module Rubik
 
           next unless item["type"] == "function_call"
 
-          call_id = item["call_id"] || item["id"]
+          call_id = ToolCallId.present(item["call_id"]) || ToolCallId.present(item["id"])
           positions[call_id.to_s] = pos unless call_id.nil?
         end
         positions

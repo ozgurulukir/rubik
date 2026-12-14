@@ -244,6 +244,28 @@ class TestLLMFailover < Minitest::Test
     assert(warnings.any? { |_channel, msg| msg.include?("/no-provider") && msg.include?("malformed") })
   end
 
+  # Issue #917: the switch log must not claim the next attempt will run
+  # when its breaker is open and it will be skipped.
+  def test_switch_log_does_not_claim_open_breaker_fallback_will_run
+    decorator, _primary, fallback, breaker = build(:transient, :ok, threshold: 1)
+    breaker.record_failure("fallback")
+
+    warnings = []
+    error = nil
+    Rubik::Log.stub(:warn, ->(channel, msg) { warnings << [channel, msg] }) do
+      error = assert_raises(Rubik::LLM::ClientError) do
+        decorator.complete([{ role: "user", content: "hi" }])
+      end
+    end
+
+    assert_equal "boom", error.message
+    assert_equal 0, fallback.calls
+    switch_lines = warnings.map(&:last).select { |msg| msg.include?("failed transiently") }
+    assert_equal 1, switch_lines.size
+    assert_includes switch_lines.first, "following attempt in chain: 'fallback' (skipped if its circuit is open)"
+    refute_includes switch_lines.first, "next in chain"
+  end
+
   def test_breaker_rebuilt_after_load_from_config
     config = Rubik::Config.new(root_dir: Dir.mktmpdir, home_dir: Dir.mktmpdir)
     config.set("llm.breaker.threshold", 3)

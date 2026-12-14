@@ -177,7 +177,7 @@ module Rubik
         parsed_tool_calls = tool_blocks.map do |b|
           {
             # No provider id → nil (issue #885); orchestrator mints ids.
-            "id" => b["id"],
+            "id" => ToolCallId.present(b["id"]),
             "tool" => b["name"],
             "args" => b["input"] || {}
           }
@@ -390,7 +390,8 @@ module Rubik
       # Issue #888: true when every tool-bearing assistant row in history
       # carries at least one valid reasoning block (vacuously true with
       # none). Validity is the canonical BaseFormatter rule, shared with
-      # formatter extraction and session-restore sanitizing.
+      # formatter extraction; session-restore sanitizing uses the wider
+      # restorable_reasoning_blocks union (issue #919).
       def reasoning_replayable?(messages)
         Array(messages).all? do |m|
           next true unless m.is_a?(Hash)

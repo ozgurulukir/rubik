@@ -348,6 +348,78 @@ class TestLLMResponsesProvider < Minitest::Test
     assert_equal '{"path":', parts[:tool_calls].first["malformed_args"]
   end
 
+  # Issue #917: an empty call_id must not shadow a real item id, and a
+  # fully blank id normalizes to nil like the other batch parsers.
+  def test_batch_empty_call_id_falls_back_to_item_id_and_blank_becomes_nil
+    formatter = Rubik::LLM::ResponsesFormatter.new
+    parts = formatter.parse_response({
+                                       "output" => [
+                                         { "type" => "function_call", "id" => "fc_1", "call_id" => "", "name" => "read_file",
+                                           "arguments" => "{}" },
+                                         { "type" => "function_call", "id" => "  ", "name" => "write_file",
+                                           "arguments" => "{}" }
+                                       ]
+                                     })
+
+    assert_equal "fc_1", parts[:tool_calls][0]["id"]
+    assert_nil parts[:tool_calls][1]["id"]
+  end
+
+  # Issue #917 follow-up: a blank streaming call_id must not shadow the
+  # real item id in added/done deltas, the arguments-delta meta lookup,
+  # or the completed-output position map — otherwise added+completed
+  # assembles the same call twice (nil-id slot + real-id slot).
+  def test_stream_blank_call_id_added_and_completed_assemble_one_call
+    ["", "  "].each do |blank_call_id|
+      formatter = Rubik::LLM::ResponsesFormatter.new
+      response = {
+        "status" => "completed",
+        "output" => [
+          { "type" => "message", "role" => "assistant", "content" => [{ "type" => "output_text", "text" => "a" }] },
+          { "type" => "message", "role" => "assistant", "content" => [{ "type" => "output_text", "text" => "b" }] },
+          { "type" => "function_call", "id" => "fc_1", "call_id" => blank_call_id, "name" => "calc", "arguments" => '{"x":1}' }
+        ],
+        "usage" => { "input_tokens" => 3, "output_tokens" => 2 }
+      }
+      events = [
+        { type: "response.output_item.added",
+          data: JSON.generate({ "output_index" => 2,
+                                "item" => { "type" => "function_call", "id" => "fc_1", "call_id" => blank_call_id, "name" => "calc", "arguments" => "" } }) },
+        { type: "response.completed", data: JSON.generate({ "response" => response }) }
+      ]
+      chunks = events.map { |e| formatter.parse_stream_event(e) }.compact
+
+      assert_equal "fc_1", chunks[0].tool_use_delta["id"]
+      completed_delta = Array(chunks[1].tool_use_delta).first
+      assert_equal "fc_1", completed_delta["id"]
+      assert_equal 2, completed_delta["index"]
+
+      res = Rubik::LLM::ChunkAssembler.build(chunks)
+      assert_equal [{ "id" => "fc_1", "tool" => "calc", "args" => { "x" => 1 } }], res.tool_calls
+    end
+  end
+
+  def test_stream_blank_call_id_arguments_delta_and_done_use_item_id
+    formatter = Rubik::LLM::ResponsesFormatter.new
+    events = [
+      { type: "response.output_item.added",
+        data: '{"output_index":2,"item":{"type":"function_call","id":"fc_1","call_id":"","name":"calc","arguments":""}}' },
+      { type: "response.function_call_arguments.delta",
+        data: '{"output_index":2,"item_id":"fc_1","delta":"{\"x\":"}' },
+      { type: "response.function_call_arguments.delta",
+        data: '{"output_index":2,"item_id":"fc_1","delta":"1}"}' },
+      { type: "response.output_item.done",
+        data: '{"output_index":2,"item":{"type":"function_call","id":"fc_1","call_id":"","name":"calc","arguments":"{\"x\":1}"}}' },
+      { type: "response.completed", data: '{"response":{"usage":{"input_tokens":3,"output_tokens":2}}}' }
+    ]
+    chunks = events.map { |e| formatter.parse_stream_event(e) }.compact
+
+    delta_ids = chunks.filter_map { |c| c.tool_use_delta&.dig("id") }
+    assert_equal ["fc_1", "fc_1", "fc_1", "fc_1"], delta_ids
+    res = Rubik::LLM::ChunkAssembler.build(chunks)
+    assert_equal [{ "id" => "fc_1", "tool" => "calc", "args" => { "x" => 1 } }], res.tool_calls
+  end
+
   def test_document_block_with_data_emits_input_file_and_without_data_is_skipped
     formatter = Rubik::LLM::ResponsesFormatter.new
     _instructions, items = formatter.format_input([

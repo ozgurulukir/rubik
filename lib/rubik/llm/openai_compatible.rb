@@ -5,6 +5,7 @@ require_relative "client"
 require_relative "formatter"
 require_relative "message_sanitizer"
 require_relative "profiles"
+require_relative "content_blocks"
 require "json"
 
 module Rubik
@@ -80,12 +81,17 @@ module Rubik
       end
 
       def self.legacy_normalize_endpoint(raw, capabilities: nil)
-        clean = raw
+        # Issue #919: decide on the bare base, then reattach any
+        # query/fragment — appending to the raw string corrupts
+        # Azure-style URLs and double-suffixes already-complete ones
+        # whose query hides the /chat/completions tail.
+        base, suffix = split_endpoint_suffix(raw)
+        clean = base
         clean = clean.delete_suffix("/") while clean.end_with?("/")
         profile_path = legacy_profile_path(capabilities)
         profile_id = capabilities&.profile_id
-        return clean if clean.end_with?("/chat/completions") || clean.end_with?("/completions")
-        return clean if profile_path && clean.end_with?(profile_path)
+        return "#{clean}#{suffix}" if clean.end_with?("/chat/completions") || clean.end_with?("/completions")
+        return "#{clean}#{suffix}" if profile_path && clean.end_with?(profile_path)
 
         # Issue #912: mirror the parseable branch's decision tree on the
         # unparseable-URL path. The resolved profile path drives a bare base
@@ -93,21 +99,46 @@ module Rubik
         # otherwise non-empty path keeps the generic suffix rules so the
         # profile path is never appended twice.
         path = legacy_path(clean)
-        base = clean[0, clean.length - path.length]
+        host_base = clean[0, clean.length - path.length]
         if profile_path
-          return "#{base}#{profile_path}" if path.empty?
-          return "#{base}#{profile_path}" if path == "/api" && ["openrouter", "cline"].include?(profile_id)
+          return "#{host_base}#{profile_path}#{suffix}" if path.empty?
+          return "#{host_base}#{profile_path}#{suffix}" if path == "/api" && ["openrouter", "cline"].include?(profile_id)
         end
 
+        # Issue #919: mirror the parseable branch's host rule so a
+        # schemeless known host (api.deepseek.com, api.cline.bot/api)
+        # resolves like its https:// form instead of the generic suffix.
+        host_path = Profiles.host_endpoint_path(legacy_host(clean), path)
+        host_path = nil if ["anthropic", "ollama"].include?(profile_id)
+        return "#{host_base}#{host_path}#{suffix}" if host_path
+
         if path.match?(%r{/v\d+\z}i) || path.end_with?("/api") || path.end_with?("/openai")
-          "#{clean}/chat/completions"
+          "#{clean}/chat/completions#{suffix}"
         elsif path.end_with?("/chat")
-          "#{clean}/completions"
+          "#{clean}/completions#{suffix}"
         else
-          "#{clean}/v1/chat/completions"
+          "#{clean}/v1/chat/completions#{suffix}"
         end
       end
       private_class_method :legacy_normalize_endpoint
+
+      # [base, suffix] split at the first query/fragment marker.
+      def self.split_endpoint_suffix(raw)
+        str = raw.to_s
+        idx = str.index(/[?#]/)
+        return [str, ""] unless idx
+
+        [str[0...idx], str[idx..]]
+      end
+      private_class_method :split_endpoint_suffix
+
+      # Host portion of a legacy (unparseable) endpoint: scheme stripped,
+      # userinfo/port dropped like URI#host on the parseable branch.
+      def self.legacy_host(clean)
+        authority = clean.sub(%r{\A[a-z][a-z0-9+.-]*://}i, "").split("/", 2).first.to_s
+        authority.split("@").last.to_s.split(":").first
+      end
+      private_class_method :legacy_host
 
       # Only chat-completions-shaped profiles may drive the legacy wire path
       # (mirrors the parseable branch): anthropic/ollama speak different wire
@@ -300,7 +331,7 @@ module Rubik
           args, malformed = parse_tool_args(fn["arguments"])
           row = {
             # No provider id → nil (issue #885); orchestrator mints ids.
-            "id" => tc["id"],
+            "id" => ToolCallId.present(tc["id"]),
             "tool" => fn["name"],
             "args" => args || {}
           }
@@ -334,7 +365,7 @@ module Rubik
       end
 
       def calculate_usage(usage, messages, text)
-        in_tokens = usage["prompt_tokens"] || usage["input_tokens"] || estimate_tokens(messages.map { |m| m[:content] || m["content"] }.join)
+        in_tokens = usage["prompt_tokens"] || usage["input_tokens"] || estimate_tokens(messages.map { |m| ContentBlocks.text_of(m[:content] || m["content"]) }.join)
         out_tokens = usage["completion_tokens"] || usage["output_tokens"] || estimate_tokens(text)
         [in_tokens, out_tokens]
       end

@@ -53,8 +53,7 @@ module Rubik
         provider = @registry.get_for(spec)
         unless provider
           fallback_spec = @config.model_spec(:default)
-          provider = @registry.get_for(fallback_spec) ||
-                     failover_ollama || @registry.get("ollama")
+          provider = @registry.get_for(fallback_spec) || failover_ollama
           spec = fallback_spec
         end
 
