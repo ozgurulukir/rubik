@@ -60,6 +60,7 @@ module Rubik
           @text << chunk.text_delta.to_s unless chunk.text_delta.nil?
           @thought << chunk.reasoning_delta.to_s if chunk.respond_to?(:reasoning_delta?) && chunk.reasoning_delta? && !chunk.reasoning_delta.nil?
           @reasoning.add(chunk.reasoning_block) if chunk.respond_to?(:reasoning_block) && chunk.reasoning_block.is_a?(Hash)
+          chunk.reasoning_blocks.each { |fragment| @reasoning.add(fragment) } if chunk.respond_to?(:reasoning_blocks) && chunk.reasoning_blocks.is_a?(Array)
 
           deltas = chunk.tool_use_delta
           unless deltas.nil?

@@ -224,14 +224,18 @@ module Rubik
       end
 
       # Dialect/provider-name normalization shared by the providers:
-      # downcased stripped identifier, nil when blank.
+      # downcased stripped identifier, nil when blank. Issue #913: hyphens
+      # normalize to underscores so the DFS spelling "openai-responses"
+      # selects the same profile as "openai_responses" instead of falling
+      # through to generic chat-completions behavior.
       def normalize_identifier(value)
-        cleaned = value.to_s.strip.downcase
+        cleaned = value.to_s.strip.downcase.tr("-", "_")
         cleaned.empty? ? nil : cleaned
       end
 
       def known?(profile_id)
-        PROFILES.key?(profile_id.to_s.strip.downcase)
+        normalized = normalize_identifier(profile_id)
+        !normalized.nil? && PROFILES.key?(normalized)
       end
 
       def generic_capabilities
@@ -291,8 +295,8 @@ module Rubik
       end
 
       def select_profile_id(model_name:, dialect:, endpoint:, provider_name:)
-        requested = dialect.to_s.strip.downcase
-        unless requested.empty?
+        requested = normalize_identifier(dialect)
+        unless requested.nil?
           return requested if PROFILES.key?(requested)
 
           Rubik::Log.warn_once("llm_unknown_dialect_#{requested}", :llm,
@@ -312,8 +316,13 @@ module Rubik
       end
 
       def profile_id_for_provider_name(provider_name)
-        name = provider_name.to_s.strip.downcase
-        return nil if name.empty?
+        name = normalize_identifier(provider_name)
+        return nil if name.nil?
+        # Issue #913: openai_responses is selected only by an explicit
+        # dialect. A provider *named* openai_responses must not inherit
+        # Responses capabilities (max_output_tokens) while the class
+        # dispatch still sends Chat Completions requests.
+        return nil if name == "openai_responses"
         return name if PROFILES.key?(name)
 
         aliased = PROFILE_ALIASES[name]

@@ -5,6 +5,7 @@ require_relative "provider"
 require_relative "formatter"
 require_relative "content_blocks"
 require_relative "in_band_error"
+require_relative "../log"
 
 module Rubik
   module LLM
@@ -108,6 +109,10 @@ module Rubik
         raise ClientError.new(in_band_message(error), transient: InBandError.transient?(error)) if error_present?(error)
         raise ClientError.new("OpenAI Responses error: #{res_json['status']}", transient: InBandError.transient?(res_json)) if res_json["status"] == "failed"
 
+        # Issue #913: an incomplete response is a legitimate partial result
+        # (usually max_output_tokens), but it must not pass silently.
+        log_incomplete(res_json) if res_json["status"] == "incomplete"
+
         text_parts = []
         tool_calls = []
         reasoning_blocks = []
@@ -179,7 +184,10 @@ module Rubik
           )
         when "response.output_item.done"
           output_item_done(parsed)
-        when "response.completed"
+        when "response.completed", "response.incomplete"
+          # Issue #913: incomplete recovers the same way as completed;
+          # parse_response emits the incomplete diagnostic from the embedded
+          # response's status/incomplete_details.
           completed_chunk(parsed)
         when "response.failed", "error"
           # Issue #910 review: a real response.failed event nests the error
@@ -290,15 +298,20 @@ module Rubik
           @emitted_reasoning_delta = true
         end
 
-        reasoning_block = nil
+        # Issue #909: recover every reasoning block at its own output index,
+        # not just the first, so a multi-message stream can replay all items.
+        reasoning_blocks = nil
         unless @emitted_reasoning_block || parts[:reasoning_blocks].empty?
-          reasoning_block = { "index" => completed_reasoning_index(response), "block" => parts[:reasoning_blocks].first }
+          positions = completed_reasoning_positions(response)
+          reasoning_blocks = parts[:reasoning_blocks].each_with_index.map do |block, i|
+            { "index" => positions[i] || i, "block" => block }
+          end
           @emitted_reasoning_block = true
         end
 
         Chunk.new(
           text_delta: text_delta, tool_use_delta: tool_deltas, usage: usage, done: true, raw: parsed,
-          reasoning_delta: reasoning_delta, reasoning_block: reasoning_block
+          reasoning_delta: reasoning_delta, reasoning_blocks: reasoning_blocks
         )
       end
 
@@ -313,21 +326,35 @@ module Rubik
         end
       end
 
-      def completed_reasoning_index(response)
-        completed_output_positions(response).fetch(:reasoning, 0)
+      # Output-array position of every reasoning item, in order, so the
+      # completed/incomplete fallback can key each recovered block to the
+      # slot the streaming path would have used (#909).
+      def completed_reasoning_positions(response)
+        Array(response["output"]).each_with_index.filter_map do |item, pos|
+          pos if item.is_a?(Hash) && item["type"] == "reasoning"
+        end
       end
 
-      # Output-array position per function_call call_id (plus the first
-      # reasoning position under :reasoning): the wire output_index of an
-      # item is its position in response.output, so recovered wholesale
-      # deltas land on the same assembler slot an earlier added/delta
-      # event opened instead of minting a duplicate slot.
+      def log_incomplete(response)
+        Rubik::Log.warn(:llm, "OpenAI Responses returned incomplete output " \
+                              "(reason=#{incomplete_reason(response)}); partial output kept")
+      end
+
+      def incomplete_reason(response)
+        details = response["incomplete_details"]
+        reason = details.is_a?(Hash) ? (details["reason"] || details[:reason]) : nil
+        reason || response["status"] || "incomplete"
+      end
+
+      # Output-array position per function_call call_id: the wire
+      # output_index of an item is its position in response.output, so
+      # recovered wholesale deltas land on the same assembler slot an
+      # earlier added/delta event opened instead of minting a duplicate slot.
       def completed_output_positions(response)
         positions = {}
         Array(response["output"]).each_with_index do |item, pos|
           next unless item.is_a?(Hash)
 
-          positions[:reasoning] ||= pos if item["type"] == "reasoning"
           next unless item["type"] == "function_call"
 
           call_id = item["call_id"] || item["id"]
@@ -359,6 +386,11 @@ module Rubik
       end
 
       def replay_blocks(message, capabilities)
+        # Issue #909 decision: the resolved profile's replay_reasoning cap is
+        # the single gate. Stored blocks are never stripped from history when
+        # a mid-session profile switch turns the cap off — they stay inert
+        # and become replayable again if the profile switches back, while a
+        # non-replaying endpoint never receives another dialect's items.
         return [] unless capabilities&.replay_reasoning
 
         blocks = message[:reasoning_blocks] || message["reasoning_blocks"]

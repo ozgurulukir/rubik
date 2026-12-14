@@ -38,9 +38,9 @@ module Rubik
     # or a terminator (`done: true`). Concrete providers normalize provider-
     # specific SSE/NDJSON events into `Chunk`s.
     class Chunk
-      attr_reader :text_delta, :tool_use_delta, :usage, :done, :raw, :reasoning_delta, :reasoning_block
+      attr_reader :text_delta, :tool_use_delta, :usage, :done, :raw, :reasoning_delta, :reasoning_block, :reasoning_blocks
 
-      def initialize(text_delta: nil, tool_use_delta: nil, usage: nil, done: false, raw: {}, reasoning_delta: nil, reasoning_block: nil)
+      def initialize(text_delta: nil, tool_use_delta: nil, usage: nil, done: false, raw: {}, reasoning_delta: nil, reasoning_block: nil, reasoning_blocks: nil)
         @text_delta = text_delta
         @tool_use_delta = tool_use_delta
         @usage = usage
@@ -52,6 +52,10 @@ module Rubik
         # {"index"=>i, "thinking_delta"=>text} / {"signature_delta"=>sig}.
         # The assembler accumulates these per content-block index.
         @reasoning_block = reasoning_block
+        # Several reasoning fragments recovered at once (issue #909): the
+        # Responses completed/incomplete fallback can carry one per output
+        # index, unlike the single-fragment streaming events.
+        @reasoning_blocks = reasoning_blocks
       end
 
       def text_delta?

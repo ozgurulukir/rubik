@@ -26,7 +26,7 @@ module Rubik
         rescue URI::Error
           nil
         end
-        return legacy_normalize_endpoint(raw) unless parsed.is_a?(URI::HTTP) && parsed.host
+        return legacy_normalize_endpoint(raw, capabilities: capabilities) unless parsed.is_a?(URI::HTTP) && parsed.host
 
         path = parsed.path.to_s
         path = path.chomp("/") while path.end_with?("/") && path != "/"
@@ -79,10 +79,17 @@ module Rubik
         rebuilt.to_s
       end
 
-      def self.legacy_normalize_endpoint(raw)
+      def self.legacy_normalize_endpoint(raw, capabilities: nil)
         clean = raw
         clean = clean.delete_suffix("/") while clean.end_with?("/")
+        profile_path = legacy_profile_path(capabilities)
         return clean if clean.end_with?("/chat/completions") || clean.end_with?("/completions")
+        return clean if profile_path && clean.end_with?(profile_path)
+
+        # Issue #912: the unparseable-URL path must honor the same resolved
+        # endpoint_path the parseable path does; otherwise a dialect/name
+        # selected profile is silently ignored for bare-ish endpoints.
+        return "#{strip_duplicate_version(clean, profile_path)}#{profile_path}" if profile_path
 
         if clean.match?(%r{/v\d+\z}i) || clean.end_with?("/api") || clean.end_with?("/openai")
           "#{clean}/chat/completions"
@@ -91,6 +98,29 @@ module Rubik
         end
       end
       private_class_method :legacy_normalize_endpoint
+
+      # Only chat-completions-shaped profiles may drive the legacy wire path
+      # (mirrors the parseable branch): anthropic/ollama speak different wire
+      # formats, and a path without a leading "/" is not a request path.
+      def self.legacy_profile_path(capabilities)
+        path = capabilities&.endpoint_path
+        return nil unless path&.start_with?("/")
+        return nil if ["anthropic", "ollama"].include?(capabilities&.profile_id)
+
+        path
+      end
+      private_class_method :legacy_profile_path
+
+      # Avoid appending a second version segment when the raw base already
+      # ends with the profile path's leading "/vN" (e.g. "host/v1" +
+      # "/v1/chat/completions").
+      def self.strip_duplicate_version(clean, profile_path)
+        version = profile_path[%r{\A(/v\d+)}, 1]
+        return clean unless version && clean.match?(/#{Regexp.escape(version)}\z/i)
+
+        clean.sub(/#{Regexp.escape(version)}\z/i, "")
+      end
+      private_class_method :strip_duplicate_version
 
       # Issue #886: +dialect:+ / +capabilities:+ / +capability_overrides:+
       # carry the config-driven profile selection. A pre-resolved

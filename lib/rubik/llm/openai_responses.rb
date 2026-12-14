@@ -186,6 +186,12 @@ module Rubik
 
         tokens = opts[:max_output_tokens] || opts[:max_tokens] || opts[:max_completion_tokens]
         payload[:max_output_tokens] = tokens.to_i if tokens
+        # Issue #913: Responses accepts temperature when the resolved profile
+        # supports it; the opt was previously dropped silently.
+        if opts.key?(:temperature) && caps.supports_temperature
+          temperature = Float(opts[:temperature], exception: false)
+          payload[:temperature] = temperature unless temperature.nil?
+        end
         payload[:reasoning] = { effort: opts[:reasoning_effort].to_s } if opts[:reasoning_effort]
         if opts[:response_schema]
           assert_structured_output_supported!(caps, opts)

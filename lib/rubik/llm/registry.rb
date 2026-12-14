@@ -77,6 +77,13 @@ module Rubik
         @circuit_breaker = nil
         return unless config
 
+        # Issue #912: a reload must not keep serving catalog entries or
+        # stored specs for providers/models the new config no longer
+        # declares; catalog_map_for prefers the catalog map over the
+        # instance map, so a stale entry would win over a live instance.
+        @models_catalog = {}
+        @provider_specs = {}
+
         global_headers = extract_global_headers(config)
         # Issue #895: the ollama/openai recreations must forward identity,
         # endpoint, and credentials exactly like the anthropic branch
