@@ -423,4 +423,60 @@ class TestLLMFormatter < Minitest::Test
     anthropic = Rubik::LLM::AnthropicFormatter.new.format_messages(messages)
     assert_equal(["call_fmt_0_0", "call_fmt_1_0"], anthropic.first["content"].map { |b| b["tool_use_id"] })
   end
+
+  # Issue #929: a real id literally equal to a later blank row's
+  # positional fallback must not make the formatters emit duplicates.
+  def test_positional_fallback_never_collides_with_a_real_call_id
+    messages = [
+      { role: "assistant", content: "",
+        tool_calls: [{ "id" => "call_fmt_0_1", "tool" => "a", "args" => {} },
+                     { "id" => "   ", "tool" => "b", "args" => {} }] },
+      { role: "tool", content: "1" },
+      { role: "tool", content: "2" }
+    ]
+
+    openai = Rubik::LLM::OpenAIFormatter.new.format_messages(messages)
+    openai_ids = openai[0]["tool_calls"].map { |tc| tc["id"] }
+    assert_equal "call_fmt_0_1", openai_ids.first
+    refute_equal openai_ids.first, openai_ids.last
+    assert_equal openai_ids, openai[1..].map { |m| m["tool_call_id"] }
+
+    anthropic = Rubik::LLM::AnthropicFormatter.new.format_messages(messages)
+    anthropic_ids = anthropic[0]["content"].map { |b| b["id"] }
+    assert_equal "call_fmt_0_1", anthropic_ids.first
+    refute_equal anthropic_ids.first, anthropic_ids.last
+    assert_equal anthropic_ids, anthropic[1]["content"].map { |b| b["tool_use_id"] }
+
+    _instructions, items = Rubik::LLM::ResponsesFormatter.new.format_input(messages)
+    responses_ids = items.select { |i| i["type"] == "function_call" }.map { |i| i["call_id"] }
+    assert_equal "call_fmt_0_1", responses_ids.first
+    refute_equal responses_ids.first, responses_ids.last
+    assert_equal responses_ids, items.select { |i| i["type"] == "function_call_output" }.map { |i| i["call_id"] }
+  end
+
+  # Issue #929: the collision guard covers already-answered ids (orphan
+  # mint after consumption) and explicit ids appearing later in the row.
+  def test_positional_fallback_avoids_consumed_and_later_explicit_ids
+    messages = [
+      { role: "assistant", content: "", tool_calls: [{ "id" => "call_fmt_2_0", "tool" => "a", "args" => {} }] },
+      { role: "tool", tool_call_id: "call_fmt_2_0", content: "done" },
+      { role: "tool", content: "orphan" }
+    ]
+
+    openai = Rubik::LLM::OpenAIFormatter.new.format_messages(messages)
+    assert_equal(["call_fmt_2_0", "call_fmt_2_0_2"], openai[1..].map { |m| m["tool_call_id"] })
+
+    later = [
+      { role: "assistant", content: "",
+        tool_calls: [{ "tool" => "a", "args" => {} }, { "id" => "call_fmt_0_0", "tool" => "b", "args" => {} }] },
+      { role: "tool", content: "1" },
+      { role: "tool", content: "2" }
+    ]
+
+    openai = Rubik::LLM::OpenAIFormatter.new.format_messages(later)
+    ids = openai[0]["tool_calls"].map { |tc| tc["id"] }
+    assert_equal "call_fmt_0_0", ids.last
+    refute_equal ids.first, ids.last
+    assert_equal ids, openai[1..].map { |m| m["tool_call_id"] }
+  end
 end
