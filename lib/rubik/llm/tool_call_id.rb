@@ -25,6 +25,16 @@ module Rubik
     module ToolCallId
       module_function
 
+      # Explicit codepoint set instead of a quantified character-class regex:
+      # CodeQL rb/redos flags quantified regexes on ids as polynomial on
+      # FEFF-heavy input, while membership scans stay linear. White_Space is
+      # a stable property across Unicode versions, so the list does not drift;
+      # U+FEFF joins it as invisible padding (see the module doc above).
+      UNICODE_WHITESPACE = Set.new([
+        0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x20, 0x85, 0xA0, 0x1680,
+        0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF
+      ] + (0x2000..0x200A).to_a).freeze
+
       def present(value)
         return nil unless value.is_a?(String) || value.is_a?(Symbol) || value.is_a?(Numeric)
 
@@ -35,7 +45,7 @@ module Rubik
       end
 
       # Invalid byte sequences (a mis-decoding gateway) cannot run the
-      # Unicode regex — and ASCII strip raises on them too — so a
+      # Unicode trim — and ASCII strip raises on them too — so a
       # garbage-encoding id counts as missing (nil) instead of
       # detonating the formatter that asked. Valid ids in non-UTF-8
       # encodings (UTF-16, Latin-1, BINARY) are transcoded to UTF-8 and
@@ -55,11 +65,21 @@ module Rubik
         nil
       end
 
-      # Two anchored subs instead of one alternation gsub: the alternation
-      # form is polynomial on FEFF-heavy input (CodeQL rb/redos, PR #932
-      # review) while each anchored run is linear.
       def unicode_trim(text)
-        text.sub(/\A[\p{White_Space}\uFEFF]+/, "").sub(/[\p{White_Space}\uFEFF]+\z/, "")
+        # Non-UTF-8 encodings take the transcode path (which emits UTF-8):
+        # the old regex raised CompatibilityError for them on its own, while
+        # each_char would otherwise trim UTF-16/Latin-1 in place and leak the
+        # source encoding to the wire.
+        raise Encoding::CompatibilityError, "non-UTF-8 id encoding" unless text.encoding == Encoding::UTF_8
+
+        chars = text.each_char.to_a
+        lo = 0
+        lo += 1 while lo < chars.length && UNICODE_WHITESPACE.include?(chars[lo].ord)
+        hi = chars.length - 1
+        hi -= 1 while hi >= lo && UNICODE_WHITESPACE.include?(chars[hi].ord)
+        return "" if lo > hi
+
+        chars[lo..hi].join
       end
     end
   end

@@ -32,6 +32,8 @@ class TestLLMToolCallId < Minitest::Test
     assert_nil Rubik::LLM::ToolCallId.present("\u2003")
     assert_nil Rubik::LLM::ToolCallId.present("\u3000")
     assert_nil Rubik::LLM::ToolCallId.present("\uFEFF")
+    assert_nil Rubik::LLM::ToolCallId.present("\u0085")
+    assert_nil Rubik::LLM::ToolCallId.present("\u2007")
   end
 
   def test_present_strips_unicode_whitespace_padding_from_a_real_id
