@@ -190,6 +190,79 @@ class TestRouterAndRegistryFailureEdges < Minitest::Test
     assert_nameless_ollama_routing(fake_ollama, routed, limit_calls, warnings)
   end
 
+  # Issue #939: a padded model name passes the whitespace guard but must
+  # be stripped at assignment so limit lookups and downstream consumers
+  # see the canonical name, not the padded one.
+  def test_route_ollama_failover_with_padded_model_strips_name
+    fake_ollama = Object.new
+    fake_ollama.define_singleton_method(:model) { " qwen2.5-coder:7b " }
+
+    routed, limit_calls, warnings = route_via_ollama_failover(fake_ollama)
+
+    assert_same fake_ollama, routed[:provider]
+    assert_equal "qwen2.5-coder:7b", routed[:model]
+    assert_equal({ "provider" => "ollama", "name" => "qwen2.5-coder:7b" }, routed[:spec])
+    assert_equal [[:context, "ollama", "qwen2.5-coder:7b"], [:max, "ollama", "qwen2.5-coder:7b"]], limit_calls
+    assert_equal 111, routed[:context_limit]
+    assert_equal 222, routed[:max_output_tokens]
+    warning = warnings.find { |_key, channel, _msg| channel == :llm }
+    refute_nil warning
+    assert_includes warning[0], "advanced:nope/adv-model->ollama (failover)"
+  end
+
+  # Issue #939: when the registered instance yields a nameless spec, the
+  # route fill from the resolved provider's model is stripped too.
+  # `registry.get` returns a nameless registered instance while
+  # `registry.get_for` resolves a distinct padded provider, so
+  # `failover_spec_for_key` stays nameless and the fill branch runs.
+  def test_route_ollama_failover_fills_padded_model_from_resolved_provider_stripped
+    config = Rubik::Config.new(root_dir: @temp_dir)
+    config.set_model_spec(:advanced, provider: "nope", name: "adv-model")
+    config.set_model_spec(:default, provider: "gone", name: "default-model")
+    registry = Rubik::LLM::Registry.new(config)
+    router = Rubik::LLM::Router.new(config: config, registry: registry)
+    registered = Object.new
+    resolved_ollama = Object.new
+    resolved_ollama.define_singleton_method(:model) { " padded-model " }
+    resolver = ->(spec) { spec["provider"] == "ollama" ? resolved_ollama : nil }
+    limit_calls = []
+    stub_limit_lookups(registry, limit_calls)
+
+    warnings = []
+    routed = nil
+    registry.stub(:get_for, resolver) do
+      registry.stub(:get, registered) do
+        Rubik::Log.stub(:warn_once, ->(key, channel, msg) { warnings << [key, channel, msg] }) do
+          routed = router.route(task_type: :advanced)
+        end
+      end
+    end
+
+    assert_same resolved_ollama, routed[:provider]
+    assert_equal "padded-model", routed[:model]
+    assert_equal({ "provider" => "ollama", "name" => "padded-model" }, routed[:spec])
+    assert_equal [[:context, "ollama", "padded-model"], [:max, "ollama", "padded-model"]], limit_calls
+    assert_equal 111, routed[:context_limit]
+    assert_equal 222, routed[:max_output_tokens]
+    warning = warnings.find { |_key, channel, _msg| channel == :llm }
+    refute_nil warning
+    assert_includes warning[0], "advanced:nope/adv-model->ollama (failover)"
+  end
+
+  # Issue #939: stripping a frozen padded model returns a new string,
+  # so frozen models route without FrozenError.
+  def test_route_ollama_failover_with_frozen_padded_model_strips_name_without_error
+    fake_ollama = Object.new
+    fake_ollama.define_singleton_method(:model) { " gpt-4 ".dup.freeze }
+
+    routed, limit_calls, _warnings = route_via_ollama_failover(fake_ollama)
+
+    assert_same fake_ollama, routed[:provider]
+    assert_equal "gpt-4", routed[:model]
+    assert_equal({ "provider" => "ollama", "name" => "gpt-4" }, routed[:spec])
+    assert_equal [[:context, "ollama", "gpt-4"], [:max, "ollama", "gpt-4"]], limit_calls
+  end
+
   def test_route_warns_no_provider_when_ollama_failover_also_unresolvable
     config = Rubik::Config.new(root_dir: @temp_dir)
     config.set_model_spec(:advanced, provider: "nope", name: "adv-model")
