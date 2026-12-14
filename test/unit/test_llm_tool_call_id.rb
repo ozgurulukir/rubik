@@ -27,6 +27,19 @@ class TestLLMToolCallId < Minitest::Test
     assert_equal "c1", Rubik::LLM::ToolCallId.present(:c1)
   end
 
+  def test_present_treats_unicode_whitespace_only_ids_as_missing
+    assert_nil Rubik::LLM::ToolCallId.present("\u00A0")
+    assert_nil Rubik::LLM::ToolCallId.present("\u2003")
+    assert_nil Rubik::LLM::ToolCallId.present("\u3000")
+    assert_nil Rubik::LLM::ToolCallId.present("\uFEFF")
+  end
+
+  def test_present_strips_unicode_whitespace_padding_from_a_real_id
+    assert_equal "abc", Rubik::LLM::ToolCallId.present("\u2003abc\u2003")
+    assert_equal "abc", Rubik::LLM::ToolCallId.present("\u00A0abc\u3000")
+    assert_equal "a b", Rubik::LLM::ToolCallId.present("  a b  ")
+  end
+
   def test_present_returns_a_stripped_copy_of_a_frozen_id
     frozen = "  c1  " # frozen by the magic comment at the top of this file
     assert frozen.frozen?

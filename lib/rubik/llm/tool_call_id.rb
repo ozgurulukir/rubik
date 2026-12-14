@@ -13,13 +13,22 @@ module Rubik
     # The orchestrator keeps its own Rubik::Orchestrator::ToolCallId
     # (mint + presence) for the history side; this module is the LLM
     # wire-edge spelling only.
+    #
+    # Trimming is Unicode-aware (#931): Ruby's String#strip is ASCII-only,
+    # so an NBSP/em-space-only id would otherwise leak to the wire as a
+    # real identity. Scope is deliberately this wire edge only — the
+    # orchestrator's presence check returns padded ids unchanged by pin,
+    # and ContentBlocks.present? guards url/data/text payloads, so a
+    # shared helper would change persisted-history and payload semantics
+    # far beyond id normalization. \uFEFF (zero-width no-break space) is
+    # not Unicode White_Space but is equally invisible padding on an id.
     module ToolCallId
       module_function
 
       def present(value)
         return nil unless value.is_a?(String) || value.is_a?(Symbol) || value.is_a?(Numeric)
 
-        text = value.to_s.strip
+        text = value.to_s.gsub(/\A[\p{White_Space}\uFEFF]+|[\p{White_Space}\uFEFF]+\z/, "")
         text.empty? ? nil : text
       end
     end
