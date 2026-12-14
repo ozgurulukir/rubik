@@ -22,7 +22,10 @@ module Rubik
         @emitted_text = false
         @emitted_tool = false
         @emitted_reasoning_delta = false
-        @emitted_reasoning_block = false
+        # Issue #919: emitted reasoning is tracked per output index, not
+        # per type — a completed fallback must recover every item whose
+        # own index never streamed a done chunk.
+        @emitted_reasoning_indexes = Set.new
       end
 
       # History rows -> [instructions_string_or_nil, input_items].
@@ -236,7 +239,7 @@ module Rubik
 
       def reasoning_done_chunk(item, idx, parsed)
         block = item.each_with_object({}) { |(k, v), h| h[k.to_s] = v }
-        @emitted_reasoning_block = true
+        @emitted_reasoning_indexes << idx
         reasoning_delta = nil
         unless @emitted_reasoning_delta
           summary = reasoning_summary_text(item)
@@ -302,13 +305,20 @@ module Rubik
 
         # Issue #909: recover every reasoning block at its own output index,
         # not just the first, so a multi-message stream can replay all items.
+        # Issue #919: suppression is per-index — an item that streamed its
+        # done chunk is skipped, but later items that never streamed are
+        # still recovered instead of being dropped with the first.
         reasoning_blocks = nil
-        unless @emitted_reasoning_block || parts[:reasoning_blocks].empty?
+        unless parts[:reasoning_blocks].empty?
           positions = completed_reasoning_positions(response)
-          reasoning_blocks = parts[:reasoning_blocks].each_with_index.map do |block, i|
-            { "index" => positions[i] || i, "block" => block }
+          recovered = parts[:reasoning_blocks].each_with_index.filter_map do |block, i|
+            pos = positions[i] || i
+            next if @emitted_reasoning_indexes.include?(pos)
+
+            @emitted_reasoning_indexes << pos
+            { "index" => pos, "block" => block }
           end
-          @emitted_reasoning_block = true
+          reasoning_blocks = recovered unless recovered.empty?
         end
 
         Chunk.new(

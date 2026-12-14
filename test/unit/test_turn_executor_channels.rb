@@ -230,4 +230,31 @@ class TestTurnExecutorChannels < Minitest::Test
     assert_equal :error, refusal[:status]
     assert_includes refusal[:content], "is not available in subagent toolset"
   end
+
+  # Issue #919: reasoning blocks persist on tool-bearing assistant rows
+  # (replay needs them on the next request) but text-only final rows
+  # never carry them on either channel.
+  def test_text_only_turns_do_not_persist_reasoning_blocks_on_either_channel
+    File.write(File.join(@ws_root, "note.txt"), "shared scenario")
+    reasoning = [{ "type" => "thinking", "thinking" => "hmm", "signature" => "sig" }]
+    responses = [
+      Rubik::LLM::Response.new(text: "reading the note",
+                               tool_calls: [{ "tool" => "read_file", "args" => { "path" => "note.txt" } }],
+                               reasoning_blocks: reasoning),
+      Rubik::LLM::Response.new(text: "all read", reasoning_blocks: reasoning)
+    ]
+    obs = run_scripted_through_both_channels(root_dir: @ws_root, responses: responses)
+
+    [obs.user_loop.history, obs.subagent.history].each do |history|
+      tool_row = history.find { |m| m[:role] == "assistant" && m[:tool_calls] }
+      assert_equal reasoning, tool_row[:reasoning_blocks], "tool turns keep reasoning verbatim for replay"
+
+      text_rows = history.select { |m| m[:role] == "assistant" && !m[:tool_calls] }
+      refute_empty text_rows
+      text_rows.each do |row|
+        refute row.key?(:reasoning_blocks), "text-only rows must not persist reasoning blocks"
+        refute row.key?("reasoning_blocks")
+      end
+    end
+  end
 end
