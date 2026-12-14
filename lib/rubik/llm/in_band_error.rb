@@ -21,11 +21,11 @@ module Rubik
       # Bare "timeout" is deliberately absent: a validation code such as
       # "unsupported_timeout_value" must stay permanent.
       TRANSIENT_FRAGMENTS = [
-        "overloaded", "rate limit", "ratelimit",
+        "overloaded", "rate limit", "ratelimit", "too many requests",
         "server error", "internal error", "api error",
         "service unavailable", "temporarily unavailable",
         "timeout error", "request timeout", "timed out",
-        "gateway timeout", "connection timeout", "connect timeout",
+        "gateway timeout", "bad gateway", "connection timeout", "connect timeout",
         "read timeout", "network timeout", "upstream timeout",
         "operation timeout", "deadline exceeded"
       ].freeze
@@ -42,7 +42,7 @@ module Rubik
         # inner error hash that most raise sites pass. A nested transient
         # error wins; otherwise the outer type/code still gets a chance.
         nested = error["error"] || error[:error]
-        return true if nested.is_a?(Hash) && transient?(nested)
+        return true if !nested.nil? && transient?(nested)
 
         transient_text?(field_text(error))
       end

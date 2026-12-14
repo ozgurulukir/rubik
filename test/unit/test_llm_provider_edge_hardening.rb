@@ -7,6 +7,7 @@ require "rubik/llm/failover_provider"
 require "rubik/llm/circuit_breaker"
 require "rubik/llm/in_band_error"
 require "rubik/llm/router"
+require "rubik/llm/anthropic"
 require "rubik/llm/openai_compatible"
 require "rubik/llm/ollama"
 require "rubik/llm/responses_formatter"
@@ -32,6 +33,24 @@ class TestLLMProviderEdgeHardening < Minitest::Test
     assembler.push(Chunk.new(tool_use_delta: { "index" => 0, "id" => "   ", "tool" => "calc", "arguments_delta" => "{}" }))
 
     assert_nil assembler.finish.tool_calls.first["id"]
+  end
+
+  def test_empty_string_id_does_not_shadow_a_symbol_key_id_in_a_delta
+    assembler = Chunk::Assembler.new
+    assembler.push(Chunk.new(tool_use_delta: { "index" => 0, "id" => "", :id => "call_real", "tool" => "calc", "arguments_delta" => "{}" }))
+
+    assert_equal "call_real", assembler.finish.tool_calls.first["id"]
+  end
+
+  def test_empty_string_id_does_not_shadow_a_symbol_key_id_in_complete_fallback
+    provider = Class.new(BaseProvider) do
+      def complete(_messages, _opts = {})
+        Response.new(text: "ok", tool_calls: [{ "id" => "", :id => "call_real", "tool" => "calc", "args" => {} }])
+      end
+    end.new
+
+    chunk = provider.stream_chat([{ role: "user", content: "hi" }]).first
+    assert_equal "call_real", chunk.tool_use_delta.first["id"]
   end
 
   def test_complete_fallback_normalizes_empty_id
@@ -80,6 +99,10 @@ class TestLLMProviderEdgeHardening < Minitest::Test
     assert InBandError.transient?({ "error" => { "code" => 429 } })
     assert InBandError.transient?({ "code" => "gateway_timeout" })
     assert InBandError.transient?({ "code" => "read_timeout" })
+    assert InBandError.transient?({ "code" => "too_many_requests" })
+    assert InBandError.transient?({ "code" => "bad_gateway" })
+    assert InBandError.transient?({ "error" => "service unavailable" })
+    refute InBandError.transient?({ "error" => "invalid request" })
     assert InBandError.transient?({ "type" => "server_error", "error" => { "message" => "busy" } })
     refute InBandError.transient?({ "status" => 400, "type" => "invalid_request_error" })
     refute InBandError.transient?({ "type" => "authentication_error" })
@@ -113,6 +136,17 @@ class TestLLMProviderEdgeHardening < Minitest::Test
         OllamaProvider.new.complete([{ role: "user", content: "hi" }])
       end
       assert error.transient?
+    end
+  end
+
+  def test_anthropic_batch_in_band_503_is_transient
+    response = { "type" => "error", "error" => { "type" => "overloaded_error", "status" => 503, "message" => "Overloaded" } }
+    Rubik::LLM::HTTPClient.stub :post_json, response do
+      error = assert_raises(ClientError) do
+        AnthropicProvider.new(api_key: "sk-test").complete([{ role: "user", content: "hi" }])
+      end
+      assert error.transient?
+      assert_equal "Overloaded", error.message
     end
   end
 
