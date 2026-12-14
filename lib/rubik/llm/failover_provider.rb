@@ -69,9 +69,17 @@ module Rubik
             transient = transient_failure?(e)
             @circuit_breaker.record_failure(key) if transient
             last_error = e
-            raise if delivered || !transient
+            log_request_id(key, e)
+            raise if delivered
 
-            log_switch(key, attempts[idx + 1]&.first, e)
+            next_key = attempts[idx + 1]&.first
+            # A permanent error from a *fallback* does not stop the chain:
+            # the next fallback may still serve the turn. A permanent error
+            # from the primary stays a caller bug (bad request/auth) and
+            # never fails over (#890/#910).
+            raise if !transient && (idx.zero? || next_key.nil?)
+
+            log_switch(key, next_key, e, transient: transient)
           end
         end
         raise last_error if last_error
@@ -96,9 +104,13 @@ module Rubik
             transient = transient_failure?(e)
             @circuit_breaker.record_failure(key) if transient
             last_error = e
-            raise unless transient
+            log_request_id(key, e)
+            next_key = attempts[idx + 1]&.first
+            # See #stream_chat: a permanent fallback error tries the next
+            # fallback; a permanent primary error propagates.
+            raise if !transient && (idx.zero? || next_key.nil?)
 
-            log_switch(key, attempts[idx + 1]&.first, e)
+            log_switch(key, next_key, e, transient: transient)
           end
         end
         raise last_error if last_error
@@ -157,11 +169,25 @@ module Rubik
         (error.is_a?(ClientError) && error.transient?) || Rubik::LLM.transient_error?(error)
       end
 
-      def log_switch(from_key, to_key, error)
+      def log_switch(from_key, to_key, error, transient: true)
         return unless to_key
 
-        Rubik::Log.warn(:llm, "failover: provider '#{from_key}' failed transiently (#{error.class}: #{error.message.to_s[0, 160]}); " \
+        kind = transient ? "failed transiently" : "returned a permanent error"
+        Rubik::Log.warn(:llm, "failover: provider '#{from_key}' #{kind} (#{error.class}: #{error.message.to_s[0, 160]}); " \
                               "trying '#{to_key}'")
+      end
+
+      # #910: the vendor request id is already appended to the ClientError
+      # message; surface it on its own debug line so an operator can grep it
+      # without parsing a warn line (and it appears even when no switch
+      # happens, e.g. a mid-stream abort).
+      def log_request_id(key, error)
+        return unless error.respond_to?(:request_id)
+
+        request_id = error.request_id
+        return if request_id.nil? || request_id.to_s.empty?
+
+        Rubik::Log.debug(:llm, "failover: provider '#{key}' request-id=#{request_id}")
       end
     end
   end

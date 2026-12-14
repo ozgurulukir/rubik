@@ -68,7 +68,12 @@ module Rubik
         # the batch path must not degrade it into an empty response (#744).
         error = res_json["error"]
         error = nil if error.respond_to?(:empty?) && error.empty?
-        raise ClientError, BaseFormatter.in_band_error_message(error, fallback: "Ollama response error") if error
+        if error
+          raise ClientError.new(
+            BaseFormatter.in_band_error_message(error, fallback: "Ollama response error"),
+            transient: BaseFormatter.in_band_error_transient?(error)
+          )
+        end
 
         msg_content = res_json.dig("message", "content") || ""
         in_tokens = res_json["prompt_eval_count"] || estimate_tokens(messages.map { |m| m[:content] || m["content"] }.join)

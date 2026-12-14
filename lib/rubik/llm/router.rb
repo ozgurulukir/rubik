@@ -36,6 +36,7 @@ module Rubik
 
       HEAVY_PATTERN = keyword_pattern(HEAVY_KEYWORDS)
       FAST_PATTERN = keyword_pattern(FAST_KEYWORDS)
+      private_class_method :keyword_pattern
 
       attr_reader :config, :registry
 
@@ -52,7 +53,9 @@ module Rubik
         provider = @registry.get_for(spec)
         unless provider
           fallback_spec = @config.model_spec(:default)
-          provider = @registry.get_for(fallback_spec) || @registry.get("ollama")
+          provider = @registry.get_for(fallback_spec) ||
+                     @registry.get_for({ "provider" => "ollama" }) ||
+                     @registry.get("ollama")
           spec = fallback_spec
         end
 
@@ -80,7 +83,14 @@ module Rubik
       # it, behavior is unchanged.
       def stream_chat(messages, task_type: :auto, prompt: "", provider: nil, session_key: nil, **opts, &block)
         chosen_route = if provider
-                         resolved = provider.respond_to?(:stream_chat) ? provider : @registry.get(provider)
+                         # #910: an explicit provider key must still go
+                         # through the failover seam (llm.fallback); only a
+                         # ready provider object bypasses the registry.
+                         resolved = if provider.respond_to?(:stream_chat)
+                                      provider
+                                    else
+                                      @registry.get_for({ "provider" => provider.to_s }) || @registry.get(provider)
+                                    end
                          { provider: resolved }
                        else
                          route(task_type: task_type, prompt: prompt)

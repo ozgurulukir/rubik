@@ -2,6 +2,7 @@
 
 require_relative "provider_key"
 require_relative "profiles"
+require_relative "tool_call_id"
 require_relative "../log"
 
 module Rubik
@@ -87,7 +88,9 @@ module Rubik
                   tc_deltas = res.tool_calls.map.with_index do |tc, idx|
                     {
                       "index" => idx,
-                      "id" => tc["id"] || tc[:id],
+                      # "" is provider noise, not an id: normalize to nil so
+                      # the assembler cannot pin an empty id on the slot (#908).
+                      "id" => ToolCallId.present(tc["id"] || tc[:id]),
                       "name" => tc["tool"] || tc[:tool] || tc["name"] || tc[:name],
                       "args" => tc["args"] || tc[:args]
                     }
