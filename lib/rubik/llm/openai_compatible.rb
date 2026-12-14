@@ -26,7 +26,7 @@ module Rubik
         rescue URI::Error
           nil
         end
-        return legacy_normalize_endpoint(raw) unless parsed.is_a?(URI::HTTP) && parsed.host
+        return legacy_normalize_endpoint(raw, capabilities: capabilities) unless parsed.is_a?(URI::HTTP) && parsed.host
 
         path = parsed.path.to_s
         path = path.chomp("/") while path.end_with?("/") && path != "/"
@@ -79,18 +79,56 @@ module Rubik
         rebuilt.to_s
       end
 
-      def self.legacy_normalize_endpoint(raw)
+      def self.legacy_normalize_endpoint(raw, capabilities: nil)
         clean = raw
         clean = clean.delete_suffix("/") while clean.end_with?("/")
+        profile_path = legacy_profile_path(capabilities)
+        profile_id = capabilities&.profile_id
         return clean if clean.end_with?("/chat/completions") || clean.end_with?("/completions")
+        return clean if profile_path && clean.end_with?(profile_path)
 
-        if clean.match?(%r{/v\d+\z}i) || clean.end_with?("/api") || clean.end_with?("/openai")
+        # Issue #912: mirror the parseable branch's decision tree on the
+        # unparseable-URL path. The resolved profile path drives a bare base
+        # (empty path) and openrouter/cline's /api root; a versioned or
+        # otherwise non-empty path keeps the generic suffix rules so the
+        # profile path is never appended twice.
+        path = legacy_path(clean)
+        base = clean[0, clean.length - path.length]
+        if profile_path
+          return "#{base}#{profile_path}" if path.empty?
+          return "#{base}#{profile_path}" if path == "/api" && ["openrouter", "cline"].include?(profile_id)
+        end
+
+        if path.match?(%r{/v\d+\z}i) || path.end_with?("/api") || path.end_with?("/openai")
           "#{clean}/chat/completions"
+        elsif path.end_with?("/chat")
+          "#{clean}/completions"
         else
           "#{clean}/v1/chat/completions"
         end
       end
       private_class_method :legacy_normalize_endpoint
+
+      # Only chat-completions-shaped profiles may drive the legacy wire path
+      # (mirrors the parseable branch): anthropic/ollama speak different wire
+      # formats, and a path without a leading "/" is not a request path.
+      def self.legacy_profile_path(capabilities)
+        path = capabilities&.endpoint_path
+        return nil unless path&.start_with?("/")
+        return nil if ["anthropic", "ollama"].include?(capabilities&.profile_id)
+
+        path
+      end
+      private_class_method :legacy_profile_path
+
+      # Path portion of a legacy endpoint string ("" when the base has no
+      # path), ignoring any scheme://host or bare host:port prefix.
+      def self.legacy_path(clean)
+        return "" unless clean.include?("/")
+
+        clean.sub(%r{\A(?:[a-z][a-z0-9+.-]*://[^/]+|[^/]+)}, "")
+      end
+      private_class_method :legacy_path
 
       # Issue #886: +dialect:+ / +capabilities:+ / +capability_overrides:+
       # carry the config-driven profile selection. A pre-resolved

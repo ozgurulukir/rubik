@@ -77,6 +77,13 @@ module Rubik
         @circuit_breaker = nil
         return unless config
 
+        # Issue #912: a reload must not keep serving catalog entries or
+        # stored specs for providers/models the new config no longer
+        # declares; catalog_map_for prefers the catalog map over the
+        # instance map, so a stale entry would win over a live instance.
+        @models_catalog = {}
+        @provider_specs = {}
+
         global_headers = extract_global_headers(config)
         # Issue #895: the ollama/openai recreations must forward identity,
         # endpoint, and credentials exactly like the anthropic branch
@@ -321,7 +328,7 @@ module Rubik
         # Issue #887: dialect-selected Responses providers rebuild as
         # Responses (never as Chat Completions), routed model included.
         custom = get(provider_name)
-        if stored_dialect_for(provider_name) == "openai_responses" || custom.is_a?(OpenAIResponsesProvider)
+        if Profiles.normalize_identifier(stored_dialect_for(provider_name)) == "openai_responses" || custom.is_a?(OpenAIResponsesProvider)
           routed_model = model_name || (custom.model if custom.respond_to?(:model)) || Profiles::DEFAULT_MODELS["openai"]
           return OpenAIResponsesProvider.new(
             name: custom.respond_to?(:name) && custom.name && !custom.name.to_s.empty? ? custom.name : provider_name,

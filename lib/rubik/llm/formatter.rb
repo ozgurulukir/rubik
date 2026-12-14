@@ -84,6 +84,28 @@ module Rubik
         [block[key], block[key.to_sym]].any? { |value| !value.nil? && !value.to_s.empty? }
       end
 
+      # Restore-validity union (issue #909): Responses reasoning items
+      # survive dialogue/session sanitizing alongside Anthropic thinking
+      # blocks. Each formatter still narrows to its own dialect on replay
+      # (ResponsesFormatter whitelists type "reasoning"; Anthropic
+      # extraction uses valid_reasoning_blocks), so accepting the union
+      # here cannot leak one dialect's item into the other's request.
+      def self.restorable_reasoning_blocks(blocks)
+        return [] unless blocks.is_a?(Array)
+
+        blocks.select { |block| valid_reasoning_block?(block) || valid_responses_reasoning_block?(block) }
+      end
+
+      def self.valid_responses_reasoning_block?(block)
+        return false unless block.is_a?(Hash)
+        return false unless (block["type"] || block[:type]).to_s == "reasoning"
+
+        ["id", "encrypted_content", "summary"].any? do |key|
+          value = block[key] || block[key.to_sym]
+          !value.nil? && !(value.respond_to?(:empty?) && value.empty?)
+        end
+      end
+
       protected
 
       def extract_role(message)
