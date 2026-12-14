@@ -8,6 +8,9 @@ name: CI
 #   validation. Platform-specific breakage is caught here, once per merge,
 #   instead of on every PR commit.
 # The `plan` job emits the test matrix (gate vs full) and the docs-only flag.
+# Branch protection requires `lint` + `CI gate`: the aggregate gate job always
+# reports, so docs-only/draft PRs (test skipped) are not blocked by a missing
+# `Test (...)` context, while any lint/test failure still fails the gate.
 #
 # G17: coverage is enabled on the Ubuntu 4.0 run and published as an artifact.
 # The slow-file exclusion that hid the Plan 111 MCP fixture regression for two
@@ -218,6 +221,43 @@ jobs:
           name: coverage-${{ matrix.os }}-ruby-${{ matrix.ruby }}
           path: coverage/
           if-no-files-found: ignore
+
+  # Aggregate PR gate required by branch protection. The test job is skipped
+  # for docs-only diffs and draft PRs, so its `Test (...)` context never
+  # reports on those PRs and would block them forever; this job always runs
+  # and treats a skipped test as pass only in those cases. Any failure or
+  # cancellation in plan/lint/test fails the gate.
+  gate:
+    name: CI gate
+    needs: [plan, lint, test]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify gate jobs
+        env:
+          PLAN_RESULT: ${{ needs.plan.result }}
+          LINT_RESULT: ${{ needs.lint.result }}
+          TEST_RESULT: ${{ needs.test.result }}
+        run: |
+          fail=0
+          check() {
+            case "$2" in
+              success) echo "$1: success" ;;
+              skipped)
+                if [ "$1" = "test" ]; then
+                  echo "$1: skipped (docs-only diff or draft PR); treating as pass"
+                else
+                  echo "$1: skipped unexpectedly"; fail=1
+                fi
+                ;;
+              *) echo "$1: $2"; fail=1 ;;
+            esac
+          }
+          check plan "$PLAN_RESULT"
+          check lint "$LINT_RESULT"
+          check test "$TEST_RESULT"
+          exit "$fail"
 
   performance:
     name: Serial performance budgets (Ubuntu, Ruby 4.0)
