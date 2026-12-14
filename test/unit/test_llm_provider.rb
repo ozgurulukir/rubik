@@ -220,6 +220,12 @@ class TestLLMProvider < Minitest::Test
       res = provider.complete(messages)
       assert_equal expected, res.usage[:input_tokens]
     end
+
+    symbol_blocks = [{ type: "text", text: "aaaa" }, { type: "text", text: "bbbb" }]
+    Rubik::LLM::HTTPClient.stub :post_json, ollama_response do
+      res = Rubik::LLM::OllamaProvider.new.complete([{ role: "user", content: symbol_blocks }])
+      assert_equal expected, res.usage[:input_tokens]
+    end
   end
 
   def test_openai_compatible_malformed_tool_args_carry_rejected_payload
