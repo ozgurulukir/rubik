@@ -3,6 +3,7 @@
 require_relative "../tool_call_id"
 require_relative "../tool_history"
 require_relative "../continuation_manager"
+require_relative "../../llm/content_blocks"
 
 module Rubik
   module Orchestrator
@@ -186,9 +187,13 @@ module Rubik
 
         def last_assistant_text
           row = @inst.history.reverse_each.find do |m|
-            m.is_a?(Hash) && m[:role] == "assistant" && !m[:content].to_s.strip.empty?
+            next false unless m.is_a?(Hash) && m[:role] == "assistant"
+
+            !Rubik::LLM::ContentBlocks.text_of(m[:content] || m["content"]).strip.empty?
           end
-          row && row[:content].to_s.strip
+          return nil unless row
+
+          Rubik::LLM::ContentBlocks.text_of(row[:content] || row["content"]).strip
         end
 
         def continue_truncated(action)

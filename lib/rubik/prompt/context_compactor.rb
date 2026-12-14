@@ -125,18 +125,28 @@ module Rubik
           next if (msg[:tool_name] || msg["tool_name"]) == Rubik::Tools::SkillTool::NAME
 
           content_key = ConversationRows.content_key_of(msg)
+          raw = msg[content_key]
           # Issue #911: block-array content must never go through #to_s (that
           # turns it into a Ruby inspect string). This is a last-resort prune,
           # so a text projection is the honest degrade; non-text blocks are
-          # dropped only when the row genuinely exceeds the budget.
-          content = Rubik::LLM::ContentBlocks.text_of(ConversationRows.content_of(msg))
-          if content.length > max_chars
+          # dropped only when the row genuinely exceeds the budget. Size is
+          # measured the way TokenEstimator measures it (inspect for arrays) so
+          # a row carrying a large image/document payload is still reduced.
+          content = Rubik::LLM::ContentBlocks.text_of(raw)
+          if content_size(raw) > max_chars
             trunc = Rubik::Tools::Truncator.truncate(content, max_chars: max_chars, strategy: :head_tail)
             msg[content_key] = trunc[:text]
           end
         end
 
         history
+      end
+
+      # Budget-facing size, matching TokenEstimator#estimate_text: arrays are
+      # measured by their serialized form (so non-text payloads count), while
+      # storage always uses the text projection.
+      def content_size(value)
+        value.is_a?(Array) ? value.inspect.length : value.to_s.length
       end
 
       def group_atomic_units(history)
@@ -320,16 +330,20 @@ module Rubik
           candidates = history.each_index.select { |i| ConversationRows.row?(history[i]) && !pinned_indexes.include?(i) }
           eligible = candidates.select do |i|
             role = ConversationRows.role_of(history[i])
-            content = Rubik::LLM::ContentBlocks.text_of(ConversationRows.content_of(history[i]))
-            ["user", "assistant"].include?(role) && content.length > min_len
+            content_key = ConversationRows.content_key_of(history[i])
+            ["user", "assistant"].include?(role) && content_size(history[i][content_key]) > min_len
           end
-          idx = eligible.max_by { |i| Rubik::LLM::ContentBlocks.text_of(ConversationRows.content_of(history[i])).length }
+          idx = eligible.max_by { |i| content_size(history[i][ConversationRows.content_key_of(history[i])]) }
           break if idx.nil?
 
           content_key = ConversationRows.content_key_of(history[idx])
           str = Rubik::LLM::ContentBlocks.text_of(history[idx][content_key])
-          trunc = Rubik::Tools::Truncator.truncate(str, max_chars: str.length / 2, max_lines: 10_000, strategy: :head_tail)
-          history[idx][content_key] = trunc[:text]
+          history[idx][content_key] = if str.empty?
+                                        ""
+                                      else
+                                        trunc = Rubik::Tools::Truncator.truncate(str, max_chars: [str.length / 2, 1].max, max_lines: 10_000, strategy: :head_tail)
+                                        trunc[:text]
+                                      end
         end
         history
       end

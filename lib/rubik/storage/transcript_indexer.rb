@@ -5,6 +5,7 @@ require_relative "../log"
 require_relative "../security/redactor"
 require_relative "../tools/truncator"
 require_relative "../uris"
+require_relative "../llm/content_blocks"
 
 module Rubik
   module Storage
@@ -102,7 +103,7 @@ module Rubik
           row = parse_row(line, file: file)
           next unless row.is_a?(Hash) && row["role"] == "user"
 
-          content = row["content"].to_s
+          content = Rubik::LLM::ContentBlocks.text_of(row["content"])
           return content unless content.empty?
         end
         nil

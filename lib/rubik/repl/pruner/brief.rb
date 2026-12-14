@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "rules"
+require_relative "../../llm/content_blocks"
 
 module Rubik
   module REPL
@@ -75,7 +76,7 @@ module Rubik
 
         def render_row(row)
           role = Prompt::ConversationRows.role_of(row)
-          content = Prompt::ConversationRows.content_of(row).to_s
+          content = Rubik::LLM::ContentBlocks.text_of(Prompt::ConversationRows.content_of(row))
           case role
           when "tool", "tool_result"
             "[#{role} #{Prompt::ConversationRows.value_of(row, :tool_name)} " \

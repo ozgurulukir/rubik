@@ -41,6 +41,18 @@ class TestPromptBlockContentSafety < Minitest::Test
     assert_equal content, history[0][:content]
   end
 
+  def test_prune_reduces_a_large_non_text_block_payload
+    content = [{ "type" => "text", "text" => "ok" }, { "type" => "image", "data" => "A" * 100_000 }]
+    history = [{ role: "tool", tool_call_id: "c1", content: content }]
+
+    Rubik::Prompt::ContextCompactor.prune_intermediate_tool_results(
+      history, preserve_first_n: 0, preserve_last_n: 0, max_chars: 100
+    )
+
+    assert_kind_of String, history[0][:content]
+    refute_includes history[0][:content], "=>"
+  end
+
   def test_trim_oversized_projects_block_content_to_text
     history = [{ role: "assistant", content: block_content("B" * 500) }]
 
@@ -49,6 +61,16 @@ class TestPromptBlockContentSafety < Minitest::Test
     content = history[0][:content]
     assert_kind_of String, content
     refute_includes content, "=>"
+  end
+
+  def test_trim_reduces_a_large_non_text_block_payload
+    content = [{ "type" => "text", "text" => "ok" }, { "type" => "image", "data" => "A" * 100_000 }]
+    history = [{ role: "assistant", content: content }]
+
+    Rubik::Prompt::ContextCompactor.trim_oversized_messages(history, threshold: 0, min_len: 10)
+
+    assert_kind_of String, history[0][:content]
+    refute_includes history[0][:content], "=>"
   end
 
   def test_goal_ledger_and_drift_detection_reads_block_text
@@ -75,6 +97,16 @@ class TestPromptBlockContentSafety < Minitest::Test
     refute_includes content, "=>"
   end
 
+  def test_emergency_compactor_reduces_a_large_non_text_block_payload
+    content = [{ "type" => "text", "text" => "ok" }, { "type" => "image", "data" => "A" * 100_000 }]
+    history = [{ role: "tool", content: content }]
+
+    Rubik::Prompt::EmergencyCompactor.compact!(history)
+
+    assert_kind_of String, history[0][:content]
+    refute_includes history[0][:content], "=>"
+  end
+
   # ---------- ContinuationManager ----------
 
   def test_nudge_detection_reads_block_text
@@ -87,13 +119,24 @@ class TestPromptBlockContentSafety < Minitest::Test
 
   # ---------- TranscriptFormatter ----------
 
-  def test_transcript_renders_block_tool_content_as_text
-    out = Rubik::Orchestrator::Subagent::TranscriptFormatter.format_entry(
+  def test_transcript_renders_block_content_in_every_role
+    system_out = Rubik::Orchestrator::Subagent::TranscriptFormatter.format_entry(
+      role: "system", content: block_content("system block")
+    )
+    user_out = Rubik::Orchestrator::Subagent::TranscriptFormatter.format_entry(
+      role: "user", content: block_content("user block")
+    )
+    assistant_out = Rubik::Orchestrator::Subagent::TranscriptFormatter.format_entry(
+      role: "assistant", content: block_content("assistant block")
+    )
+    tool_out = Rubik::Orchestrator::Subagent::TranscriptFormatter.format_entry(
       role: "tool", tool_name: "calc", content: block_content("hello block")
     )
 
-    assert_includes out, "hello block"
-    refute_includes out, "=>"
+    [system_out, user_out, assistant_out, tool_out].each do |out|
+      assert_includes out, "block"
+      refute_includes out, "=>"
+    end
   end
 
   # ---------- ObservationProjection ----------
@@ -104,7 +147,14 @@ class TestPromptBlockContentSafety < Minitest::Test
 
     assert projection.send(:tombstone!, row, 1)
     assert_includes row[:content], "<absorbed_into_ledger"
-    refute projection.send(:tombstone!, row, 2), "a tombstoned row must be idempotent"
+    refute projection.send(:tombstone!, row, 2), "a tombstoned string row must be idempotent"
+  end
+
+  def test_observation_tombstone_is_idempotent_on_a_block_row
+    projection = Rubik::Orchestrator::GoalLedger::ObservationProjection::Directive.allocate
+    row = { role: "tool", tool_name: "calc", content: block_content('<absorbed_into_ledger rev="1" />') }
+
+    refute projection.send(:tombstone!, row, 2)
   end
 
   def test_observation_prune_protects_block_rows_carrying_the_goal
@@ -112,5 +162,14 @@ class TestPromptBlockContentSafety < Minitest::Test
     row = { role: "assistant", content: block_content("<user_task>x</user_task>"), tool_calls: [{ "id" => "1" }] }
 
     refute projection.send(:prune_banked_assistant!, row)
+  end
+
+  def test_observation_prune_keeps_image_only_block_content
+    projection = Rubik::Orchestrator::GoalLedger::ObservationProjection::Directive.allocate
+    content = [{ "type" => "image", "data" => "A" }]
+    row = { role: "assistant", content: content, tool_calls: [{ "id" => "1" }] }
+
+    refute projection.send(:prune_banked_assistant!, row)
+    assert_equal content, row[:content]
   end
 end
