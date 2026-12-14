@@ -4,6 +4,7 @@ require "json"
 require_relative "provider"
 require_relative "formatter"
 require_relative "content_blocks"
+require_relative "in_band_error"
 
 module Rubik
   module LLM
@@ -104,8 +105,8 @@ module Rubik
         end
 
         error = res_json["error"]
-        raise ClientError, in_band_message(error) if error_present?(error)
-        raise ClientError, "OpenAI Responses error: #{res_json['status']}" if res_json["status"] == "failed"
+        raise ClientError.new(in_band_message(error), transient: InBandError.transient?(error)) if error_present?(error)
+        raise ClientError.new("OpenAI Responses error: #{res_json['status']}", transient: InBandError.transient?(res_json)) if res_json["status"] == "failed"
 
         text_parts = []
         tool_calls = []
@@ -181,7 +182,13 @@ module Rubik
         when "response.completed"
           completed_chunk(parsed)
         when "response.failed", "error"
-          raise ClientError, in_band_message(parsed["error"] || parsed)
+          # Issue #910 review: a real response.failed event nests the error
+          # under "response" ({"response":{"status":"failed","error":...}});
+          # classify that envelope too so a 500-shaped failure can switch.
+          envelope = parsed["response"].is_a?(Hash) ? parsed["response"] : parsed
+          failure = envelope["error"] || parsed["error"] || envelope
+          transient = InBandError.transient?(failure) || InBandError.transient?(envelope)
+          raise ClientError.new(in_band_message(failure), transient: transient)
         else
           Chunk.new(raw: parsed)
         end

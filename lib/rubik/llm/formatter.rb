@@ -3,6 +3,7 @@
 require "json"
 require_relative "../platform"
 require_relative "content_blocks"
+require_relative "in_band_error"
 
 module Rubik
   module LLM
@@ -50,6 +51,13 @@ module Rubik
                     error.to_s
                   end
         message.to_s.empty? ? fallback : message.to_s
+      end
+
+      # In-band errors carry their own severity in status/code/type fields
+      # (#910). Shared so every dialect's raise site decides transient vs
+      # permanent the same way and failover can switch on a 200-body outage.
+      def self.in_band_error_transient?(error)
+        Rubik::LLM::InBandError.transient?(error)
       end
 
       # Canonical replay-validity rule for Anthropic reasoning blocks
@@ -300,7 +308,10 @@ module Rubik
         # check the event is silently dropped and the turn ends as a partial
         # success (issue #674 finding 2).
         if (error = parsed["error"])
-          raise ClientError, BaseFormatter.in_band_error_message(error, fallback: "OpenAI streaming error")
+          raise ClientError.new(
+            BaseFormatter.in_band_error_message(error, fallback: "OpenAI streaming error"),
+            transient: BaseFormatter.in_band_error_transient?(error)
+          )
         end
 
         choices = parsed["choices"] || []
@@ -477,7 +488,7 @@ module Rubik
             { "error" => { "message" => data } }
           end
           msg = parsed_err.dig("error", "message") || parsed_err["message"] || "Anthropic streaming error"
-          raise ClientError, msg
+          raise ClientError.new(msg, transient: BaseFormatter.in_band_error_transient?(parsed_err["error"] || parsed_err))
         end
 
         parsed = JSON.parse(data)
@@ -619,7 +630,10 @@ module Rubik
         # degrades into a bare chunk with no text/done/error, so the turn ends
         # empty with nothing to report (issue #556).
         if (error = parsed["error"])
-          raise ClientError, BaseFormatter.in_band_error_message(error, fallback: "Ollama streaming error")
+          raise ClientError.new(
+            BaseFormatter.in_band_error_message(error, fallback: "Ollama streaming error"),
+            transient: BaseFormatter.in_band_error_transient?(error)
+          )
         end
 
         chat_msg = parsed["message"].is_a?(Hash) ? parsed["message"] : {}

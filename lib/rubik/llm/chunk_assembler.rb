@@ -7,6 +7,9 @@
 require "json"
 
 require_relative "provider"
+require_relative "tool_call_id"
+require_relative "reasoning_accumulator"
+require_relative "suspected_second_call"
 
 module Rubik
   module LLM
@@ -35,7 +38,10 @@ module Rubik
           @on_suspected_second_call = on_suspected_second_call
           @text = +""
           @thought = +""
-          @reasoning_blocks_map = {}
+          @reasoning = ReasoningAccumulator.new
+          @second_call = SuspectedSecondCall.new(
+            split_on_new_id: @split_on_new_id, on_suspected_second_call: @on_suspected_second_call
+          )
           @tool_calls_map = {}
           @last_usage = nil
           @last_raw = nil
@@ -53,7 +59,7 @@ module Rubik
           @pushed = true
           @text << chunk.text_delta.to_s unless chunk.text_delta.nil?
           @thought << chunk.reasoning_delta.to_s if chunk.respond_to?(:reasoning_delta?) && chunk.reasoning_delta? && !chunk.reasoning_delta.nil?
-          accumulate_reasoning_block(chunk.reasoning_block) if chunk.respond_to?(:reasoning_block) && chunk.reasoning_block.is_a?(Hash)
+          @reasoning.add(chunk.reasoning_block) if chunk.respond_to?(:reasoning_block) && chunk.reasoning_block.is_a?(Hash)
 
           deltas = chunk.tool_use_delta
           unless deltas.nil?
@@ -81,7 +87,7 @@ module Rubik
             tool_calls: tool_calls,
             streamed: streamed == true,
             thought: @thought.empty? ? nil : @thought,
-            reasoning_blocks: assembled_reasoning_blocks
+            reasoning_blocks: @reasoning.to_a
           )
         end
 
@@ -91,13 +97,16 @@ module Rubik
           return unless delta.is_a?(Hash)
 
           base_idx = delta["index"] || delta[:index] || 0
-          d_id = delta["id"] || delta[:id]
+          # #908: "" and whitespace-only ids are "no id", never identities.
+          # Normalizing here keeps `slot["id"] ||= d_id` from pinning "" and
+          # blocking a later real id for the same logical call.
+          d_id = ToolCallId.present(delta["id"]) || ToolCallId.present(delta[:id])
           d_tool = delta["tool"] || delta[:tool] || delta["name"] || delta[:name]
 
           key = resolve_slot(base_idx, d_id)
           args_delta = (delta["arguments_delta"] || delta[:arguments_delta]).to_s
           wholesale = delta["args"] || delta[:args]
-          notify_suspected_second_call(key, d_id, d_tool, args_delta: args_delta, wholesale: wholesale)
+          @second_call.notify(key, @tool_calls_map[key], d_id, d_tool, args_delta: args_delta, wholesale: wholesale)
           @tool_calls_map[key]["id"] ||= d_id
           @tool_calls_map[key]["tool"] ||= d_tool
           @tool_calls_map[key]["args_json"] += args_delta if delta["arguments_delta"] || delta[:arguments_delta]
@@ -108,8 +117,13 @@ module Rubik
           if raw["type"] == "content_block_start" && raw["content_block"].is_a?(Hash)
             cb = raw["content_block"]
             if cb["type"] == "tool_use"
-              key = resolve_slot(raw["index"] || 0, cb["id"])
-              @tool_calls_map[key]["id"] ||= cb["id"]
+              cb_id = ToolCallId.present(cb["id"])
+              key = resolve_slot(raw["index"] || 0, cb_id)
+              # #908: the content_block_start path must surface the same
+              # suspected-second-call diagnostic the delta/raw channels do
+              # (it carries a fresh call's id/name but no arguments yet).
+              @second_call.notify(key, @tool_calls_map[key], cb_id, cb["name"], args_delta: "", wholesale: nil)
+              @tool_calls_map[key]["id"] ||= cb_id
               @tool_calls_map[key]["tool"] ||= cb["name"]
             end
           end
@@ -118,9 +132,10 @@ module Rubik
 
           raw["message"]["tool_calls"].each_with_index do |tc, idx|
             fn = tc["function"] || {}
-            key = resolve_slot(idx, tc["id"])
-            notify_suspected_second_call(key, tc["id"], fn["name"], args_delta: fn["arguments"].to_s, wholesale: nil)
-            @tool_calls_map[key]["id"] ||= tc["id"]
+            tc_id = ToolCallId.present(tc["id"])
+            key = resolve_slot(idx, tc_id)
+            @second_call.notify(key, @tool_calls_map[key], tc_id, fn["name"], args_delta: fn["arguments"].to_s, wholesale: nil)
+            @tool_calls_map[key]["id"] ||= tc_id
             @tool_calls_map[key]["tool"] ||= fn["name"]
             @tool_calls_map[key]["args"] ||= fn["arguments"]
           end
@@ -159,88 +174,6 @@ module Rubik
           end
           @tool_calls_map[key] ||= { "id" => nil, "tool" => nil, "args_json" => "", "args" => nil }
           key
-        end
-
-        # Issue #881: under the default merge polarity a genuinely second
-        # same-index call is silently concatenated into the first. Surface a
-        # diagnostic (observability only — dispatch still merges, first
-        # id/tool win) when the incoming delta looks like a new call: changed
-        # id with a different tool, a fresh "{" after the slot's args already
-        # parse as a complete object, or a wholesale args hash overwriting a
-        # non-empty slot. Fires once per slot; legit rotation (same tool,
-        # incomplete args) stays silent.
-        def notify_suspected_second_call(key, new_id, new_tool, args_delta:, wholesale:)
-          return if @split_on_new_id
-
-          slot = @tool_calls_map[key]
-          return unless slot && !slot["_second_call_noted"]
-          return unless slot["id"] || slot["tool"] || slot["args"] || !slot["args_json"].to_s.strip.empty?
-
-          present = ->(v) { !v.nil? && !v.to_s.empty? }
-          changed_tool = present.call(new_id) && present.call(slot["id"]) && slot["id"] != new_id &&
-                         present.call(new_tool) && present.call(slot["tool"]) && slot["tool"] != new_tool
-          # Same call echoed via a second channel (delta + raw both carrying
-          # the same id/tool with complete args) is not a second call: gate
-          # fresh/overwrite on not-same-call so the echo stays silent.
-          # changed_tool already implies a different call.
-          same_call = present.call(new_id) && present.call(slot["id"]) && slot["id"] == new_id &&
-                      (!present.call(new_tool) || !present.call(slot["tool"]) || slot["tool"] == new_tool)
-          fresh = !same_call && args_delta.lstrip.start_with?("{") && complete_json_object?(slot["args_json"])
-          overwrite = !same_call && !wholesale.nil? && (slot["args"] || !slot["args_json"].to_s.strip.empty?)
-          return unless changed_tool || fresh || overwrite
-
-          slot["_second_call_noted"] = true
-          fragment = args_delta.empty? ? wholesale.to_s : args_delta
-          tool = slot["tool"] || new_tool
-          if @on_suspected_second_call
-            begin
-              @on_suspected_second_call.call(tool, fragment)
-            rescue StandardError => e
-              Rubik::Log.warn(:llm, "suspected-second-call callback failed: #{e.message}") if defined?(Rubik::Log)
-            end
-          elsif defined?(Rubik::Log)
-            Rubik::Log.warn(:llm, "suspected second tool call merged at same stream index (tool=#{tool}); " \
-                                  "arguments fragment: #{fragment.to_s[0, 200]}")
-          end
-        end
-
-        def complete_json_object?(str)
-          JSON.parse(str.to_s.strip).is_a?(Hash)
-        rescue JSON::ParserError
-          false
-        end
-
-        # Issue #888: accumulate verbatim reasoning fragments per
-        # content-block index (block start / thinking delta / signature
-        # delta) so the finished Response carries replayable blocks.
-        def accumulate_reasoning_block(fragment)
-          idx = fragment["index"] || fragment[:index] || 0
-          start = fragment["block"] || fragment[:block]
-          if start.is_a?(Hash) && ["thinking", "redacted_thinking", "reasoning"].include?(start["type"] || start[:type])
-            block = start.each_with_object({}) { |(k, v), h| h[k.to_s] = v }
-            block["thinking"] ||= +"" if block["type"] == "thinking"
-            block["signature"] ||= +"" if block["type"] == "thinking"
-            @reasoning_blocks_map[idx] = block
-            return
-          end
-
-          block = @reasoning_blocks_map[idx]
-          return unless block && block["type"] == "thinking"
-
-          block["thinking"] = "#{block['thinking']}#{fragment['thinking_delta'] || fragment[:thinking_delta]}" if fragment["thinking_delta"] || fragment[:thinking_delta]
-          block["signature"] = "#{block['signature']}#{fragment['signature_delta'] || fragment[:signature_delta]}" if fragment["signature_delta"] || fragment[:signature_delta]
-        end
-
-        def assembled_reasoning_blocks
-          @reasoning_blocks_map.keys.sort_by { |k| reasoning_block_sort_key(k) }.map { |k| @reasoning_blocks_map[k] }
-        end
-
-        # Integer / numeric-string indexes sort numerically (index 10 must
-        # not precede index 2); anything else falls back to string order
-        # after the numeric keys.
-        def reasoning_block_sort_key(key)
-          str = key.to_s
-          str.match?(/\A-?\d+\z/) ? [0, str.to_i, str] : [1, 0, str]
         end
 
         def parsed_tool_calls_with_degenerate(on_malformed_args)

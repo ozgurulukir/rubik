@@ -161,7 +161,10 @@ module Rubik
         )
 
         if (error = in_band_error(res_json))
-          raise ClientError, BaseFormatter.in_band_error_message(error, fallback: "OpenAI response error")
+          raise ClientError.new(
+            BaseFormatter.in_band_error_message(error, fallback: "OpenAI response error"),
+            transient: BaseFormatter.in_band_error_transient?(error)
+          )
         end
 
         build_response(res_json, messages)
