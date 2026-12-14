@@ -634,6 +634,11 @@ module Rubik
 
         formatted = []
         messages.each do |m|
+          # Issue #933: Ollama skips MessageSanitizer upstream, so junk/nil
+          # rows must not detonate on row access here (mirrors the
+          # ResponsesFormatter Hash guard).
+          next unless m.is_a?(Hash)
+
           role = extract_role(m)
           content = extract_content(m)
           tcs = extract_tool_calls(m)
@@ -650,7 +655,7 @@ module Rubik
               "content" => prefixed_content
             }
           elsif role == "assistant" && tool_calls_present?(tcs)
-            formatted_tcs = tcs.map do |tc|
+            formatted_tcs = Array(tcs).grep(Hash).map do |tc|
               fn_args = tc["args"] || tc[:args] || {}
               {
                 "function" => {

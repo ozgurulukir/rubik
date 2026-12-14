@@ -469,6 +469,14 @@ class TestLLMFormatter < Minitest::Test
     openai = Rubik::LLM::OpenAIFormatter.new.format_messages(messages)
     assert_equal(["call_fmt_2_0", "call_fmt_2_0_2"], openai[1..].map { |m| m["tool_call_id"] })
 
+    anthropic = Rubik::LLM::AnthropicFormatter.new.format_messages(messages)
+    assert_equal(["call_fmt_2_0", "call_fmt_2_0_2"], anthropic[1]["content"].map { |b| b["tool_use_id"] })
+
+    _instructions, items = Rubik::LLM::ResponsesFormatter.new.format_input(messages)
+    assert_equal(["call_fmt_2_0"], items.select { |i| i["type"] == "function_call" }.map { |i| i["call_id"] })
+    assert_equal(["call_fmt_2_0", "call_fmt_2_0_2"],
+                 items.select { |i| i["type"] == "function_call_output" }.map { |i| i["call_id"] })
+
     later = [
       { role: "assistant", content: "",
         tool_calls: [{ "tool" => "a", "args" => {} }, { "id" => "call_fmt_0_0", "tool" => "b", "args" => {} }] },
@@ -481,6 +489,18 @@ class TestLLMFormatter < Minitest::Test
     assert_equal "call_fmt_0_0", ids.last
     refute_equal ids.first, ids.last
     assert_equal(ids, openai[1..].map { |m| m["tool_call_id"] })
+
+    anthropic = Rubik::LLM::AnthropicFormatter.new.format_messages(later)
+    anthropic_ids = anthropic[0]["content"].map { |b| b["id"] }
+    assert_equal "call_fmt_0_0", anthropic_ids.last
+    refute_equal anthropic_ids.first, anthropic_ids.last
+    assert_equal(anthropic_ids, anthropic[1]["content"].map { |b| b["tool_use_id"] })
+
+    _instructions, items = Rubik::LLM::ResponsesFormatter.new.format_input(later)
+    responses_ids = items.select { |i| i["type"] == "function_call" }.map { |i| i["call_id"] }
+    assert_equal "call_fmt_0_0", responses_ids.last
+    refute_equal responses_ids.first, responses_ids.last
+    assert_equal(responses_ids, items.select { |i| i["type"] == "function_call_output" }.map { |i| i["call_id"] })
   end
 
   # Issue #929: the suffix counter keeps climbing past a second collision
@@ -500,6 +520,44 @@ class TestLLMFormatter < Minitest::Test
     openai = Rubik::LLM::OpenAIFormatter.new.format_messages(messages)
     assert_equal(["call_fmt_0_2", "call_fmt_0_2_2", "call_fmt_0_2_3"], openai[0]["tool_calls"].map { |tc| tc["id"] })
     assert_equal(["call_fmt_0_2", "call_fmt_0_2_2", "call_fmt_0_2_3"], openai[1..].map { |m| m["tool_call_id"] })
+
+    anthropic = Rubik::LLM::AnthropicFormatter.new.format_messages(messages)
+    assert_equal(["call_fmt_0_2", "call_fmt_0_2_2", "call_fmt_0_2_3"], anthropic[0]["content"].map { |b| b["id"] })
+    assert_equal(["call_fmt_0_2", "call_fmt_0_2_2", "call_fmt_0_2_3"],
+                 anthropic[1]["content"].map { |b| b["tool_use_id"] })
+
+    _instructions, items = Rubik::LLM::ResponsesFormatter.new.format_input(messages)
+    assert_equal(["call_fmt_0_2", "call_fmt_0_2_2", "call_fmt_0_2_3"],
+                 items.select { |i| i["type"] == "function_call" }.map { |i| i["call_id"] })
+    assert_equal(["call_fmt_0_2", "call_fmt_0_2_2", "call_fmt_0_2_3"],
+                 items.select { |i| i["type"] == "function_call_output" }.map { |i| i["call_id"] })
+  end
+
+  # Issue #934: explicit duplicate tool-call ids pass through verbatim.
+  # Dedupe is MessageSanitizer's job upstream (dedupe_tool_calls is the
+  # dedupe authority); the formatter-only contract preserves explicit ids
+  # instead of silently rewriting them at the wire layer.
+  def test_formatters_pass_through_explicit_duplicate_tool_call_ids
+    messages = [
+      { role: "assistant", content: "",
+        tool_calls: [{ "id" => "dup1", "tool" => "a", "args" => {} },
+                     { "id" => "dup1", "tool" => "b", "args" => {} }] },
+      { role: "tool", tool_call_id: "dup1", content: "1" },
+      { role: "tool", tool_call_id: "dup1", content: "2" }
+    ]
+
+    openai = Rubik::LLM::OpenAIFormatter.new.format_messages(messages)
+    assert_equal(["dup1", "dup1"], openai[0]["tool_calls"].map { |tc| tc["id"] })
+    assert_equal(["dup1", "dup1"], openai[1..].map { |m| m["tool_call_id"] })
+
+    anthropic = Rubik::LLM::AnthropicFormatter.new.format_messages(messages)
+    assert_equal(["dup1", "dup1"], anthropic[0]["content"].map { |b| b["id"] })
+    assert_equal(["dup1", "dup1"], anthropic[1]["content"].map { |b| b["tool_use_id"] })
+
+    _instructions, items = Rubik::LLM::ResponsesFormatter.new.format_input(messages)
+    assert_equal(["dup1", "dup1"], items.select { |i| i["type"] == "function_call" }.map { |i| i["call_id"] })
+    assert_equal(["dup1", "dup1"],
+                 items.select { |i| i["type"] == "function_call_output" }.map { |i| i["call_id"] })
   end
 
   def test_nbsp_only_call_id_counts_as_missing_and_gets_positional_fallback

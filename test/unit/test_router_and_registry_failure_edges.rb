@@ -113,6 +113,83 @@ class TestRouterAndRegistryFailureEdges < Minitest::Test
     assert_includes warning[2], "ollama (failover)"
   end
 
+  # Issue #934: an ollama failover provider without a usable model name
+  # routes with a nameless spec instead of raising or inventing a name.
+  # `registry.get` is stubbed alongside `get_for`: the failover seam reads
+  # the registered instance through `get`, and the real registry would
+  # supply its default ollama model, hiding the nameless branch.
+  def route_via_ollama_failover(fake_ollama)
+    config = Rubik::Config.new(root_dir: @temp_dir)
+    config.set_model_spec(:advanced, provider: "nope", name: "adv-model")
+    config.set_model_spec(:default, provider: "gone", name: "default-model")
+    registry = Rubik::LLM::Registry.new(config)
+    router = Rubik::LLM::Router.new(config: config, registry: registry)
+    resolver = ->(spec) { spec["provider"] == "ollama" ? fake_ollama : nil }
+    limit_calls = []
+    stub_limit_lookups(registry, limit_calls)
+
+    warnings = []
+    routed = nil
+    registry.stub(:get_for, resolver) do
+      registry.stub(:get, fake_ollama) do
+        Rubik::Log.stub(:warn_once, ->(key, channel, msg) { warnings << [key, channel, msg] }) do
+          routed = router.route(task_type: :advanced)
+        end
+      end
+    end
+    [routed, limit_calls, warnings]
+  end
+
+  def assert_nameless_ollama_routing(fake_ollama, routed, limit_calls, warnings)
+    assert_same fake_ollama, routed[:provider]
+    assert_equal({ "provider" => "ollama" }, routed[:spec])
+    assert_nil routed[:model]
+    assert_equal [[:context, "ollama", nil], [:max, "ollama", nil]], limit_calls
+    assert_equal 111, routed[:context_limit]
+    assert_equal 222, routed[:max_output_tokens]
+    warning = warnings.find { |_key, channel, _msg| channel == :llm }
+    refute_nil warning
+    assert_includes warning[0], "advanced:nope/adv-model->ollama (failover)"
+    assert_includes warning[2], "ollama (failover)"
+  end
+
+  def test_route_ollama_failover_without_model_method_routes_without_name
+    fake_ollama = Object.new
+
+    routed, limit_calls, warnings = route_via_ollama_failover(fake_ollama)
+
+    assert_nameless_ollama_routing(fake_ollama, routed, limit_calls, warnings)
+  end
+
+  def test_route_ollama_failover_with_nil_model_routes_without_name
+    fake_ollama = Object.new
+    fake_ollama.define_singleton_method(:model) { nil }
+
+    routed, limit_calls, warnings = route_via_ollama_failover(fake_ollama)
+
+    assert_nameless_ollama_routing(fake_ollama, routed, limit_calls, warnings)
+  end
+
+  def test_route_ollama_failover_with_empty_model_routes_without_name
+    fake_ollama = Object.new
+    fake_ollama.define_singleton_method(:model) { "" }
+
+    routed, limit_calls, warnings = route_via_ollama_failover(fake_ollama)
+
+    assert_nameless_ollama_routing(fake_ollama, routed, limit_calls, warnings)
+  end
+
+  # Issue #934: a whitespace-only model name is nameless too — it must not
+  # leak into the routed spec or the limit lookups.
+  def test_route_ollama_failover_with_whitespace_model_routes_without_name
+    fake_ollama = Object.new
+    fake_ollama.define_singleton_method(:model) { "   " }
+
+    routed, limit_calls, warnings = route_via_ollama_failover(fake_ollama)
+
+    assert_nameless_ollama_routing(fake_ollama, routed, limit_calls, warnings)
+  end
+
   def test_route_warns_no_provider_when_ollama_failover_also_unresolvable
     config = Rubik::Config.new(root_dir: @temp_dir)
     config.set_model_spec(:advanced, provider: "nope", name: "adv-model")
