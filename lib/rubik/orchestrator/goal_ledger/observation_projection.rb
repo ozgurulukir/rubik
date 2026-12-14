@@ -2,6 +2,7 @@
 
 require_relative "../../config"
 require_relative "../../prompt/conversation_rows"
+require_relative "../../llm/content_blocks"
 
 module Rubik
   module Orchestrator
@@ -146,7 +147,7 @@ module Rubik
           return false if row[:status].to_s == "error" || row["status"].to_s == "error"
 
           key = Prompt::ConversationRows.content_key_of(row)
-          content = row[key].to_s
+          content = Rubik::LLM::ContentBlocks.text_of(row[key])
           return false if content.start_with?("<absorbed_into_ledger")
 
           row[key] = %(<absorbed_into_ledger rev="#{rev_now}" tool="#{Rubik::Platform.xml_escape(name.to_s)}" />)
@@ -161,7 +162,7 @@ module Rubik
           return false unless tcs.is_a?(Array) && !tcs.empty?
 
           key = Prompt::ConversationRows.content_key_of(row)
-          content = row[key].to_s
+          content = Rubik::LLM::ContentBlocks.text_of(row[key])
           return false if content.include?("<user_task>") || content.include?("<goal_ledger>")
 
           modified = false

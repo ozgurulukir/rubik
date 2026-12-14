@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../storage/layout"
+require_relative "../llm/content_blocks"
 
 module Rubik
   module Orchestrator
@@ -173,7 +174,7 @@ module Rubik
 
             role = row[:role] || row["role"]
             tool_calls = row[:tool_calls] || row["tool_calls"]
-            content = row[:content] || row["content"]
+            content = Rubik::LLM::ContentBlocks.text_of(row[:content] || row["content"])
             next unless role == "assistant" && tool_calls.nil? && content == partial
 
             # The nudge is the anchor that identifies this row as a partial;
@@ -190,7 +191,7 @@ module Rubik
       def continuation_nudge_row?(row)
         return false unless row.is_a?(Hash)
 
-        content = (row[:content] || row["content"]).to_s
+        content = Rubik::LLM::ContentBlocks.text_of(row[:content] || row["content"])
         (row[:role] || row["role"]) == "user" && NUDGE_PREFIXES.any? { |prefix| content.start_with?(prefix) }
       end
 

@@ -2,6 +2,7 @@
 
 require_relative "token_estimator"
 require_relative "conversation_rows"
+require_relative "../llm/content_blocks"
 require_relative "../tools/truncator"
 
 module Rubik
@@ -124,7 +125,11 @@ module Rubik
           next if (msg[:tool_name] || msg["tool_name"]) == Rubik::Tools::SkillTool::NAME
 
           content_key = ConversationRows.content_key_of(msg)
-          content = msg[content_key].to_s
+          # Issue #911: block-array content must never go through #to_s (that
+          # turns it into a Ruby inspect string). This is a last-resort prune,
+          # so a text projection is the honest degrade; non-text blocks are
+          # dropped only when the row genuinely exceeds the budget.
+          content = Rubik::LLM::ContentBlocks.text_of(ConversationRows.content_of(msg))
           if content.length > max_chars
             trunc = Rubik::Tools::Truncator.truncate(content, max_chars: max_chars, strategy: :head_tail)
             msg[content_key] = trunc[:text]
@@ -182,7 +187,7 @@ module Rubik
         return false unless ConversationRows.row?(msg)
 
         role = ConversationRows.role_of(msg)
-        content = ConversationRows.content_of(msg).to_s
+        content = Rubik::LLM::ContentBlocks.text_of(ConversationRows.content_of(msg))
         role == "user" && content.include?("<user_task>") && content.include?("</user_task>")
       end
 
@@ -203,7 +208,7 @@ module Rubik
         return false unless ConversationRows.row?(msg)
 
         role = ConversationRows.role_of(msg)
-        content = ConversationRows.content_of(msg).to_s
+        content = Rubik::LLM::ContentBlocks.text_of(ConversationRows.content_of(msg))
         role == "user" && content.start_with?("<#{GOAL_LEDGER_TAG} ") && content.include?("</#{GOAL_LEDGER_TAG}>")
       end
 
@@ -213,7 +218,7 @@ module Rubik
         return false unless ConversationRows.row?(msg)
 
         role = ConversationRows.role_of(msg)
-        content = ConversationRows.content_of(msg).to_s
+        content = Rubik::LLM::ContentBlocks.text_of(ConversationRows.content_of(msg))
         role == "user" && content.start_with?("<#{LEDGER_DRIFT_TAG} ") && content.include?("</#{LEDGER_DRIFT_TAG}>")
       end
 
@@ -315,14 +320,14 @@ module Rubik
           candidates = history.each_index.select { |i| ConversationRows.row?(history[i]) && !pinned_indexes.include?(i) }
           eligible = candidates.select do |i|
             role = ConversationRows.role_of(history[i])
-            content = ConversationRows.content_of(history[i])
-            ["user", "assistant"].include?(role) && content.to_s.length > min_len
+            content = Rubik::LLM::ContentBlocks.text_of(ConversationRows.content_of(history[i]))
+            ["user", "assistant"].include?(role) && content.length > min_len
           end
-          idx = eligible.max_by { |i| ConversationRows.content_of(history[i]).to_s.length }
+          idx = eligible.max_by { |i| Rubik::LLM::ContentBlocks.text_of(ConversationRows.content_of(history[i])).length }
           break if idx.nil?
 
           content_key = ConversationRows.content_key_of(history[idx])
-          str = history[idx][content_key].to_s
+          str = Rubik::LLM::ContentBlocks.text_of(history[idx][content_key])
           trunc = Rubik::Tools::Truncator.truncate(str, max_chars: str.length / 2, max_lines: 10_000, strategy: :head_tail)
           history[idx][content_key] = trunc[:text]
         end

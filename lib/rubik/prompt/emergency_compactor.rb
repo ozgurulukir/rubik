@@ -2,6 +2,7 @@
 
 require_relative "context_compactor"
 require_relative "conversation_rows"
+require_relative "../llm/content_blocks"
 require_relative "../tools/truncator"
 
 module Rubik
@@ -66,7 +67,10 @@ module Rubik
 
           role = ConversationRows.role_of(msg)
           content_key = ConversationRows.content_key_of(msg)
-          content = msg[content_key].to_s
+          # Issue #911: project block-array content to text instead of
+          # #to_s (which yields a Ruby inspect string); this hard tier only
+          # runs when the structural tier could not meet the budget.
+          content = Rubik::LLM::ContentBlocks.text_of(msg[content_key])
 
           if ["tool", "tool_result"].include?(role)
             if content.length > 300

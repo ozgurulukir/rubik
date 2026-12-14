@@ -7,6 +7,7 @@ require_relative "../../log"
 require_relative "../../security/redactor"
 require_relative "../../storage/layout"
 require_relative "../../tools/truncator"
+require_relative "../../llm/content_blocks"
 
 module Rubik
   module Orchestrator
@@ -156,7 +157,7 @@ module Rubik
             out.join("\n")
           when "tool"
             t_name = entry[:tool_name] || entry["tool_name"]
-            text = content.to_s
+            text = Rubik::LLM::ContentBlocks.text_of(content)
             truncated = Rubik::Tools::Truncator.clip(text, 2000, separator: "\n")
             "[TOOL RESULT: #{t_name}]\n#{truncated}\n---"
           end
