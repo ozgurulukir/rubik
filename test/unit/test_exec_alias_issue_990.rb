@@ -124,4 +124,25 @@ class TestExecAliasIssue990 < Minitest::Test
     assert_includes tool.execute("command" => "!fakecmd").to_s, "fake output"
     assert_equal ["!fakecmd"], ran
   end
+
+  def test_nil_plugin_manager_falls_through_to_command_context_alias
+    assert @plugin_manager.register_alias("status990", "quit")
+    manager = @plugin_manager
+    ran = []
+    ctx = Object.new
+    ctx.define_singleton_method(:plugin_manager) { manager }
+    fake = Object.new
+    fake.define_singleton_method(:plugin_manager) { nil }
+    fake.define_singleton_method(:command_context) { ctx }
+    fake.define_singleton_method(:commands) { { "quit" => { audience: :both, description: "fake" } } }
+    fake.define_singleton_method(:execute_input) { |cmd| ran << cmd }
+    tool = Rubik::Tools::ExecReplCommandTool.new(fake)
+
+    direct = tool.execute("command" => "!quit")
+    via_alias = tool.execute("command" => "!status990")
+
+    assert_includes direct.to_s, "Blocked: '!quit'"
+    assert_equal direct.to_s, via_alias.to_s, "alias must resolve via command_context when plugin_manager is nil"
+    assert_empty ran, "quit handler must not run through the agent alias path"
+  end
 end

@@ -365,10 +365,8 @@ module Rubik
       # Plugin manager is exposed only via the CommandContext coeffect
       # seam (ServiceCatalog reader:false); doubles keep the spelling.
       def resolve_command_alias(base_cmd)
-        manager = nil
-        if @shell.respond_to?(:plugin_manager)
-          manager = @shell.plugin_manager
-        elsif @shell.respond_to?(:command_context)
+        manager = @shell.plugin_manager if @shell.respond_to?(:plugin_manager)
+        if manager.nil? && @shell.respond_to?(:command_context)
           ctx = @shell.command_context
           manager = ctx.plugin_manager if ctx.respond_to?(:plugin_manager)
         end
