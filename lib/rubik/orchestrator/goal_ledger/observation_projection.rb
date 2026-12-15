@@ -3,6 +3,7 @@
 require_relative "../../config"
 require_relative "../../prompt/conversation_rows"
 require_relative "../../llm/content_blocks"
+require_relative "../../llm/message_shapes"
 
 module Rubik
   module Orchestrator
@@ -159,7 +160,9 @@ module Rubik
           return false unless Prompt::ConversationRows.role_of(row) == "assistant"
 
           tcs = row[:tool_calls] || row["tool_calls"]
-          return false unless tcs.is_a?(Array) && !tcs.empty?
+          # Issue #959: a junk-only tool_calls array carries no calls, so
+          # it must not prune thought/content like a real tool-bearing row.
+          return false if Rubik::LLM::MessageShapes.valid_tool_calls(tcs).empty?
 
           key = Prompt::ConversationRows.content_key_of(row)
           content = Rubik::LLM::ContentBlocks.text_of(row[key])
