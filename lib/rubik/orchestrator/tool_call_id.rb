@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "../llm/tool_call_id"
+
 module Rubik
   module Orchestrator
     # THE single vocabulary home for the orchestrator family's tool-call
@@ -26,10 +28,11 @@ module Rubik
     #   executor's own seam — test doubles call it with bare, id-less tool
     #   calls, and no turn-local index exists there.
     #
-    # mint is spelling-only by design: the id PRECEDENCE chain
-    # (tc["id"] || tc[:id] || mint) lives in one place now — the shared
-    # TurnExecutor normalizer — while the mint policy per channel is
-    # supplied through Channel#mint_call_id. Both channels receive fresh
+    # mint is spelling-only by design: the id PRECEDENCE chain lives in
+    # one place now — present_id below (tool_call_id/call_id/id, the
+    # spellings extract_call_id resolves at replay) feeding the shared
+    # TurnExecutor normalizer's mint fallback — while the mint policy
+    # per channel is supplied through Channel#mint_call_id. Both channels receive fresh
     # normalized {"id","tool","args"} hashes; the llm/ layer leaves a
     # provider-less id nil and its formatters synthesize deterministic
     # positional ids only for id-less legacy history rows (issue #885):
@@ -48,13 +51,27 @@ module Rubik
         id
       end
 
-      # First present (non-nil, non-blank) provider id in a call hash, or nil.
-      # "" is truthy in Ruby, so a bare `call["id"] || call[:id]` chain never
-      # reaches the mint fallback and persists "" as the history id (#893).
-      # Whitespace-only ids are missing too; a padded real id is returned
-      # unchanged.
+      # First present provider id in a call hash, or nil. Probes the same
+      # spellings extract_call_id resolves at replay — tool_call_id,
+      # call_id, then id (symbol and string twins) — delegating each value
+      # to LLM::ToolCallId.present so dispatch and replay can never
+      # disagree (issue #978): ""/whitespace-only ids are missing, so the
+      # mint fallback fires instead of persisting "" (#893); padded ids
+      # are trimmed (settling the #893 padded-unchanged pin — one
+      # normalized id flows to both history rows and replay already
+      # trims, so pairing is unchanged); non-scalars count as missing and
+      # fall through to the next spelling instead of stringifying into
+      # garbage ids; invalid encodings count as missing, not a raise.
       def present_id(call)
-        [call["id"], call[:id]].find { |v| !v.nil? && !v.to_s.strip.empty? }
+        return nil unless call.is_a?(Hash)
+
+        [:tool_call_id, :call_id, :id].each do |key|
+          [key, key.to_s].each do |k|
+            value = Rubik::LLM::ToolCallId.present(call[k])
+            return value if value
+          end
+        end
+        nil
       end
     end
   end
