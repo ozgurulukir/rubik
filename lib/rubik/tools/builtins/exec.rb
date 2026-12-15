@@ -38,12 +38,12 @@ module Rubik
         lang = args["language"] || args[:language]
         path = args["path"] || args[:path]
         timeout = args["timeout"] || args[:timeout]
-        if lang.nil? || lang.to_s.strip.empty?
+        if lang.nil? || Rubik::LLM::ToolCallId.trim_unicode_whitespace(lang.to_s).to_s.empty?
           langs = @context_index&.languages || []
           lang = langs.first || "ruby"
         end
 
-        lang_key = lang.to_s.downcase.strip
+        lang_key = Rubik::LLM::ToolCallId.trim_unicode_whitespace(lang.to_s).to_s.downcase
         adapter = @adapter_registry&.get(lang_key)
         adapter ||= synthesize_adapter(lang_key)
 
@@ -62,7 +62,7 @@ module Rubik
           )
         end
 
-        clean_path = path.to_s.strip
+        clean_path = Rubik::LLM::ToolCallId.trim_unicode_whitespace(path.to_s).to_s
         clean_path = nil if clean_path.empty?
         eff_timeout = timeout.to_i.clamp(1, 600) if timeout&.to_i&.positive?
 
@@ -88,7 +88,7 @@ module Rubik
 
       def synthesize_adapter(lang_key)
         configured_cmd = @config&.fetch("test.runners.#{lang_key}")
-        candidate_cmd = if configured_cmd && !configured_cmd.to_s.strip.empty?
+        candidate_cmd = if configured_cmd && !Rubik::LLM::ToolCallId.trim_unicode_whitespace(configured_cmd.to_s).to_s.empty?
                           configured_cmd
                         else
                           require_relative "../../runtime/discovery" unless defined?(Rubik::Runtime::Discovery)
@@ -150,7 +150,7 @@ module Rubik
       end
 
       def execute(args = {})
-        cmd = (args["command"] || args[:command]).to_s.strip
+        cmd = Rubik::LLM::ToolCallId.trim_unicode_whitespace((args["command"] || args[:command]).to_s).to_s
         return ToolOutput.error("Error: `command` parameter is required and must not be empty.") if cmd.empty?
 
         background, flag_error = SymbolToolSupport.boolean_argument(args, "background")
