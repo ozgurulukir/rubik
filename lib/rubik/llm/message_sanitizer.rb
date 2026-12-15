@@ -98,8 +98,9 @@ module Rubik
       # non-Array tool_calls values are dropped the same way (issue #938).
       # Returns nil when no call survives AND the row carries no other
       # content — an assistant row reduced to empty shells is dropped
-      # entirely rather than sent. Rows that still carry content survive
-      # with their remaining calls.
+      # entirely rather than sent. Rows that still carry content or
+      # restorable reasoning blocks survive with only the junk tool_calls
+      # removed.
       def dedupe_tool_calls(msg, seen)
         raw = extract_tool_calls(msg)
         tcs = BaseFormatter.valid_tool_calls(raw)
@@ -116,7 +117,10 @@ module Rubik
         tc_key = Prompt::ConversationRows.resolve_key(copy, :tool_calls)
         if kept.empty?
           content = Prompt::ConversationRows.content_of(copy)
-          return nil if ContentBlocks.empty?(content) || (content.is_a?(String) && content.strip.empty?)
+          if ContentBlocks.empty?(content) || (content.is_a?(String) && content.strip.empty?)
+            reasoning = BaseFormatter.restorable_reasoning_blocks(copy[:reasoning_blocks] || copy["reasoning_blocks"])
+            return nil if reasoning.empty?
+          end
 
           copy.delete(tc_key)
         else

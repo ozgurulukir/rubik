@@ -686,4 +686,40 @@ class TestLLMFormatter < Minitest::Test
       assert_empty Rubik::LLM::OpenAIFormatter.new.format_tools("junk")
     end
   end
+
+  # Issue #938 follow-up: OpenAI's leading-system placement checks the first
+  # emitted row, not the raw input index, so a skipped junk row cannot demote
+  # the opening system prompt to a mid-conversation user notice.
+  def test_openai_keeps_leading_system_role_after_skipped_junk_row
+    messages = ["junk", { role: "system", content: "SYS" }, { role: "user", content: "hi" }]
+
+    expected = [
+      { "role" => "system", "content" => "SYS" },
+      { "role" => "user", "content" => "hi" }
+    ]
+    assert_equal expected, Rubik::LLM::OpenAIFormatter.new.format_messages(messages)
+    # Anthropic and Ollama never rewrite system rows positionally.
+    assert_equal expected, Rubik::LLM::AnthropicFormatter.new.format_messages(messages)
+    assert_equal expected, Rubik::LLM::OllamaFormatter.new.format_messages(messages)
+  end
+
+  # Issue #938 follow-up: non-Array Enumerable histories still work like on
+  # main (OpenAI iterated messages.each, Responses used Array(messages)).
+  def test_enumerable_history_is_accepted_and_scalars_still_rejected
+    rows = [{ role: "user", content: "hi" }, { role: "assistant", content: "yo" }]
+    expected_openai = [
+      { "role" => "user", "content" => "hi" },
+      { "role" => "assistant", "content" => "yo" }
+    ]
+    assert_equal expected_openai, Rubik::LLM::OpenAIFormatter.new.format_messages(rows.each)
+
+    _instructions, items = Rubik::LLM::ResponsesFormatter.new.format_input(rows.each)
+    assert_equal [
+      { "role" => "user", "content" => [{ "type" => "input_text", "text" => "hi" }] },
+      { "role" => "assistant", "content" => [{ "type" => "output_text", "text" => "yo" }] }
+    ], items
+
+    assert_empty Rubik::LLM::BaseFormatter.history_rows("junk")
+    assert_empty Rubik::LLM::BaseFormatter.history_rows(42)
+  end
 end

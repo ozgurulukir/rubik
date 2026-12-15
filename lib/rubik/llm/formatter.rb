@@ -89,15 +89,17 @@ module Rubik
         [block[key], block[key.to_sym]].any? { |value| !value.nil? && !value.to_s.empty? }
       end
 
-      # History rows may arrive as nil, one Hash row, or an Array (issue
-      # #938): a non-Array top-level history must not crash the formatters
-      # (`NoMethodError: undefined method 'each'`), and a bare Hash row is
-      # a one-row history rather than a Hash swept into key/value pairs.
+      # History rows may arrive as nil, one Hash row, an Array, or any other
+      # Enumerable (issue #938): a non-Array top-level history must not crash
+      # the formatters (`NoMethodError: undefined method 'each'`), a bare Hash
+      # row is a one-row history rather than a Hash swept into key/value
+      # pairs, and an Enumerator/Set history still works as it did before.
       def self.history_rows(messages)
         return [] if messages.nil?
         return [messages] if messages.is_a?(Hash)
+        return messages if messages.is_a?(Array)
 
-        messages.is_a?(Array) ? messages : []
+        messages.is_a?(Enumerable) ? messages.to_a : []
       end
 
       # Only Hash entries are valid tool calls (issue #938): a junk entry
@@ -306,7 +308,10 @@ module Rubik
             end
           elsif role == "system"
             sys_text = ContentBlocks.text_of(content)
-            formatted << if idx.zero? || mid_system_inline
+            # Leading system placement follows the first *emitted* row, not
+            # the raw history index: a skipped junk row before it must not
+            # demote the opening system message to a mid-conversation notice.
+            formatted << if formatted.empty? || mid_system_inline
                            { "role" => "system", "content" => sys_text }
                          else
                            # Strict endpoints like DeepSeek/Groq reject mid-conversation system messages.

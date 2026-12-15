@@ -295,6 +295,28 @@ class TestMessageSanitizer < Minitest::Test
     assert_equal "user", out[0][:role]
   end
 
+  # Issue #938 follow-up: a reasoning-only assistant row with junk tool_calls
+  # survives sanitizing because formatters replay restorable reasoning blocks;
+  # only the tool_calls key is dropped.
+  def test_junk_tool_calls_row_with_restorable_reasoning_blocks_survives
+    thinking = { "type" => "thinking", "thinking" => "step", "signature" => "sig-1" }
+    msgs = [
+      { role: "assistant", content: nil, tool_calls: ["junk", nil], reasoning_blocks: [thinking] },
+      { role: "user", content: "hi" }
+    ]
+
+    out = Rubik::LLM::MessageSanitizer.normalize(msgs)
+    assert_equal(["assistant", "user"], out.map { |m| m[:role] })
+    assert_equal [thinking], out[0][:reasoning_blocks]
+    refute out[0].key?(:tool_calls)
+
+    unsigned = { "type" => "thinking", "thinking" => "step", "signature" => "" }
+    dropped = Rubik::LLM::MessageSanitizer.normalize(
+      [{ role: "assistant", content: "", tool_calls: ["junk"], reasoning_blocks: [unsigned] }]
+    )
+    assert_empty dropped
+  end
+
   def test_rejected_message_preview_escapes_control_characters
     evil = Object.new
     evil.define_singleton_method(:inspect) { "ok\n[WARN] forged \e[31mred\e[0m" }
