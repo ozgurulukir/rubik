@@ -5,6 +5,7 @@ require_relative "client"
 require_relative "content_blocks"
 require_relative "formatter"
 require_relative "message_sanitizer"
+require_relative "message_shapes"
 require_relative "profiles"
 require_relative "../log"
 
@@ -399,19 +400,21 @@ module Rubik
 
       # Issue #888: true when every tool-bearing assistant row in history
       # carries at least one valid reasoning block (vacuously true with
-      # none). Validity is the canonical BaseFormatter rule, shared with
+      # none). Validity is the canonical MessageShapes rule, shared with
       # formatter extraction; session-restore sanitizing uses the wider
-      # restorable_reasoning_blocks union (issue #919).
+      # restorable_reasoning_blocks union (issue #919). Issue #959: a
+      # junk-only tool_calls array carries no calls, so it is not
+      # tool-bearing here either.
       def reasoning_replayable?(messages)
         Array(messages).all? do |m|
           next true unless m.is_a?(Hash)
           next true unless (m[:role] || m["role"]).to_s == "assistant"
 
           tcs = m[:tool_calls] || m["tool_calls"]
-          next true unless tcs.is_a?(Array) && !tcs.empty?
+          next true if MessageShapes.valid_tool_calls(tcs).empty?
 
           blocks = m[:reasoning_blocks] || m["reasoning_blocks"]
-          !BaseFormatter.valid_reasoning_blocks(blocks).empty?
+          !MessageShapes.valid_reasoning_blocks(blocks).empty?
         end
       end
 

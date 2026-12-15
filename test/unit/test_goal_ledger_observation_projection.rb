@@ -226,6 +226,30 @@ class TestGoalLedgerObservationProjection < Minitest::Test
     assert_equal 1, rows[0][:tool_calls].size, "tool_calls pairing is preserved"
   end
 
+  # Issue #959: a junk-only tool_calls array carries no calls, so the
+  # banked assistant row keeps its thought/content; a valid Hash entry
+  # among junk still prunes.
+  def test_banked_assistant_with_junk_only_tool_calls_is_not_pruned
+    rows = [
+      { role: "assistant", content: "pondering", thought: "deep thinking trace", tool_calls: [42] },
+      tool_row("read_file", "file a contents"),
+      { role: "assistant", content: "updating state" }, ledger_row
+    ]
+    directive(deps, window: 1).apply!(rows)
+    assert_equal "pondering", rows[0][:content], "junk-only tool_calls must not prune banked assistant content"
+    assert rows[0].key?(:thought), "junk-only tool_calls must not prune banked assistant thought"
+
+    mixed = [
+      { role: "assistant", content: "I will read files", thought: "trace",
+        tool_calls: [{ "id" => "c1", "tool" => "read_file", "args" => {} }, 42] },
+      tool_row("read_file", "file a contents"),
+      { role: "assistant", content: "updating state" }, ledger_row
+    ]
+    directive(deps, window: 1).apply!(mixed)
+    assert_nil mixed[0][:content], "a valid Hash entry among junk still prunes"
+    refute mixed[0].key?(:thought)
+  end
+
   def test_assistant_unit_scan_is_linear_not_per_unit
     rows = Array.new(400) { |i| tool_row("read_file", "old observation #{i}") }
     rows << ledger_row

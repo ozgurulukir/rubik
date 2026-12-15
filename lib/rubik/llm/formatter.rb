@@ -111,13 +111,13 @@ module Rubik
       # the wire. Only emitted when the resolved profile sets
       # replay_reasoning — the Anthropic formatter is the sole consumer.
       # Only blocks passing the canonical validity rule
-      # (BaseFormatter.valid_reasoning_blocks) are emitted; a streamed
+      # (MessageShapes.valid_reasoning_blocks) are emitted; a streamed
       # thinking block whose signature never arrived is dropped here.
       def extract_reasoning_blocks(message, capabilities)
         return [] unless capabilities&.replay_reasoning
 
         blocks = message[:reasoning_blocks] || message["reasoning_blocks"]
-        BaseFormatter.valid_reasoning_blocks(blocks).map do |b|
+        MessageShapes.valid_reasoning_blocks(blocks).map do |b|
           b.each_with_object({}) { |(k, v), h| h[k.to_s] = v }
         end
       end

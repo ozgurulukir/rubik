@@ -146,6 +146,30 @@ class TestOrchestratorContinuationManager < Minitest::Test
                  "only the nudge-anchored block partial (and its nudge) is absorbed"
   end
 
+  # Issue #959: junk-only tool_calls carry no calls, so the anchored
+  # partial row still absorbs; a valid Hash entry keeps it.
+  def test_absorb_partial_rows_treats_junk_tool_calls_as_no_calls
+    [42, [], [42, "x", nil]].each do |shape|
+      manager = Rubik::Orchestrator::ContinuationManager.new
+      manager.handle_truncation(finish_reason: "length", text_resp: "partial", tool_calls: [], max_tokens: 4096)
+      history = [
+        { role: "assistant", content: "partial", tool_calls: shape },
+        { role: "user", content: "Your previous response was cut off because it reached the output token limit. Continue." }
+      ]
+      manager.absorb_partial_rows!(history)
+      assert_empty history, "shape #{shape.inspect} must absorb like no tool_calls"
+    end
+
+    manager = Rubik::Orchestrator::ContinuationManager.new
+    manager.handle_truncation(finish_reason: "length", text_resp: "partial", tool_calls: [], max_tokens: 4096)
+    history = [
+      { role: "assistant", content: "partial", tool_calls: [{ "id" => "c1", "tool" => "read_file", "args" => {} }, 42] },
+      { role: "user", content: "Your previous response was cut off because it reached the output token limit. Continue." }
+    ]
+    manager.absorb_partial_rows!(history)
+    assert_equal 2, history.size, "a valid Hash entry among junk keeps the partial row"
+  end
+
   def test_stitch_and_reset
     @manager.handle_truncation(
       finish_reason: "length",
