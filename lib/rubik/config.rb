@@ -211,11 +211,11 @@ module Rubik
     def model_spec(role = :default)
       role_str = role.to_s.downcase
       spec = fetch("models.#{role_str}")
-      return spec if spec.is_a?(Hash) && spec["provider"] && spec["name"]
+      return stripped_model_spec(spec) if spec.is_a?(Hash) && spec["provider"] && spec["name"] # issue #951: canonical stripped dup
 
       {
-        "provider" => fetch("model.provider", "ollama"),
-        "name" => fetch("model.name", "qwen2.5-coder:7b"),
+        "provider" => ascii_strip(fetch("model.provider", "ollama")),
+        "name" => ascii_strip(fetch("model.name", "qwen2.5-coder:7b")),
         "endpoint" => fetch("model.endpoint") || fetch("model.host", "http://localhost:11434")
       }
     end

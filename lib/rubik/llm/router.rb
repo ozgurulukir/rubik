@@ -83,11 +83,32 @@ module Rubik
                  else
                    failover_spec = failover_spec_for_key("ollama")
                    if failover_spec["name"].to_s.empty? && provider.respond_to?(:model)
-                     model = provider.model
-                     failover_spec["name"] = model.to_s.strip if model && !model.to_s.strip.empty?
+                     # Issue #951: Unicode-aware trim (NBSP-only models
+                     # are nameless, padded ones canonical) with the
+                     # guard on the normalized presence, not ASCII strip.
+                     normalized_model = Profiles.normalize_model_name(provider.model)
+                     failover_spec["name"] = normalized_model if normalized_model
                    end
                    failover_spec
                  end
+        end
+
+        # The routed spec name bypassed Registry normalization on the
+        # mainline path: NBSP-padded names reached the wire verbatim and
+        # whitespace-only names became a truthy "" model via Loop opts.
+        # Normalize here (falling back to the resolved provider's model,
+        # which FailoverProvider delegates to its primary) so limits and
+        # the returned model/spec always carry the canonical name. A
+        # nameless route keeps no "name" key, matching the failover seam.
+        normalized_model = Profiles.normalize_model_name(spec["name"])
+        normalized_model = Profiles.normalize_model_name(provider.model) if normalized_model.nil? && provider.respond_to?(:model)
+        if normalized_model != spec["name"]
+          spec = spec.dup
+          if normalized_model
+            spec["name"] = normalized_model
+          else
+            spec.delete("name")
+          end
         end
 
         context_limit = @registry.context_limit_for(spec["provider"], spec["name"])
@@ -95,7 +116,7 @@ module Rubik
 
         {
           provider: provider,
-          model: spec["name"],
+          model: normalized_model,
           role: role,
           spec: spec,
           context_limit: context_limit,
@@ -174,7 +195,8 @@ module Rubik
       def failover_spec_for_key(provider_key, registered = @registry.get(provider_key))
         spec = { "provider" => provider_key.to_s }
         model = registered.model if registered.respond_to?(:model)
-        spec["name"] = model.to_s.strip if model && !model.to_s.strip.empty?
+        normalized_model = Profiles.normalize_model_name(model)
+        spec["name"] = normalized_model if normalized_model
         spec
       end
 

@@ -102,7 +102,7 @@ module Rubik
       def model_spec(role = :default)
         role_str = role.to_s.downcase
         spec = fetch("models.#{role_str}")
-        return spec if spec.is_a?(Hash) && spec["provider"] && spec["name"]
+        return stripped_model_spec(spec) if spec.is_a?(Hash) && spec["provider"] && spec["name"] # issue #951: canonical stripped dup
 
         @parent.model_spec(role)
       end
