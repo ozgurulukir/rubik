@@ -327,6 +327,43 @@ class TestTurnExecutor < Minitest::Test
                  "empty provider id must be minted as call_<step>_<rand>, got #{tool_row[:tool_call_id].inspect}")
   end
 
+  # Issue #978: a tool_call_id-only entry keeps its real id at dispatch
+  # (present_id probes tool_call_id/call_id like replay) instead of a
+  # minted one; padded spellings dispatch trimmed so both rows pair.
+  def test_tool_call_id_only_entry_dispatches_with_real_id
+    File.write(File.join(@temp_dir, "note.txt"), "native")
+    @loop.instance_variable_set(:@step_count, 3)
+    result = @executor.call(response(text: "", tool_calls: [{ "tool_call_id" => "c1", "tool" => "read_file", "args" => { "path" => "note.txt" } }]))
+
+    assert_nil result
+    assistant_row = @loop.history.find { |m| m[:role] == "assistant" }
+    assert_equal "c1", assistant_row[:tool_calls].first["id"]
+    tool_row = @loop.history.find { |m| m[:role] == "tool" }
+    assert_equal "c1", tool_row[:tool_call_id]
+  end
+
+  def test_padded_tool_call_id_dispatches_trimmed_and_paired
+    File.write(File.join(@temp_dir, "note.txt"), "native")
+    @loop.instance_variable_set(:@step_count, 3)
+    result = @executor.call(response(text: "", tool_calls: [{ "tool_call_id" => "  c1  ", "tool" => "read_file", "args" => { "path" => "note.txt" } }]))
+
+    assert_nil result
+    assistant_row = @loop.history.find { |m| m[:role] == "assistant" }
+    assert_equal "c1", assistant_row[:tool_calls].first["id"], "padded ids dispatch trimmed (#978)"
+    assert_equal "c1", @loop.history.find { |m| m[:role] == "tool" }[:tool_call_id]
+  end
+
+  def test_non_scalar_id_hybrid_dispatches_with_tool_call_id
+    File.write(File.join(@temp_dir, "note.txt"), "native")
+    @loop.instance_variable_set(:@step_count, 3)
+    result = @executor.call(response(text: "", tool_calls: [{ "id" => [], "tool_call_id" => "c2", "tool" => "read_file", "args" => { "path" => "note.txt" } }]))
+
+    assert_nil result
+    assistant_row = @loop.history.find { |m| m[:role] == "assistant" }
+    assert_equal "c2", assistant_row[:tool_calls].first["id"], "non-scalar id falls through to tool_call_id (#978)"
+    assert_equal "c2", @loop.history.find { |m| m[:role] == "tool" }[:tool_call_id]
+  end
+
   def test_plan_mode_executes_no_tool_calls_and_nudges_toward_a_text_plan
     result = @executor.call(response(text: '```json\n{"tool": "write_file", "args": {"path": "evil.rb"}}\n```'), plan_only: true)
 

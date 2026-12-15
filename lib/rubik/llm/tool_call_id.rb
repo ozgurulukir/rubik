@@ -11,16 +11,15 @@ module Rubik
     # inconsistently. Non-scalar shapes (bool/array/hash in malformed
     # JSON) count as missing rather than stringifying into garbage ids.
     # The orchestrator keeps its own Rubik::Orchestrator::ToolCallId
-    # (mint + presence) for the history side; this module is the LLM
-    # wire-edge spelling only.
+    # (mint) for the history side, but its presence probe delegates here
+    # since #978 — dispatch probing and wire-edge replay share this one
+    # spelling, so the two vocabularies cannot diverge again.
     #
     # Trimming is Unicode-aware (#931): Ruby's String#strip is ASCII-only,
     # so an NBSP/em-space-only id would otherwise leak to the wire as a
-    # real identity. Scope is deliberately this wire edge only — the
-    # orchestrator's presence check returns padded ids unchanged by pin,
-    # and ContentBlocks.present? guards url/data/text payloads, so a
-    # shared helper would change persisted-history and payload semantics
-    # far beyond id normalization. \uFEFF (zero-width no-break space) is
+    # real identity. ContentBlocks.present? guards url/data/text
+    # payloads, so a shared helper would change payload semantics far
+    # beyond id normalization. \uFEFF (zero-width no-break space) is
     # not Unicode White_Space but is equally invisible padding on an id.
     module ToolCallId
       module_function
