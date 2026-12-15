@@ -163,7 +163,7 @@ module Rubik
 
         # Context-preserving reuse of a finished subagent (maestro persona).
         def self.handle_reuse(ctx, sup, id, words)
-          prompt = Array(words).join(" ").strip
+          prompt = Rubik::LLM::ToolCallId.trim_unicode_whitespace(Array(words).join(" ")).to_s
           # Issue #985: Unicode-trim blank check (id payload untouched).
           return ctx.out.puts "Usage: !subagents reuse <subagent_id> <new task prompt>" if Rubik::LLM::ToolCallId.trim_unicode_whitespace(id.to_s).to_s.empty? || prompt.empty?
 

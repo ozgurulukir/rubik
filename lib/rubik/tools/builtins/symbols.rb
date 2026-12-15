@@ -3,6 +3,7 @@
 require_relative "../base"
 require_relative "../../coeffects"
 require_relative "../symbol_tool_support"
+require_relative "../../llm/tool_call_id"
 
 module Rubik
   module Tools
@@ -36,9 +37,9 @@ module Rubik
       def execute(args = {})
         query, error = SymbolToolSupport.string_argument(args, "query", label: "query")
         return error if error
-        return ToolOutput.error("Query parameter is required.") if query.nil? || query.strip.empty?
 
-        query = query.strip
+        query = Rubik::LLM::ToolCallId.trim_unicode_whitespace(query.to_s).to_s
+        return ToolOutput.error("Query parameter is required.") if query.empty?
 
         smart_context, error = SymbolToolSupport.boolean_argument(args, "smart_context", label: "smart_context")
         return error if error
@@ -102,9 +103,9 @@ module Rubik
       def execute(args = {})
         path, error = SymbolToolSupport.string_argument(args, "file_path", aliases: ["path"], label: "file_path")
         return error if error
-        return ToolOutput.error("File path is required.") if path.nil? || path.strip.empty?
 
-        path = path.strip
+        path = Rubik::LLM::ToolCallId.trim_unicode_whitespace(path.to_s).to_s
+        return ToolOutput.error("File path is required.") if path.empty?
 
         graph = ast_graph
         return ToolOutput.error("AST graph is not available. Run '!context scan' to build the symbol index.") unless graph
@@ -152,9 +153,9 @@ module Rubik
       def execute(args = {})
         sym_name, error = SymbolToolSupport.string_argument(args, "symbol_name", aliases: ["symbol"], label: "symbol_name")
         return error if error
-        return ToolOutput.error("Symbol name is required.") if sym_name.nil? || sym_name.strip.empty?
 
-        sym_name = sym_name.strip
+        sym_name = Rubik::LLM::ToolCallId.trim_unicode_whitespace(sym_name.to_s).to_s
+        return ToolOutput.error("Symbol name is required.") if sym_name.empty?
 
         graph = ast_graph
         return ToolOutput.error("AST graph is not available. Run '!context scan' to build the symbol index.") unless graph
@@ -207,9 +208,9 @@ module Rubik
       def execute(args = {})
         sym_name, error = SymbolToolSupport.string_argument(args, "symbol_name", aliases: ["symbol"], label: "symbol_name")
         return error if error
-        return ToolOutput.error("Symbol name is required.") if sym_name.nil? || sym_name.strip.empty?
 
-        sym_name = sym_name.strip
+        sym_name = Rubik::LLM::ToolCallId.trim_unicode_whitespace(sym_name.to_s).to_s
+        return ToolOutput.error("Symbol name is required.") if sym_name.empty?
 
         graph = ast_graph
         return ToolOutput.error("AST graph is not available. Run '!context scan' to build the symbol index.") unless graph

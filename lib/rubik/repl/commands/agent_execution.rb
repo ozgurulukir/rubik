@@ -38,7 +38,7 @@ module Rubik
         private_class_method def self.register_plan_command(shell)
           shell.register_command("plan", description: "Formulate step-by-step plan for a task and ask for confirmation",
                                          usage: USAGE_PLAN) do |args, ctx|
-            task = args.join(" ").strip
+            task = Rubik::LLM::ToolCallId.trim_unicode_whitespace(args.join(" ")).to_s
             if task.empty?
               ctx.out.puts USAGE_PLAN
               next

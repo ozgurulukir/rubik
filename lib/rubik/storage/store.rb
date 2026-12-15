@@ -466,7 +466,16 @@ module Rubik
                 "tags must be strings — got #{tag.class} (#{tag.inspect}). " \
                 "Stringify the value before put, or pass an array of strings."
         end
-        list.reject { |t| t.strip.empty? }.uniq.sort
+        list.reject do |t|
+          trimmed_tag = Rubik::LLM::ToolCallId.trim_unicode_whitespace(t)
+          if trimmed_tag.nil?
+            raise ArgumentError,
+                  "tags must be valid UTF-8 strings — got invalid encoding for tag #{t.inspect}. " \
+                  "Stringify the value before put, or pass an array of strings."
+          end
+
+          trimmed_tag.empty?
+        end.uniq.sort
       end
 
       def normalize_links(links)

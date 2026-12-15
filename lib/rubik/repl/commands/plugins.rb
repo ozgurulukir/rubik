@@ -18,7 +18,10 @@ module Rubik
 
             storage = ctx.plugin_storage
 
-            args = args.split if args.is_a?(String)
+            if args.is_a?(String)
+              trimmed_args = Rubik::LLM::ToolCallId.trim_unicode_whitespace(args)
+              args = trimmed_args ? trimmed_args.split : []
+            end
             # Issue #985: subcommand through ProviderKey.normalize —
             # absent defaults to list, padded matches, blank -> unknown.
             subcommand = args[0].nil? ? "list" : Rubik::LLM::ProviderKey.normalize(args[0])
