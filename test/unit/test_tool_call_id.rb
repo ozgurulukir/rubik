@@ -58,6 +58,12 @@ class TestToolCallId < Minitest::Test
                  "a blank tool_call_id falls through to id"
     assert_equal "tc", Rubik::Orchestrator::ToolCallId.present_id({ "tool_call_id" => "tc", "id" => "plain" }),
                  "tool_call_id wins over id, mirroring extract_call_id precedence"
+    assert_equal "cc", Rubik::Orchestrator::ToolCallId.present_id({ "call_id" => "cc", "id" => "i" }),
+                 "call_id wins over id, mirroring extract_call_id precedence"
+    assert_equal "tc", Rubik::Orchestrator::ToolCallId.present_id({ "tool_call_id" => "tc", "call_id" => "cc" }),
+                 "tool_call_id wins over call_id, mirroring extract_call_id precedence"
+    assert_equal "sym", Rubik::Orchestrator::ToolCallId.present_id({ "id" => "str", id: "sym" }),
+                 "symbol twin wins over string twin within one spelling"
     assert_nil Rubik::Orchestrator::ToolCallId.present_id(nil)
     assert_nil Rubik::Orchestrator::ToolCallId.present_id("c1")
   end
@@ -65,6 +71,7 @@ class TestToolCallId < Minitest::Test
   # Issue #978: a non-scalar id counts as missing and falls through to
   # the next spelling instead of stringifying into a garbage history id.
   def test_present_id_falls_through_non_scalar_id_to_next_spelling
+    assert_equal "c1", Rubik::Orchestrator::ToolCallId.present_id({ "tool_call_id" => [], "id" => "c1" })
     assert_equal "c1", Rubik::Orchestrator::ToolCallId.present_id({ "id" => [], "tool_call_id" => "c1" })
     assert_equal "c1", Rubik::Orchestrator::ToolCallId.present_id({ "id" => {}, "tool_call_id" => "c1" })
     assert_equal "c1", Rubik::Orchestrator::ToolCallId.present_id({ "id" => true, "tool_call_id" => "c1" })
@@ -78,5 +85,10 @@ class TestToolCallId < Minitest::Test
 
     assert_nil Rubik::Orchestrator::ToolCallId.present_id({ "id" => invalid })
     assert_equal "c1", Rubik::Orchestrator::ToolCallId.present_id({ "id" => invalid, "tool_call_id" => "c1" })
+
+    interior_invalid = "a\xFFb".dup.force_encoding("UTF-8")
+
+    assert_nil Rubik::Orchestrator::ToolCallId.present_id({ "id" => interior_invalid })
+    assert_equal "c1", Rubik::Orchestrator::ToolCallId.present_id({ "tool_call_id" => interior_invalid, "id" => "c1" })
   end
 end
