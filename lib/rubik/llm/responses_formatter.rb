@@ -66,7 +66,7 @@ module Rubik
                 items << {
                   "type" => "function_call",
                   "call_id" => call_id,
-                  "name" => (tc["tool"] || tc[:tool]).to_s,
+                  "name" => (tc["tool"] || tc[:tool] || tc["name"] || tc[:name]).to_s,
                   "arguments" => arguments_string(tc["args"] || tc[:args])
                 }
               end

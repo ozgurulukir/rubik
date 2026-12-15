@@ -57,6 +57,18 @@ class TestLLMMessageShapes < Minitest::Test
     assert_equal [id_only], Shapes.history_tool_calls([42, {}, { "args" => {} }, id_only])
     assert_equal [id_only], Base.history_tool_calls([id_only])
 
+    # Issue #975: tool_call_id/call_id are identity spellings too —
+    # extract_call_id (formatter + sanitizer dedupe + seeded-seen)
+    # already resolves them, so a tool_call_id-only entry counts as
+    # tool-bearing exactly like an id-only entry (any-of predicate).
+    # Blank identity spellings still drop.
+    tool_call_id_only = { "tool_call_id" => "c1", "args" => {} }
+    call_id_only = { call_id: "c2", args: {} }
+    assert_equal [tool_call_id_only], Shapes.history_tool_calls([tool_call_id_only])
+    assert_equal [call_id_only], Shapes.history_tool_calls([call_id_only])
+    assert_equal [], Shapes.history_tool_calls([{ "tool_call_id" => "  ", "args" => {} }])
+    assert_equal [], Shapes.history_tool_calls([{ "call_id" => nil, "args" => {} }])
+
     assert_equal [], Shapes.history_tool_calls([{}])
     assert_equal [], Shapes.history_tool_calls([{ "id" => "  ", "tool" => nil, "name" => "" }])
     assert_equal [], Shapes.history_tool_calls("junk")

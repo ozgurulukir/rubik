@@ -61,17 +61,30 @@ module Rubik
       end
 
       # Post-parse/history validity (issue #969): a Hash entry counts as a
-      # call only when it carries a non-blank id/tool/name (either key
+      # call only when it carries a non-blank identity or name (either key
       # spelling). Malformed-inside shells ([{}], args-only Hashes) drop
       # here instead of rendering empty bullets, charging tokens, gluing
       # atomic units, or emitting nil-name wire calls. This predicate is
       # deliberately NOT folded into valid_tool_calls: that funnel also
       # serves wire parsing, where legitimate shapes carry no top-level
-      # id/tool/name yet — Ollama batch entries nest the name under
+      # identity/name yet — Ollama batch entries nest the name under
       # function.name, and OpenAI stream continuations may carry only an
       # index/arguments fragment the assembler completes later. History
       # and Response-boundary consumers narrow locally through here;
       # wire sites keep valid_tool_calls.
+      #
+      # Issue #975 decision: the identity spellings probed here mirror
+      # extract_call_id (formatter + sanitizer dedupe + seeded-seen), so
+      # a tool_call_id/call_id-only entry counts as tool-bearing exactly
+      # like an id-only entry. Dropping it instead manufactured orphan
+      # tool results (the following role:"tool" row survived pairing
+      # with a call that was never emitted). The any-of predicate is
+      # deliberately kept for id-only entries too (issue #965
+      # exemplars): narrowing to name-required would widen orphan
+      # generation to every id-only restored entry. Nameless identified
+      # entries therefore still emit a nil-name wire call at the
+      # formatters — the pre-existing id-only behavior, unchanged in
+      # kind by this widening.
       def history_tool_calls(tool_calls)
         valid_tool_calls(tool_calls).select { |tc| history_call?(tc) }
       end
@@ -79,7 +92,7 @@ module Rubik
       def history_call?(call)
         return false unless call.is_a?(Hash)
 
-        ["id", "tool", "name"].any? do |key|
+        ["id", "tool_call_id", "call_id", "tool", "name"].any? do |key|
           !ToolCallId.present(call[key]).nil? || !ToolCallId.present(call[key.to_sym]).nil?
         end
       end

@@ -67,6 +67,21 @@ class TestMessageSanitizer < Minitest::Test
     assert_equal "result-1", out[1][:content], "first outcome wins; the duplicate never reaches the wire"
   end
 
+  # Issue #975: a tool_call_id-only entry is tool-bearing like an
+  # id-only entry — the pair survives normalize (no manufactured
+  # orphan result) and the id claims seen exactly once, so a later
+  # duplicate row drops.
+  def test_tool_call_id_only_pair_survives_and_duplicate_row_drops
+    msgs = [
+      { role: "assistant", content: "", tool_calls: [{ "tool_call_id" => "c1", "args" => {} }] },
+      { role: "tool", tool_call_id: "c1", content: "result-1" },
+      { role: "assistant", content: nil, tool_calls: [{ "tool_call_id" => "c1", "args" => {} }] }
+    ]
+    out = Rubik::LLM::MessageSanitizer.normalize(msgs)
+    assert_equal(["assistant", "tool"], out.map { |m| m[:role] })
+    assert_equal [{ "tool_call_id" => "c1", "args" => {} }], out[0][:tool_calls]
+  end
+
   def test_duplicate_tool_calls_in_one_assistant_row_are_dropped
     msgs = [
       { role: "assistant", content: nil,

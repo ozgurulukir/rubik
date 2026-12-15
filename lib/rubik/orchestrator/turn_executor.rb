@@ -145,7 +145,7 @@ module Rubik
 
         raw_calls.map.with_index do |tc, idx|
           id = ToolCallId.present_id(tc) || channel.mint_call_id(idx)
-          name = tc["tool"] || tc[:tool]
+          name = tc["tool"] || tc[:tool] || tc["name"] || tc[:name]
           normalize_one_tool_call(tc, id, name)
         end
       end

@@ -31,7 +31,7 @@ module Rubik
               fn_args = tc["args"] || tc[:args] || {}
               {
                 "function" => {
-                  "name" => tc["tool"] || tc[:tool],
+                  "name" => tc["tool"] || tc[:tool] || tc["name"] || tc[:name],
                   "arguments" => fn_args
                 }
               }

@@ -394,6 +394,12 @@ class TestLLMProviderEdgeHardening < Minitest::Test
     # too; id-only entries stay (any-of id/tool/name).
     assert_equal [], Response.new(text: "hi", tool_calls: [{}]).tool_calls
     assert_equal [{ "id" => "c1" }], Response.new(text: "hi", tool_calls: [{ "id" => "c1" }]).tool_calls
+
+    # Issue #975: tool_call_id/call_id identity spellings stay too —
+    # the same any-of identity set extract_call_id resolves.
+    assert_equal [{ "tool_call_id" => "c1", "args" => {} }],
+                 Response.new(text: "hi", tool_calls: [{ "tool_call_id" => "c1", "args" => {} }]).tool_calls
+    assert_equal [{ call_id: "c1" }], Response.new(text: "hi", tool_calls: [{ call_id: "c1" }]).tool_calls
   end
 
   def test_stream_fallback_tolerates_junk_tool_calls_in_response

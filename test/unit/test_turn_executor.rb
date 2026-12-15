@@ -459,6 +459,20 @@ class TestTurnExecutor < Minitest::Test
     assert_equal "read_file", calls.first["tool"]
   end
 
+  # Issue #975: the "name" spelling is a name like "tool" at dispatch
+  # too (mirroring BaseProvider's stream fallback), so a name-only
+  # entry that survives the history predicate dispatches by that name
+  # instead of burning an invalid-tool strike on a nil name.
+  def test_normalize_tool_calls_accepts_name_spelling
+    channel = @executor.channel
+    channel.define_singleton_method(:raw_tool_calls) do |_res|
+      [{ "id" => "c1", "name" => "read_file", "args" => { "path" => "note.txt" } }]
+    end
+    calls = @executor.send(:normalize_tool_calls, Object.new, "")
+    assert_equal 1, calls.size
+    assert_equal "read_file", calls.first["tool"]
+  end
+
   def test_unstreamed_tool_turn_passes_false_streamed_flag_to_llm_thought
     File.write(File.join(@temp_dir, "note.txt"), "hello")
     res = Rubik::LLM::Response.new(
