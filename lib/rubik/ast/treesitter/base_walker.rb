@@ -21,12 +21,12 @@ module Rubik
           @lines ||= @code.lines
         end
 
-        def extract_lines(start_line, end_line)
-          return "" if lines.empty?
+        def walk(root_node)
+          symbols = []
+          return symbols unless root_node
 
-          s_idx = [start_line - 1, 0].max
-          e_idx = [end_line - 1, lines.size - 1].min
-          lines[s_idx..e_idx]&.join || ""
+          walk_children(root_node, symbols)
+          symbols
         end
 
         def text_for(node)

@@ -24,6 +24,17 @@ module Rubik
       def body_loader_for(start_line, end_line)
         LOADER_FACTORY.build(extract_lines(start_line, end_line))
       end
+
+      def extract_lines(start_line, end_line)
+        src_lines = respond_to?(:lines, true) ? lines : @lines
+        return "" if src_lines.nil? || src_lines.empty?
+
+        s_idx = [start_line - 1, 0].max
+        e_idx = [end_line - 1, src_lines.size - 1].min
+        return "" if e_idx < s_idx
+
+        src_lines[s_idx..e_idx]&.join || ""
+      end
     end
   end
 end

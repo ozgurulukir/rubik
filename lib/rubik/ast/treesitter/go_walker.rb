@@ -6,14 +6,6 @@ module Rubik
   module AST
     module TreeSitter
       class GoWalker < BaseWalker
-        def walk(root_node)
-          symbols = []
-          return symbols unless root_node
-
-          walk_children(root_node, symbols)
-          symbols
-        end
-
         private
 
         def walk_children(node, symbols, depth: 0)

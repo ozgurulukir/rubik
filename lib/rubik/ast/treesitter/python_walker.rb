@@ -8,17 +8,9 @@ module Rubik
       class PythonWalker < BaseWalker
         DOCSTRING_KINDS = ["docstring", "string"].freeze
 
-        def walk(root_node)
-          symbols = []
-          return symbols unless root_node
-
-          walk_children(root_node, symbols, nil)
-          symbols
-        end
-
         private
 
-        def walk_children(node, symbols, current_class, depth: 0)
+        def walk_children(node, symbols, current_class = nil, depth: 0)
           return if depth > 50
 
           (0...node.named_child_count).each do |i|

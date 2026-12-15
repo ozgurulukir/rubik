@@ -22,14 +22,6 @@ module Rubik
         DECL_KINDS = ["Decl", "variable_declaration", "function_declaration"].freeze
         private_constant :DECL_KINDS
 
-        def walk(root_node)
-          symbols = []
-          return symbols unless root_node
-
-          walk_children(root_node, symbols)
-          symbols
-        end
-
         private
 
         # Zig represents a method receiver as the prefix of a SuffixExpr while

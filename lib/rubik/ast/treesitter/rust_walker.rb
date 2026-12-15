@@ -6,17 +6,9 @@ module Rubik
   module AST
     module TreeSitter
       class RustWalker < BaseWalker
-        def walk(root_node)
-          symbols = []
-          return symbols unless root_node
-
-          walk_children(root_node, symbols, nil)
-          symbols
-        end
-
         private
 
-        def walk_children(node, symbols, impl_type, depth: 0)
+        def walk_children(node, symbols, impl_type = nil, depth: 0)
           return if depth > 50
 
           (0...node.named_child_count).each do |i|

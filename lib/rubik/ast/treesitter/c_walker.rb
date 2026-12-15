@@ -43,20 +43,12 @@ module Rubik
           "identifier", "field_identifier", "type_identifier", "destructor_name", "operator_name"
         ].freeze
 
-        def walk(root_node)
-          symbols = []
-          return symbols unless root_node
-
-          walk_children(root_node, symbols, [], member: false)
-          symbols
-        end
-
         private
 
         # `scope` is the enclosing declaration path (namespaces, then the
         # innermost class, outermost first); `member` marks a class body so
         # declarations are read as member declarations.
-        def walk_children(node, symbols, scope, member:, depth: 0)
+        def walk_children(node, symbols, scope = [], member: false, depth: 0)
           return if depth > 50
 
           (0...node.named_child_count).each do |i|

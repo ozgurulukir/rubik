@@ -109,12 +109,6 @@ module Rubik
 
         @lines.size
       end
-
-      def extract_lines(start_line, end_line)
-        s_idx = [start_line - 1, 0].max
-        e_idx = [end_line - 1, @lines.size - 1].min
-        @lines[s_idx..e_idx].join
-      end
     end
   end
 end
