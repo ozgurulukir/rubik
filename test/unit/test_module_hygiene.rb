@@ -96,7 +96,9 @@ class TestModuleHygiene < Minitest::Test
     # wizard's first-run-offer knob joined the sections; the file keeps
     # its one-block-per-subsystem shape.
     assert line_count("config/defaults.rb") < 290, "config/defaults.rb must stay under 290 lines"
-    assert line_count("config/deep_ops.rb") < 180, "config/deep_ops.rb must stay under 180 lines"
+    # 185 (was 180): issue #985 routes the operator-only key predicates
+    # through ToolCallId.trim_unicode_whitespace (require + invalid guards).
+    assert line_count("config/deep_ops.rb") < 185, "config/deep_ops.rb must stay under 185 lines"
     assert line_count("config/store.rb") < 200, "config/store.rb must stay under 200 lines"
     assert line_count("config/model_catalog.rb") < 200, "config/model_catalog.rb must stay under 200 lines"
   end

@@ -500,7 +500,12 @@ module Rubik
         # mutation of its own keys. The broker itself never mutates mode or
         # envelope; only an operator-authored config write can.
         def self.brokered_operator_only_write_approved?(key, ctx)
-          k = key.to_s.strip
+          # Issue #985: Unicode trim only (keys are case-sensitive); nil/blank
+          # returns false BEFORE the security check and broker consult, so an
+          # NBSP-padded "security.x" can never reach the broker.
+          k = Rubik::LLM::ToolCallId.trim_unicode_whitespace(key.to_s)
+          return false if k.nil? || k.empty?
+
           return false if k == "security" || k.start_with?("security.")
 
           broker = Rubik::Security::ApprovalBroker.from_config(
@@ -577,7 +582,9 @@ module Rubik
               ctx.out.puts "Global Config  : #{ctx.config.global_config_path} (exists: #{File.exist?(ctx.config.global_config_path)})"
               ctx.out.puts "Project Config : #{ctx.config.project_config_path} (exists: #{File.exist?(ctx.config.project_config_path)})"
             elsif sub == "get"
-              key = clean_args[1]
+              # Issue #985: same one-time Unicode trim as set (trim only, never
+              # downcased), so a padded key reads the real key it would write.
+              key = Rubik::LLM::ToolCallId.trim_unicode_whitespace(clean_args[1].to_s)
               if key.nil? || key.empty?
                 ctx.out.puts "Usage: !config get <key>"
               else
@@ -589,7 +596,11 @@ module Rubik
                 end
               end
             elsif sub == "set"
-              key = clean_args[1]
+              # Issue #985: normalize the key ONCE (Unicode trim only — keys are
+              # case-sensitive, never downcased); gate, broker, config.set and
+              # the echo all share this one value, so a padded key can neither
+              # slip past the gate nor write a shadow segment. Nil/blank -> usage.
+              key = Rubik::LLM::ToolCallId.trim_unicode_whitespace(clean_args[1].to_s)
               val = clean_args[2..]&.join(" ")
               if key.nil? || key.empty? || val.nil? || val.empty?
                 ctx.out.puts "Usage: !config set <key> <val> [--project|--global]"
@@ -607,9 +618,12 @@ module Rubik
               else
                 begin
                   res = ctx.config.set(key, val, persist: scope)
-                rescue ArgumentError => e
+                rescue ArgumentError, EncodingError => e
                   # Schema coercion raises before any mutation; keep the
                   # error inside the command instead of escaping the REPL.
+                  # EncodingError: invalid-UTF8 values trip the coercion
+                  # layer's ASCII strip (Encoding::CompatibilityError)
+                  # before its ArgumentError validation (issue #985).
                   ctx.out.puts "Error: #{e.message}"
                   next
                 end
