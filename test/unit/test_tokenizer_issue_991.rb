@@ -93,4 +93,34 @@ class TestTokenizerIssue991 < Minitest::Test
     assert_equal :command, parsed.type
     assert_equal "help", parsed.command_name
   end
+
+  # ── SubagentsRender extraction smoke ─────────────────────────────────
+  def test_subagents_render_list_empty_and_status_blank_id
+    out = StringIO.new
+    ctx = Object.new
+    ctx.define_singleton_method(:out) { out }
+    sup = Object.new
+    sup.define_singleton_method(:list) { [] }
+    sup.define_singleton_method(:active_count) { 0 }
+
+    Rubik::REPL::Commands::SubagentsRender.render_list(ctx, sup)
+    assert_includes out.string, "No subagents currently running or tracked."
+
+    Rubik::REPL::Commands::SubagentsRender.render_status(ctx, sup, "  ")
+    assert_includes out.string, "Usage: !subagents status <subagent_id>"
+  end
+
+  def test_subagents_render_types_header
+    out = StringIO.new
+    ctx = Object.new
+    ctx.define_singleton_method(:out) { out }
+    registry = Object.new
+    registry.define_singleton_method(:list) { [] }
+    sup = Object.new
+    sup.define_singleton_method(:type_registry) { registry }
+
+    Rubik::REPL::Commands::SubagentsRender.render_types(ctx, sup)
+
+    assert_includes out.string, "Available Subagent Archetypes (0)"
+  end
 end
