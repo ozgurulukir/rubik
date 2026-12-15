@@ -511,6 +511,8 @@ class TestReplIssueFixes687688689 < Minitest::Test
       assert_equal ["customprov", ""], mod.parse_model_args(shape, ctx),
                    "shape #{shape.inspect} must resolve to the configured default"
     end
+    assert_equal ["ollama", ""], mod.parse_model_args(invalid, nil),
+                 "nil ctx must not raise on an invalid wholesale String"
     assert_equal ["customprov", ""], mod.parse_model_target(nil, ctx)
     assert_equal ["customprov", ""], mod.parse_model_target("", ctx)
   end
@@ -553,6 +555,8 @@ class TestReplIssueFixes687688689 < Minitest::Test
       ["route", invalid] => "Usage: !model route",
       [invalid] => "Unknown !model form",
       [invalid, "llama3"] => "Unknown !model form",
+      [""] => "Unknown !model form",
+      ["\u00A0"] => "Unknown !model form",
       ["add", "testprov", "m2", "--context=#{invalid}"] => "Error: --context must be a positive integer."
     }.each do |args, expected|
       reset_out
@@ -577,6 +581,81 @@ class TestReplIssueFixes687688689 < Minitest::Test
     reset_out
     handler.call(["add-model", "testprov", "m2", "--context=#{invalid}"], ctx)
     assert_includes @out.string, "Error: --context must be a positive integer.", @out.string
+  end
+
+  # A blank model name must be refused with usage, never persisted as
+  # name: "" — for both the set-role form and the provider switch form
+  # (ollama is a registered provider in this setup, so the switch form
+  # reaches handle_switch_default_model). A provider-alone switch with a
+  # non-empty registry default model still succeeds.
+  def test_model_handlers_refuse_blank_model_names_without_mutating_config
+    @shell.agent_caller = false
+    ctx = Rubik::REPL::CommandContext.new(@shell)
+    handler = @shell.commands["model"][:handler]
+    before_fast = @config.model_spec(:fast)["name"]
+    before_default = @config.model_spec(:default)["name"]
+
+    reset_out
+    handler.call(["set", "fast", ""], ctx)
+    assert_includes @out.string, "Usage: !model set", @out.string
+    assert_equal before_fast, @config.model_spec(:fast)["name"]
+
+    reset_out
+    handler.call(["set", "fast", "\u00A0"], ctx)
+    assert_includes @out.string, "Usage: !model set", @out.string
+    assert_equal before_fast, @config.model_spec(:fast)["name"]
+
+    reset_out
+    handler.call(["ollama", ""], ctx)
+    assert_includes @out.string, "Usage: !model [<provider>] <model_name>", @out.string
+    assert_equal before_default, @config.model_spec(:default)["name"]
+
+    reset_out
+    handler.call(["ollama"], ctx)
+    assert_includes @out.string, "Switched default model to ollama/", @out.string
+    refute_includes @out.string, "Usage: !model"
+    assert_equal before_default, @config.model_spec(:default)["name"]
+  end
+
+  # Issue #982: !provider add --context= goes through delete_prefix, so an
+  # invalid suffix is refused instead of raising from split. An invalid
+  # --key= suffix is extracted the same way (before --context handling),
+  # so it likewise reaches the refusal instead of raising ArgumentError.
+  def test_provider_add_refuses_invalid_context_flag_without_raising
+    @shell.agent_caller = false
+    ctx = Rubik::REPL::CommandContext.new(@shell)
+    handler = @shell.commands["provider"][:handler]
+    invalid = "4096\xFF".dup.force_encoding("UTF-8")
+
+    reset_out
+    handler.call(["add", "testprovctx", "openai", "https://api.example.com/v1", "--context=#{invalid}"], ctx)
+    assert_includes @out.string, "Error: --context must be a positive integer.", @out.string
+    assert_nil @config.provider_spec("testprovctx")
+
+    reset_out
+    handler.call(["add", "testprovctx2", "openai", "https://api.example.com/v1", "--key=#{invalid}", "--context=#{invalid}"], ctx)
+    assert_includes @out.string, "Error: --context must be a positive integer.", @out.string
+    assert_nil @config.provider_spec("testprovctx2")
+  end
+
+  # delete_prefix extraction preserves "=" inside flag values, identical
+  # to split("=", 2).last for valid input (both --key= and --api-key=).
+  def test_provider_add_preserves_equals_in_key_and_model_flags
+    @shell.agent_caller = false
+    ctx = Rubik::REPL::CommandContext.new(@shell)
+    handler = @shell.commands["provider"][:handler]
+
+    reset_out
+    handler.call(["add", "testproveq", "openai", "https://api.example.com/v1", "--key=abc=def", "--model=m=1"], ctx)
+    assert_includes @out.string, "Successfully added provider 'testproveq'", @out.string
+    assert_equal "abc=def", @config.provider_spec("testproveq")["api_key"]
+    assert_equal [{ "name" => "m=1", "context_limit" => 32_768 }], @config.provider_spec("testproveq")["models"]
+
+    reset_out
+    handler.call(["add", "testproveq2", "openai", "https://api.example.com/v1", "--api-key=xyz=1=2", "--model=n=2"], ctx)
+    assert_includes @out.string, "Successfully added provider 'testproveq2'", @out.string
+    assert_equal "xyz=1=2", @config.provider_spec("testproveq2")["api_key"]
+    assert_equal [{ "name" => "n=2", "context_limit" => 32_768 }], @config.provider_spec("testproveq2")["models"]
   end
 
   def test_mcp_unknown_servers_report_not_found

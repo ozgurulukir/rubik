@@ -130,15 +130,16 @@ module Rubik
           # Encoding::CompatibilityError on invalid input and lets NBSP
           # padding leak into model names; normalize_model_name counts
           # invalid/blank as missing instead.
-          # Issue #982: a blank/invalid wholesale String delegates to
-          # parse_model_target like the equivalent Array shape, so both
-          # resolve to the configured default provider — no shape may
-          # fall back to a hardcoded provider the other shape avoids.
+          # Issue #982: a blank/invalid wholesale String resolves directly
+          # to the configured default provider (what parse_model_target
+          # yields for blank/invalid targets) — no shape may fall back to a
+          # hardcoded provider the other shape avoids, and a nil ctx must
+          # not dereference llm_registry inside parse_model_target.
           if clean_args.is_a?(Array)
             clean_array = clean_args
           else
             text = Rubik::LLM::Profiles.normalize_model_name(clean_args.to_s)
-            return parse_model_target(clean_args.to_s, ctx) if text.nil?
+            return [default_provider_name(ctx), ""] if text.nil?
 
             clean_array = text.split(/\s+/)
           end
@@ -301,6 +302,11 @@ module Rubik
             ctx.out.puts "Usage: !model set <default|fast|advanced> [<provider>] <model_name> [--project|--global]"
           else
             prov, mod = parse_model_args(model_args, ctx)
+            if mod.nil? || mod.empty?
+              ctx.out.puts "Usage: !model set <default|fast|advanced> [<provider>] <model_name> [--project|--global]"
+              return
+            end
+
             res = ctx.config.set_model_spec(role, provider: prov, name: mod, persist: scope)
             ctx.resync_llm_route!
             return if Base.report_persist_failure(ctx, res, scope)
@@ -312,6 +318,11 @@ module Rubik
 
         private_class_method def self.handle_switch_default_model(clean_args, ctx, scope)
           prov, mod = parse_model_args(clean_args, ctx)
+          if mod.nil? || mod.empty?
+            ctx.out.puts "Usage: !model [<provider>] <model_name> [--project|--global]"
+            return
+          end
+
           res = ctx.config.set_model_spec(:default, provider: prov, name: mod, persist: scope)
           ctx.resync_llm_route!
           return if Base.report_persist_failure(ctx, res, scope)

@@ -146,9 +146,11 @@ module Rubik
           model_arg = clean_args.find { |a| a.start_with?("--model=") }
           context_arg = clean_args.find { |a| a.start_with?("--context=") }
 
-          api_key = key_arg&.split("=", 2)&.last
-          key_env = key_env_arg&.split("=", 2)&.last
-          m_name = model_arg ? model_arg.split("=", 2).last : "default"
+          # Issue #982: delete_prefix, not split — split raises
+          # ArgumentError on an invalid-UTF-8 suffix.
+          api_key = key_arg&.delete_prefix("--api-key=")&.delete_prefix("--key=")
+          key_env = key_env_arg&.delete_prefix("--key-env=")
+          m_name = model_arg ? model_arg.delete_prefix("--model=") : "default"
           c_limit = 32_768
           if context_arg
             # Issue #982: delete_prefix, not split — split raises
