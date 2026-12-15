@@ -358,6 +358,18 @@ class TestModuleHygiene < Minitest::Test
     assert line_count("sandbox/driver/docker.rb") < 140, "docker.rb must stay under 140 lines"
   end
 
+  def test_llm_module_hygiene
+    # Issue #940: the three dialect formatters moved out of formatter.rb
+    # into formatter/{openai,anthropic,ollama}.rb (ResponsesFormatter /
+    # collision_ids precedent); formatter.rb keeps BaseFormatter plus the
+    # self-requires so `require "rubik/llm/formatter"` is unchanged. The
+    # 400 caps keep the dialects from re-accumulating into one file.
+    assert line_count("llm/formatter.rb") < 400, "formatter.rb must stay the BaseFormatter home under 400 lines"
+    assert line_count("llm/formatter/openai.rb") < 400, "formatter/openai.rb must stay under 400 lines"
+    assert line_count("llm/formatter/anthropic.rb") < 400, "formatter/anthropic.rb must stay under 400 lines"
+    assert line_count("llm/formatter/ollama.rb") < 400, "formatter/ollama.rb must stay under 400 lines"
+  end
+
   private
 
   def lib_root
