@@ -295,7 +295,10 @@ module Rubik
       end
 
       def execute(args = {})
-        cmd = (args["command"] || args[:command]).to_s.strip
+        # Issue #991: trim through the Unicode leaf BEFORE any ASCII
+        # strip/split — invalid UTF-8 counts as "" (clean refusal)
+        # instead of raising Encoding::CompatibilityError here.
+        cmd = Rubik::LLM::ToolCallId.trim_unicode_whitespace((args["command"] || args[:command]).to_s).to_s
         return ToolOutput.error("No command provided.") if cmd.empty?
         return ToolOutput.error("REPL shell is not connected.") unless @shell
 
@@ -305,34 +308,41 @@ module Rubik
         # Issue #985: same normalization as the human dispatch path — an
         # NBSP-padded "!quit\u00A0" still hits the session-control block
         # below instead of slipping past it to execute_input.
-        base_cmd = Rubik::LLM::ProviderKey.normalize(cmd.split.first).delete_prefix("!")
+        first_token = cmd.split.first.to_s
+        base_cmd = Rubik::LLM::ProviderKey.normalize(first_token).delete_prefix("!")
 
-        if REDIRECT_MAP.key?(base_cmd)
-          return ToolOutput.error("Notice: Please use native tool '#{REDIRECT_MAP[base_cmd]}' directly instead of exec_repl_command('#{cmd}'). " \
+        # Issue #990: human dispatch resolves plugin aliases before
+        # lookup (REPL::InputExecution), so every guard below must see
+        # the RESOLVED name — else an alias to "quit"/a redirect/human-
+        # only target slips past and execute_input runs its handler.
+        resolved_cmd = resolve_command_alias(base_cmd)
+
+        if REDIRECT_MAP.key?(resolved_cmd)
+          return ToolOutput.error("Notice: Please use native tool '#{REDIRECT_MAP[resolved_cmd]}' directly instead of exec_repl_command('#{cmd}'). " \
                                   "REPL commands are not suitable for autonomous tool invocation for this action.")
         end
 
-        if SESSION_CONTROL_COMMANDS.include?(base_cmd)
-          return ToolOutput.error("Blocked: '!#{base_cmd}' would terminate or reset the user's interactive session and is reserved " \
+        if SESSION_CONTROL_COMMANDS.include?(resolved_cmd)
+          return ToolOutput.error("Blocked: '!#{resolved_cmd}' would terminate or reset the user's interactive session and is reserved " \
                                   "for the human operator. Continue your task with native tools and call the 'finish' tool when done.")
         end
 
         # Prevent recursive loops of plan/goal inside plan/goal; steer back to the loop contract
-        if ["plan", "goal"].include?(base_cmd)
-          return ToolOutput.error("Nested #{cmd.split.first} invocation inside tool call is blocked. You are already running inside " \
+        if ["plan", "goal"].include?(resolved_cmd)
+          return ToolOutput.error("Nested #{first_token} invocation inside tool call is blocked. You are already running inside " \
                                   "the agent loop: continue the current task with native tools and call the 'finish' tool when the goal is complete.")
         end
 
-        meta = @shell.commands[base_cmd]
+        meta = @shell.commands[resolved_cmd]
         if meta.nil?
-          return ToolOutput.error("Unknown REPL command '!#{base_cmd}'. Rubik does not have a '!#{base_cmd}' command. " \
+          return ToolOutput.error("Unknown REPL command '!#{resolved_cmd}'. Rubik does not have a '!#{resolved_cmd}' command. " \
                                   "To explore files, read code, or perform a review, use direct tools " \
                                   "('list_files', 'read_file', 'search_symbols', 'get_outline') instead of REPL commands.")
         end
 
         # Fail-closed allowlist: any audience value outside this set stays unpublished and un-invokable.
         unless [:agent, :both].include?(meta[:audience])
-          return ToolOutput.error("Notice: '!#{base_cmd}' is reserved for the human operator (#{meta[:description].to_s.downcase}). " \
+          return ToolOutput.error("Notice: '!#{resolved_cmd}' is reserved for the human operator (#{meta[:description].to_s.downcase}). " \
                                   "For file, code, test, and shell operations use your direct tools instead.")
         end
 
@@ -348,6 +358,21 @@ module Rubik
           @shell.agent_caller = prev_caller if has_setter
         end
         output_str.empty? ? "Command #{cmd} executed with no output." : output_str
+      end
+
+      private
+
+      # Plugin manager is exposed only via the CommandContext coeffect
+      # seam (ServiceCatalog reader:false); doubles keep the spelling.
+      def resolve_command_alias(base_cmd)
+        manager = nil
+        if @shell.respond_to?(:plugin_manager)
+          manager = @shell.plugin_manager
+        elsif @shell.respond_to?(:command_context)
+          ctx = @shell.command_context
+          manager = ctx.plugin_manager if ctx.respond_to?(:plugin_manager)
+        end
+        manager ? manager.resolve_alias(base_cmd) : base_cmd
       end
     end
   end
