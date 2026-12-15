@@ -25,6 +25,43 @@ class TestPromptRepair698Hardening < Minitest::Test
     assert_equal [42], units.last
   end
 
+  # Issue #949: junk tool_calls must not crash atomic grouping, and must
+  # not glue the following tool row into the assistant unit.
+  def test_group_atomic_units_treats_junk_tool_calls_as_no_calls
+    [42, "junk", [42, "x", nil]].each do |shape|
+      history = [
+        { role: "assistant", content: "hi", tool_calls: shape },
+        { role: "tool", content: "result" }
+      ]
+      units = Rubik::Prompt::ContextCompactor.group_atomic_units(history)
+      assert_equal 2, units.size, "shape #{shape.inspect} must not group atomically"
+    end
+
+    valid = { "id" => "t1" }
+    history = [
+      { role: "assistant", content: "hi", tool_calls: [valid, "junk"] },
+      { role: "tool", content: "result" }
+    ]
+    units = Rubik::Prompt::ContextCompactor.group_atomic_units(history)
+    assert_equal 1, units.size, "a valid Hash entry among junk still groups atomically"
+    assert_equal history, units.first
+  end
+
+  # Issue #949: junk tool_calls add zero tokens and never raise.
+  def test_estimate_message_treats_junk_tool_calls_as_zero_tokens
+    bare = Rubik::Prompt::TokenEstimator.estimate_message({ role: "assistant", content: "hi" })
+    [42, "junk", [42, "x", nil]].each do |shape|
+      est = Rubik::Prompt::TokenEstimator.estimate_message({ role: "assistant", content: "hi", tool_calls: shape })
+      assert_equal bare, est, "shape #{shape.inspect} must add 0 tokens"
+    end
+
+    valid = { "id" => "t1" }
+    with_valid = Rubik::Prompt::TokenEstimator.estimate_message({ role: "assistant", content: "hi", tool_calls: [valid] })
+    mixed = Rubik::Prompt::TokenEstimator.estimate_message({ role: "assistant", content: "hi", tool_calls: [valid, "junk", 42, nil] })
+    assert_equal with_valid, mixed, "non-Hash entries add nothing beside a valid call"
+    assert_operator with_valid, :>, bare
+  end
+
   def test_compact_history_survives_junk_rows_in_restored_history
     history = [
       "junk",

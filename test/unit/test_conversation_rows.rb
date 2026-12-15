@@ -131,6 +131,23 @@ class TestConversationRows < Minitest::Test
     assert_equal [{ type: "thinking", thinking: "t", signature: "s" }], symbol_keyed[:reasoning_blocks]
   end
 
+  # Issue #949: junk tool_calls (scalar / non-Hash entries) degrade to no
+  # calls instead of raising NoMethodError on #empty? or leaking verbatim.
+  def test_sanitize_drops_junk_tool_calls
+    [42, "junk", [42, "x", nil]].each do |shape|
+      row = Rows.sanitize_dialogue_turn({ role: "assistant", content: "hi", tool_calls: shape })
+      assert_equal({ role: "assistant", content: "hi" }, row, "shape #{shape.inspect} must degrade to no calls")
+    end
+
+    valid = { "id" => "t1" }
+    mixed = Rows.sanitize_dialogue_turn({ role: "assistant", content: "hi", tool_calls: [valid, "junk", 42, nil] })
+    assert_equal [valid], mixed[:tool_calls]
+
+    # Junk calls do not keep an otherwise-empty row alive.
+    assert_nil Rows.sanitize_dialogue_turn({ role: "assistant", content: "", tool_calls: 42 })
+    assert_nil Rows.sanitize_dialogue_turn({ role: "assistant", content: "", tool_calls: "junk" })
+  end
+
   # B2/S9/S10: non-String text values escape via to_s; symbol-keyed text
   # blocks are rebuilt with stringified keys (no unescaped :text twin);
   # String entries wrap as escaped text blocks, other non-Hash entries drop.

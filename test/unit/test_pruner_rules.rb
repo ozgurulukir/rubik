@@ -300,6 +300,30 @@ class TestPrunerRules < Minitest::Test
     assert_equal "[user] ", brief.render_row({ role: "user", content: [{ "type" => "image", "data" => "AAAA" }] })
   end
 
+  # Issue #949: junk tool_calls render no suffix and never raise.
+  def test_brief_renders_junk_tool_calls_without_suffix
+    brief = Rubik::REPL::Pruner::Brief
+    [42, "junk", [42, "x", nil]].each do |shape|
+      assert_equal "[assistant] hi",
+                   brief.render_row({ role: "assistant", content: "hi", tool_calls: shape }),
+                   "shape #{shape.inspect} must render no tool_calls suffix"
+    end
+    assert_equal "[assistant] (tool_calls: calc) hi",
+                 brief.render_row({ role: "assistant", content: "hi", tool_calls: [{ "tool" => "calc" }, "junk"] })
+  end
+
+  # Issue #949: junk tool_calls canonicalize to "" (no calls) instead of
+  # leaking the scalar's to_s into the unit digest input.
+  def test_tool_calls_json_drops_junk_tool_calls
+    [42, "junk", [42, "x", nil]].each do |shape|
+      row = { role: "assistant", content: "hi", tool_calls: shape }
+      assert_equal "", Rubik::REPL::Pruner::Rules.tool_calls_json(row), "shape #{shape.inspect} must canonicalize empty"
+      assert_equal "", Rubik::REPL::Pruner::Rules.canonical_row(row)["tool_calls"]
+    end
+    mixed = { role: "assistant", content: "hi", tool_calls: [{ "tool" => "calc" }, "junk"] }
+    assert_equal '[{"tool":"calc"}]', Rubik::REPL::Pruner::Rules.tool_calls_json(mixed)
+  end
+
   def test_brief_budget_scales_with_the_ceiling_for_large_context_models
     # Review 2026-10-09: 128k-bağlamlı modellerde sabit 200k brif her denemeyi
     # reddediyordu — bütçe tavanla ölçeklenir (zemin 200k).

@@ -2,6 +2,7 @@
 
 require "json"
 require_relative "../platform"
+require_relative "../llm/message_shapes"
 require_relative "conversation_rows"
 
 module Rubik
@@ -36,9 +37,8 @@ module Rubik
           tokens += estimate_text(content)
         end
 
-        if (tool_calls = ConversationRows.value_of(msg, :tool_calls)) && !tool_calls.empty?
-          tokens += estimate_text(serialize_for_estimation(tool_calls))
-        end
+        tool_calls = Rubik::LLM::MessageShapes.valid_tool_calls(ConversationRows.value_of(msg, :tool_calls))
+        tokens += estimate_text(serialize_for_estimation(tool_calls)) unless tool_calls.empty?
 
         if (tool_call_id = ConversationRows.value_of(msg, :tool_call_id))
           tokens += estimate_text(tool_call_id)

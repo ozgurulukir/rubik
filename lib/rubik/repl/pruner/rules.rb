@@ -4,6 +4,7 @@ require "json"
 require "digest"
 require_relative "../../platform"
 require_relative "../../prompt/context_compactor"
+require_relative "../../llm/message_shapes"
 require_relative "../../llm/content_blocks"
 
 module Rubik
@@ -192,8 +193,8 @@ module Rubik
         end
 
         def tool_calls_json(row)
-          calls = row[:tool_calls] || row["tool_calls"]
-          return "" unless calls && !calls.empty?
+          calls = Rubik::LLM::MessageShapes.valid_tool_calls(row[:tool_calls] || row["tool_calls"])
+          return "" if calls.empty?
 
           Platform.safe_json_generate(calls)
         rescue StandardError
