@@ -5,6 +5,7 @@ require_relative "../base"
 require_relative "../output"
 require_relative "../symbol_tool_support"
 require_relative "../../security/blocked_guidance"
+require_relative "../../llm/provider_key"
 
 module Rubik
   module Tools
@@ -301,7 +302,10 @@ module Rubik
         # Format command with leading ! if missing
         cmd = "!#{cmd}" unless cmd.start_with?("!")
 
-        base_cmd = cmd.split.first.to_s.downcase.delete_prefix("!")
+        # Issue #985: same normalization as the human dispatch path — an
+        # NBSP-padded "!quit\u00A0" still hits the session-control block
+        # below instead of slipping past it to execute_input.
+        base_cmd = Rubik::LLM::ProviderKey.normalize(cmd.split.first).delete_prefix("!")
 
         if REDIRECT_MAP.key?(base_cmd)
           return ToolOutput.error("Notice: Please use native tool '#{REDIRECT_MAP[base_cmd]}' directly instead of exec_repl_command('#{cmd}'). " \

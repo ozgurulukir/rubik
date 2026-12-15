@@ -7,6 +7,7 @@ require_relative "command_parser"
 require_relative "command_context"
 require_relative "composition"
 require_relative "../coeffects"
+require_relative "../llm/provider_key"
 require_relative "hooks"
 require_relative "commands"
 require_relative "config_wiring"
@@ -155,7 +156,9 @@ module Rubik
       end
 
       def register_command(name, description:, usage: nil, custom: false, audience: nil, &handler)
-        key = name.to_s.downcase.delete_prefix("!")
+        # Issue #985: ProviderKey.normalize — padded spellings register
+        # under the same key dispatch looks up; invalid counts as "".
+        key = Rubik::LLM::ProviderKey.normalize(name).delete_prefix("!")
         return false if custom && @commands.key?(key) && !@commands[key][:custom]
 
         resolved = { human: :human, agent: :agent, both: :both }.fetch(audience || (custom ? :both : :human)) do
@@ -166,7 +169,7 @@ module Rubik
       end
 
       def unregister_command(name)
-        @commands.delete(name.to_s.downcase.delete_prefix("!"))
+        @commands.delete(Rubik::LLM::ProviderKey.normalize(name).delete_prefix("!"))
       end
 
       def run(input_stream = nil)

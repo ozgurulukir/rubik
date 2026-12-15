@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../log"
+require_relative "../llm/provider_key"
 require_relative "requires_dag"
 
 module Rubik
@@ -16,7 +17,8 @@ module Rubik
       end
 
       def normalize_alias_key(key)
-        key.to_s.sub(/^!/, "").downcase.strip
+        # Issue #985: ProviderKey.normalize SSOT (Unicode trim/downcase, invalid -> "").
+        Rubik::LLM::ProviderKey.normalize(key).delete_prefix("!")
       end
 
       def register_alias(short_name, full_command)
