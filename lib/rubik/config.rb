@@ -2,6 +2,7 @@
 
 require "monitor"
 require_relative "log"
+require_relative "llm/provider_key"
 require_relative "security/workspace_trust_store"
 require_relative "config/coercion"
 require_relative "config/defaults"
@@ -87,10 +88,9 @@ module Rubik
 
     def [](key) = fetch(key)
 
-    # Sets a configuration value at a dot-separated key path, optionally
-    # persisting to disk. Returns the persist outcome — {ok: true, path:,
-    # scope:} after a disk write, {ok: true} for session-only changes,
-    # {ok: false, error:, reason: :persist_failed} when the write failed —
+    # Sets a configuration value at a dot-separated key path, optionally persisting to disk.
+    # Returns the persist outcome — {ok: true, path:, scope:} after a disk write, {ok: true} for
+    # session-only changes, {ok: false, error:, reason: :persist_failed} when the write failed —
     # so callers report honestly instead of assuming success.
     def set(key, value, persist: nil)
       res, old_val, new_val = @monitor.synchronize do
@@ -175,9 +175,8 @@ module Rubik
       res
     end
 
-    # True only for scopes save! writes to disk; nil/false/:session/"session"/
-    # "none" (downcased — save! itself is case-sensitive, this is not) never
-    # touch disk. Public so consumers wiring persist guards agree with Config.
+    # True only for scopes save! writes to disk; nil/false/:session/"session"/"none" never touch disk.
+    # (Downcased — save! itself is case-sensitive, this is not.) Public so consumers wiring persist guards agree with Config.
     def persisting?(scope)
       return false if scope.nil? || scope == false
 
@@ -187,7 +186,9 @@ module Rubik
     def parse_scalar_value(val)
       return val unless val.is_a?(String)
 
-      trimmed = val.strip
+      trimmed = Rubik::LLM::ToolCallId.trim_unicode_whitespace(val) # Issue #985: Unicode trim (NBSP etc.); invalid -> raw passthrough
+      return val if trimmed.nil?
+
       case trimmed.downcase
       when "true" then true
       when "false" then false
@@ -197,7 +198,6 @@ module Rubik
           parsed = YamlScalar.parse_collection(trimmed)
           return parsed if parsed
         end
-
         if trimmed =~ /^-?\d+$/
           trimmed.to_i
         elsif trimmed =~ /^-?\d+\.\d+$/
@@ -225,7 +225,7 @@ module Rubik
     end
 
     def verbosity_level
-      case verbosity.to_s.downcase.strip
+      case Rubik::LLM::ProviderKey.normalize(verbosity) # Issue #985: Unicode trim+downcase; invalid -> "" -> default, never raises
       when "quiet", "0" then 0
       when "verbose", "2" then 2
       when "debug", "trace", "3" then 3

@@ -19,7 +19,9 @@ module Rubik
             storage = ctx.plugin_storage
 
             args = args.split if args.is_a?(String)
-            subcommand = args[0] || "list"
+            # Issue #985: subcommand through ProviderKey.normalize —
+            # absent defaults to list, padded matches, blank -> unknown.
+            subcommand = args[0].nil? ? "list" : Rubik::LLM::ProviderKey.normalize(args[0])
 
             case subcommand
             when "list"
@@ -99,7 +101,9 @@ module Rubik
             return
           end
 
-          scope = flags.include?("--global") ? :global : :project
+          # Issue #985: --global through ProviderKey.normalize (any?) —
+          # a padded flag must not silently write project scope.
+          scope = Array(flags).any? { |f| Rubik::LLM::ProviderKey.normalize(f) == "--global" } ? :global : :project
           result = storage.add_plugin(path, scope: scope)
 
           if result[:ok]
@@ -131,11 +135,15 @@ module Rubik
             return
           end
 
-          scope = flags.include?("--global") ? :global : :project
+          # Issue #985: --global/--force through ProviderKey.normalize
+          # (any?) — padded flags must not fall back to project/confirm.
+          scope = Array(flags).any? { |f| Rubik::LLM::ProviderKey.normalize(f) == "--global" } ? :global : :project
 
-          unless flags.include?("--force")
+          unless Array(flags).any? { |f| Rubik::LLM::ProviderKey.normalize(f) == "--force" }
             answer = ctx.ask_yes_no("Delete plugin '#{name}' from disk (#{scope})?", default: "n")
-            unless ["y", "yes", "evet"].include?(answer.to_s.downcase)
+            # Issue #985: answer through ProviderKey.normalize —
+            # invalid counts as "" (cancelled, fail-closed).
+            unless ["y", "yes", "evet"].include?(Rubik::LLM::ProviderKey.normalize(answer))
               ctx.out.puts "Cancelled: plugin '#{name}' was not removed."
               return
             end

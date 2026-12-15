@@ -13,7 +13,9 @@ module Rubik
       # call sites keep their %w[y yes evet] handling. Ctrl+C, EOF, or a bare
       # Enter all select the default answer instead of unwinding the loop.
       def ask_yes_no(prompt, default: "n")
-        default_answer = default.to_s.downcase
+        # Issue #985: Unicode trim (NBSP included) via the wire-edge leaf —
+        # invalid bytes count as "" instead of raising on downcase.
+        default_answer = Rubik::LLM::ToolCallId.trim_unicode_whitespace(default.to_s).to_s.downcase
         return default_answer unless interactive_input?
 
         # Fast single-key approval on color-capable TTYs (UI::Approvals);
@@ -41,7 +43,9 @@ module Rubik
                    reader.call
                  end
         answer = default_answer if answer.nil? # EOF (Ctrl+D/Ctrl+Z) -> default
-        answer = answer.to_s.strip.downcase
+        # Issue #985: NBSP-padded "yes" counts, invalid counts as blank
+        # ("" -> default below, fail-closed) instead of raising.
+        answer = Rubik::LLM::ToolCallId.trim_unicode_whitespace(answer.to_s).to_s.downcase
         answer.empty? ? default_answer : answer
       rescue Interrupt
         Rubik::REPL::InterruptHandler.restore_console_after_interrupt

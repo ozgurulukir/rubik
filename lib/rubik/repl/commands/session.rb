@@ -75,7 +75,9 @@ module Rubik
           end
 
           def dispatch_session(args, ctx)
-            sub = args.first&.downcase || "list"
+            # Issue #985: subcommand through ProviderKey.normalize —
+            # padded spellings match, blank/invalid falls to usage.
+            sub = args.first.nil? ? "list" : Rubik::LLM::ProviderKey.normalize(args.first)
             root_d = ctx.buffer_manager&.root_dir || Dir.pwd
             home_d = ctx.config&.home_dir || ENV.fetch("HOME", nil)
 
@@ -130,12 +132,15 @@ module Rubik
           end
 
           def run_save(target_name, ctx, root_d)
-            if target_name.nil? || target_name.strip.empty?
+            # Issue #985: Unicode trim for the blank check and safe_name
+            # (case preserved — names are case-sensitive); invalid -> usage.
+            trimmed_name = Rubik::LLM::ToolCallId.trim_unicode_whitespace(target_name.to_s)
+            if trimmed_name.nil? || trimmed_name.empty?
               ctx.out.puts "Usage: !session save <name>"
               return
             end
 
-            safe_name = File.basename(target_name.strip.sub(/\.jsonl$/, ""))
+            safe_name = File.basename(trimmed_name.sub(/\.jsonl$/, ""))
             if safe_name.empty? || safe_name.start_with?(".")
               ctx.out.puts "Error: Invalid session name '#{target_name}'."
               return
@@ -183,9 +188,12 @@ module Rubik
           # unlinks once the operator passes --apply. The active session file
           # is always protected. `--all` widens scope to ~/.rubik/sessions.
           def run_prune(rest, ctx)
-            apply = rest.any? { |a| ["--apply", "--yes", "-y", "apply", "delete"].include?(a.downcase) }
-            include_global = rest.any? { |a| ["--all", "-a", "all", "global"].include?(a.downcase) }
-            day_arg = rest.find { |a| a =~ /\A\d+(\.\d+)?\z/ }
+            # Issue #985: gate flags and the day token through
+            # ProviderKey.normalize — a padded day must capture the
+            # normalized string ("30".to_f on the raw padded token is 0.0).
+            apply = rest.any? { |a| ["--apply", "--yes", "-y", "apply", "delete"].include?(Rubik::LLM::ProviderKey.normalize(a)) }
+            include_global = rest.any? { |a| ["--all", "-a", "all", "global"].include?(Rubik::LLM::ProviderKey.normalize(a)) }
+            day_arg = rest.map { |a| Rubik::LLM::ProviderKey.normalize(a) }.find { |a| a =~ /\A\d+(\.\d+)?\z/ }
             days = day_arg ? day_arg.to_f : PRUNE_DEFAULT_DAYS
             days = PRUNE_DEFAULT_DAYS unless days.positive?
 

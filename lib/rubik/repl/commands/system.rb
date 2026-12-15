@@ -17,7 +17,9 @@ module Rubik
                 ctx.out.puts "  !#{cmd_name.ljust(14)} - #{meta[:description]}"
               end
             else
-              target = args.first.downcase.delete_prefix("!")
+              # Issue #985: target through ProviderKey.normalize, then
+              # delete_prefix — padded "!help" still finds its entry.
+              target = Rubik::LLM::ProviderKey.normalize(args.first).delete_prefix("!")
               if (meta = ctx.commands[target])
                 ctx.out.puts "!#{target}: #{meta[:description]}"
                 ctx.out.puts "  #{meta[:usage]}" if meta[:usage]
@@ -36,7 +38,9 @@ module Rubik
 
           shell.register_command("runtime", description: "Visually display active coeffects, fibers, toolbelt, and accumulator depth",
                                             audience: :both) do |args, ctx|
-            target = args.first&.downcase || "all"
+            # Issue #985: target through ProviderKey.normalize —
+            # absent defaults to "all", blank/invalid does not.
+            target = args.first.nil? ? "all" : Rubik::LLM::ProviderKey.normalize(args.first)
             ctx.out.puts inspect_tool(ctx).execute(target: target)
           end
 
