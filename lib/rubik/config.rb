@@ -146,7 +146,7 @@ module Rubik
     # outcome (see set); notifies listeners on change.
     def delete(key, persist: nil)
       res, old_val, new_val = @monitor.synchronize do
-        KeyPath.valid_config_key_path!(key)
+        KeyPath.valid_config_key_path!(key, allow_edge_padded: true)
         old_val = fetch(key)
         blocked = deep_delete(@data, key) == :blocked
         return { ok: false, error: "cannot delete '#{key}': path traverses a non-hash value" } if blocked
