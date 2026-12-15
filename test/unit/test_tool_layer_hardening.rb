@@ -436,7 +436,7 @@ class TestToolLayerHardening < Minitest::Test
 
     files.each do |f|
       lines = File.readlines(f).size
-      # 390 (was 380): issue #991 routes LSP file paths through the
+      # 390 (was 380, 2026-12-15): issue #991 routes LSP file paths through the
       # Unicode trim leaf (+require) — lsp.rb sits at 383 lines.
       # 380 (was 350): files.rb absorbed the rubik:// transcript reader —
       # SSOT path resolution + live-instance staleness guard (2026-09-27).

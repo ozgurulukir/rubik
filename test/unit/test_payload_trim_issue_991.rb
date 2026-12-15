@@ -285,4 +285,13 @@ class TestPayloadTrimIssue991 < Minitest::Test
     assert_nil parse.call(["-l", "\u00A0"])[:level]
     assert_nil parse.call(["-s", "\u00A0"])[:subsystem]
   end
+
+  def test_dmesg_repeated_flag_with_invalid_value_clears_previous_filter
+    parse = ->(args) { Rubik::REPL::Commands::Dmesg.parse_args(args) }
+
+    assert_nil parse.call(["-l", "WARN", "-l", invalid_payload])[:level]
+    assert_nil parse.call(["-l", "WARN", "-l", "\u00A0"])[:level]
+    assert_nil parse.call(["-s", "kernel", "-s", invalid_payload])[:subsystem]
+    assert_nil parse.call(["-s", "kernel", "-s", "\u00A0"])[:subsystem]
+  end
 end

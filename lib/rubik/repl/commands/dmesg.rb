@@ -79,13 +79,13 @@ module Rubik
               i += 1
               if args[i]
                 v = Rubik::LLM::ToolCallId.trim_unicode_whitespace(args[i].to_s)
-                opts[:level] = v if v && !v.empty?
+                opts[:level] = v && !v.empty? ? v : nil
               end
             when "-s", "--subsystem"
               i += 1
               if args[i]
                 v = Rubik::LLM::ToolCallId.trim_unicode_whitespace(args[i].to_s)
-                opts[:subsystem] = v if v && !v.empty?
+                opts[:subsystem] = v && !v.empty? ? v : nil
               end
             when "--since"
               i += 1
