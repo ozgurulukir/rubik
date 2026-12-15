@@ -151,6 +151,15 @@ module Rubik
           api_key = key_arg&.delete_prefix("--api-key=")&.delete_prefix("--key=")
           key_env = key_env_arg&.delete_prefix("--key-env=")
           m_name = model_arg ? model_arg.delete_prefix("--model=") : "default"
+          # Issue #982: refuse invalid-UTF-8 flag values before persist —
+          # Config#set deep-sets the spec into @data before save!, so an
+          # invalid value would poison every later dump even when that
+          # write reports failure. Valid values persist verbatim.
+          if [api_key, key_env, m_name].compact.any? { |v| !v.valid_encoding? }
+            ctx.out.puts "Error: --key/--api-key/--key-env/--model values must be valid UTF-8."
+            return
+          end
+
           c_limit = 32_768
           if context_arg
             # Issue #982: delete_prefix, not split — split raises

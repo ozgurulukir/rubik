@@ -619,8 +619,8 @@ class TestReplIssueFixes687688689 < Minitest::Test
 
   # Issue #982: !provider add --context= goes through delete_prefix, so an
   # invalid suffix is refused instead of raising from split. An invalid
-  # --key= suffix is extracted the same way (before --context handling),
-  # so it likewise reaches the refusal instead of raising ArgumentError.
+  # --key= suffix is extracted the same way and refused by the encoding
+  # guard before --context handling, so it likewise never raises.
   def test_provider_add_refuses_invalid_context_flag_without_raising
     @shell.agent_caller = false
     ctx = Rubik::REPL::CommandContext.new(@shell)
@@ -634,8 +634,33 @@ class TestReplIssueFixes687688689 < Minitest::Test
 
     reset_out
     handler.call(["add", "testprovctx2", "openai", "https://api.example.com/v1", "--key=#{invalid}", "--context=#{invalid}"], ctx)
-    assert_includes @out.string, "Error: --context must be a positive integer.", @out.string
+    assert_includes @out.string, "Error: --key/--api-key/--key-env/--model values must be valid UTF-8.", @out.string
     assert_nil @config.provider_spec("testprovctx2")
+  end
+
+  # Issue #982: an invalid-UTF-8 --key=/--model=/--key-env= value is
+  # refused before Config#set, so the in-memory config is never poisoned
+  # with a value every later save! would fail to dump.
+  def test_provider_add_refuses_invalid_encoding_flag_values_without_raising
+    @shell.agent_caller = false
+    ctx = Rubik::REPL::CommandContext.new(@shell)
+    handler = @shell.commands["provider"][:handler]
+    invalid = "x\xFF".dup.force_encoding("UTF-8")
+
+    reset_out
+    handler.call(["add", "testprovenc1", "openai", "https://api.example.com/v1", "--key=#{invalid}"], ctx)
+    assert_includes @out.string, "Error: --key/--api-key/--key-env/--model values must be valid UTF-8.", @out.string
+    assert_nil @config.provider_spec("testprovenc1")
+
+    reset_out
+    handler.call(["add", "testprovenc2", "openai", "https://api.example.com/v1", "--model=#{invalid}"], ctx)
+    assert_includes @out.string, "Error: --key/--api-key/--key-env/--model values must be valid UTF-8.", @out.string
+    assert_nil @config.provider_spec("testprovenc2")
+
+    reset_out
+    handler.call(["add", "testprovenc3", "openai", "https://api.example.com/v1", "--key-env=#{invalid}"], ctx)
+    assert_includes @out.string, "Error: --key/--api-key/--key-env/--model values must be valid UTF-8.", @out.string
+    assert_nil @config.provider_spec("testprovenc3")
   end
 
   # delete_prefix extraction preserves "=" inside flag values, identical
