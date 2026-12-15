@@ -388,7 +388,10 @@ module Rubik
         }
         payload[:stream] = true if stream
         payload[:stream_options] = { include_usage: true } if stream && stream_usage_enabled?(caps, opts)
-        payload[:tools] = format_tools(opts[:tools]) if opts[:tools] && !opts[:tools].empty?
+        if opts[:tools] && !opts[:tools].empty?
+          formatted_tools = format_tools(opts[:tools])
+          payload[:tools] = formatted_tools unless formatted_tools.empty?
+        end
         # Issue #889: tool-call controls, sent only when the profile supports
         # them AND tools are present. The choice itself is validated whenever
         # supplied, so an invalid value fails loud instead of reaching the wire.

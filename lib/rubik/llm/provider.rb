@@ -4,6 +4,7 @@ require_relative "provider_key"
 require_relative "profiles"
 require_relative "tool_call_id"
 require_relative "content_blocks"
+require_relative "formatter"
 require_relative "../log"
 
 module Rubik
@@ -300,12 +301,13 @@ module Rubik
       end
 
       # Plain text of a whole history for missing-usage estimation
-      # (issue #930): Hash rows only, so junk/nil rows degrade to skipped
-      # text instead of detonating on row access. Shared by every
-      # provider's batch fallback; per-dialect usage keys stay at the
-      # call sites.
+      # (issue #930): uses the formatters' history-shape rules (bare Hash
+      # row, Array, Enumerable) and keeps Hash rows only, so junk/nil rows
+      # degrade to skipped text instead of detonating on row access. Shared
+      # by every provider's batch fallback; per-dialect usage keys stay at
+      # the call sites.
       def history_text(messages)
-        Array(messages).grep(Hash).map { |m| ContentBlocks.text_of(m[:content] || m["content"]) }.join
+        BaseFormatter.history_rows(messages).grep(Hash).map { |m| ContentBlocks.text_of(m[:content] || m["content"]) }.join
       end
     end
   end
