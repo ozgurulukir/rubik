@@ -299,6 +299,37 @@ class TestLLMRouterStream < Minitest::Test
     assert_equal "openai", normalize.call(" OpenAI ")
     assert_equal "openai", normalize.call("\u00A0OpenAI\u00A0")
     assert_equal "openai", normalize.call(:OpenAI)
+    # Issue #972: Numeric scalars keep working; booleans and non-scalar
+    # objects that merely stringify now count as "" (disclosed trade-off:
+    # exotic objects stringifying into a provider name no longer work).
+    assert_equal "123", normalize.call(123)
+    assert_equal "", normalize.call(true)
+    assert_equal "", normalize.call(Object.new)
+    assert_equal "", normalize.call(-> {})
+  end
+
+  # Issue #972: BaseProvider#capability_provider_name normalizes a
+  # directly-set @name (builtin constructors normalize upstream and would
+  # mask a padded/invalid value), falling back to the class-derived name
+  # when the normalized name is blank.
+  def test_capability_provider_name_normalizes_directly_set_name
+    stub_class = Class.new(Rubik::LLM::BaseProvider)
+    Object.const_set(:PadProvProvider, stub_class)
+    begin
+      provider = stub_class.new
+      provider.instance_variable_set(:@name, " Custom ")
+      assert_equal "custom", provider.send(:capability_provider_name)
+
+      provider.instance_variable_set(:@name, "OpenAI\xFF".dup.force_encoding("UTF-8"))
+      assert_equal "padprov", provider.send(:capability_provider_name),
+                   "an invalid-encoding @name must fall back to the class-derived name"
+
+      provider.instance_variable_set(:@name, "   ")
+      assert_equal "padprov", provider.send(:capability_provider_name),
+                   "a whitespace-only @name must fall back to the class-derived name"
+    ensure
+      Object.send(:remove_const, :PadProvProvider)
+    end
   end
 
   def test_provider_key_empty_name_counts_as_unnamed

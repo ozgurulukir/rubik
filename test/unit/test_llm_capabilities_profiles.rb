@@ -90,6 +90,21 @@ class TestLlmCapabilitiesProfiles < Minitest::Test
     assert_equal "123", Profiles.normalize_model_name(123)
   end
 
+  # Issue #974: normalize_identifier routes through ProviderKey.normalize
+  # (Unicode trim, downcase, invalid-encoding-safe) while preserving the
+  # hyphen-to-underscore spelling and nil-when-blank semantics.
+  def test_normalize_identifier_trims_unicode_and_rejects_invalid_encoding
+    assert_equal "openai_responses", Profiles.normalize_identifier("\u00A0OpenAI-Responses\u00A0")
+    assert_equal "openai_responses", Profiles.normalize_identifier(" openai-responses ")
+    assert_equal "openai_responses", Profiles.normalize_identifier("openai-responses")
+    assert_equal "anthropic", Profiles.normalize_identifier(:Anthropic)
+    assert_nil Profiles.normalize_identifier("OpenAI\xFF".dup.force_encoding("UTF-8"))
+    assert_nil Profiles.normalize_identifier(nil)
+    assert_nil Profiles.normalize_identifier("")
+    assert_nil Profiles.normalize_identifier("   ")
+    assert_nil Profiles.normalize_identifier("\u00A0")
+  end
+
   # Issue #951: bare_model_name trims the whole name before stripping
   # the vendor prefix, and keeps its historical "" for nil/blank input.
   def test_bare_model_name_trims_padded_and_vendor_prefixed_names

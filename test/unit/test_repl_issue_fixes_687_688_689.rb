@@ -412,6 +412,58 @@ class TestReplIssueFixes687688689 < Minitest::Test
     refute mod.valid_model_switch_args?(["contekt", "abc"], ctx)
   end
 
+  # Issue #974: provider-name comparisons route through
+  # ProviderKey.normalize, so NBSP padding matches the registered
+  # provider and padded/invalid registry names canonicalize (no raise).
+  def model_switch_ctx(registry_list)
+    registry = Object.new
+    registry.define_singleton_method(:list) { registry_list }
+    registry.define_singleton_method(:models_catalog) { nil }
+    registry.define_singleton_method(:get) do |_name|
+      provider = Object.new
+      provider.define_singleton_method(:model) { "default-model" }
+      provider
+    end
+    config = Object.new
+    config.define_singleton_method(:model_spec) { |_role| { "provider" => "ollama", "name" => "qwen2.5-coder:7b" } }
+    ctx = Object.new
+    ctx.define_singleton_method(:llm_registry) { registry }
+    ctx.define_singleton_method(:config) { config }
+    ctx
+  end
+
+  def test_registered_provider_names_normalizes_padded_and_invalid_names
+    invalid = "OpenAI\xFF".dup.force_encoding("UTF-8")
+    ctx = model_switch_ctx([" Ollama ", "\u00A0OpenRouter\u00A0", invalid, "OLLAMA"])
+    mod = Rubik::REPL::Commands::AgentModels
+
+    names = mod.registered_provider_names(ctx)
+
+    assert_includes names, "ollama"
+    assert_includes names, "openrouter"
+    assert_equal 1, names.count("ollama"), "padded/cased duplicates must dedupe to one canonical name"
+    assert_includes names, "", "an invalid-encoding registry name counts as blank, not a raise"
+  end
+
+  def test_valid_model_switch_args_accepts_nbsp_padded_provider_token
+    ctx = model_switch_ctx(["ollama", "openrouter"])
+    mod = Rubik::REPL::Commands::AgentModels
+
+    assert mod.valid_model_switch_args?(["\u00A0Ollama\u00A0", "llama3"], ctx)
+    refute mod.valid_model_switch_args?(["OpenAI\xFF".dup.force_encoding("UTF-8"), "llama3"], ctx)
+  end
+
+  def test_parse_model_target_and_args_handle_nbsp_padded_provider
+    ctx = model_switch_ctx(["ollama", "openrouter"])
+    mod = Rubik::REPL::Commands::AgentModels
+
+    assert_equal ["ollama", "default-model"], mod.parse_model_target("\u00A0Ollama\u00A0", ctx)
+    assert_equal ["openrouter", "some-model"], mod.parse_model_target("\u00A0OpenRouter\u00A0:some-model", ctx)
+    assert_equal ["ollama", "llama3"], mod.parse_model_target("\u00A0Ollama\u00A0/llama3", ctx)
+    assert_equal ["ollama", "llama3"], mod.parse_model_args(["\u00A0Ollama\u00A0", "llama3"], ctx)
+    assert_equal ["ollama", ""], mod.parse_model_target("OpenAI\xFF".dup.force_encoding("UTF-8"), ctx)
+  end
+
   def test_mcp_unknown_servers_report_not_found
     reset_out
     @shell.execute_input("!mcp disconnect nosuch")
