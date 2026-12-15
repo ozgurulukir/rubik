@@ -77,6 +77,60 @@ class TestLLMFailover < Minitest::Test
     assert_equal ["ollama/llama3"], decorator.fallback_keys
   end
 
+  # Issue #972: invalid-encoding and blank attempt keys normalize to ""
+  # at construction instead of raising on downcase.
+  def test_attempt_keys_invalid_and_blank_normalize_to_empty
+    breaker = Rubik::LLM::CircuitBreaker.new
+    invalid = "OpenAI\xFF".dup.force_encoding("UTF-8")
+    decorator = Rubik::LLM::FailoverProvider.new(
+      primary: FakeProvider.new(:ok), primary_key: invalid,
+      fallbacks: [[invalid.dup, FakeProvider.new(:ok)]], circuit_breaker: breaker
+    )
+
+    assert_equal "", decorator.primary_key
+    assert_equal [""], decorator.fallback_keys
+
+    blank = Rubik::LLM::FailoverProvider.new(
+      primary: FakeProvider.new(:ok), primary_key: "   ",
+      fallbacks: [["\u00A0", FakeProvider.new(:ok)]], circuit_breaker: breaker
+    )
+
+    assert_equal "", blank.primary_key
+    assert_equal [""], blank.fallback_keys
+  end
+
+  # Issue #973: FailoverProvider#name returns the canonical provider
+  # spelling, never the primary's raw padded name.
+  def test_name_normalizes_padded_primary_name
+    breaker = Rubik::LLM::CircuitBreaker.new
+    decorator = Rubik::LLM::FailoverProvider.new(
+      primary: FakeProvider.new(:ok, name: " Custom "), primary_key: "primary",
+      circuit_breaker: breaker
+    )
+
+    assert_equal "custom", decorator.name
+  end
+
+  # Issue #973: a blank, invalid-encoding, or absent primary name falls
+  # back to the already-normalized primary_key.
+  def test_name_falls_back_to_primary_key_when_primary_name_unusable
+    breaker = Rubik::LLM::CircuitBreaker.new
+    invalid = "Custom\xFF".dup.force_encoding("UTF-8")
+
+    ["   ", invalid, nil].each do |raw_name|
+      decorator = Rubik::LLM::FailoverProvider.new(
+        primary: FakeProvider.new(:ok, name: raw_name), primary_key: " Primary ",
+        circuit_breaker: breaker
+      )
+      assert_equal "primary", decorator.name, "primary name #{raw_name.inspect} must fall back to primary_key"
+    end
+
+    nameless = Rubik::LLM::FailoverProvider.new(
+      primary: Object.new, primary_key: " Primary ", circuit_breaker: breaker
+    )
+    assert_equal "primary", nameless.name
+  end
+
   def test_transient_failure_fails_over_before_any_chunk
     decorator, primary, fallback, = build(:transient)
     chunks = []

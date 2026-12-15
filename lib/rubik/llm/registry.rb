@@ -638,7 +638,10 @@ module Rubik
       end
 
       def build_provider_instance(p_name, p_spec, headers, default_model, endpoint)
-        type = p_spec["type"].to_s.downcase
+        # Issue #974: normalize through ProviderKey so a padded/invalid
+        # YAML type hits its branch (or falls to default) instead of
+        # raising ArgumentError on downcase or silently missing.
+        type = ProviderKey.normalize(p_spec["type"])
         api_key_env = p_spec["api_key_env"]
         # Config holds at most a "rubik-secret:" pointer at this point
         # (SecretPolicy routed the plaintext into SecretStore on write);

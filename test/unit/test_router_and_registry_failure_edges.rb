@@ -399,6 +399,36 @@ class TestRouterAndRegistryFailureEdges < Minitest::Test
 
     assert_equal "", Rubik::LLM::OllamaProvider.new(name: invalid).name
     assert_equal "ollama", Rubik::LLM::ProviderKey.derive(Rubik::LLM::OllamaProvider.new(name: invalid))
+
+    # Issue #972: the same pin for the other builtin constructors — the
+    # class-derived fallback is the bare class basename minus the
+    # Provider suffix, downcased (no underscore splitting).
+    assert_equal "", Rubik::LLM::AnthropicProvider.new(name: invalid).name
+    assert_equal "anthropic", Rubik::LLM::ProviderKey.derive(Rubik::LLM::AnthropicProvider.new(name: invalid))
+    assert_equal "", Rubik::LLM::OpenAICompatibleProvider.new(name: invalid).name
+    assert_equal "openaicompatible", Rubik::LLM::ProviderKey.derive(Rubik::LLM::OpenAICompatibleProvider.new(name: invalid))
+    assert_equal "", Rubik::LLM::OpenAIResponsesProvider.new(name: invalid).name
+    assert_equal "openairesponses", Rubik::LLM::ProviderKey.derive(Rubik::LLM::OpenAIResponsesProvider.new(name: invalid))
+  end
+
+  # Issue #974: the registry type switch normalizes through
+  # ProviderKey, so a padded (ASCII or NBSP) YAML type hits its branch
+  # instead of falling through to the generic default, and an
+  # invalid-encoding type falls to the default instead of raising.
+  def test_register_provider_spec_with_padded_type_builds_typed_provider
+    registry = Rubik::LLM::Registry.new
+    registry.register_provider_spec("padollama", { "type" => " Ollama ", "models" => [{ "name" => "m1" }] })
+    assert_instance_of Rubik::LLM::OllamaProvider,
+                       registry.get_for_unwrapped({ "provider" => "padollama", "name" => "m1" })
+
+    registry.register_provider_spec("nbspollama", { "type" => "\u00A0Ollama\u00A0", "models" => [{ "name" => "m1" }] })
+    assert_instance_of Rubik::LLM::OllamaProvider,
+                       registry.get_for_unwrapped({ "provider" => "nbspollama", "name" => "m1" })
+
+    invalid_type = "Ollama\xFF".dup.force_encoding("UTF-8")
+    registry.register_provider_spec("badtype", { "type" => invalid_type, "models" => [{ "name" => "m1" }] })
+    assert_instance_of Rubik::LLM::OpenAICompatibleProvider,
+                       registry.get_for_unwrapped({ "provider" => "badtype", "name" => "m1" })
   end
 
   # Issue #966: the routed spec's provider half is canonicalized alongside

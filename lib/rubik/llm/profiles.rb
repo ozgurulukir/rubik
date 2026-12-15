@@ -3,6 +3,7 @@
 require "uri"
 require_relative "../log"
 require_relative "tool_call_id"
+require_relative "provider_key"
 
 module Rubik
   module LLM
@@ -230,7 +231,10 @@ module Rubik
       # selects the same profile as "openai_responses" instead of falling
       # through to generic chat-completions behavior.
       def normalize_identifier(value)
-        cleaned = value.to_s.strip.downcase.tr("-", "_")
+        # Issue #974: route through ProviderKey.normalize so NBSP padding
+        # is trimmed and invalid-encoding input counts as blank (nil)
+        # instead of raising ArgumentError on downcase.
+        cleaned = ProviderKey.normalize(value).tr("-", "_")
         cleaned.empty? ? nil : cleaned
       end
 
