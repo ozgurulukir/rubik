@@ -102,10 +102,12 @@ class TestConfigIssueFixes985 < Minitest::Test
     assert_same invalid, @config.parse_scalar_value(invalid), "parse must not raise or coerce garbage bytes"
 
     @config.set("llm.stream", true)
-    # Actual downstream behavior: Schema.coerce's ASCII strip raises
-    # Encoding::CompatibilityError on invalid bytes (schema.rb, out of
-    # scope here) — loud failure, nothing silently coerced or stored.
-    assert_raises(Encoding::CompatibilityError) { @config.set("llm.stream", invalid) }
+    # Issue #991: Schema.coerce now routes through the Unicode trim
+    # leaf — invalid bytes pass through uncoerced and strict validation
+    # raises the keyed ArgumentError (was Encoding::CompatibilityError
+    # from the ASCII strip inside coerce). Still loud, still no mutation.
+    err = assert_raises(ArgumentError) { @config.set("llm.stream", invalid) }
+    assert_includes err.message, "llm.stream must be a boolean"
     assert_equal true, @config.fetch("llm.stream"), "a failed set must not mutate the stored value"
   end
 

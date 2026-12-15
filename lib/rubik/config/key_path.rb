@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "../llm/tool_call_id"
+
 module Rubik
   class Config
     # Issue #774: a malformed dotted path cannot be addressed by fetch or
@@ -18,6 +20,19 @@ module Rubik
         segments = str.split(".", -1)
         # "" splits to [], "ui." keeps its trailing empty only with limit -1.
         raise ArgumentError, "invalid config key #{str.inspect}: empty path segments are not allowed" if segments.empty? || segments.any?(&:empty?)
+
+        # Issue #991 (minor note A): an edge-padded segment ("security\u00A0")
+        # would write an inert shadow key no exact fetch can ever read —
+        # reject it at the write boundary instead of planting it. Invalid
+        # UTF-8 segments (leaf nil) are rejected the same way. Interior
+        # spaces ("my provider") stay legal: only edges are checked.
+        segments.each do |segment|
+          trimmed = Rubik::LLM::ToolCallId.trim_unicode_whitespace(segment)
+          if trimmed.nil? || trimmed != segment
+            raise ArgumentError, "invalid config key #{str.inspect}: path segment #{segment.inspect} " \
+                                 "must not have leading/trailing whitespace or invalid encoding"
+          end
+        end
 
         return unless root_hash.is_a?(Hash)
 
