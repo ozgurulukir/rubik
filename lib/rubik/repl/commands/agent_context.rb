@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "base"
+require_relative "../../llm"
 require_relative "../../platform"
 require_relative "../../storage/layout"
 require_relative "../step_formatter"
@@ -30,7 +31,11 @@ module Rubik
                                  audience: :both,
                                  description: "Manage LLM context window & file index (status|compact|stats|scan|add|drop)",
                                  usage: USAGE_CONTEXT) do |args, ctx|
-            sub = args.first&.downcase
+            # Issue #984: subcommand through ProviderKey.normalize —
+            # NBSP-padded spellings match their branch, invalid counts
+            # as missing ("") and falls to usage instead of raising.
+            # Absent stays nil (status), present-but-blank does not.
+            sub = args.first.nil? ? nil : Rubik::LLM::ProviderKey.normalize(args.first)
             case sub
             when "scan"
               handle_context_scan(ctx)
@@ -81,7 +86,10 @@ module Rubik
 
         private_class_method def self.handle_context_add(args, ctx)
           file = args[1]
-          if file.nil? || file.to_s.strip.empty?
+          # Issue #984: Unicode trim for the blank check — ASCII strip
+          # raises Encoding::CompatibilityError on invalid UTF-8 and
+          # lets NBSP-only names through to a bogus file lookup.
+          if file.nil? || Rubik::LLM::ToolCallId.trim_unicode_whitespace(file.to_s).to_s.empty?
             ctx.out.puts "Usage: !context add <relative_file_path>"
             return
           end
@@ -106,7 +114,8 @@ module Rubik
 
         private_class_method def self.handle_context_drop(args, ctx)
           file = args[1]
-          if file.nil? || file.to_s.strip.empty?
+          # Issue #984: same Unicode-trim blank check as handle_context_add.
+          if file.nil? || Rubik::LLM::ToolCallId.trim_unicode_whitespace(file.to_s).to_s.empty?
             ctx.out.puts "Usage: !context drop <relative_file_path>"
             return
           end
@@ -216,14 +225,22 @@ module Rubik
                                           usage: USAGE_STEPS, audience: :both) do |args, ctx|
             scope, clean_args = Base.parse_scope(args)
 
+            # Issue #984: keyword normalized ONCE through
+            # ProviderKey.normalize and shared by the agent gate and the
+            # dispatch below — NBSP-padded "status" stays the ungated
+            # read-only form, padded mutating forms still gate, and an
+            # invalid token counts as missing instead of raising
+            # ArgumentError before the gate can refuse it.
+            keyword = clean_args.first.nil? ? nil : Rubik::LLM::ProviderKey.normalize(clean_args.first)
+
             # Budget knobs are runtime policy: an agent raising its own limit
             # defeats the operator's governance (issue #687).
-            if ctx.agent_caller && !clean_args.empty? && clean_args.first.downcase != "status"
+            if ctx.agent_caller && !keyword.nil? && keyword != "status"
               ctx.out.puts "Security Error: agent step-budget changes are operator-only."
               next
             end
 
-            if clean_args.empty? || clean_args.first.downcase == "status"
+            if clean_args.empty? || keyword == "status"
               cur_max = Rubik::Storage::Layout.config_get(ctx.config, "agent.max_steps", 40)
               goal_max = Rubik::Storage::Layout.config_get(ctx.config, "agent.goal_max_steps", 100)
               plan_max = Rubik::Storage::Layout.config_get(ctx.config, "agent.plan_max_steps", 15)
@@ -236,7 +253,7 @@ module Rubik
               ctx.out.puts "  • Plan Mode Max Steps    : #{plan_max}"
               ctx.out.puts "  • Warning Threshold      : #{(warn_r.to_f * 100).to_i}% (step #{(cur_max.to_i * warn_r.to_f).ceil})"
               ctx.out.puts "  • Ask Continue on Limit  : #{ask_c}"
-            elsif clean_args.first.downcase == "default"
+            elsif keyword == "default"
               # Issue #761: bare `to_i` truncated "1e9" to 1 and silently
               # mis-set the budget — only a plain digit string is accepted.
               num = Base.parse_context_limit(clean_args[1]) || 0
@@ -248,7 +265,7 @@ module Rubik
 
                 ctx.out.puts "Agent default max steps set to #{num} [#{Base.scope_label(scope)}]."
               end
-            elsif clean_args.first.downcase == "goal"
+            elsif keyword == "goal"
               num = Base.parse_context_limit(clean_args[1]) || 0
               if num <= 0
                 ctx.out.puts "Usage: !steps goal <number> [--project|--global]"
@@ -258,7 +275,7 @@ module Rubik
 
                 ctx.out.puts "Goal mode max steps set to #{num} [#{Base.scope_label(scope)}]."
               end
-            elsif clean_args.first.downcase == "plan"
+            elsif keyword == "plan"
               num = Base.parse_context_limit(clean_args[1]) || 0
               if num <= 0
                 ctx.out.puts "Usage: !steps plan <number> [--project|--global]"
@@ -268,8 +285,11 @@ module Rubik
 
                 ctx.out.puts "Plan mode max steps set to #{num} [#{Base.scope_label(scope)}]."
               end
-            elsif clean_args.first.match?(/\A\d+\z/) && clean_args.first.to_i.positive?
-              num = clean_args.first.to_i
+            elsif (num = Base.parse_context_limit(clean_args.first))
+              # Issue #984: bare-number form through the shared helper
+              # (Unicode trim, invalid -> nil -> usage) instead of a
+              # hand-rolled match?/to_i that missed NBSP padding and
+              # raised ArgumentError on invalid UTF-8.
               res = ctx.config.set("agent.max_steps", num, persist: scope)
               next if Base.report_persist_failure(ctx, res, scope)
 
@@ -296,7 +316,10 @@ module Rubik
           shell.register_command("verbosity", description: "Get or set UI verbosity level (quiet|normal|verbose|debug)") do |args, ctx|
             scope, clean_args = Base.parse_scope(args)
 
-            if clean_args.empty? || clean_args.first.downcase == "status"
+            # Issue #984: level token through ProviderKey.normalize.
+            keyword = clean_args.first.nil? ? nil : Rubik::LLM::ProviderKey.normalize(clean_args.first)
+
+            if clean_args.empty? || keyword == "status"
               cur_level = ctx.config.verbosity_level
               cur_name = case cur_level
                          when Rubik::REPL::StepFormatter::LEVEL_QUIET then "quiet"
@@ -311,7 +334,7 @@ module Rubik
               ctx.out.puts "  2 - verbose (Detailed args, result previews, token estimates)"
               ctx.out.puts "  3 - debug   (Full raw I/O, latencies, diagnostics)"
             else
-              raw_val = clean_args.first.downcase
+              raw_val = keyword
               unless ["quiet", "0", "normal", "1", "verbose", "2", "debug", "trace", "3"].include?(raw_val)
                 ctx.out.puts "Usage: !verbosity <quiet|normal|verbose|debug>"
                 next
@@ -335,7 +358,11 @@ module Rubik
         private_class_method def self.register_verbose_command(shell)
           shell.register_command("verbose", description: "Toggle verbose mode on/off") do |args, ctx|
             scope, clean_args = Base.parse_scope(args)
-            sub = clean_args.first&.downcase
+            # Issue #984: toggle token through ProviderKey.normalize —
+            # NBSP-padded "on"/"off" must not silently fall into the
+            # toggle branch, invalid counts as missing (toggle, like
+            # any other unknown token) instead of raising.
+            sub = clean_args.first.nil? ? nil : Rubik::LLM::ProviderKey.normalize(clean_args.first)
 
             if ["on", "true", "1"].include?(sub)
               res = ctx.config.set("ui.verbosity", "verbose", persist: scope)

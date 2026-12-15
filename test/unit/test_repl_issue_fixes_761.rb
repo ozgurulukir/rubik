@@ -245,6 +245,18 @@ class TestReplIssueFixes761 < Minitest::Test
     assert_equal 8192, spec.call["num_ctx"]
   end
 
+  # Issue #984: a :string free-form field (dialect) goes through
+  # free_form_value_acceptable?, which Unicode-trims — an NBSP-only
+  # value counts as blank and is refused instead of persisting.
+  def test_provider_set_refuses_nbsp_only_string_free_form_value
+    add_test_provider
+
+    reset_out
+    @shell.execute_input("!provider set testprov dialect \"\u00A0\"")
+    assert_includes @out.string, "expects a string", @out.string
+    assert_nil @config.provider_spec("testprov")["dialect"], "an NBSP-only dialect must not persist"
+  end
+
   def test_steps_rejects_truncated_numbers
     ["1e9", "25abc"].each do |num|
       reset_out
@@ -261,5 +273,154 @@ class TestReplIssueFixes761 < Minitest::Test
     reset_out
     @shell.execute_input("!steps default 25")
     assert_equal 25, @config.fetch("agent.max_steps"), "valid numbers must keep working"
+  end
+
+  # Issue #984: !provider subcommand/provider/type/field tokens route
+  # through ProviderKey.normalize, so NBSP-padded spellings take their
+  # branch instead of falling through to usage / invalid-name refusal.
+  def test_provider_commands_accept_nbsp_padded_tokens
+    reset_out
+    @shell.execute_input("!provider \"\u00A0add\u00A0\" \"\u00A0TestProv2\u00A0\" \"\u00A0OpenAI\u00A0\" https://api.example.com/v1")
+    assert_includes @out.string, "Successfully added provider 'testprov2' (openai -> https://api.example.com/v1/chat/completions)", @out.string
+
+    reset_out
+    @shell.execute_input("!provider \"\u00A0add-model\u00A0\" \"\u00A0TestProv2\u00A0\" \"\u00A0m2\u00A0\"")
+    assert_includes @out.string, "Added model 'm2' (32768 tokens) to provider 'testprov2'", @out.string
+    assert model_names_for("testprov2").include?("m2")
+    refute model_names_for("testprov2").include?("\u00A0m2\u00A0"), "padded model names must persist trimmed"
+
+    reset_out
+    @shell.execute_input("!provider \"\u00A0set\u00A0\" \"\u00A0TestProv2\u00A0\" \"\u00A0Type\u00A0\" \"\u00A0Ollama\u00A0\"")
+    assert_includes @out.string, "Updated provider 'testprov2' field 'type' to '\u00A0Ollama\u00A0'", @out.string
+    assert_equal "ollama", @config.provider_spec("testprov2")["type"]
+
+    reset_out
+    @shell.execute_input("!provider \"\u00A0set-context\u00A0\" \"\u00A0TestProv2\u00A0\" \"\u00A0m3\u00A0\" \"\u00A08192\u00A0\"")
+    assert_includes @out.string, "Updated context limit for model 'm3' on provider 'testprov2' to 8192 tokens", @out.string
+
+    reset_out
+    @shell.execute_input("!provider \"\u00A0remove-model\u00A0\" testprov2 \"\u00A0m2\u00A0\"")
+    assert_includes @out.string, "Removed model 'm2' from provider 'testprov2'", @out.string
+    refute model_names_for("testprov2").include?("m2")
+
+    reset_out
+    @shell.execute_input("!provider \"\u00A0list\u00A0\"")
+    assert_includes @out.string, "Configured LLM Providers & Models", @out.string
+  end
+
+  # Issue #984: !provider add --model= persists through
+  # normalize_model_name, so padding never lands verbatim in the spec.
+  def test_provider_add_trims_nbsp_padded_model_flag
+    reset_out
+    @shell.execute_input("!provider add provflag https://api.example.com/v1 \"--model=\u00A0m9\u00A0\"")
+    assert_includes @out.string, "Successfully added provider 'provflag'", @out.string
+    assert_equal ["m9"], model_names_for("provflag")
+  end
+
+  # Issue #984: !steps keyword and bare-number forms route through
+  # ProviderKey.normalize / Base.parse_context_limit.
+  def test_steps_accepts_nbsp_padded_keyword_and_bare_number
+    reset_out
+    @shell.execute_input("!steps \"\u00A0status\u00A0\"")
+    assert_includes @out.string, "Agentic Step Budget Configuration", @out.string
+
+    reset_out
+    @shell.execute_input("!steps \"\u00A0default\u00A0\" \"\u00A025\u00A0\"")
+    assert_includes @out.string, "Agent default max steps set to 25", @out.string
+    assert_equal 25, @config.fetch("agent.max_steps")
+
+    reset_out
+    @shell.execute_input("!steps \"\u00A0goal\u00A0\" 90")
+    assert_equal 90, @config.fetch("agent.goal_max_steps"), @out.string
+
+    reset_out
+    @shell.execute_input("!steps \"\u00A0plan\u00A0\" 12")
+    assert_equal 12, @config.fetch("agent.plan_max_steps"), @out.string
+
+    reset_out
+    @shell.execute_input("!steps \"\u00A030\u00A0\"")
+    assert_includes @out.string, "Agent default max steps set to 30", @out.string
+    assert_equal 30, @config.fetch("agent.max_steps")
+  end
+
+  # Issue #984: !verbosity / !verbose level tokens route through
+  # ProviderKey.normalize — padded "off" must disable, not toggle.
+  def test_verbosity_and_verbose_accept_nbsp_padded_tokens
+    reset_out
+    @shell.execute_input("!verbosity \"\u00A0verbose\u00A0\"")
+    assert_includes @out.string, "Verbosity set to verbose (level 2)", @out.string
+
+    reset_out
+    @shell.execute_input("!verbosity \"\u00A0status\u00A0\"")
+    assert_includes @out.string, "Active verbosity: verbose (level 2)", @out.string
+
+    reset_out
+    @shell.execute_input("!verbose \"\u00A0off\u00A0\"")
+    assert_includes @out.string, "Verbose mode disabled (normal, level 1)", @out.string
+
+    reset_out
+    @shell.execute_input("!verbose \"\u00A0on\u00A0\"")
+    assert_includes @out.string, "Verbose mode enabled (level 2)", @out.string
+  end
+
+  # Issue #984: !context subcommand routes through ProviderKey.normalize.
+  def test_context_accepts_nbsp_padded_subcommand
+    reset_out
+    @shell.execute_input("!context \"\u00A0stats\u00A0\"")
+    assert_includes @out.string, "Context & Token Statistics", @out.string
+  end
+
+  # Issue #984: workspace-family subcommands route through
+  # ProviderKey.normalize; the !config list filter likewise.
+  def test_workspace_family_accepts_nbsp_padded_subcommands
+    reset_out
+    @shell.execute_input("!workspace \"\u00A0list\u00A0\"")
+    assert_includes @out.string, "Configured Workspace Roots", @out.string
+
+    reset_out
+    @shell.execute_input("!broker \"\u00A0show\u00A0\"")
+    assert_includes @out.string, "Approval Broker (operator envelope)", @out.string
+
+    reset_out
+    @shell.execute_input("!allow-cmd \"\u00A0list\u00A0\"")
+    assert_includes @out.string, "Allowed Command Prefixes", @out.string
+
+    reset_out
+    @shell.execute_input("!allow-dir \"\u00A0list\u00A0\"")
+    assert_includes @out.string, "Allowed External Directories", @out.string
+
+    reset_out
+    @shell.execute_input("!config \"\u00A0list\u00A0\" \"\u00A0agent\u00A0\"")
+    assert_includes @out.string, "Rubik Configuration", @out.string
+    refute_includes @out.string, "No configuration entries found", @out.string
+  end
+
+  # Issue #984: Base.parse_context_limit caller pin — !history accepts
+  # an NBSP-padded limit (the helper itself was pinned in #982).
+  def test_history_accepts_nbsp_padded_limit
+    5.times { |i| recorder.record_user_turn("question #{i}") }
+    reset_out
+    @shell.execute_input("!history \"\u00A02\u00A0\"")
+    assert_includes @out.string, "question 4", @out.string
+    refute_includes @out.string, "question 0", "the NBSP-padded limit must bound the listing: #{@out.string}"
+    refute_includes @out.string, "Usage: !history", @out.string
+  end
+
+  # Issue #984: NBSP-padded !model add/context subcommands and the
+  # limit alias (same dispatch line as the already-pinned set/route/list).
+  def test_model_add_context_and_limit_accept_nbsp_padded_subcommands
+    add_test_provider
+
+    reset_out
+    @shell.execute_input("!model \"\u00A0add\u00A0\" testprov m2 --context=4096")
+    assert_includes @out.string, "Added model 'm2' (4096 tokens) to provider 'testprov'", @out.string
+
+    reset_out
+    @shell.execute_input("!model \"\u00A0context\u00A0\" testprov m2 8192")
+    assert_includes @out.string, "Updated context limit for testprov/m2 to 8192 tokens", @out.string
+
+    reset_out
+    @shell.execute_input("!model \"\u00A0limit\u00A0\" testprov m2 4096")
+    assert_includes @out.string, "Updated context limit for testprov/m2 to 4096 tokens", @out.string
   end
 end

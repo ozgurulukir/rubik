@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../../storage/layout"
+require_relative "../../llm/tool_call_id"
 require_relative "../../security/approval_broker"
 require_relative "../../security/catastrophic_veto"
 
@@ -158,7 +159,7 @@ module Rubik
 
         def add(tokens_to_add, scope)
           entry_tokens = tokens_to_add.reject { |a| a == "--force" }
-          entry = entry_tokens.join(" ").strip
+          entry = Rubik::LLM::ToolCallId.trim_unicode_whitespace(entry_tokens.join(" ")).to_s
           if entry.empty?
             @out.puts 'Usage: !allow-cmd add "<command prefix>" [--project|--global] [--force]'
             return
@@ -184,7 +185,9 @@ module Rubik
         # Legacy shorthand (`!allow-cmd node`) still gets the same security
         # refusal; anything not refused is a typo, not an implicit `add`.
         def blocked_shorthand?(tokens)
-          entry = tokens.reject { |token| token == "--force" }.join(" ").strip
+          # Issue #984: Unicode trim — ASCII strip raises
+          # Encoding::CompatibilityError on invalid UTF-8 tokens.
+          entry = Rubik::LLM::ToolCallId.trim_unicode_whitespace(tokens.reject { |token| token == "--force" }.join(" ")).to_s
           broad_token_blocked?(entry) || catastrophic_pattern_blocked?(entry)
         end
 
@@ -292,7 +295,7 @@ module Rubik
         # input — never a fast-path insert.
         def add(tokens_to_add, scope)
           entry_tokens = tokens_to_add.reject { |a| a == "--force" }
-          entry = entry_tokens.join(" ").strip
+          entry = Rubik::LLM::ToolCallId.trim_unicode_whitespace(entry_tokens.join(" ")).to_s
           if entry.empty?
             recalled = recallable_capability
             if recalled

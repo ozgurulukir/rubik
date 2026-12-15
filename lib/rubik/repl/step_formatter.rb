@@ -2,6 +2,7 @@
 
 require "json"
 require_relative "../platform"
+require_relative "../llm/provider_key"
 
 module Rubik
   module REPL
@@ -19,7 +20,11 @@ module Rubik
       attr_reader :level, :max_steps
 
       def self.normalize_level(val)
-        case val.to_s.downcase.strip
+        # Issue #984: ProviderKey.normalize (Unicode trim + downcase,
+        # invalid counts as missing) — bare downcase/strip raised
+        # ArgumentError/Encoding::CompatibilityError on invalid UTF-8
+        # and missed NBSP-padded level names.
+        case Rubik::LLM::ProviderKey.normalize(val)
         when "quiet", "0" then LEVEL_QUIET
         when "verbose", "2" then LEVEL_VERBOSE
         when "debug", "trace", "3" then LEVEL_DEBUG
