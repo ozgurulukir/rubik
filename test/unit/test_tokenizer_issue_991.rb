@@ -68,4 +68,29 @@ class TestTokenizerIssue991 < Minitest::Test
     assert_equal ["!help", "!status"], Rubik::REPL::CommandParser.command_block_lines("\u00A0!help\n!status\u00A0")
   end
 
+  # ── Minor note B: NUL edges trim like String#strip ───────────────────
+  def test_trim_leaf_trims_nul_edges
+    assert_equal "true", Rubik::LLM::ToolCallId.trim_unicode_whitespace("\x00true\x00")
+    assert_equal "abc", Rubik::LLM::ToolCallId.present("\x00abc\x00")
+    assert_equal "quit", Rubik::LLM::ProviderKey.normalize("\x00QUIT\x00")
+  end
+
+  def test_nul_padded_scalar_parses_again
+    root = Dir.mktmpdir("rubik-tokenizer991-")
+    home = Dir.mktmpdir("rubik-tokenizer991-home-")
+    begin
+      config = Rubik::Config.new(root_dir: root, home_dir: home)
+      assert_equal true, config.parse_scalar_value("\x00true\x00")
+    ensure
+      remove_temp_dir(root)
+      remove_temp_dir(home)
+    end
+  end
+
+  def test_nul_padded_command_name_normalizes_to_command
+    parsed = parse("!\x00help\x00")
+
+    assert_equal :command, parsed.type
+    assert_equal "help", parsed.command_name
+  end
 end
