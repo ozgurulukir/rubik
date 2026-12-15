@@ -72,6 +72,12 @@ module Rubik
         # source encoding to the wire.
         raise Encoding::CompatibilityError, "non-UTF-8 id encoding" unless text.encoding == Encoding::UTF_8
 
+        # An invalid byte in the interior (never reached by the edge
+        # ord scans below) would otherwise leak through the join and
+        # detonate the next downcase/strip caller — invalid counts as
+        # missing wherever it sits, not only at the edges (#979).
+        return nil unless text.valid_encoding?
+
         chars = text.each_char.to_a
         lo = 0
         lo += 1 while lo < chars.length && UNICODE_WHITESPACE.include?(chars[lo].ord)

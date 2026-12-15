@@ -98,7 +98,12 @@ module Rubik
           names += Rubik::Storage::Layout.config_get(ctx.config, "providers", {}).keys if ctx.config
           # Issue #974: canonical provider spelling so padded/invalid
           # registry or config keys cannot miss their comparisons.
-          names.map { |p| Rubik::LLM::ProviderKey.normalize(p) }.uniq
+          # Issue #979: blank entries are dropped — "" is nameless
+          # everywhere else (ProviderKey.derive falls back, Router drops
+          # the key, !provider add can never create one), so keeping it
+          # let junk spellings (blank/invalid/":foo"/"/foo") resolve to
+          # provider "" instead of the default fallback.
+          names.map { |p| Rubik::LLM::ProviderKey.normalize(p) }.reject(&:empty?).uniq
         end
 
         # A single token is always a model name under the default provider.
@@ -114,7 +119,19 @@ module Rubik
         def self.parse_model_args(clean_args, ctx)
           return ["ollama", ""] if clean_args.nil? || clean_args.empty?
 
-          clean_array = clean_args.is_a?(Array) ? clean_args : clean_args.to_s.strip.split(/\s+/)
+          # Issue #979: route every path through the Unicode-trimming,
+          # invalid-encoding-safe normalizers. A bare strip/split raises
+          # Encoding::CompatibilityError on invalid input and lets NBSP
+          # padding leak into model names; normalize_model_name counts
+          # invalid/blank as missing instead.
+          if clean_args.is_a?(Array)
+            clean_array = clean_args
+          else
+            text = Rubik::LLM::Profiles.normalize_model_name(clean_args.to_s)
+            return ["ollama", ""] if text.nil?
+
+            clean_array = text.split(/\s+/)
+          end
           return ["ollama", ""] if clean_array.empty?
 
           registered_providers = registered_provider_names(ctx)
@@ -124,14 +141,14 @@ module Rubik
             first_candidate = Rubik::LLM::ProviderKey.normalize(clean_array.first)
             if registered_providers.include?(first_candidate)
               prov = first_candidate
-              mod = clean_array[1..].join(" ").strip
+              mod = Rubik::LLM::Profiles.normalize_model_name(clean_array[1..].join(" ")) || ""
               return [prov, mod]
             end
           end
 
-          # 2. Otherwise join and parse as single target
-          target = clean_array.join(" ").strip
-          parse_model_target(target, ctx)
+          # 2. Otherwise join and parse as single target (parse_model_target
+          # Unicode-trims, so no ASCII strip here).
+          parse_model_target(clean_array.join(" "), ctx)
         end
 
         def self.register(shell)
@@ -188,8 +205,13 @@ module Rubik
         end
 
         private_class_method def self.handle_add_model(clean_args, ctx, scope)
-          p_name = clean_args[1]&.downcase
-          m_name = clean_args[2]
+          # Issue #979: provider through ProviderKey.normalize (Unicode
+          # trim + downcase, invalid-safe) — upsert_provider_model fetches
+          # by exact string, so a bare downcase missed NBSP-padded names.
+          # Model name likewise through normalize_model_name so padding
+          # never persists verbatim.
+          p_name = Rubik::LLM::ProviderKey.normalize(clean_args[1])
+          m_name = Rubik::LLM::Profiles.normalize_model_name(clean_args[2])
           if p_name.nil? || p_name.empty? || m_name.nil? || m_name.empty?
             ctx.out.puts "Usage: !model add <provider_name> <model_name> [--context=LIMIT] [--project|--global]"
           else
@@ -232,9 +254,14 @@ module Rubik
             spec = ctx.config.model_spec(role)
             update_context_limit(ctx, scope, spec["provider"], spec["name"],
                                  limit, "#{role} model #{spec['provider']}/#{spec['name']}")
-          elsif clean_args.size == 4 && (limit = Base.parse_context_limit(clean_args[3]))
-            update_context_limit(ctx, scope, clean_args[1].downcase, clean_args[2],
-                                 limit, "#{clean_args[1].downcase}/#{clean_args[2]}")
+          elsif clean_args.size == 4 && (limit = Base.parse_context_limit(clean_args[3])) &&
+                (provider = Rubik::LLM::ProviderKey.normalize(clean_args[1])) && !provider.empty? &&
+                (model_name = Rubik::LLM::Profiles.normalize_model_name(clean_args[2]))
+            # Issue #979: same ProviderKey.normalize routing as
+            # handle_add_model — a bare downcase missed NBSP-padded
+            # providers downstream (exact-string fetch in upsert).
+            update_context_limit(ctx, scope, provider, model_name,
+                                 limit, "#{provider}/#{model_name}")
           else
             ctx.out.puts "Usage: !model context <limit> | !model context <default|fast|advanced> <limit> | " \
                          "!model context <provider> <model> <limit> [--project|--global]"

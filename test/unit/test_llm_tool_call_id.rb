@@ -50,6 +50,15 @@ class TestLLMToolCallId < Minitest::Test
     assert_equal "abc", Rubik::LLM::ToolCallId.present("  abc  ".b)
   end
 
+  # Issue #979: an invalid byte in the interior survived the edge-only
+  # trim scan and detonated the next downcase (ProviderKey.normalize).
+  def test_present_treats_interior_invalid_encoding_as_missing
+    bad = "a\xFF b".dup.force_encoding("UTF-8")
+
+    assert_nil Rubik::LLM::ToolCallId.present(bad)
+    assert_equal "", Rubik::LLM::ProviderKey.normalize(bad)
+  end
+
   def test_present_preserves_and_trims_utf16le_ids
     assert_equal "call-1", Rubik::LLM::ToolCallId.present("  call-1  ".encode("UTF-16LE"))
     assert_equal "call-1", Rubik::LLM::ToolCallId.present("call-1".encode("UTF-16LE"))
