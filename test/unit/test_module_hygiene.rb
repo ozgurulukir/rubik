@@ -224,7 +224,10 @@ class TestModuleHygiene < Minitest::Test
     # arch-deepening 2026-10-08 #8.)
     assert line_count("tools/builtins/subagent.rb") < 375, "subagent.rb must stay under 375 lines"
     assert line_count("tools/builtins/subagent_lifecycle.rb") < 150, "subagent_lifecycle.rb must stay under 150 lines"
-    assert line_count("repl/commands/subagents.rb") < 200, "subagents.rb must stay under 200 lines"
+    # 210 (was 200): issue #985 routes the subcommand, the id blank checks
+    # and the wait digit tokens through ProviderKey.normalize /
+    # ToolCallId.trim_unicode_whitespace in this handler.
+    assert line_count("repl/commands/subagents.rb") < 210, "subagents.rb must stay under 210 lines"
     # conversation_id.rb is THE subagent conversation-id vocabulary (B5
     # dialect grammar + ROOT_ID + root recipient aliases) — a parse-side
     # leaf with no second home; the naming-doctrine comment is half the file.

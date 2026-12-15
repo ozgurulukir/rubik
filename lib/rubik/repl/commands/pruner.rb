@@ -25,8 +25,10 @@ module Rubik
               next
             end
 
-            sub = args.first.to_s.downcase
-            if ["status", ""].include?(sub)
+            # Issue #985: sub through ProviderKey.normalize — absent
+            # stays nil (status), padded status matches, blank -> usage.
+            sub = args.first.nil? ? nil : Rubik::LLM::ProviderKey.normalize(args.first)
+            if sub.nil? || sub == "status"
               ctx.out.puts harness.status_text
             elsif ["now", "run", "force"].include?(sub)
               ctx.out.puts harness.prune(reason: "user")
