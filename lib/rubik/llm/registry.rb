@@ -12,6 +12,7 @@ require_relative "openai_responses"
 require_relative "circuit_breaker"
 require_relative "failover_provider"
 require_relative "profiles"
+require_relative "tool_call_id"
 require_relative "../prompt/context_compactor"
 require "uri"
 
@@ -168,12 +169,13 @@ module Rubik
         custom_providers.each do |p_name, p_spec|
           next unless p_spec.is_a?(Hash)
 
-          register_provider_spec(p_name.to_s.downcase, p_spec)
+          register_provider_spec(normalize_provider_name(p_name), p_spec)
         end
         evict_removed_providers(previous_spec_keys, @provider_specs.keys)
       end
 
       def register_provider_spec(p_name, p_spec)
+        p_name = normalize_provider_name(p_name)
         endpoint = p_spec["endpoint"] || p_spec["host"] || p_spec["url"]
         global_headers = extract_global_headers(@config)
         spec_headers = p_spec["headers"] || {}
@@ -208,11 +210,11 @@ module Rubik
         # Issue #919: config declaration takes ownership of the key; a
         # later reload without the declaration evicts/restores it even
         # if it was dynamically registered before being declared.
-        @dynamic_provider_keys.delete(p_name.to_s.downcase)
+        @dynamic_provider_keys.delete(normalize_provider_name(p_name))
       end
 
       def register(provider_name, provider_instance)
-        key = provider_name.to_s.downcase
+        key = normalize_provider_name(provider_name)
         @providers[key] = provider_instance
         @dynamic_provider_keys << key
       end
@@ -255,7 +257,16 @@ module Rubik
       end
 
       def get(provider_name)
-        @providers[provider_name.to_s.downcase]
+        @providers[normalize_provider_name(provider_name)]
+      end
+
+      # Issue #957: one canonical provider-key spelling — Unicode-trimmed
+      # (NBSP included, unlike ASCII String#strip) and downcased, blank
+      # counts as "". Direct Registry API calls and llm.fallback entries
+      # bypass the Config-layer strip, so every lookup boundary routes
+      # through here instead of a bare downcase.
+      def normalize_provider_name(value)
+        ToolCallId.present(value)&.downcase || ""
       end
 
       # Plan 61 D-5: role specs may carry per-role limits (context_limit /
@@ -292,7 +303,7 @@ module Rubik
       # their stored spec + catalog; dynamically registered instances
       # fall back to their own constructor defaults as level-2 inputs.
       def capabilities_for(provider_name, model_name = nil)
-        p_str = provider_name.to_s.downcase
+        p_str = normalize_provider_name(provider_name)
         # Issue #951: one normalized spelling drives both the catalog
         # lookup and profile resolution, so padded configured names hit
         # the same entry (and patterns) as their clean twins.
@@ -332,8 +343,8 @@ module Rubik
         entries = fallback_entries
         return provider if entries.empty?
 
-        primary_provider_key = spec["provider"].to_s.downcase
-        primary_provider_key = ProviderKey.derive(provider).to_s.downcase if primary_provider_key.empty?
+        primary_provider_key = normalize_provider_name(spec["provider"])
+        primary_provider_key = normalize_provider_name(ProviderKey.derive(provider)) if primary_provider_key.empty?
         primary_key = attempt_key(primary_provider_key, Profiles.normalize_model_name(spec["name"]) || provider_model(provider))
 
         fallbacks = []
@@ -378,7 +389,7 @@ module Rubik
 
           begin
             provider_key, model = entry.split("/", 2)
-            provider_key = provider_key&.strip&.downcase
+            provider_key = normalize_provider_name(provider_key)
             model = Profiles.normalize_model_name(model)
           rescue ArgumentError, EncodingError
             Rubik::Log.warn(:llm, "failover: llm.fallback entry #{entry.inspect} is malformed (invalid encoding); skipping")
@@ -405,7 +416,7 @@ module Rubik
       def get_for_unwrapped(spec)
         return nil unless spec.is_a?(Hash)
 
-        provider_name = spec["provider"].to_s.downcase
+        provider_name = normalize_provider_name(spec["provider"])
         # Issue #951: whitespace-only names normalize to nil so the
         # existing routed fallbacks (custom.model / branch defaults)
         # apply instead of constructing a provider with a blank model.
@@ -522,7 +533,7 @@ module Rubik
       end
 
       def context_limit_for(provider_name, model_name)
-        p_str = provider_name.to_s.downcase
+        p_str = normalize_provider_name(provider_name)
         # Issue #951: "" preserves the historical catalog miss for
         # nil/blank names while padded names hit their clean entry.
         m_str = Profiles.normalize_model_name(model_name) || ""
@@ -545,7 +556,7 @@ module Rubik
       end
 
       def max_output_tokens_for(provider_name, model_name = nil)
-        p_str = provider_name.to_s.downcase
+        p_str = normalize_provider_name(provider_name)
         m_str = Profiles.normalize_model_name(model_name) || ""
 
         catalog_entry = @models_catalog["#{p_str}/#{m_str}"]
@@ -610,7 +621,8 @@ module Rubik
       # known, else the bare provider key.
       def attempt_key(provider_key, model)
         model_str = Profiles.normalize_model_name(model)
-        model_str.nil? ? provider_key.to_s.downcase : "#{provider_key.to_s.downcase}/#{model_str}"
+        key = normalize_provider_name(provider_key)
+        model_str.nil? ? key : "#{key}/#{model_str}"
       end
 
       def provider_model(provider)
