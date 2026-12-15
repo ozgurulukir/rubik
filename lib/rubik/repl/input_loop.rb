@@ -2,6 +2,7 @@
 
 require_relative "prompt_grace"
 require_relative "../log"
+require_relative "../llm/provider_key"
 require_relative "../storage/layout"
 
 module Rubik
@@ -283,7 +284,9 @@ module Rubik
           prefix = line.sub(/<<[-~]?[ \t]+['"]?#{Regexp.escape(delimiter)}['"]?\s*$/, "").strip
           buffer = prefix.empty? ? [] : [prefix]
           { stop: false, buffer: buffer, delimiter: delimiter }
-        elsif ["exit", "quit", "!exit", "!quit"].include?(line.strip.downcase)
+        # Issue #985: ProviderKey.normalize (Unicode trim + downcase,
+        # invalid counts as "") — NBSP-padded exit/quit still stops.
+        elsif ["exit", "quit", "!exit", "!quit"].include?(Rubik::LLM::ProviderKey.normalize(line))
           # Design note (#557): interactive mode stops the REPL here, while
           # stream mode (execute_input) sends the same tokens to the model.
           # This divergence is deliberate — piped scripts use the model as

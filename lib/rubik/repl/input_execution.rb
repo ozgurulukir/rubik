@@ -2,6 +2,7 @@
 
 require "stringio"
 require_relative "../log"
+require_relative "../llm/provider_key"
 require_relative "tee_io"
 require_relative "../storage/layout"
 
@@ -44,7 +45,11 @@ module Rubik
         # pending wake would turn the next stray Enter into a redundant
         # notice turn.
         clear_pending_wake_notices! if respond_to?(:clear_pending_wake_notices!)
-        cmd_name = @plugin_manager ? @plugin_manager.resolve_alias(parsed.command_name) : parsed.command_name.to_s.downcase.delete_prefix("!")
+        # Issue #985: normalize once before lookup in both branches — NBSP-
+        # padded names reach their handler/alias, invalid counts as ""
+        # and falls to the unknown-command path below.
+        normalized = Rubik::LLM::ProviderKey.normalize(parsed.command_name).delete_prefix("!")
+        cmd_name = @plugin_manager ? @plugin_manager.resolve_alias(normalized) : normalized
         cmd_meta = @commands[cmd_name]
 
         if cmd_meta
@@ -472,7 +477,9 @@ module Rubik
       def resume_intent?(raw)
         return false unless @resumable_turn
 
-        s = raw.to_s.strip.downcase
+        # Issue #985: Unicode trim + downcase — NBSP-padded intents match,
+        # invalid UTF-8 counts as "" (no match) instead of raising.
+        s = Rubik::LLM::ProviderKey.normalize(raw)
         idx = s.length - 1
         idx -= 1 while idx >= 0 && RESUME_TRAILING_PUNCT.include?(s[idx])
         # s[0, idx + 1] — NOT s[0..idx]: with idx == -1 a range slice returns

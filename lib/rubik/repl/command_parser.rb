@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "shellwords"
+require_relative "../llm/provider_key"
 
 module Rubik
   module REPL
@@ -19,6 +20,16 @@ module Rubik
           parse_command(raw_text)
         else
           ParsedInput.new(type: :prompt, raw: raw_text)
+        end
+      rescue Encoding::CompatibilityError, ArgumentError
+        # Issue #985: the ASCII strip above raises on invalid UTF-8 before
+        # parse_command can normalize the name — invalid counts as an
+        # empty command name (unknown at dispatch), never a raise. Valid
+        # input (incl. NBSP-leading) keeps the strip semantics above.
+        if input.to_s.start_with?("!")
+          ParsedInput.new(type: :command, command_name: "", args: [], raw: input.to_s)
+        else
+          ParsedInput.new(type: :empty, raw: input.to_s)
         end
       end
 
@@ -62,7 +73,10 @@ module Rubik
 
       def parse_command(text)
         parts = text[1..].strip.split(/\s+/, 2)
-        cmd_name = parts[0] ? parts[0].downcase : ""
+        # Issue #985: command_name carries no "!" (text[1..] dropped it);
+        # ProviderKey.normalize trims NBSP padding the ASCII split left on
+        # the token and counts invalid UTF-8 as "" instead of raising.
+        cmd_name = parts[0] ? Rubik::LLM::ProviderKey.normalize(parts[0]) : ""
         arg_str = parts[1] || ""
         args = parse_args(arg_str)
 

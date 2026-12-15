@@ -8,6 +8,7 @@ require_relative "../base"
 require_relative "../output"
 require_relative "../preflight_runner"
 require_relative "../../runtime"
+require_relative "../../llm/provider_key"
 module Rubik
   module Tools
     class SynthesizeCommandTool < BaseTool
@@ -41,8 +42,8 @@ module Rubik
       end
 
       def execute(args = {})
-        # One canonical (downcased) spelling for guard checks, persistence, registration, and the dispose inverse.
-        clean_name = (args["name"] || args[:name]).to_s.strip.delete_prefix("!").downcase
+        # One canonical spelling for guard checks, persistence, registration, and the dispose inverse (Issue #985: ProviderKey.normalize).
+        clean_name = Rubik::LLM::ProviderKey.normalize(args["name"] || args[:name]).delete_prefix("!")
         name = clean_name
         description = (args["description"] || args[:description] || "Custom dynamic command").to_s.strip
         scope = (args["scope"] || args[:scope] || "session").to_s.downcase.to_sym
