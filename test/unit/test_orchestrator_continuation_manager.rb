@@ -149,7 +149,7 @@ class TestOrchestratorContinuationManager < Minitest::Test
   # Issue #959: junk-only tool_calls carry no calls, so the anchored
   # partial row still absorbs; a valid Hash entry keeps it.
   def test_absorb_partial_rows_treats_junk_tool_calls_as_no_calls
-    [42, [42, "x", nil]].each do |shape|
+    [42, [], [42, "x", nil]].each do |shape|
       manager = Rubik::Orchestrator::ContinuationManager.new
       manager.handle_truncation(finish_reason: "length", text_resp: "partial", tool_calls: [], max_tokens: 4096)
       history = [

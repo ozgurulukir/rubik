@@ -53,6 +53,10 @@ class TestThinkingBudgetIsolation < Minitest::Test
                              { role: "assistant", content: "hi", tool_calls: [{ "id" => "c1" }],
                                reasoning_blocks: [{ "type" => "thinking", "signature" => "sig" }] }
                            ])
+    assert replayable.call([
+                             { role: "assistant", content: "hi", tool_calls: [{ "id" => "c1" }, 42],
+                               reasoning_blocks: [{ "type" => "thinking", "signature" => "sig" }] }
+                           ])
   end
 
   def test_anthropic_thinking_disabled_when_explicitly_flagged
