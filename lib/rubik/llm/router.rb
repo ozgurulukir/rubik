@@ -117,7 +117,7 @@ module Rubik
         # so this is SSOT hygiene, not a routing fix). Blank counts as
         # nameless and drops the key, mirroring the model handling above.
         normalized_provider = ProviderKey.normalize(spec["provider"])
-        if normalized_provider != spec["provider"]
+        if normalized_provider != spec["provider"] || (normalized_provider.empty? && spec.key?("provider"))
           spec = spec.dup
           if normalized_provider.empty?
             spec.delete("provider")

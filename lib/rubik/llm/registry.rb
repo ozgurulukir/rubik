@@ -13,7 +13,6 @@ require_relative "circuit_breaker"
 require_relative "failover_provider"
 require_relative "profiles"
 require_relative "provider_key"
-require_relative "tool_call_id"
 require_relative "../prompt/context_compactor"
 require "uri"
 

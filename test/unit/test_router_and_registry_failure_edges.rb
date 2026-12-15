@@ -416,6 +416,37 @@ class TestRouterAndRegistryFailureEdges < Minitest::Test
     assert_equal "gpt-4o", routed[:provider].model
   end
 
+  # Issue #966 review: an already-empty provider counts as nameless too —
+  # normalized "" equals the raw "" so the canonicalization guard must
+  # also fire on the blank-normalized-with-key-present case, and the drop
+  # must dup first so the config-owned input spec keeps its "" entry.
+  def test_route_with_empty_provider_drops_provider_key_without_mutating_input_spec
+    config = Rubik::Config.new(root_dir: @temp_dir)
+    input_spec = { "provider" => "", "name" => "gpt-4o" }
+    registry = Rubik::LLM::Registry.new(config)
+    router = Rubik::LLM::Router.new(config: config, registry: registry)
+    fake_provider = Object.new
+    fake_provider.define_singleton_method(:model) { "gpt-4o" }
+    resolver = ->(_spec) { fake_provider }
+    limit_calls = []
+    stub_limit_lookups(registry, limit_calls)
+
+    routed = nil
+    config.stub(:model_spec, input_spec) do
+      registry.stub(:get_for, resolver) do
+        routed = router.route(task_type: :default)
+      end
+    end
+
+    assert_same fake_provider, routed[:provider]
+    assert_equal "gpt-4o", routed[:model]
+    refute routed[:spec].key?("provider")
+    assert_equal({ "name" => "gpt-4o" }, routed[:spec])
+    assert_equal [[:context, nil, "gpt-4o"], [:max, nil, "gpt-4o"]], limit_calls
+    assert_equal({ "provider" => "", "name" => "gpt-4o" }, input_spec)
+    refute_same input_spec, routed[:spec]
+  end
+
   # Issue #951 review (M1): the mainline route normalized only the
   # provider, not the routed spec — an NBSP-padded configured name
   # reached Loop opts verbatim while provider.model was clean.
