@@ -47,6 +47,28 @@ class TestPromptRepair698Hardening < Minitest::Test
     assert_equal history, units.first
   end
 
+  # Issue #961: nil/missing/empty never glue; symbol-keyed, frozen,
+  # Hash-subclass, and malformed-inside Hash entries always glue.
+  def test_group_atomic_units_tool_calls_shape_matrix
+    [nil, [], :missing].each do |shape|
+      assistant = { role: "assistant", content: "hi" }
+      assistant[:tool_calls] = shape unless shape == :missing
+      units = Rubik::Prompt::ContextCompactor.group_atomic_units([assistant, { role: "tool", content: "result" }])
+      assert_equal 2, units.size, "shape #{shape.inspect} must not group atomically"
+    end
+
+    subclass_entry = Class.new(Hash).new
+    subclass_entry["id"] = "t1"
+    [{ tool: "calc", args: {} }, { "id" => "t1" }.freeze, subclass_entry, {}].each do |entry|
+      history = [
+        { role: "assistant", content: "hi", tool_calls: [entry].freeze },
+        { role: "tool", content: "result" }
+      ]
+      units = Rubik::Prompt::ContextCompactor.group_atomic_units(history)
+      assert_equal 1, units.size, "entry #{entry.inspect} must group atomically"
+    end
+  end
+
   # Issue #949: junk tool_calls add zero tokens and never raise.
   def test_estimate_message_treats_junk_tool_calls_as_zero_tokens
     bare = Rubik::Prompt::TokenEstimator.estimate_message({ role: "assistant", content: "hi" })
@@ -60,6 +82,29 @@ class TestPromptRepair698Hardening < Minitest::Test
     mixed = Rubik::Prompt::TokenEstimator.estimate_message({ role: "assistant", content: "hi", tool_calls: [valid, "junk", 42, nil] })
     assert_equal with_valid, mixed, "non-Hash entries add nothing beside a valid call"
     assert_operator with_valid, :>, bare
+  end
+
+  # Issue #961: nil/missing/empty add zero tokens; symbol-keyed, frozen,
+  # and Hash-subclass entries estimate like their string-keyed twins;
+  # a malformed-inside [{}] still serializes and adds tokens.
+  def test_estimate_message_tool_calls_shape_matrix
+    bare = Rubik::Prompt::TokenEstimator.estimate_message({ role: "assistant", content: "hi" })
+    [nil, [], :missing].each do |shape|
+      msg = { role: "assistant", content: "hi" }
+      msg[:tool_calls] = shape unless shape == :missing
+      assert_equal bare, Rubik::Prompt::TokenEstimator.estimate_message(msg), "shape #{shape.inspect} must add 0 tokens"
+    end
+
+    with_valid = Rubik::Prompt::TokenEstimator.estimate_message({ role: "assistant", content: "hi", tool_calls: [{ "id" => "t1" }] })
+    subclass_entry = Class.new(Hash).new
+    subclass_entry["id"] = "t1"
+    [{ id: "t1" }, { "id" => "t1" }.freeze, subclass_entry].each do |entry|
+      est = Rubik::Prompt::TokenEstimator.estimate_message({ role: "assistant", content: "hi", tool_calls: [entry] })
+      assert_equal with_valid, est, "entry #{entry.inspect} must estimate like its string-keyed twin"
+    end
+
+    malformed = Rubik::Prompt::TokenEstimator.estimate_message({ role: "assistant", content: "hi", tool_calls: [{}] })
+    assert_operator malformed, :>, bare, "a malformed-inside [{}] still serializes into the estimate"
   end
 
   def test_compact_history_survives_junk_rows_in_restored_history

@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 require_relative "../test_helper"
+require "open3"
+require "rbconfig"
 require "rubik/llm/formatter"
 require "rubik/llm/message_shapes"
 
@@ -67,5 +69,43 @@ class TestLLMMessageShapes < Minitest::Test
     assert Shapes.valid_responses_reasoning_block?(reasoning)
     refute Shapes.valid_responses_reasoning_block?(thinking)
     assert_equal Base.valid_responses_reasoning_block?(reasoning), Shapes.valid_responses_reasoning_block?(reasoning)
+  end
+
+  # Issue #955: the standalone-load property is codified — in a fresh
+  # process each light consumer loads without BaseFormatter and a
+  # representative junk-row call works, so dropping a direct require
+  # from message_sanitizer/message_shapes/conversation_rows fails here.
+  def test_message_sanitizer_loads_standalone_without_base_formatter
+    assert_standalone_loads("rubik/llm/message_sanitizer", <<~RUBY)
+      rows = Rubik::LLM::MessageSanitizer.normalize([42, { "role" => "assistant", "content" => "hi", "tool_calls" => [42] }])
+      abort "unexpected rows: \#{rows.inspect}" unless rows == [{ "role" => "assistant", "content" => "hi" }]
+    RUBY
+  end
+
+  def test_message_shapes_loads_standalone_without_base_formatter
+    assert_standalone_loads("rubik/llm/message_shapes", <<~RUBY)
+      calls = Rubik::LLM::MessageShapes.valid_tool_calls([42, { "id" => "c1" }])
+      abort "unexpected calls: \#{calls.inspect}" unless calls == [{ "id" => "c1" }]
+    RUBY
+  end
+
+  def test_conversation_rows_loads_standalone_without_base_formatter
+    assert_standalone_loads("rubik/prompt/conversation_rows", <<~RUBY)
+      row = Rubik::Prompt::ConversationRows.sanitize_dialogue_turn({ role: "assistant", content: "hi", tool_calls: [42] })
+      abort "unexpected row: \#{row.inspect}" unless row == { role: "assistant", content: "hi" }
+    RUBY
+  end
+
+  private
+
+  def assert_standalone_loads(feature, body)
+    script = <<~RUBY
+      require "#{feature}"
+      abort "BaseFormatter must stay undefined" if defined?(Rubik::LLM::BaseFormatter)
+      #{body}
+    RUBY
+    _out, err, status = Open3.capture3(RbConfig.ruby, "-Ilib", "-e", script, chdir: File.expand_path("../..", __dir__))
+
+    assert status.success?, "#{feature} is not loadable standalone: #{err}"
   end
 end

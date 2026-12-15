@@ -148,6 +148,39 @@ class TestConversationRows < Minitest::Test
     assert_nil Rows.sanitize_dialogue_turn({ role: "assistant", content: "", tool_calls: "junk" })
   end
 
+  # Issue #961: nil/missing/empty tool_calls drop the key; symbol-keyed,
+  # frozen, Hash-subclass, and malformed-inside Hash entries are
+  # preserved verbatim (validity is key-agnostic grep(Hash)).
+  def test_sanitize_tool_calls_shape_matrix
+    assert_equal({ role: "assistant", content: "hi" },
+                 Rows.sanitize_dialogue_turn({ role: "assistant", content: "hi" }))
+    assert_equal({ role: "assistant", content: "hi" },
+                 Rows.sanitize_dialogue_turn({ role: "assistant", content: "hi", tool_calls: nil }))
+    assert_equal({ role: "assistant", content: "hi" },
+                 Rows.sanitize_dialogue_turn({ role: "assistant", content: "hi", tool_calls: [] }))
+
+    symbol_keyed = { tool: "calc", args: {} }
+    row = Rows.sanitize_dialogue_turn({ role: "assistant", content: "hi", tool_calls: [symbol_keyed] })
+    assert_equal [symbol_keyed], row[:tool_calls]
+
+    frozen_entry = { "id" => "t1" }.freeze
+    row = Rows.sanitize_dialogue_turn({ role: "assistant", content: "hi", tool_calls: [frozen_entry].freeze })
+    assert_equal [frozen_entry], row[:tool_calls]
+    assert_same frozen_entry, row[:tool_calls].first
+
+    subclass_entry = Class.new(Hash).new
+    subclass_entry["id"] = "t2"
+    row = Rows.sanitize_dialogue_turn({ role: "assistant", content: "hi", tool_calls: [subclass_entry] })
+    assert_same subclass_entry, row[:tool_calls].first
+
+    # Malformed-inside Hash entries (no id/name) are preserved here and
+    # narrowed downstream by the formatters.
+    row = Rows.sanitize_dialogue_turn({ role: "assistant", content: "hi", tool_calls: [{}] })
+    assert_equal [{}], row[:tool_calls]
+    refute_nil Rows.sanitize_dialogue_turn({ role: "assistant", content: "", tool_calls: [{}] }),
+               "a malformed-inside Hash entry still counts as a call for row survival"
+  end
+
   # B2/S9/S10: non-String text values escape via to_s; symbol-keyed text
   # blocks are rebuilt with stringified keys (no unescaped :text twin);
   # String entries wrap as escaped text blocks, other non-Hash entries drop.
