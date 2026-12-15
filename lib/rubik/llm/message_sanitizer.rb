@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative "../log"
 require_relative "../platform"
 require_relative "../prompt/conversation_rows"
 require_relative "../security/redactor"
