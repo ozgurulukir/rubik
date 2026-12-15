@@ -18,7 +18,11 @@ module Rubik
         @text = text.to_s
         @usage = usage # { input_tokens: int, output_tokens: int }
         @raw = raw
-        @tool_calls = tool_calls || []
+        # Issue #960: provider-response boundary — a plugin/custom
+        # provider can hand us scalar or junk-entry tool_calls; only
+        # Hash entries are calls, everything else degrades to none
+        # (the raw payload stays visible via #raw for batch providers).
+        @tool_calls = MessageShapes.valid_tool_calls(tool_calls)
         @streamed = streamed == true
         @thought = thought
         # Verbatim provider reasoning blocks (issue #888: Anthropic thinking

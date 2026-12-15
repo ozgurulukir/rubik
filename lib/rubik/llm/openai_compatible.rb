@@ -4,6 +4,7 @@ require_relative "provider"
 require_relative "client"
 require_relative "formatter"
 require_relative "message_sanitizer"
+require_relative "message_shapes"
 require_relative "profiles"
 require_relative "content_blocks"
 require "json"
@@ -326,8 +327,10 @@ module Rubik
       end
 
       def parse_tool_calls(raw_tool_calls)
-        raw_tool_calls.map do |tc|
-          fn = tc["function"] || {}
+        # Issue #960: scalar/junk-entry tool_calls from the wire degrade
+        # to no calls instead of crashing the batch turn.
+        MessageShapes.valid_tool_calls(raw_tool_calls).map do |tc|
+          fn = tc["function"].is_a?(Hash) ? tc["function"] : {}
           args, malformed = parse_tool_args(fn["arguments"])
           row = {
             # No provider id → nil (issue #885); orchestrator mints ids.
