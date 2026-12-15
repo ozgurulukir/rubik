@@ -5,6 +5,7 @@ require_relative "../storage/layout"
 require_relative "../prompt/context_compactor"
 require_relative "../coeffects"
 require_relative "../llm/content_blocks"
+require_relative "../llm/message_shapes"
 
 module Rubik
   module REPL
@@ -187,7 +188,11 @@ module Rubik
         # durumudur (hangi edit'ler tuttu, son hatalar), turn'in başı değil.
         tool_msgs = turn_history.select do |m|
           role = m[:role] || m["role"]
-          role == "tool" || m[:tool_calls] || m["tool_calls"]
+          # Issue #967/#969: junk-only ([42]), empty, scalar, and
+          # malformed-inside ([{}]) tool_calls carry no calls — route the
+          # presence check through the history predicate every other
+          # consumer uses instead of raw truthiness ([] is truthy).
+          role == "tool" || !Rubik::LLM::MessageShapes.history_tool_calls(m[:tool_calls] || m["tool_calls"]).empty?
         end.last(max_entries)
         return false if tool_msgs.empty?
 

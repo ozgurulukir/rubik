@@ -164,7 +164,7 @@ module Rubik
           end
 
           role = ConversationRows.role_of(msg)
-          tool_calls = Rubik::LLM::MessageShapes.valid_tool_calls(msg[:tool_calls] || msg["tool_calls"])
+          tool_calls = Rubik::LLM::MessageShapes.history_tool_calls(msg[:tool_calls] || msg["tool_calls"])
 
           if role == "assistant" && !tool_calls.empty?
             unit = [msg]

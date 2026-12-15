@@ -28,7 +28,7 @@ module Rubik
 
           role = extract_role(m)
           content = extract_content(m)
-          tcs = valid_tool_calls(extract_tool_calls(m))
+          tcs = history_tool_calls(extract_tool_calls(m))
 
           if role == "assistant" && tool_calls_present?(tcs)
             formatted_tcs = tcs.map.with_index do |tc, call_index|
@@ -129,6 +129,10 @@ module Rubik
         return Chunk.new(done: true) if data.strip == "[DONE]"
 
         parsed = JSON.parse(data)
+        # Issue #968: a non-Hash event payload skips like malformed JSON
+        # instead of crashing on parsed["error"] below (Responses pattern).
+        return nil unless parsed.is_a?(Hash)
+
         # OpenRouter and other OpenAI-compatible gateways report failures as
         # an in-band `{"error":...}` object with no `choices`. Without this
         # check the event is silently dropped and the turn ends as a partial
@@ -140,7 +144,7 @@ module Rubik
           )
         end
 
-        choices = parsed["choices"] || []
+        choices = parsed["choices"].is_a?(Array) ? parsed["choices"] : []
 
         usage = nil
         done = false
@@ -162,8 +166,8 @@ module Rubik
           return usage ? Chunk.new(usage: usage, done: done, raw: parsed) : nil
         end
 
-        choice = choices[0] || {}
-        delta = choice["delta"] || {}
+        choice = choices[0].is_a?(Hash) ? choices[0] : {}
+        delta = choice["delta"].is_a?(Hash) ? choice["delta"] : {}
         text = delta["content"] && !delta["content"].to_s.empty? ? delta["content"].to_s : nil
 
         reasoning = delta["reasoning_content"] || delta["reasoning"] || delta["thought"]

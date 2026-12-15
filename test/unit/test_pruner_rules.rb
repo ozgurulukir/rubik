@@ -313,8 +313,9 @@ class TestPrunerRules < Minitest::Test
   end
 
   # Issue #961: nil/missing/empty render no suffix; symbol-keyed,
-  # frozen, and Hash-subclass entries render the tool name; a
-  # malformed-inside entry renders an empty name list (pinned).
+  # frozen, and Hash-subclass entries render the tool name. Issue
+  # #969: malformed-inside and id-only entries render no suffix — the
+  # brief never prints an empty "(tool_calls: )" name list.
   def test_brief_tool_calls_shape_matrix
     brief = Rubik::REPL::Pruner::Brief
     assert_equal "[assistant] hi", brief.render_row({ role: "assistant", content: "hi" })
@@ -329,9 +330,12 @@ class TestPrunerRules < Minitest::Test
                    "entry #{entry.inspect} must render its tool name"
     end
 
-    assert_equal "[assistant] (tool_calls: ) hi",
+    assert_equal "[assistant] hi",
                  brief.render_row({ role: "assistant", content: "hi", tool_calls: [{}] }),
-                 "a malformed-inside entry renders an empty name list"
+                 "a malformed-inside entry renders no suffix"
+    assert_equal "[assistant] hi",
+                 brief.render_row({ role: "assistant", content: "hi", tool_calls: [{ "id" => "t1" }] }),
+                 "an id-only entry has no name to render, so no suffix"
   end
 
   # Issue #949: junk tool_calls canonicalize to "" (no calls) instead of
@@ -348,7 +352,8 @@ class TestPrunerRules < Minitest::Test
 
   # Issue #961: nil/missing/empty canonicalize empty; symbol-keyed,
   # frozen, and Hash-subclass entries serialize exactly like their
-  # string-keyed twins; a malformed-inside [{}] is preserved.
+  # string-keyed twins. Issue #969: a malformed-inside [{}]
+  # canonicalizes empty like the junk shapes.
   def test_tool_calls_json_shape_matrix
     assert_equal "", Rubik::REPL::Pruner::Rules.tool_calls_json({ role: "assistant", content: "hi" })
     assert_equal "", Rubik::REPL::Pruner::Rules.tool_calls_json({ role: "assistant", content: "hi", tool_calls: nil })
@@ -362,7 +367,7 @@ class TestPrunerRules < Minitest::Test
                    "entry #{entry.inspect} must serialize like its string-keyed twin"
     end
 
-    assert_equal "[{}]", Rubik::REPL::Pruner::Rules.tool_calls_json({ role: "assistant", content: "hi", tool_calls: [{}] })
+    assert_equal "", Rubik::REPL::Pruner::Rules.tool_calls_json({ role: "assistant", content: "hi", tool_calls: [{}] })
   end
 
   def test_brief_budget_scales_with_the_ceiling_for_large_context_models

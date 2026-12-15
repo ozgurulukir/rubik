@@ -12,7 +12,7 @@ module Rubik
 
           role = extract_role(m)
           content = extract_content(m)
-          tcs = valid_tool_calls(extract_tool_calls(m))
+          tcs = history_tool_calls(extract_tool_calls(m))
           # Issue #888: verbatim reasoning blocks replay only when the
           # resolved profile opts in (replay_reasoning); generic dialects
           # never reach this formatter, and rows without blocks emit none.
@@ -119,16 +119,26 @@ module Rubik
           rescue JSON::ParserError
             { "error" => { "message" => data } }
           end
-          msg = parsed_err.dig("error", "message") || parsed_err["message"] || "Anthropic streaming error"
-          raise ClientError.new(msg, transient: BaseFormatter.in_band_error_transient?(parsed_err["error"] || parsed_err))
+          # Issue #968: a non-Hash error payload (or scalar "error" inside
+          # one) degrades to the generic message instead of crashing on
+          # dig before the raise.
+          err_hash = parsed_err.is_a?(Hash) ? parsed_err : {}
+          err_obj = err_hash["error"].is_a?(Hash) ? err_hash["error"] : {}
+          msg = err_obj["message"] || err_hash["message"] ||
+                (err_hash["error"] if err_hash["error"].is_a?(String)) || "Anthropic streaming error"
+          raise ClientError.new(msg, transient: BaseFormatter.in_band_error_transient?(err_hash["error"] || err_hash))
         end
 
         parsed = JSON.parse(data)
+        # Issue #968: a non-Hash event payload skips like malformed JSON
+        # instead of crashing on parsed[...] below (Responses pattern).
+        return nil unless parsed.is_a?(Hash)
+
         chunk = nil
 
         case type
         when "content_block_start"
-          cb = parsed["content_block"] || {}
+          cb = parsed["content_block"].is_a?(Hash) ? parsed["content_block"] : {}
           if ["thinking", "redacted_thinking"].include?(cb["type"])
             # Issue #888: capture the verbatim block (signature/redacted data
             # included) so it can be replayed on the next tool-bearing turn.
@@ -139,7 +149,7 @@ module Rubik
             )
           end
         when "content_block_delta"
-          delta = parsed["delta"] || {}
+          delta = parsed["delta"].is_a?(Hash) ? parsed["delta"] : {}
           if delta["type"] == "text_delta" && delta["text"]
             chunk = Chunk.new(text_delta: delta["text"].to_s)
           elsif delta["type"] == "thinking_delta" && delta["thinking"]
@@ -160,12 +170,13 @@ module Rubik
             )
           end
         when "message_delta"
-          usage = parsed["usage"] || parsed.dig("delta", "usage")
+          delta = parsed["delta"].is_a?(Hash) ? parsed["delta"] : {}
+          usage = parsed["usage"] || delta["usage"]
           chunk = Chunk.new(usage: usage, raw: parsed)
         when "message_stop"
           chunk = Chunk.new(done: true, raw: parsed)
         when "message_start"
-          usage = parsed.dig("message", "usage")
+          usage = parsed["message"].is_a?(Hash) ? parsed["message"]["usage"] : nil
           chunk = Chunk.new(usage: usage, raw: parsed)
         when "content_block_stop"
           chunk = Chunk.new(raw: parsed)

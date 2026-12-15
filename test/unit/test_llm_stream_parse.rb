@@ -47,6 +47,27 @@ class TestLLMStreamParse < Minitest::Test
     assert chunk.done?
   end
 
+  # Issue #968: scalar choices/choice/delta and non-Hash payloads degrade
+  # instead of crashing on .empty?/Hash#[] before the assembler guards.
+  def test_openai_scalar_shapes_do_not_crash
+    assert_nil Rubik::LLM::OpenAIFormatter.parse_stream_event(type: "message", data: "[1,2]")
+
+    chunk = Rubik::LLM::OpenAIFormatter.parse_stream_event(type: "message", data: JSON.dump("choices" => 42))
+    assert_nil chunk
+
+    chunk = Rubik::LLM::OpenAIFormatter.parse_stream_event(type: "message", data: JSON.dump("choices" => [42]))
+    assert_kind_of Rubik::LLM::Chunk, chunk
+    refute chunk.text_delta?
+    assert_nil chunk.tool_use_delta
+
+    chunk = Rubik::LLM::OpenAIFormatter.parse_stream_event(
+      type: "message", data: JSON.dump("choices" => [{ "delta" => 42 }])
+    )
+    assert_kind_of Rubik::LLM::Chunk, chunk
+    refute chunk.text_delta?
+    assert_nil chunk.tool_use_delta
+  end
+
   def test_openai_usage_includes_prompt_completion_tokens
     data = JSON.dump(
       "choices" => [{ "delta" => {}, "finish_reason" => "stop" }],
@@ -205,6 +226,48 @@ class TestLLMStreamParse < Minitest::Test
     assert_nil chunk
   end
 
+  # Issue #968: scalar content_block/delta/message and non-Hash payloads
+  # skip or degrade instead of crashing on Hash#[]/dig.
+  def test_anthropic_scalar_shapes_do_not_crash
+    chunk = Rubik::LLM::AnthropicFormatter.parse_stream_event(
+      type: "content_block_start", data: JSON.dump("content_block" => 42)
+    )
+    assert_kind_of Rubik::LLM::Chunk, chunk
+    assert_nil chunk.reasoning_delta
+
+    chunk = Rubik::LLM::AnthropicFormatter.parse_stream_event(
+      type: "content_block_delta", data: JSON.dump("delta" => 42)
+    )
+    assert_kind_of Rubik::LLM::Chunk, chunk
+    refute chunk.text_delta?
+
+    chunk = Rubik::LLM::AnthropicFormatter.parse_stream_event(
+      type: "message_start", data: JSON.dump("message" => 42)
+    )
+    assert_kind_of Rubik::LLM::Chunk, chunk
+    assert_nil chunk.usage
+
+    chunk = Rubik::LLM::AnthropicFormatter.parse_stream_event(
+      type: "message_delta", data: JSON.dump("delta" => 42)
+    )
+    assert_kind_of Rubik::LLM::Chunk, chunk
+    assert_nil chunk.usage
+
+    assert_nil Rubik::LLM::AnthropicFormatter.parse_stream_event(type: "message_stop", data: "[1,2]")
+  end
+
+  def test_anthropic_scalar_error_payload_raises_generic_client_error
+    error = assert_raises(Rubik::LLM::ClientError) do
+      Rubik::LLM::AnthropicFormatter.parse_stream_event(type: "error", data: "[1]")
+    end
+    assert_includes error.message, "Anthropic streaming error"
+
+    error = assert_raises(Rubik::LLM::ClientError) do
+      Rubik::LLM::AnthropicFormatter.parse_stream_event(type: "error", data: JSON.dump("error" => "boom"))
+    end
+    assert_includes error.message, "boom"
+  end
+
   # ---------- OllamaFormatter (NDJSON) ----------
 
   def test_ollama_text_delta
@@ -286,6 +349,16 @@ class TestLLMStreamParse < Minitest::Test
   def test_ollama_empty_data_returns_nil
     chunk = Rubik::LLM::OllamaFormatter.parse_stream_event(type: "message", data: "")
     assert_nil chunk
+  end
+
+  # Issue #968: non-Hash payloads skip instead of crashing on
+  # parsed["error"]; a scalar message already degrades to no text.
+  def test_ollama_non_hash_payload_returns_nil
+    assert_nil Rubik::LLM::OllamaFormatter.parse_stream_event(type: "message", data: "[1,2]")
+    assert_nil Rubik::LLM::OllamaFormatter.parse_stream_event(type: "message", data: "42")
+
+    chunk = Rubik::LLM::OllamaFormatter.parse_stream_event(type: "message", data: JSON.dump("message" => 42, "done" => false))
+    refute chunk.text_delta?
   end
 
   # Issue #556: Ollama reports failures inside an HTTP 200 body. They must

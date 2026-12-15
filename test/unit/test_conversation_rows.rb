@@ -149,8 +149,9 @@ class TestConversationRows < Minitest::Test
   end
 
   # Issue #961: nil/missing/empty tool_calls drop the key; symbol-keyed,
-  # frozen, Hash-subclass, and malformed-inside Hash entries are
-  # preserved verbatim (validity is key-agnostic grep(Hash)).
+  # frozen, and Hash-subclass entries are preserved verbatim. Issue
+  # #969: malformed-inside entries ([{}], no id/tool/name) now drop at
+  # this history boundary instead of surviving for downstream narrowing.
   def test_sanitize_tool_calls_shape_matrix
     assert_equal({ role: "assistant", content: "hi" },
                  Rows.sanitize_dialogue_turn({ role: "assistant", content: "hi" }))
@@ -173,12 +174,13 @@ class TestConversationRows < Minitest::Test
     row = Rows.sanitize_dialogue_turn({ role: "assistant", content: "hi", tool_calls: [subclass_entry] })
     assert_same subclass_entry, row[:tool_calls].first
 
-    # Malformed-inside Hash entries (no id/name) are preserved here and
-    # narrowed downstream by the formatters.
+    # Issue #969: malformed-inside Hash entries (no id/tool/name) drop
+    # the key, and an empty-content row carrying only [{}] no longer
+    # survives on it.
     row = Rows.sanitize_dialogue_turn({ role: "assistant", content: "hi", tool_calls: [{}] })
-    assert_equal [{}], row[:tool_calls]
-    refute_nil Rows.sanitize_dialogue_turn({ role: "assistant", content: "", tool_calls: [{}] }),
-               "a malformed-inside Hash entry still counts as a call for row survival"
+    assert_equal({ role: "assistant", content: "hi" }, row)
+    assert_nil Rows.sanitize_dialogue_turn({ role: "assistant", content: "", tool_calls: [{}] }),
+               "a malformed-inside Hash entry must not keep an empty row alive"
   end
 
   # B2/S9/S10: non-String text values escape via to_s; symbol-keyed text

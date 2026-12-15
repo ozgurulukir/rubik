@@ -152,11 +152,17 @@ module Rubik
           retry
         end
 
+        # Issue #968: post_json returns the parsed body verbatim — a
+        # non-Hash top level (Array/scalar/null) degrades to an empty
+        # response instead of crashing on res_json["error"]. Parsing
+        # reads from the safe root; #raw keeps the original payload.
+        root = res_json.is_a?(Hash) ? res_json : {}
+
         # Anthropic gateways can report failures inside an HTTP 200 body
         # ({"type":"error","error":{...}}); the stream path raises for the
         # same shape, so the batch path must not degrade it into an empty
         # response or failover never engages.
-        error = res_json["error"]
+        error = root["error"]
         error = nil if error.respond_to?(:empty?) && error.empty?
         if error
           raise ClientError.new(
@@ -168,7 +174,7 @@ module Rubik
         # Issue #960 (same family, found in validation): a scalar content
         # or junk content-block entries must degrade to no blocks instead
         # of crashing the batch turn on b["type"].
-        raw_content = res_json["content"]
+        raw_content = root["content"]
         content_blocks = raw_content.is_a?(Array) ? raw_content.grep(Hash) : []
         text_blocks = content_blocks.select { |b| b["type"] == "text" }.map { |b| b["text"] }
         text = text_blocks.join("\n")
@@ -189,7 +195,7 @@ module Rubik
           }
         end
 
-        usage = res_json["usage"].is_a?(Hash) ? res_json["usage"] : {}
+        usage = root["usage"].is_a?(Hash) ? root["usage"] : {}
         # Issue #923: a missing usage field estimates from content like
         # the Ollama/OpenAI-compatible dialects instead of reporting 0,
         # which silently undercounts budget accounting.
@@ -412,7 +418,7 @@ module Rubik
           next true unless (m[:role] || m["role"]).to_s == "assistant"
 
           tcs = m[:tool_calls] || m["tool_calls"]
-          next true if MessageShapes.valid_tool_calls(tcs).empty?
+          next true if MessageShapes.history_tool_calls(tcs).empty?
 
           blocks = m[:reasoning_blocks] || m["reasoning_blocks"]
           !MessageShapes.valid_reasoning_blocks(blocks).empty?

@@ -52,7 +52,7 @@ module Rubik
         return nil unless ["user", "assistant", "tool"].include?(role)
 
         raw_content = content_of(turn)
-        tool_calls = Rubik::LLM::MessageShapes.valid_tool_calls(value_of(turn, :tool_calls))
+        tool_calls = Rubik::LLM::MessageShapes.history_tool_calls(value_of(turn, :tool_calls))
         tool_call_id = value_of(turn, :tool_call_id)
         tool_name = value_of(turn, :tool_name)
 

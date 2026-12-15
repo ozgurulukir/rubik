@@ -249,10 +249,10 @@ class TestPromptBlockContentSafety < Minitest::Test
   end
 
   # Issue #961: nil/missing/empty render no section; symbol-keyed,
-  # frozen, and Hash-subclass entries render the call; a
-  # malformed-inside entry renders an empty bullet (pinned), and a
-  # name-only entry renders empty here (transcript probes tool only,
-  # unlike pruner brief which also probes name).
+  # frozen, and Hash-subclass entries render the call. Issue #969:
+  # malformed-inside and id-only entries render no section (no empty
+  # bullet), and a name-only entry renders its name — the transcript
+  # probe now matches the pruner brief (tool+name).
   def test_transcript_tool_calls_shape_matrix
     formatter = Rubik::Orchestrator::Subagent::TranscriptFormatter
     assert_equal "[ASSISTANT]\nhi\n---", formatter.format_entry({ role: "assistant", content: "hi" })
@@ -267,9 +267,10 @@ class TestPromptBlockContentSafety < Minitest::Test
       assert_includes out, "calc", "entry #{entry.inspect} must render its tool name"
     end
 
-    assert_includes formatter.format_entry({ role: "assistant", content: "hi", tool_calls: [{}] }), "• ()"
-    assert_includes formatter.format_entry({ role: "assistant", content: "hi", tool_calls: [{ "name" => "calc" }] }), "• ()",
-                    "name-only entries render empty in transcripts (tool-only probe)"
+    assert_equal "[ASSISTANT]\nhi\n---", formatter.format_entry({ role: "assistant", content: "hi", tool_calls: [{}] })
+    assert_equal "[ASSISTANT]\nhi\n---", formatter.format_entry({ role: "assistant", content: "hi", tool_calls: [{ "id" => "t1" }] })
+    assert_includes formatter.format_entry({ role: "assistant", content: "hi", tool_calls: [{ "name" => "calc" }] }), "• calc()",
+                    "name-only entries render their name (tool+name probe, aligned with brief)"
   end
 
   # ---------- ObservationProjection ----------

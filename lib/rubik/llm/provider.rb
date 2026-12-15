@@ -22,7 +22,10 @@ module Rubik
         # provider can hand us scalar or junk-entry tool_calls; only
         # Hash entries are calls, everything else degrades to none
         # (the raw payload stays visible via #raw for batch providers).
-        @tool_calls = MessageShapes.valid_tool_calls(tool_calls)
+        # Issue #969: post-parse entries additionally need a non-blank
+        # id/tool/name — malformed-inside shells ([{}]) never become
+        # minted nil-tool dispatches downstream.
+        @tool_calls = MessageShapes.history_tool_calls(tool_calls)
         @streamed = streamed == true
         @thought = thought
         # Verbatim provider reasoning blocks (issue #888: Anthropic thinking

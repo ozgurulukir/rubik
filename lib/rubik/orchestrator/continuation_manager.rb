@@ -178,7 +178,7 @@ module Rubik
             content = Rubik::LLM::ContentBlocks.text_of(row[:content] || row["content"])
             # Issue #959: junk-only tool_calls ([42], 42) carry no calls,
             # so the partial row still absorbs instead of duplicating.
-            next unless role == "assistant" && Rubik::LLM::MessageShapes.valid_tool_calls(tool_calls).empty? && content == partial
+            next unless role == "assistant" && Rubik::LLM::MessageShapes.history_tool_calls(tool_calls).empty? && content == partial
 
             # The nudge is the anchor that identifies this row as a partial;
             # it has no value once the stitched answer replaces it (issue #678).
