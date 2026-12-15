@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "base"
+require_relative "../../llm"
 require_relative "../../platform"
 require_relative "../../storage/layout"
 require_relative "../step_formatter"

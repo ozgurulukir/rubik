@@ -803,6 +803,54 @@ class TestReplIssueFixes687688689 < Minitest::Test
     assert_includes @out.string, "Verbose mode toggled to", @out.string
   end
 
+  # Issue #984: !context drop mirrors add — a blank/NBSP-only/invalid
+  # file arg refuses with usage instead of raising or deleting.
+  def test_context_drop_refuses_blank_file_without_raising
+    @shell.agent_caller = false
+    ctx = Rubik::REPL::CommandContext.new(@shell)
+    invalid = "x\xFF".dup.force_encoding("UTF-8")
+
+    [nil, "", "\u00A0", invalid].each do |file|
+      reset_out
+      @shell.commands["context"][:handler].call(["drop", file], ctx)
+      assert_includes @out.string, "Usage: !context drop", "#{file.inspect} must refuse cleanly: #{@out.string.inspect}"
+    end
+  end
+
+  # Issue #984: StepFormatter.normalize_level routes through
+  # ProviderKey.normalize — NBSP-padded names match their level and
+  # invalid UTF-8 counts as missing (default NORMAL) without raising.
+  def test_step_formatter_normalize_level_handles_nbsp_and_invalid
+    assert_equal Rubik::REPL::StepFormatter::LEVEL_VERBOSE,
+                 Rubik::REPL::StepFormatter.normalize_level("\u00A0verbose\u00A0")
+    assert_equal Rubik::REPL::StepFormatter::LEVEL_NORMAL,
+                 Rubik::REPL::StepFormatter.normalize_level("x\xFF".dup.force_encoding("UTF-8"))
+  end
+
+  # Issue #984: both approval-add twins Unicode-trim their joined
+  # entry — invalid UTF-8 counts as missing and NBSP-only entries hit
+  # the empty guard instead of raising from ASCII strip or persisting.
+  def test_approval_add_twins_refuse_invalid_and_nbsp_only_entries_without_raising
+    invalid = "x\xFF".dup.force_encoding("UTF-8")
+    prefix = Rubik::REPL::Commands::CommandPrefixApproval.new(config: @config, out: @out, guard: @shell.guard)
+    broker = Rubik::REPL::Commands::BrokerEnvelopeApproval.new(config: @config, out: @out, guard: @shell.guard)
+
+    [invalid, "\u00A0"].each do |entry|
+      reset_out
+      prefix.add([entry], :session)
+      assert_includes @out.string, 'Usage: !allow-cmd add "<command prefix>"',
+                      "#{entry.inspect} must refuse cleanly: #{@out.string.inspect}"
+
+      reset_out
+      broker.add([entry], :session)
+      assert_includes @out.string, 'Usage: !broker allow "<capability>"',
+                      "#{entry.inspect} must refuse cleanly: #{@out.string.inspect}"
+    end
+
+    assert_empty Array(@config.fetch("security.command_allowlist", []))
+    assert_empty Array(@config.fetch("security.auto_approve", []))
+  end
+
   # Issue #984: workspace-family subcommands refuse invalid tokens
   # cleanly; padded mutating forms still hit the agent veto (gate and
   # dispatch share the normalized subcommand), padded read-only forms

@@ -245,6 +245,18 @@ class TestReplIssueFixes761 < Minitest::Test
     assert_equal 8192, spec.call["num_ctx"]
   end
 
+  # Issue #984: a :string free-form field (dialect) goes through
+  # free_form_value_acceptable?, which Unicode-trims — an NBSP-only
+  # value counts as blank and is refused instead of persisting.
+  def test_provider_set_refuses_nbsp_only_string_free_form_value
+    add_test_provider
+
+    reset_out
+    @shell.execute_input("!provider set testprov dialect \"\u00A0\"")
+    assert_includes @out.string, "expects a string", @out.string
+    assert_nil @config.provider_spec("testprov")["dialect"], "an NBSP-only dialect must not persist"
+  end
+
   def test_steps_rejects_truncated_numbers
     ["1e9", "25abc"].each do |num|
       reset_out

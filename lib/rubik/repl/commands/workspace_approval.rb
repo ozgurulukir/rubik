@@ -159,7 +159,7 @@ module Rubik
 
         def add(tokens_to_add, scope)
           entry_tokens = tokens_to_add.reject { |a| a == "--force" }
-          entry = entry_tokens.join(" ").strip
+          entry = Rubik::LLM::ToolCallId.trim_unicode_whitespace(entry_tokens.join(" ")).to_s
           if entry.empty?
             @out.puts 'Usage: !allow-cmd add "<command prefix>" [--project|--global] [--force]'
             return
@@ -295,7 +295,7 @@ module Rubik
         # input — never a fast-path insert.
         def add(tokens_to_add, scope)
           entry_tokens = tokens_to_add.reject { |a| a == "--force" }
-          entry = entry_tokens.join(" ").strip
+          entry = Rubik::LLM::ToolCallId.trim_unicode_whitespace(entry_tokens.join(" ")).to_s
           if entry.empty?
             recalled = recallable_capability
             if recalled
