@@ -2,6 +2,7 @@
 
 require "uri"
 require_relative "../log"
+require_relative "tool_call_id"
 
 module Rubik
   module LLM
@@ -238,6 +239,21 @@ module Rubik
         !normalized.nil? && PROFILES.key?(normalized)
       end
 
+      # Canonical model name (issue #951): Unicode-aware trim of the
+      # configured value, nil when absent/blank/invalid. String#strip is
+      # ASCII-only, so NBSP-padded names would otherwise bypass every
+      # blank guard and catalog key. ToolCallId.trim_unicode_whitespace
+      # returns a new string (frozen-safe), "" for all-whitespace, and nil
+      # for invalid byte sequences — all of which count as missing here.
+      def normalize_model_name(value)
+        return nil if value.nil?
+
+        trimmed = ToolCallId.trim_unicode_whitespace(value.to_s)
+        return nil if trimmed.nil? || trimmed.empty?
+
+        trimmed
+      end
+
       def generic_capabilities
         resolve
       end
@@ -341,19 +357,26 @@ module Rubik
       end
 
       def vendor_prefix(model_name)
-        name = model_name.to_s
-        return nil unless name.include?("/")
+        name = normalize_model_name(model_name)
+        return nil if name.nil? || !name.include?("/")
 
-        normalize_identifier(name.split("/", 2).first)
+        normalize_identifier(normalize_model_name(name.split("/", 2).first))
       end
 
       # Model name with any `vendor/` prefix stripped, for profile
       # pattern matching ("openai/o3-mini" -> "o3-mini", issue #883).
+      # The whole name is Unicode-trimmed first (issue #951), so padded
+      # spellings still hit the anchored patterns (/\Agpt-5\b/i). The
+      # historical "" return for nil/blank input is preserved:
+      # apply_model_pattern guards nil/empty either way, and the catalog
+      # map lookup in Provider#catalog_capability_overrides_for treats
+      # "" and nil alike as a miss.
       def bare_model_name(model_name)
-        name = model_name.to_s
+        name = normalize_model_name(model_name)
+        return "" if name.nil?
         return name unless name.include?("/")
 
-        name.split("/", 2).last.to_s
+        normalize_model_name(name.split("/", 2).last) || ""
       end
 
       # Endpoint host, downcased. URI handles schemed and

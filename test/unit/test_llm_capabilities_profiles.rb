@@ -63,6 +63,43 @@ class TestLlmCapabilitiesProfiles < Minitest::Test
     refute caps.supports_temperature
   end
 
+  # Issue #951: one Unicode-aware normalization spelling for model
+  # names — nil/blank (including NBSP-only) counts as missing.
+  def test_normalize_model_name_trims_unicode_whitespace_and_rejects_blank
+    assert_nil Profiles.normalize_model_name(nil)
+    assert_nil Profiles.normalize_model_name("")
+    assert_nil Profiles.normalize_model_name("   ")
+    assert_nil Profiles.normalize_model_name("\u00A0")
+    assert_equal "gpt-4o", Profiles.normalize_model_name(" gpt-4o ")
+    assert_equal "gpt-4", Profiles.normalize_model_name("\u00A0gpt-4\u00A0")
+
+    frozen = " gpt-4o ".dup.freeze
+    assert_equal "gpt-4o", Profiles.normalize_model_name(frozen)
+    assert_equal " gpt-4o ", frozen
+  end
+
+  # Issue #951: bare_model_name trims the whole name before stripping
+  # the vendor prefix, and keeps its historical "" for nil/blank input.
+  def test_bare_model_name_trims_padded_and_vendor_prefixed_names
+    assert_equal "gpt-5", Profiles.bare_model_name(" openai/gpt-5 ")
+    assert_equal "gpt-5", Profiles.bare_model_name("gpt-5")
+    assert_equal "gpt-4", Profiles.bare_model_name("\u00A0gpt-4\u00A0")
+    assert_equal "", Profiles.bare_model_name(nil)
+    assert_equal "", Profiles.bare_model_name("   ")
+    assert_equal "openai", Profiles.vendor_prefix(" openai/gpt-5 ")
+    assert_equal "openai", Profiles.vendor_prefix("\u00A0openai/gpt-5")
+  end
+
+  # Issue #951: padded names hit the anchored model patterns exactly
+  # like their clean twins (/\Agpt-5\b/i must not miss " gpt-5 ").
+  def test_resolve_applies_model_pattern_to_padded_names
+    clean = Profiles.resolve(model_name: "gpt-5", provider_name: "openai")
+
+    assert_equal clean, Profiles.resolve(model_name: " gpt-5 ", provider_name: "openai")
+    assert_equal clean, Profiles.resolve(model_name: " openai/gpt-5 ", provider_name: "openai")
+    assert_equal :effort, Profiles.resolve(model_name: " gpt-5 ", provider_name: "openai").reasoning
+  end
+
   def test_endpoint_host_selects_the_profile
     caps = Profiles.resolve(model_name: "deepseek-chat", endpoint: "https://api.deepseek.com")
 
@@ -629,6 +666,38 @@ class TestLlmCapabilitiesProfiles < Minitest::Test
     assert_equal 64_000, registry.context_limit_for("deepseek", "deepseek-chat")
     assert_equal 200_000, registry.context_limit_for("anthropic", "claude-sonnet-5-5")
     assert_equal 16_384, registry.max_output_tokens_for("openai", "gpt-4o")
+  end
+
+  # Issue #951: padded lookups hit the clean catalog entry (and padded
+  # catalog entries register under their clean name), so limits and
+  # capabilities resolve identically for both spellings.
+  def test_registry_catalog_lookups_hit_with_padded_model_names
+    config = new_config
+    config.set("providers.custom", {
+                 "type" => "openai_compatible", "endpoint" => "http://localhost:8000/v1",
+                 "default_model" => " gpt-4o ",
+                 "models" => [
+                   { "name" => "gpt-4o", "context_limit" => 999_999, "max_output_tokens" => 7777 },
+                   { "name" => " padded-model ", "context_limit" => 12_345 },
+                   " bare-padded ",
+                   { "name" => "   " }
+                 ]
+               })
+    registry = Rubik::LLM::Registry.new(config)
+
+    assert_equal "gpt-4o", registry.get("custom").model
+    assert_equal 999_999, registry.context_limit_for("custom", "gpt-4o")
+    assert_equal 999_999, registry.context_limit_for("custom", " gpt-4o ")
+    assert_equal 7777, registry.max_output_tokens_for("custom", "gpt-4o")
+    assert_equal 7777, registry.max_output_tokens_for("custom", " gpt-4o ")
+    assert_equal registry.capabilities_for("custom", "gpt-4o"), registry.capabilities_for("custom", " gpt-4o ")
+    assert_equal 999_999, registry.capabilities_for("custom", " gpt-4o ").context_limit
+
+    assert_equal 12_345, registry.context_limit_for("custom", "padded-model")
+    catalog_names = registry.catalog["custom"][:models].map { |m| m[:name] }
+    assert_includes catalog_names, "padded-model"
+    assert_includes catalog_names, "bare-padded"
+    refute_includes catalog_names, "   "
   end
 
   def test_dynamically_registered_deepseek_provider_keeps_its_profile_limit_in_the_registry

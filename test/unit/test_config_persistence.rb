@@ -220,6 +220,70 @@ class TestConfigPersistence < Minitest::Test
     refute_includes out.string, "Driver set to"
   end
 
+  # Issue #951: a padded stored spec reads back canonical — routing
+  # never sees the padded spelling — while the stored value itself is
+  # left untouched (model_spec returns a dup).
+  def test_model_spec_returns_stripped_provider_and_name_for_padded_stored_spec
+    cfg = Rubik::Config.new(root_dir: @temp_root, home_dir: @temp_home)
+    cfg.set("models.default", { "provider" => " openai ", "name" => " gpt-4o ", "endpoint" => "https://example/v1" })
+
+    spec = cfg.model_spec(:default)
+
+    assert_equal "openai", spec["provider"]
+    assert_equal "gpt-4o", spec["name"]
+    assert_equal "https://example/v1", spec["endpoint"]
+    assert_equal " gpt-4o ", cfg.fetch("models.default")["name"]
+  end
+
+  # Issue #951: set_model_spec persists canonical specs, so padded
+  # values never reach disk (or the next load) verbatim.
+  def test_set_model_spec_strips_provider_and_name_on_write
+    cfg = Rubik::Config.new(root_dir: @temp_root, home_dir: @temp_home)
+
+    cfg.set_model_spec(:default, provider: " openai ", name: " gpt-4o ")
+
+    assert_equal({ "provider" => "openai", "name" => "gpt-4o" }, cfg.fetch("models.default"))
+    assert_equal({ "provider" => "openai", "name" => "gpt-4o" }, cfg.fetch("model"))
+    assert_equal "gpt-4o", cfg.model_spec(:default)["name"]
+  end
+
+  # Issue #951: the scoped child returns the same canonical dup; its
+  # fetch hands out the live overrides node, so stripping must not
+  # mutate the child's stored spec.
+  def test_scoped_model_spec_returns_stripped_spec_without_mutating_overrides
+    cfg = Rubik::Config.new(root_dir: @temp_root, home_dir: @temp_home)
+    scoped = cfg.extend("models.advanced" => { "provider" => " anthropic ", "name" => " claude-3 " })
+
+    spec = scoped.model_spec(:advanced)
+
+    assert_equal "anthropic", spec["provider"]
+    assert_equal "claude-3", spec["name"]
+    assert_equal " claude-3 ", scoped.fetch("models.advanced")["name"]
+  end
+
+  # Issue #951 review (m1): an invalid-encoding name counts as missing
+  # ("") instead of raising ArgumentError from String#strip, so routing
+  # falls through to the provider default instead of detonating.
+  def test_model_spec_with_invalid_encoding_name_counts_as_missing_without_raising
+    cfg = Rubik::Config.new(root_dir: @temp_root, home_dir: @temp_home)
+    invalid = "\xFF".dup.force_encoding("UTF-8")
+    cfg.set("models.default", { "provider" => "openai", "name" => invalid })
+
+    spec = cfg.model_spec(:default)
+
+    assert_equal "openai", spec["provider"]
+    assert_equal "", spec["name"]
+  end
+
+  def test_set_model_spec_with_invalid_encoding_name_persists_blank_without_raising
+    cfg = Rubik::Config.new(root_dir: @temp_root, home_dir: @temp_home)
+    invalid = "\xFF".dup.force_encoding("UTF-8")
+
+    cfg.set_model_spec(:default, provider: "openai", name: invalid)
+
+    assert_equal "", cfg.fetch("models.default")["name"]
+  end
+
   def test_shell_config_set_and_paths
     out = StringIO.new
     cfg = Rubik::Config.new(root_dir: @temp_root, home_dir: @temp_home)
