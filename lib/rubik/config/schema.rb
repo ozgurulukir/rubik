@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "../llm/tool_call_id"
+
 module Rubik
   class Config
     # Typed schema definition, boundary validation, and scalar coercion engine
@@ -239,8 +241,12 @@ module Rubik
             return false
           end
         when :enum
-          val_str = val.to_s.downcase.strip
-          unless spec[:allowed].include?(val_str)
+          # Issue #991: leaf trim (invalid → nil → not allowed) instead of
+          # ASCII downcase/strip, which raised ArgumentError with no key
+          # context — strict callers now get the keyed message below and
+          # non-strict callers get false.
+          val_str = Rubik::LLM::ToolCallId.trim_unicode_whitespace(val.to_s)&.downcase
+          unless val_str && spec[:allowed].include?(val_str)
             msg = "#{key} must be one of #{spec[:allowed].inspect}, got #{val.inspect}"
             raise ArgumentError, msg if strict
 
@@ -313,25 +319,36 @@ module Rubik
       def coerce(key, val, spec = DEFINITIONS[key.to_s])
         return val unless spec && val.is_a?(String)
 
+        # Issue #991: route through the Unicode trim leaf instead of
+        # ASCII strip — invalid UTF-8 counts as uncoercible and passes
+        # through untouched, so strict validation raises the keyed
+        # ArgumentError instead of Encoding::CompatibilityError from
+        # inside the coercion. Valid values get Unicode-edge trimming
+        # (NBSP-padded scalars now coerce, matching parse_scalar_value).
+        trimmed = Rubik::LLM::ToolCallId.trim_unicode_whitespace(val)
+        return val if trimmed.nil?
+
         case spec[:type]
         when :boolean
-          case val.strip.downcase
+          case trimmed.downcase
           when "true", "yes", "1", "on" then true
           when "false", "no", "0", "off" then false
           else val
           end
         when :integer
-          val.strip =~ /^-?\d+$/ ? val.strip.to_i : val
+          trimmed =~ /^-?\d+$/ ? trimmed.to_i : val
         when :float
           # Accept leading-dot (.2), trailing-dot (2.) and exponent (1e-3,
           # -2.5E+2) forms that Ruby's Float() understands.
-          val.strip =~ /\A[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\z/ ? val.strip.to_f : val
+          trimmed =~ /\A[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\z/ ? trimmed.to_f : val
         when :array
           # Comma-separated env values (e.g. "ls,cat") become a typed list;
           # blank entries are dropped so trailing commas stay harmless.
-          val.strip.split(",").map(&:strip).reject(&:empty?)
+          # Elements come from a valid string, so per-element leaf trims
+          # cannot nil — `.to_s` is belt-and-braces.
+          trimmed.split(",").map { |el| Rubik::LLM::ToolCallId.trim_unicode_whitespace(el).to_s }.reject(&:empty?)
         when :enum
-          val.strip.downcase
+          trimmed.downcase
         else
           val
         end
