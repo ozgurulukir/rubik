@@ -13,7 +13,7 @@ module Rubik
 
           role = extract_role(m)
           content = extract_content(m)
-          tcs = valid_tool_calls(extract_tool_calls(m))
+          tcs = history_tool_calls(extract_tool_calls(m))
 
           if role == "tool"
             tool_name = (m[:tool_name] || m["tool_name"]).to_s
@@ -80,6 +80,10 @@ module Rubik
         return nil if data.empty?
 
         parsed = JSON.parse(data)
+        # Issue #968: a non-Hash event payload skips like malformed JSON
+        # instead of crashing on parsed["error"] below (Responses pattern).
+        return nil unless parsed.is_a?(Hash)
+
         # Ollama reports failures inside an HTTP 200 body (both /api/chat and
         # legacy /api/generate): {"error":"..."} or
         # {"error":{"message":"...","type":"..."}}. Without this check the body

@@ -415,6 +415,31 @@ class TestTurnExecutor < Minitest::Test
     assert_equal true, thought_event[:streamed]
   end
 
+  # Issue #968: scalar choices/choice/delta inside raw degrade to no
+  # finish reason instead of crashing on dig; well-formed keys keep
+  # their precedence.
+  def test_extract_finish_reason_tolerates_scalar_shapes
+    extract = Rubik::Orchestrator::TurnExecutor.method(:extract_finish_reason)
+    assert_nil extract.call(response(text: "x", raw: { "choices" => 42 }))
+    assert_nil extract.call(response(text: "x", raw: { "choices" => [42] }))
+    assert_nil extract.call(response(text: "x", raw: { "delta" => 42 }))
+    assert_equal "length", extract.call(response(text: "x", raw: { "choices" => [{ "finish_reason" => "length" }] }))
+    assert_equal "stop", extract.call(response(text: "x", raw: { "delta" => { "stop_reason" => "stop" } }))
+    assert_equal "top", extract.call(response(text: "x", raw: { "finish_reason" => "top", "choices" => 42 }))
+  end
+
+  # Issue #968: the base Channel must not gate on res.tool_calls? — a
+  # duck predicate doing tool_calls.empty? on a scalar crashes before
+  # the normalize funnel can sanitize. The funnel still degrades it.
+  def test_channel_raw_tool_calls_skips_predicate_gate
+    duck = Object.new
+    def duck.tool_calls = 42
+    def duck.tool_calls? = !tool_calls.empty?
+
+    assert_equal 42, Rubik::Orchestrator::TurnExecutor::Channel.new.raw_tool_calls(duck)
+    assert_equal [], @executor.send(:normalize_tool_calls, duck, "")
+  end
+
   # Issue #960: the normalize funnel tolerates scalar/junk-entry
   # tool_calls from any channel (including duck-typed responses that
   # bypass Response) instead of crashing on #to_a / Hash lookups.

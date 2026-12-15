@@ -305,12 +305,21 @@ module Rubik
       end
 
       def build_response(res_json, messages)
-        root_json = res_json["data"].is_a?(Hash) && res_json["data"]["choices"] ? res_json["data"] : res_json
-        msg = root_json.dig("choices", 0, "message") || {}
+        # Issue #968: a non-Hash top level, scalar choices/choice/message,
+        # or scalar usage from the wire degrades to an empty response
+        # instead of crashing on dig/Integer#[]. Parsing reads from the
+        # safe root; #raw keeps the original payload verbatim.
+        root = res_json.is_a?(Hash) ? res_json : {}
+        root_json = root["data"].is_a?(Hash) && root["data"]["choices"] ? root["data"] : root
+        choices = root_json["choices"].is_a?(Array) ? root_json["choices"] : []
+        choice = choices[0].is_a?(Hash) ? choices[0] : {}
+        msg = choice["message"].is_a?(Hash) ? choice["message"] : {}
         text = msg["content"] || ""
         thought = msg["reasoning_content"] || msg["reasoning"] || msg["thought"]
         thought = nil if thought.to_s.empty?
-        usage = root_json["usage"] || res_json["usage"] || {}
+        usage = root_json["usage"]
+        usage = root["usage"] unless usage.is_a?(Hash)
+        usage = {} unless usage.is_a?(Hash)
 
         parsed_tool_calls = parse_tool_calls(msg["tool_calls"] || [])
         in_tokens, out_tokens = calculate_usage(usage, messages, text)

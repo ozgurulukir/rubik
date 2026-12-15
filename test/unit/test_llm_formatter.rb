@@ -633,6 +633,24 @@ class TestLLMFormatter < Minitest::Test
     assert_equal [{ "role" => "assistant", "content" => [{ "type" => "output_text", "text" => "hi" }] }], items
   end
 
+  # Issue #969: malformed-inside history entries ([{}]) carry no call —
+  # no dialect may emit a nil-name wire call for them; an empty-content
+  # row carrying only [{}] is dropped like the all-junk shell.
+  def test_malformed_inside_tool_calls_never_emit_wire_calls
+    with_content = [{ role: "assistant", content: "hi", tool_calls: [{}] }]
+    expected = [{ "role" => "assistant", "content" => "hi" }]
+    assert_equal expected, Rubik::LLM::OpenAIFormatter.new.format_messages(with_content)
+    assert_equal expected, Rubik::LLM::AnthropicFormatter.new.format_messages(with_content)
+    assert_equal expected, Rubik::LLM::OllamaFormatter.new.format_messages(with_content)
+    _instructions, items = Rubik::LLM::ResponsesFormatter.new.format_input(with_content)
+    assert_empty(items.select { |i| i["type"] == "function_call" })
+
+    empty_only = [{ role: "assistant", content: "", tool_calls: [{}] }]
+    assert_empty Rubik::LLM::OpenAIFormatter.new.format_messages(empty_only)
+    assert_empty Rubik::LLM::AnthropicFormatter.new.format_messages(empty_only)
+    assert_empty Rubik::LLM::OllamaFormatter.new.format_messages(empty_only)
+  end
+
   # Issue #938: a non-Array top-level history must not raise in any dialect
   # (Responses tolerated it already); a bare Hash is a one-row history.
   def test_non_array_history_is_tolerated_by_all_dialects

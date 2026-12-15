@@ -149,8 +149,18 @@ module Rubik
           when "system" then "[SYSTEM PROMPT]\n#{content}\n---"
           when "user" then "[USER PROMPT]\n#{content}\n---"
           when "assistant"
-            tcs = Rubik::LLM::MessageShapes.valid_tool_calls(entry[:tool_calls] || entry["tool_calls"])
-            tc_desc = tcs.map { |tc| "  • #{tc['tool'] || tc[:tool]}(#{tc['args'] || tc[:args]})" }.join("\n") unless tcs.empty?
+            tcs = Rubik::LLM::MessageShapes.history_tool_calls(entry[:tool_calls] || entry["tool_calls"])
+            # Issue #969: probe tool+name like the pruner brief (name-only
+            # entries render their name instead of an empty bullet), and
+            # render bullets only for named entries — id-only shells keep
+            # the row tool-bearing for logic sites without printing "• ()".
+            bullets = tcs.filter_map do |tc|
+              name = tc["tool"] || tc[:tool] || tc["name"] || tc[:name]
+              next if name.nil? || name.to_s.empty?
+
+              "  • #{name}(#{tc['args'] || tc[:args]})"
+            end
+            tc_desc = bullets.join("\n") unless bullets.empty?
             out = []
             out << "[ASSISTANT]\n#{content}" unless content.empty?
             out << "[TOOL CALLS]\n#{tc_desc}" if tc_desc

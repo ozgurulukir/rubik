@@ -83,8 +83,9 @@ module Rubik
             "[#{role} #{Prompt::ConversationRows.value_of(row, :tool_name)} " \
             "status=#{Prompt::ConversationRows.value_of(row, :status)}] #{content}"
           when "assistant"
-            calls = Rubik::LLM::MessageShapes.valid_tool_calls(row[:tool_calls] || row["tool_calls"])
-            suffix = calls.empty? ? "" : " (tool_calls: #{names_of(calls)})"
+            calls = Rubik::LLM::MessageShapes.history_tool_calls(row[:tool_calls] || row["tool_calls"])
+            names = names_of(calls)
+            suffix = names.empty? ? "" : " (tool_calls: #{names})"
             "[assistant]#{suffix} #{content}"
           else
             "[#{role}] #{content}"

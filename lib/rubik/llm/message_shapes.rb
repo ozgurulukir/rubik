@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../log"
+require_relative "tool_call_id"
 
 module Rubik
   module LLM
@@ -57,6 +58,30 @@ module Rubik
       # empty `tool_calls: []` shell.
       def valid_tool_calls(tool_calls)
         tool_calls.is_a?(Array) ? tool_calls.grep(Hash) : []
+      end
+
+      # Post-parse/history validity (issue #969): a Hash entry counts as a
+      # call only when it carries a non-blank id/tool/name (either key
+      # spelling). Malformed-inside shells ([{}], args-only Hashes) drop
+      # here instead of rendering empty bullets, charging tokens, gluing
+      # atomic units, or emitting nil-name wire calls. This predicate is
+      # deliberately NOT folded into valid_tool_calls: that funnel also
+      # serves wire parsing, where legitimate shapes carry no top-level
+      # id/tool/name yet — Ollama batch entries nest the name under
+      # function.name, and OpenAI stream continuations may carry only an
+      # index/arguments fragment the assembler completes later. History
+      # and Response-boundary consumers narrow locally through here;
+      # wire sites keep valid_tool_calls.
+      def history_tool_calls(tool_calls)
+        valid_tool_calls(tool_calls).select { |tc| history_call?(tc) }
+      end
+
+      def history_call?(call)
+        return false unless call.is_a?(Hash)
+
+        ["id", "tool", "name"].any? do |key|
+          !ToolCallId.present(call[key]).nil? || !ToolCallId.present(call[key.to_sym]).nil?
+        end
       end
 
       # Tool definitions may be nil, a single Hash tool, or an Array with

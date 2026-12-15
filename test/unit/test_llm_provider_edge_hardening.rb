@@ -389,6 +389,11 @@ class TestLLMProviderEdgeHardening < Minitest::Test
     res = Response.new(text: "hi", tool_calls: [42, "x", nil, valid])
     assert_equal [valid], res.tool_calls
     assert res.tool_calls?
+
+    # Issue #969: malformed-inside shells drop at the Response boundary
+    # too; id-only entries stay (any-of id/tool/name).
+    assert_equal [], Response.new(text: "hi", tool_calls: [{}]).tool_calls
+    assert_equal [{ "id" => "c1" }], Response.new(text: "hi", tool_calls: [{ "id" => "c1" }]).tool_calls
   end
 
   def test_stream_fallback_tolerates_junk_tool_calls_in_response
@@ -489,6 +494,76 @@ class TestLLMProviderEdgeHardening < Minitest::Test
     Rubik::LLM::HTTPClient.stub(:post_json, { "content" => 42 }) do
       res = AnthropicProvider.new(api_key: "sk-test").complete([{ role: "user", content: "hi" }])
       assert_equal "", res.text
+    end
+  end
+
+  # Issue #968: adjacent scalar shapes (message/choices/choice/usage and
+  # non-Hash top levels) degrade to an empty response instead of crashing
+  # on dig/Integer#[] before the tool_calls guards run. #raw is preserved.
+  def test_batch_providers_tolerate_scalar_adjacent_shapes
+    Rubik::LLM::HTTPClient.stub(:post_json, { "message" => 42 }) do
+      res = OllamaProvider.new.complete([{ role: "user", content: "hi" }])
+      assert_equal "", res.text
+      assert_empty res.tool_calls
+      assert_equal({ "message" => 42 }, res.raw, "raw payload must be preserved verbatim")
+    end
+
+    [[42], nil, "junk"].each do |top|
+      Rubik::LLM::HTTPClient.stub(:post_json, top) do
+        res = OllamaProvider.new.complete([{ role: "user", content: "hi" }])
+        assert_equal "", res.text
+        assert_same top, res.raw
+      end
+    end
+
+    [{ "choices" => 42 }, { "choices" => [42] }, { "choices" => [{ "message" => 42 }] }].each do |wire|
+      Rubik::LLM::HTTPClient.stub(:post_json, wire) do
+        res = OpenAICompatibleProvider.new(api_key: "sk-test").complete([{ role: "user", content: "hi" }])
+        assert_equal "", res.text
+        assert_empty res.tool_calls
+      end
+    end
+
+    [[42], nil, "junk"].each do |top|
+      Rubik::LLM::HTTPClient.stub(:post_json, top) do
+        res = OpenAICompatibleProvider.new(api_key: "sk-test").complete([{ role: "user", content: "hi" }])
+        assert_equal "", res.text
+        assert_empty res.tool_calls
+        assert_same top, res.raw
+      end
+    end
+
+    scalar_usage = { "choices" => [{ "message" => { "content" => "hi" } }], "usage" => 42 }
+    Rubik::LLM::HTTPClient.stub(:post_json, scalar_usage) do
+      res = OpenAICompatibleProvider.new(api_key: "sk-test").complete([{ role: "user", content: "hi" }])
+      assert_equal "hi", res.text
+    end
+
+    [[{ "type" => "text", "text" => "hi" }], 42, nil].each do |top|
+      Rubik::LLM::HTTPClient.stub(:post_json, top) do
+        res = AnthropicProvider.new(api_key: "sk-test").complete([{ role: "user", content: "hi" }])
+        assert_equal "", res.text
+        assert_empty res.tool_calls
+        assert_same top, res.raw
+      end
+    end
+  end
+
+  # Issue #968: a usage-only OpenAI streaming chunk whose choices is
+  # scalar still surfaces usage and finishes instead of dropping the
+  # chunk (scalar choices degrade to no choices, not to no chunk).
+  def test_openai_streaming_usage_only_chunk_with_scalar_choices_preserves_usage_and_finishes
+    formatter = Rubik::LLM::OpenAIFormatter.new
+    ["junk", 42].each do |scalar_choices|
+      data = JSON.generate(
+        "choices" => scalar_choices,
+        "usage" => { "prompt_tokens" => 10, "completion_tokens" => 5, "total_tokens" => 15 }
+      )
+      chunk = formatter.parse_stream_event(type: "message", data: data)
+      assert_kind_of Chunk, chunk
+      assert chunk.done?
+      assert_equal 10, chunk.usage[:input_tokens]
+      assert_equal 5, chunk.usage[:output_tokens]
     end
   end
 

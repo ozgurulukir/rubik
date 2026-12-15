@@ -39,7 +39,7 @@ module Rubik
 
           role = (m[:role] || m["role"]).to_s
           content = m[:content] || m["content"]
-          tcs = valid_tool_calls(m[:tool_calls] || m["tool_calls"])
+          tcs = history_tool_calls(m[:tool_calls] || m["tool_calls"])
           case role
           when "system"
             text = ContentBlocks.text_of(content)

@@ -157,6 +157,25 @@ class TestToolContextContinuity < Minitest::Test
     refute_includes names, "early_tool"
   end
 
+  # Issue #967/#969: junk-only, empty, scalar, and malformed-inside
+  # tool_calls carry no calls — those assistant rows must not be copied
+  # into conversation_history on raw truthiness ([] is truthy in Ruby).
+  def test_merge_turn_tool_history_skips_junk_tool_calls_shapes
+    turn_history = [
+      { role: "assistant", content: "a", tool_calls: [42] },
+      { role: "assistant", content: "b", tool_calls: [] },
+      { role: "assistant", content: "c", tool_calls: 42 },
+      { role: "assistant", content: "d", tool_calls: [{}] },
+      { role: "assistant", content: "e", tool_calls: [{ "tool" => "calc" }] }
+    ]
+
+    result = @shell.merge_turn_tool_history!(turn_history, max_entries: 5)
+
+    assert result
+    merged = @shell.conversation_history.select { |m| m[:role] == "assistant" }
+    assert_equal(["e"], merged.map { |m| m[:content] })
+  end
+
   def test_merge_turn_tool_history_no_op_when_disabled_by_config
     @config.set("context.merge_turn_tool_history", false)
     turn_history = [{ role: "tool", tool_name: "run_command", content: "out" }]

@@ -47,8 +47,9 @@ class TestPromptRepair698Hardening < Minitest::Test
     assert_equal history, units.first
   end
 
-  # Issue #961: nil/missing/empty never glue; symbol-keyed, frozen,
-  # Hash-subclass, and malformed-inside Hash entries always glue.
+  # Issue #961: nil/missing/empty never glue; symbol-keyed, frozen, and
+  # Hash-subclass entries always glue. Issue #969: a malformed-inside
+  # [{}] no longer glues — the following tool row stays separable.
   def test_group_atomic_units_tool_calls_shape_matrix
     [nil, [], :missing].each do |shape|
       assistant = { role: "assistant", content: "hi" }
@@ -59,7 +60,7 @@ class TestPromptRepair698Hardening < Minitest::Test
 
     subclass_entry = Class.new(Hash).new
     subclass_entry["id"] = "t1"
-    [{ tool: "calc", args: {} }, { "id" => "t1" }.freeze, subclass_entry, {}].each do |entry|
+    [{ tool: "calc", args: {} }, { "id" => "t1" }.freeze, subclass_entry].each do |entry|
       history = [
         { role: "assistant", content: "hi", tool_calls: [entry].freeze },
         { role: "tool", content: "result" }
@@ -67,6 +68,11 @@ class TestPromptRepair698Hardening < Minitest::Test
       units = Rubik::Prompt::ContextCompactor.group_atomic_units(history)
       assert_equal 1, units.size, "entry #{entry.inspect} must group atomically"
     end
+
+    units = Rubik::Prompt::ContextCompactor.group_atomic_units(
+      [{ role: "assistant", content: "hi", tool_calls: [{}] }, { role: "tool", content: "result" }]
+    )
+    assert_equal 2, units.size, "a malformed-inside [{}] must not group atomically"
   end
 
   # Issue #949: junk tool_calls add zero tokens and never raise.
@@ -85,8 +91,8 @@ class TestPromptRepair698Hardening < Minitest::Test
   end
 
   # Issue #961: nil/missing/empty add zero tokens; symbol-keyed, frozen,
-  # and Hash-subclass entries estimate like their string-keyed twins;
-  # a malformed-inside [{}] still serializes and adds tokens.
+  # and Hash-subclass entries estimate like their string-keyed twins.
+  # Issue #969: a malformed-inside [{}] adds zero tokens like junk.
   def test_estimate_message_tool_calls_shape_matrix
     bare = Rubik::Prompt::TokenEstimator.estimate_message({ role: "assistant", content: "hi" })
     [nil, [], :missing].each do |shape|
@@ -104,7 +110,7 @@ class TestPromptRepair698Hardening < Minitest::Test
     end
 
     malformed = Rubik::Prompt::TokenEstimator.estimate_message({ role: "assistant", content: "hi", tool_calls: [{}] })
-    assert_operator malformed, :>, bare, "a malformed-inside [{}] still serializes into the estimate"
+    assert_equal bare, malformed, "a malformed-inside [{}] adds no tokens"
   end
 
   def test_compact_history_survives_junk_rows_in_restored_history

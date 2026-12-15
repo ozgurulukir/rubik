@@ -69,10 +69,16 @@ module Rubik
           **HTTPClient.retry_opts_from(opts)
         )
 
+        # Issue #968: a non-Hash top level or scalar "message" from the
+        # wire degrades to an empty response instead of crashing on
+        # dig/String#[] before the tool_calls guard runs. Parsing reads
+        # from the safe root; #raw keeps the original payload verbatim.
+        root = res_json.is_a?(Hash) ? res_json : {}
+
         # Ollama reports failures inside an HTTP 200 body (both /api/chat and
         # legacy /api/generate). The stream path raises for the same shape;
         # the batch path must not degrade it into an empty response (#744).
-        error = res_json["error"]
+        error = root["error"]
         error = nil if error.respond_to?(:empty?) && error.empty?
         if error
           raise ClientError.new(
@@ -81,13 +87,14 @@ module Rubik
           )
         end
 
-        msg_content = res_json.dig("message", "content") || ""
-        in_tokens = res_json["prompt_eval_count"] || estimate_tokens(history_text(messages))
-        out_tokens = res_json["eval_count"] || estimate_tokens(msg_content)
+        msg = root["message"].is_a?(Hash) ? root["message"] : {}
+        msg_content = msg["content"] || ""
+        in_tokens = root["prompt_eval_count"] || estimate_tokens(history_text(messages))
+        out_tokens = root["eval_count"] || estimate_tokens(msg_content)
 
         # Issue #960: scalar/junk-entry tool_calls from the wire degrade
         # to no calls instead of crashing the batch turn.
-        raw_tool_calls = MessageShapes.valid_tool_calls(res_json.dig("message", "tool_calls"))
+        raw_tool_calls = MessageShapes.valid_tool_calls(msg["tool_calls"])
         parsed_tool_calls = raw_tool_calls.map do |tc|
           fn = tc["function"].is_a?(Hash) ? tc["function"] : {}
           args = fn["arguments"]

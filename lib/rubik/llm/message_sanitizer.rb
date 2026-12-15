@@ -97,7 +97,7 @@ module Rubik
       # removed.
       def dedupe_tool_calls(msg, seen)
         raw = extract_tool_calls(msg)
-        tcs = MessageShapes.valid_tool_calls(raw)
+        tcs = MessageShapes.history_tool_calls(raw)
         kept = tcs.each_with_object([]) do |tc, out|
           id = extract_call_id(tc)
           next if id && !id.empty? && seen.key?(id)

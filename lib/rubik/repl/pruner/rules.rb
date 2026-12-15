@@ -193,7 +193,7 @@ module Rubik
         end
 
         def tool_calls_json(row)
-          calls = Rubik::LLM::MessageShapes.valid_tool_calls(row[:tool_calls] || row["tool_calls"])
+          calls = Rubik::LLM::MessageShapes.history_tool_calls(row[:tool_calls] || row["tool_calls"])
           return "" if calls.empty?
 
           Platform.safe_json_generate(calls)

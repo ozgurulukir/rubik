@@ -75,6 +75,8 @@ module Rubik
 
       def self.valid_tool_calls(tool_calls) = MessageShapes.valid_tool_calls(tool_calls)
 
+      def self.history_tool_calls(tool_calls) = MessageShapes.history_tool_calls(tool_calls)
+
       def self.tool_definitions(tools) = MessageShapes.tool_definitions(tools)
 
       def self.restorable_reasoning_blocks(blocks) = MessageShapes.restorable_reasoning_blocks(blocks)
@@ -101,6 +103,10 @@ module Rubik
 
       def valid_tool_calls(tool_calls)
         MessageShapes.valid_tool_calls(tool_calls)
+      end
+
+      def history_tool_calls(tool_calls)
+        MessageShapes.history_tool_calls(tool_calls)
       end
 
       def tool_definitions(tools)
@@ -171,7 +177,7 @@ module Rubik
       # sending it earns a strict-provider 400, so formatters skip it.
       # Issue #889: an empty Array must count as empty (its to_s never is).
       def empty_assistant_shell?(role, content, tcs)
-        role == "assistant" && !tool_calls_present?(valid_tool_calls(tcs)) && ContentBlocks.empty?(content)
+        role == "assistant" && !tool_calls_present?(history_tool_calls(tcs)) && ContentBlocks.empty?(content)
       end
     end
 

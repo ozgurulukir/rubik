@@ -37,9 +37,12 @@ module Rubik
         def extract_finish_reason(res)
           return nil unless res.respond_to?(:raw) && res.raw.is_a?(Hash)
 
+          # Issue #968: scalar choices/choice/delta degrade instead of crashing on dig.
           raw = res.raw
-          raw["finish_reason"] || raw.dig("choices", 0, "finish_reason") ||
-            raw["stop_reason"] || raw.dig("delta", "stop_reason") || raw["done_reason"]
+          choice = raw["choices"].is_a?(Array) ? raw["choices"][0] : nil
+          finish = choice.is_a?(Hash) ? choice["finish_reason"] : nil
+          delta = raw["delta"].is_a?(Hash) ? raw["delta"] : {}
+          raw["finish_reason"] || finish || raw["stop_reason"] || delta["stop_reason"] || raw["done_reason"]
         end
 
         # Registry-canonical finish detection: a call is the finish call when
@@ -133,8 +136,8 @@ module Rubik
         # tool_calls (including duck-typed subagent responses that bypass
         # Response) degrade to no calls instead of crashing on #to_a or
         # Hash lookups. (.to_a was a false guard: NoMethodError on
-        # Integer/String, key/value pairs on Hash.)
-        raw_calls = Rubik::LLM::MessageShapes.valid_tool_calls(channel.raw_tool_calls(res))
+        # Integer/String, key/value pairs on Hash.) #969: [{}] shells degrade here too.
+        raw_calls = Rubik::LLM::MessageShapes.history_tool_calls(channel.raw_tool_calls(res))
         if raw_calls.empty?
           parsed = self.class.parse_tool_call(text_resp)
           raw_calls = [parsed] if parsed.is_a?(Hash) && (parsed["tool"] || parsed[:tool]).to_s.match?(/\S/) # only {"tool": ...} is a call (issue #678)
@@ -282,12 +285,12 @@ module Rubik
         end
 
         # ── response shaping ──
-        # The channel's native tool-call source from a raw provider
-        # response. Main: the Response#tool_calls? predicate gates access;
-        # the subagent's Struct/duck mock providers expose the array
-        # attribute directly, so that channel overrides this hook.
+        # Native tool-call source from a raw provider response: the
+        # tool_calls attribute when present; the funnel sanitizes it.
         def raw_tool_calls(res)
-          res.respond_to?(:tool_calls?) && res.tool_calls? ? res.tool_calls : []
+          # Issue #968: no tool_calls? gate — a duck predicate doing
+          # .empty? on a scalar crashes before the funnel can sanitize.
+          res.respond_to?(:tool_calls) ? res.tool_calls : []
         end
 
         def response_text(res) = res.text.to_s

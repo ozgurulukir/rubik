@@ -41,6 +41,33 @@ class TestLLMMessageShapes < Minitest::Test
     assert_equal [], Base.valid_tool_calls("junk")
   end
 
+  # Issue #969: history validity additionally requires a non-blank
+  # id/tool/name — malformed-inside shells ([{}], args-only) drop, while
+  # the wire funnel keeps them (Ollama function.name entries and stream
+  # continuations carry no top-level id/tool/name yet).
+  def test_history_tool_calls_drops_malformed_inside_entries
+    id_only = { "id" => "c1" }
+    tool_only = { tool: "calc", args: {} }
+    name_only = { "name" => "calc" }
+    wire_shaped = { "function" => { "name" => "calc", "arguments" => "{}" } }
+
+    assert_equal [id_only], Shapes.history_tool_calls([id_only])
+    assert_equal [tool_only], Shapes.history_tool_calls([tool_only])
+    assert_equal [name_only], Shapes.history_tool_calls([name_only])
+    assert_equal [id_only], Shapes.history_tool_calls([42, {}, { "args" => {} }, id_only])
+    assert_equal [id_only], Base.history_tool_calls([id_only])
+
+    assert_equal [], Shapes.history_tool_calls([{}])
+    assert_equal [], Shapes.history_tool_calls([{ "id" => "  ", "tool" => nil, "name" => "" }])
+    assert_equal [], Shapes.history_tool_calls("junk")
+    assert_equal [], Shapes.history_tool_calls(nil)
+
+    # Wire/history separation pin: the same entry is a valid wire call
+    # but not a history call.
+    assert_equal [wire_shaped], Shapes.valid_tool_calls([wire_shaped])
+    assert_equal [], Shapes.history_tool_calls([wire_shaped])
+  end
+
   def test_tool_definitions_drops_non_hash_entries_and_tolerates_singles
     tool = { name: "calc" }
 
@@ -96,6 +123,8 @@ class TestLLMMessageShapes < Minitest::Test
     assert_standalone_loads("rubik/llm/message_shapes", <<~RUBY)
       calls = Rubik::LLM::MessageShapes.valid_tool_calls([42, { "id" => "c1" }])
       abort "unexpected calls: \#{calls.inspect}" unless calls == [{ "id" => "c1" }]
+      history = Rubik::LLM::MessageShapes.history_tool_calls([{}, { "id" => "c1" }])
+      abort "unexpected history calls: \#{history.inspect}" unless history == [{ "id" => "c1" }]
       defs = Rubik::LLM::MessageShapes.tool_definitions(["junk"])
       abort "unexpected defs: \#{defs.inspect}" unless defs == []
     RUBY
