@@ -19,7 +19,9 @@ module Rubik
             end
 
             scope, clean_args = Base.parse_scope(args)
-            sub = clean_args.first&.downcase || "status"
+            # Issue #985: one normalized sub feeds both the agent gate
+            # below and dispatch — padded read-only stays ungated.
+            sub = clean_args.first.nil? ? "status" : Rubik::LLM::ProviderKey.normalize(clean_args.first)
 
             if ctx.agent_caller && !["status", "list", "ping"].include?(sub)
               ctx.out.puts "Security Error: MCP server management ('#{sub}') is operator-only and cannot be altered by autonomous agents."

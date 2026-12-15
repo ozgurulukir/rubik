@@ -36,13 +36,16 @@ module Rubik
         end
 
         def self.dispatch(args, ctx, store)
-          return render_refs_table(ctx, store) if args.include?("refs")
-          return ctx.out.print(Rubik::Storage::Render.doctor(store.doctor)) if args.first.to_s.downcase == "doctor"
-          return render_migrate(args[1..], ctx, store) if args.first.to_s.downcase == "migrate"
+          # Issue #985: one normalized first token feeds doctor/migrate
+          # and the TYPES check; the raw selector still drives id lookup.
+          first = Rubik::LLM::ProviderKey.normalize(args.first)
+          return render_refs_table(ctx, store) if args.any? { |a| Rubik::LLM::ProviderKey.normalize(a) == "refs" }
+          return ctx.out.print(Rubik::Storage::Render.doctor(store.doctor)) if first == "doctor"
+          return render_migrate(args[1..], ctx, store) if first == "migrate"
           return ctx.out.print(Rubik::Storage::Render.project(store.project, store.project_summary)) if args.empty?
 
           selector = args.first.to_s
-          return render_type_listing(ctx, store, selector.downcase) if Rubik::Storage::Store::TYPES.include?(selector.downcase)
+          return render_type_listing(ctx, store, first) if Rubik::Storage::Store::TYPES.include?(first)
 
           record = resolve_any(store, selector)
           if record
@@ -78,7 +81,8 @@ module Rubik
         end
 
         def self.render_migrate(rest, ctx, store)
-          apply = Array(rest).include?("--apply")
+          # Issue #985: --apply through ProviderKey.normalize (any?).
+          apply = Array(rest).any? { |a| Rubik::LLM::ProviderKey.normalize(a) == "--apply" }
           result = if apply
                      Rubik::Storage::LegacyMigration.run(root: store.root, project: store.project, legacy_project: store.legacy_project)
                    else

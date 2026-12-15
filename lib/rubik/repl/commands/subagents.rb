@@ -19,7 +19,9 @@ module Rubik
 
         def self.register(shell)
           handler = lambda do |args, ctx|
-            subcmd = args.first&.downcase
+            # Issue #985: subcommand through ProviderKey.normalize —
+            # absent stays nil (list), padded matches, blank -> unknown.
+            subcmd = args.first.nil? ? nil : Rubik::LLM::ProviderKey.normalize(args.first)
             sup = resolve_supervisor(ctx)
 
             unless sup
@@ -77,7 +79,8 @@ module Rubik
         end
 
         def self.render_status(ctx, sup, id)
-          if id.to_s.strip.empty?
+          # Issue #985: Unicode-trim blank check (id payload untouched).
+          if Rubik::LLM::ToolCallId.trim_unicode_whitespace(id.to_s).to_s.empty?
             ctx.out.puts "Usage: !subagents status <subagent_id>"
             return
           end
@@ -114,7 +117,8 @@ module Rubik
         end
 
         def self.handle_kill(ctx, sup, id)
-          return ctx.out.puts "Usage: !subagents kill <subagent_id>" if id.to_s.strip.empty?
+          # Issue #985: Unicode-trim blank check (id payload untouched).
+          return ctx.out.puts "Usage: !subagents kill <subagent_id>" if Rubik::LLM::ToolCallId.trim_unicode_whitespace(id.to_s).to_s.empty?
 
           if sup.kill(id)
             ctx.out.puts "Subagent '#{id}' and child tree killed."
@@ -124,7 +128,8 @@ module Rubik
         end
 
         def self.handle_extend(ctx, sup, id, steps_arg)
-          return ctx.out.puts "Usage: !subagents extend <subagent_id> [additional_steps]" if id.to_s.strip.empty?
+          # Issue #985: Unicode-trim blank check (id payload untouched).
+          return ctx.out.puts "Usage: !subagents extend <subagent_id> [additional_steps]" if Rubik::LLM::ToolCallId.trim_unicode_whitespace(id.to_s).to_s.empty?
 
           steps = Rubik::Orchestrator::Subagent::Budget.normalize_grant(steps_arg)
           inst = sup.get(id)
@@ -140,7 +145,8 @@ module Rubik
         end
 
         def self.handle_resume(ctx, sup, id)
-          if id.to_s.strip.empty?
+          # Issue #985: Unicode-trim blank check (id payload untouched).
+          if Rubik::LLM::ToolCallId.trim_unicode_whitespace(id.to_s).to_s.empty?
             report = sup.resume_all
             return ctx.out.puts "No paused subagents to resume." if report[:resumed].empty? && report[:expired].empty?
 
@@ -158,7 +164,8 @@ module Rubik
         # Context-preserving reuse of a finished subagent (maestro persona).
         def self.handle_reuse(ctx, sup, id, words)
           prompt = Array(words).join(" ").strip
-          return ctx.out.puts "Usage: !subagents reuse <subagent_id> <new task prompt>" if id.to_s.strip.empty? || prompt.empty?
+          # Issue #985: Unicode-trim blank check (id payload untouched).
+          return ctx.out.puts "Usage: !subagents reuse <subagent_id> <new task prompt>" if Rubik::LLM::ToolCallId.trim_unicode_whitespace(id.to_s).to_s.empty? || prompt.empty?
 
           begin
             inst = sup.redeploy(id, prompt: prompt)
@@ -178,11 +185,15 @@ module Rubik
         def self.handle_wait(ctx, sup, arg1, arg2)
           ids = nil
           timeout = Rubik::Orchestrator::Subagent::Notices::DEFAULT_WAIT_TIMEOUT
-          if arg1 =~ /^\d+$/
-            timeout = arg1.to_i
+          # Issue #985: digit tokens through ProviderKey.normalize before
+          # the regex — a padded timeout is a timeout, not an id.
+          normalized_arg1 = Rubik::LLM::ProviderKey.normalize(arg1)
+          if normalized_arg1 =~ /^\d+$/
+            timeout = normalized_arg1.to_i
           elsif arg1 && !arg1.empty?
             ids = [arg1]
-            timeout = arg2.to_i if arg2 =~ /^\d+$/
+            normalized_arg2 = Rubik::LLM::ProviderKey.normalize(arg2)
+            timeout = normalized_arg2.to_i if normalized_arg2 =~ /^\d+$/
           end
 
           ctx.out.puts "Waiting for subagents (timeout: #{timeout}s)..."

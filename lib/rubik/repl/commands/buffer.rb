@@ -163,7 +163,9 @@ module Rubik
 
         private_class_method def self.handle_autoapply(args, ctx)
           scope, clean_args = Base.parse_scope(args)
-          sub = clean_args.first&.downcase
+          # Issue #985: subcommand through ProviderKey.normalize —
+          # absent stays nil (status), padded matches, blank -> usage.
+          sub = clean_args.first.nil? ? nil : Rubik::LLM::ProviderKey.normalize(clean_args.first)
 
           if sub.nil? || sub == "status"
             cur = Rubik::Storage::Layout.config_get(ctx.config, "buffer.auto_apply", "manual")

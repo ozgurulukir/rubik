@@ -16,13 +16,23 @@ module Rubik
         def self.parse_scope(args)
           args = Array(args).dup
           scope = :session
-          while (flag = args.first) && SCOPE_FLAGS.key?(flag)
-            scope = SCOPE_FLAGS.fetch(args.shift)
+          # Issue #985: flag through ProviderKey.normalize — a padded
+          # trailing --global must not silently write session scope.
+          while (flag = args.first)
+            normalized_flag = Rubik::LLM::ProviderKey.normalize(flag)
+            break unless SCOPE_FLAGS.key?(normalized_flag)
+
+            scope = SCOPE_FLAGS.fetch(normalized_flag)
+            args.shift
           end
           # Exactly one trailing flag: a run of them would swallow real
           # arguments such as the `-g` in `!allow-cmd add git commit -g -p`.
           flag = args.last
-          scope = SCOPE_FLAGS.fetch(args.pop) if SCOPE_FLAGS.key?(flag)
+          normalized_flag = Rubik::LLM::ProviderKey.normalize(flag)
+          if SCOPE_FLAGS.key?(normalized_flag)
+            args.pop
+            scope = SCOPE_FLAGS.fetch(normalized_flag)
+          end
           [scope, args]
         end
 

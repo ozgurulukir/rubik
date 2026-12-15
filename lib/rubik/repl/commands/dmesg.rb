@@ -21,7 +21,9 @@ module Rubik
 
             # `clear` must be the first argument: a stray token elsewhere
             # (e.g. a subsystem named "clear") must never wipe the ring.
-            first = args.first.to_s.downcase
+            # Issue #985: first through ProviderKey.normalize — the one
+            # normalized token feeds the agent gate and the clear below.
+            first = Rubik::LLM::ProviderKey.normalize(args.first)
             if ["clear", "-c", "--clear"].include?(first)
               if ctx.agent_caller
                 ctx.out.puts "Security Error: clearing the kernel dmesg ring is operator-only."
@@ -64,7 +66,12 @@ module Rubik
           i = 0
           while i < args.size
             arg = args[i]
-            case arg
+            # Issue #985: match flags on the normalized token — the regexes
+            # below raise ArgumentError on invalid UTF-8 raw args. Combined
+            # -l/-s payloads still come from the raw arg (case preserved).
+            normalized = Rubik::LLM::ProviderKey.normalize(arg)
+            trimmed_arg = Rubik::LLM::ToolCallId.trim_unicode_whitespace(arg).to_s
+            case normalized
             when "-n", "--limit", "--count"
               i += 1
               opts[:limit] = args[i].to_i if args[i]
@@ -80,9 +87,9 @@ module Rubik
             when /\A-n(\d+)\z/
               opts[:limit] = ::Regexp.last_match(1).to_i
             when /\A-l(.+)\z/
-              opts[:level] = ::Regexp.last_match(1)
+              opts[:level] = trimmed_arg[2..]
             when /\A-s(.+)\z/
-              opts[:subsystem] = ::Regexp.last_match(1)
+              opts[:subsystem] = trimmed_arg[2..]
             end
             i += 1
           end
