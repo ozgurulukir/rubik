@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "../llm/tool_call_id"
+
 module Rubik
   class Config
     module DeepOps
@@ -12,11 +14,9 @@ module Rubik
         "storage"
       ].freeze
 
-      # Runtime-policy domains that an autonomous agent must never mutate.
-      # Single source of truth for both the REPL `!config set` gate and the
-      # untrusted-project-config filter, so the two cannot drift. Provider
-      # endpoints carry stored credentials; model/router and agent budget
-      # knobs steer the whole runtime (issue #687).
+      # Runtime-policy domains that an autonomous agent must never mutate. Single source of
+      # truth for both the REPL `!config set` gate and the untrusted-project-config filter, so
+      # the two cannot drift. Provider endpoints carry stored credentials; model/router and agent budget knobs steer the whole runtime (issue #687).
       OPERATOR_ONLY_CONFIG_PREFIXES = [
         "security.", "sandbox.", "subagents.", "plugins.", "lsp.", "network.", "mcp.",
         "test.", "linter.", "project.test_command", "adapter.", "skills.paths",
@@ -28,20 +28,22 @@ module Rubik
       ].freeze
 
       def self.operator_only_config_key?(key)
-        k = key.to_s.strip
+        k = Rubik::LLM::ToolCallId.trim_unicode_whitespace(key.to_s) # Issue #985: Unicode trim only (case-sensitive); invalid -> false
+        return false if k.nil?
+
         OPERATOR_ONLY_CONFIG_PREFIXES.any? do |prefix|
           base = prefix.chomp(".")
           k == base || k.start_with?("#{base}.")
         end
       end
 
-      # Issue #759: an ANCESTOR of an operator-only prefix passes the
-      # descendant gate, but writing the bare root replaces the whole subtree
-      # in the session layer, so every protected leaf under it resets to its
-      # permissive default (agent !config set buffer 5 re-enabled
-      # apply_buffer). The set gate refuses both directions.
+      # Issue #759: an ANCESTOR of an operator-only prefix passes the descendant gate, but
+      # writing the bare root replaces the whole subtree in the session layer, so every
+      # protected leaf under it resets to its permissive default (agent !config set buffer 5 re-enabled apply_buffer). The set gate refuses both directions.
       def self.operator_only_config_ancestor?(key)
-        k = key.to_s.strip
+        k = Rubik::LLM::ToolCallId.trim_unicode_whitespace(key.to_s) # Issue #985: same trim-only, invalid -> false
+        return false if k.nil?
+
         OPERATOR_ONLY_CONFIG_PREFIXES.any? { |prefix| prefix.start_with?("#{k}.") }
       end
 
