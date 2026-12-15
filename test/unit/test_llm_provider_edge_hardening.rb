@@ -403,6 +403,32 @@ class TestLLMProviderEdgeHardening < Minitest::Test
     assert_equal "calc", chunk.tool_use_delta.first["name"]
   end
 
+  # The fallback renumbers deltas after Response drops junk, while the
+  # assembler re-ingests raw tool_calls at wire indexes — a nil-id call
+  # after a junk entry would land in two slots and dispatch twice.
+  def test_stream_fallback_does_not_double_dispatch_nil_id_call_after_junk_entry
+    wire_valid = { "function" => { "name" => "calc", "arguments" => { "x" => 1 } } }
+    response = Response.new(
+      text: "ok",
+      tool_calls: [42, { "tool" => "calc", "args" => { "x" => 1 } }],
+      raw: { "message" => { "tool_calls" => [42, wire_valid] } }
+    )
+    provider = Class.new(BaseProvider) do
+      define_method(:complete) { |_messages, _opts = {}| response }
+    end.new
+
+    chunks = provider.stream_chat([{ role: "user", content: "hi" }]).to_a
+    refute chunks.first.raw["message"].key?("tool_calls"), "fallback chunk raw must not re-ingest tool_calls"
+
+    assembler = Chunk::Assembler.new
+    chunks.each { |chunk| assembler.push(chunk) }
+    calls = assembler.finish.tool_calls
+    assert_equal 1, calls.size
+    assert_equal "calc", calls.first["tool"]
+    assert_equal({ "x" => 1 }, calls.first["args"])
+    assert_equal [42, wire_valid], response.raw["message"]["tool_calls"], "res.raw must not be mutated"
+  end
+
   # Issue #960: raw assembler payloads are untrusted — junk entries, a
   # scalar message, and a non-Hash function skip instead of crashing.
   def test_assembler_raw_tool_calls_tolerate_junk_entries

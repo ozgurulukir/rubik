@@ -105,11 +105,25 @@ module Rubik
                       "args" => tc["args"] || tc[:args]
                     }
                   end
+                  # The synthesized deltas are renumbered (junk entries
+                  # already dropped by Response), while the assembler
+                  # re-ingests raw["message"]["tool_calls"] at wire
+                  # indexes — keeping both would dispatch a nil-id call
+                  # twice. Strip tool_calls from a dup of the raw
+                  # message; never mutate res.raw. Non-Hash raw passes
+                  # through unchanged.
+                  chunk_raw = res.raw
+                  if chunk_raw.is_a?(Hash) && chunk_raw["message"].is_a?(Hash)
+                    message_copy = chunk_raw["message"].dup
+                    message_copy.delete("tool_calls")
+                    chunk_raw = chunk_raw.dup
+                    chunk_raw["message"] = message_copy
+                  end
                   Chunk.new(
                     text_delta: res.text.to_s.empty? ? nil : res.text,
                     tool_use_delta: tc_deltas.empty? ? nil : tc_deltas,
                     usage: res.usage,
-                    raw: res.raw,
+                    raw: chunk_raw,
                     done: true
                   )
                 else
