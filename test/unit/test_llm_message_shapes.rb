@@ -72,13 +72,23 @@ class TestLLMMessageShapes < Minitest::Test
   end
 
   # Issue #955: the standalone-load property is codified — in a fresh
-  # process each light consumer loads without BaseFormatter and a
-  # representative junk-row call works, so dropping a direct require
-  # from message_sanitizer/message_shapes/conversation_rows fails here.
+  # process each light consumer loads without BaseFormatter and the
+  # body exercises the constants its requires provide, so a dropped
+  # or broken require fails here: MessageShapes.tool_definitions
+  # reaches Rubik::Log, and MessageSanitizer's normalize and
+  # rejection_detail reach Platform, ConversationRows, ContentBlocks,
+  # MessageShapes, ToolCallId, and Security::Redactor. (Log.warn inside
+  # MessageSanitizer's own merge-failure rescue is not exercised here.)
   def test_message_sanitizer_loads_standalone_without_base_formatter
     assert_standalone_loads("rubik/llm/message_sanitizer", <<~RUBY)
       rows = Rubik::LLM::MessageSanitizer.normalize([42, { "role" => "assistant", "content" => "hi", "tool_calls" => [42] }])
       abort "unexpected rows: \#{rows.inspect}" unless rows == [{ "role" => "assistant", "content" => "hi" }]
+      pair = [{ "role" => "assistant", "content" => "hi", "tool_calls" => [{ "id" => "c1", "tool" => "read_file", "args" => {} }] },
+              { "role" => "tool", "content" => "ok", "tool_call_id" => "c1" }]
+      normalized = Rubik::LLM::MessageSanitizer.normalize(pair)
+      abort "unexpected pair: \#{normalized.inspect}" unless normalized == pair
+      detail = Rubik::LLM::MessageSanitizer.rejection_detail("password=hunter2secret")
+      abort "unexpected detail: \#{detail.inspect}" unless detail == "MessageSanitizer: dropping non-hash message (class=String) \\"password=***MASKED***\\""
     RUBY
   end
 
@@ -86,6 +96,8 @@ class TestLLMMessageShapes < Minitest::Test
     assert_standalone_loads("rubik/llm/message_shapes", <<~RUBY)
       calls = Rubik::LLM::MessageShapes.valid_tool_calls([42, { "id" => "c1" }])
       abort "unexpected calls: \#{calls.inspect}" unless calls == [{ "id" => "c1" }]
+      defs = Rubik::LLM::MessageShapes.tool_definitions(["junk"])
+      abort "unexpected defs: \#{defs.inspect}" unless defs == []
     RUBY
   end
 
