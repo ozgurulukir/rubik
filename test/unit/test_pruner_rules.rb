@@ -312,6 +312,28 @@ class TestPrunerRules < Minitest::Test
                  brief.render_row({ role: "assistant", content: "hi", tool_calls: [{ "tool" => "calc" }, "junk"] })
   end
 
+  # Issue #961: nil/missing/empty render no suffix; symbol-keyed,
+  # frozen, and Hash-subclass entries render the tool name; a
+  # malformed-inside entry renders an empty name list (pinned).
+  def test_brief_tool_calls_shape_matrix
+    brief = Rubik::REPL::Pruner::Brief
+    assert_equal "[assistant] hi", brief.render_row({ role: "assistant", content: "hi" })
+    assert_equal "[assistant] hi", brief.render_row({ role: "assistant", content: "hi", tool_calls: nil })
+    assert_equal "[assistant] hi", brief.render_row({ role: "assistant", content: "hi", tool_calls: [] })
+
+    subclass_entry = Class.new(Hash).new
+    subclass_entry["tool"] = "calc"
+    [{ tool: "calc" }, { "tool" => "calc" }.freeze, subclass_entry].each do |entry|
+      assert_equal "[assistant] (tool_calls: calc) hi",
+                   brief.render_row({ role: "assistant", content: "hi", tool_calls: [entry] }),
+                   "entry #{entry.inspect} must render its tool name"
+    end
+
+    assert_equal "[assistant] (tool_calls: ) hi",
+                 brief.render_row({ role: "assistant", content: "hi", tool_calls: [{}] }),
+                 "a malformed-inside entry renders an empty name list"
+  end
+
   # Issue #949: junk tool_calls canonicalize to "" (no calls) instead of
   # leaking the scalar's to_s into the unit digest input.
   def test_tool_calls_json_drops_junk_tool_calls
@@ -322,6 +344,25 @@ class TestPrunerRules < Minitest::Test
     end
     mixed = { role: "assistant", content: "hi", tool_calls: [{ "tool" => "calc" }, "junk"] }
     assert_equal '[{"tool":"calc"}]', Rubik::REPL::Pruner::Rules.tool_calls_json(mixed)
+  end
+
+  # Issue #961: nil/missing/empty canonicalize empty; symbol-keyed,
+  # frozen, and Hash-subclass entries serialize exactly like their
+  # string-keyed twins; a malformed-inside [{}] is preserved.
+  def test_tool_calls_json_shape_matrix
+    assert_equal "", Rubik::REPL::Pruner::Rules.tool_calls_json({ role: "assistant", content: "hi" })
+    assert_equal "", Rubik::REPL::Pruner::Rules.tool_calls_json({ role: "assistant", content: "hi", tool_calls: nil })
+    assert_equal "", Rubik::REPL::Pruner::Rules.tool_calls_json({ role: "assistant", content: "hi", tool_calls: [] })
+
+    subclass_entry = Class.new(Hash).new
+    subclass_entry["tool"] = "calc"
+    [{ tool: "calc" }, { "tool" => "calc" }.freeze, subclass_entry].each do |entry|
+      assert_equal '[{"tool":"calc"}]',
+                   Rubik::REPL::Pruner::Rules.tool_calls_json({ role: "assistant", content: "hi", tool_calls: [entry] }),
+                   "entry #{entry.inspect} must serialize like its string-keyed twin"
+    end
+
+    assert_equal "[{}]", Rubik::REPL::Pruner::Rules.tool_calls_json({ role: "assistant", content: "hi", tool_calls: [{}] })
   end
 
   def test_brief_budget_scales_with_the_ceiling_for_large_context_models
