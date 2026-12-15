@@ -176,6 +176,19 @@ class TestDispatchIssueFixes985 < Minitest::Test
     assert_includes @output.string, "synth ran"
   end
 
+  def test_unsynthesize_command_with_identical_nbsp_padded_spelling_deletes
+    padded_name = "\u00A0!MySynth985\u00A0"
+    Rubik::Tools::SynthesizeCommandTool.new(@shell).execute("name" => padded_name,
+                                                            "code" => "->(args, ctx) { ctx.out.puts 'synth ran' }",
+                                                            "description" => "fake", "scope" => "session")
+    assert @shell.commands.key?("mysynth985")
+
+    res = Rubik::Tools::UnsynthesizeTool.new(@shell).execute("name" => padded_name, "kind" => "command", "scope" => "session")
+
+    assert_includes res.to_s, "Successfully deleted command '!mysynth985'"
+    refute @shell.commands.key?("mysynth985")
+  end
+
   def test_synthesize_command_invalid_name_refuses_without_raising
     tool = Rubik::Tools::SynthesizeCommandTool.new(@shell)
     res = tool.execute("name" => invalid_utf8, "code" => "->(args, ctx) {}",
