@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require_relative "../llm/formatter"
+require_relative "../llm/message_shapes"
 
 module Rubik
   module Prompt
@@ -73,7 +73,7 @@ module Rubik
         sanitized[:tool_calls] = tool_calls if tool_calls && !tool_calls.empty?
         # Issue #888/#909: thinking and Responses reasoning items survive
         # restore; each formatter narrows to its own dialect on replay.
-        blocks = Rubik::LLM::BaseFormatter.restorable_reasoning_blocks(value_of(turn, :reasoning_blocks))
+        blocks = Rubik::LLM::MessageShapes.restorable_reasoning_blocks(value_of(turn, :reasoning_blocks))
         sanitized[:reasoning_blocks] = blocks unless blocks.empty?
         sanitized[:tool_call_id] = tool_call_id.to_s if tool_call_id
         sanitized[:tool_name] = tool_name.to_s if tool_name

@@ -4,6 +4,7 @@ require "json"
 require_relative "../platform"
 require_relative "content_blocks"
 require_relative "formatter/collision_ids"
+require_relative "message_shapes"
 require_relative "in_band_error"
 require_relative "tool_call_id"
 
@@ -64,87 +65,21 @@ module Rubik
         Rubik::LLM::InBandError.transient?(error)
       end
 
-      # Canonical replay-validity rule for Anthropic reasoning blocks
-      # (issue #888): a block is replayable iff it is a Hash typed
-      # "thinking" with a non-empty signature, or "redacted_thinking"
-      # with non-empty data (string or symbol keys). The Anthropic
-      # replay gate and formatter extraction share this rule so a
-      # malformed row cannot pass one layer and earn a permanent
-      # provider 400 at the next; session-restore sanitizing uses the
-      # wider restorable_reasoning_blocks union below (issue #919).
-      def self.valid_reasoning_blocks(blocks)
-        return [] unless blocks.is_a?(Array)
+      # Pure message-shape helpers live in MessageShapes (issue #950);
+      # these class methods delegate so existing callers are unchanged.
+      def self.valid_reasoning_blocks(blocks) = MessageShapes.valid_reasoning_blocks(blocks)
 
-        blocks.select { |block| valid_reasoning_block?(block) }
-      end
+      def self.valid_reasoning_block?(block) = MessageShapes.valid_reasoning_block?(block)
 
-      def self.valid_reasoning_block?(block)
-        return false unless block.is_a?(Hash)
+      def self.history_rows(messages) = MessageShapes.history_rows(messages)
 
-        key = case (block["type"] || block[:type]).to_s
-              when "thinking" then "signature"
-              when "redacted_thinking" then "data"
-              else return false
-              end
-        [block[key], block[key.to_sym]].any? { |value| !value.nil? && !value.to_s.empty? }
-      end
+      def self.valid_tool_calls(tool_calls) = MessageShapes.valid_tool_calls(tool_calls)
 
-      # History rows may arrive as nil, one Hash row, an Array, or any other
-      # Enumerable (issue #938): a non-Array top-level history must not crash
-      # the formatters (`NoMethodError: undefined method 'each'`), a bare Hash
-      # row is a one-row history rather than a Hash swept into key/value
-      # pairs, and an Enumerator/Set history still works as it did before.
-      def self.history_rows(messages)
-        return [] if messages.nil?
-        return [messages] if messages.is_a?(Hash)
-        return messages if messages.is_a?(Array)
+      def self.tool_definitions(tools) = MessageShapes.tool_definitions(tools)
 
-        messages.is_a?(Enumerable) ? messages.to_a : []
-      end
+      def self.restorable_reasoning_blocks(blocks) = MessageShapes.restorable_reasoning_blocks(blocks)
 
-      # Only Hash entries are valid tool calls (issue #938): a junk entry
-      # (String, nil) crashes the tool/args lookups with TypeError, and a
-      # non-Array tool_calls value is likewise junk. Dropping both here
-      # lets every dialect degrade to content-only instead of emitting an
-      # empty `tool_calls: []` shell.
-      def self.valid_tool_calls(tool_calls)
-        tool_calls.is_a?(Array) ? tool_calls.grep(Hash) : []
-      end
-
-      # Tool definitions may be nil, a single Hash tool, or an Array with
-      # junk entries (issue #938 follow-up): non-Hash entries crash the
-      # per-dialect `tool.key?` probes, so drop them with a warn.
-      def self.tool_definitions(tools)
-        list = tools.is_a?(Hash) ? [tools] : Array(tools)
-        list.select do |tool|
-          next true if tool.is_a?(Hash)
-
-          Rubik::Log.warn(:llm, "dropping non-hash tool definition (class=#{tool.class})")
-          false
-        end
-      end
-
-      # Restore-validity union (issue #909): Responses reasoning items
-      # survive dialogue/session sanitizing alongside Anthropic thinking
-      # blocks. Each formatter still narrows to its own dialect on replay
-      # (ResponsesFormatter whitelists type "reasoning"; Anthropic
-      # extraction uses valid_reasoning_blocks), so accepting the union
-      # here cannot leak one dialect's item into the other's request.
-      def self.restorable_reasoning_blocks(blocks)
-        return [] unless blocks.is_a?(Array)
-
-        blocks.select { |block| valid_reasoning_block?(block) || valid_responses_reasoning_block?(block) }
-      end
-
-      def self.valid_responses_reasoning_block?(block)
-        return false unless block.is_a?(Hash)
-        return false unless (block["type"] || block[:type]).to_s == "reasoning"
-
-        ["id", "encrypted_content", "summary"].any? do |key|
-          value = block[key] || block[key.to_sym]
-          !value.nil? && !(value.respond_to?(:empty?) && value.empty?)
-        end
-      end
+      def self.valid_responses_reasoning_block?(block) = MessageShapes.valid_responses_reasoning_block?(block)
 
       protected
 
@@ -161,15 +96,15 @@ module Rubik
       end
 
       def history_rows(messages)
-        BaseFormatter.history_rows(messages)
+        MessageShapes.history_rows(messages)
       end
 
       def valid_tool_calls(tool_calls)
-        BaseFormatter.valid_tool_calls(tool_calls)
+        MessageShapes.valid_tool_calls(tool_calls)
       end
 
       def tool_definitions(tools)
-        BaseFormatter.tool_definitions(tools)
+        MessageShapes.tool_definitions(tools)
       end
 
       # Verbatim reasoning blocks for replay (issue #888), string-keyed for
