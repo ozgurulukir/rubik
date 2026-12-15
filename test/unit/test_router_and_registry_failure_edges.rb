@@ -382,6 +382,40 @@ class TestRouterAndRegistryFailureEdges < Minitest::Test
     assert_equal "gpt-4o", provider.model
   end
 
+  # Issue #966: provider constructors normalize through the same SSOT
+  # spelling as the Registry, so a directly built padded instance hits
+  # its providers.<key>.* config instead of silently falling back.
+  def test_padded_provider_construction_normalizes_name
+    assert_equal "ollama", Rubik::LLM::OllamaProvider.new(name: " Ollama ").name
+    assert_equal "anthropic", Rubik::LLM::AnthropicProvider.new(name: "\u00A0Anthropic\u00A0").name
+    assert_equal "custom", Rubik::LLM::OpenAICompatibleProvider.new(name: " Custom ").name
+    assert_equal "openai_responses", Rubik::LLM::OpenAIResponsesProvider.new(name: " OpenAI_Responses ").name
+  end
+
+  # Issue #966: an invalid-encoding constructor name counts as unnamed
+  # ("" / class fallback) instead of raising ArgumentError on downcase.
+  def test_invalid_encoding_provider_name_construction_does_not_raise
+    invalid = "OpenAI\xFF".dup.force_encoding("UTF-8")
+
+    assert_equal "", Rubik::LLM::OllamaProvider.new(name: invalid).name
+    assert_equal "ollama", Rubik::LLM::ProviderKey.derive(Rubik::LLM::OllamaProvider.new(name: invalid))
+  end
+
+  # Issue #966: the routed spec's provider half is canonicalized alongside
+  # the model name — NBSP padding bypasses the Config-layer ASCII strip,
+  # so only the Router normalization can clean it before stamp consumers.
+  def test_route_with_nbsp_padded_provider_canonicalizes_spec_provider
+    config = Rubik::Config.new(root_dir: @temp_dir)
+    config.set_model_spec(:default, provider: "\u00A0OpenAI\u00A0", name: "gpt-4o")
+    registry = Rubik::LLM::Registry.new(config)
+    router = Rubik::LLM::Router.new(config: config, registry: registry)
+
+    routed = router.route(task_type: :default)
+
+    assert_equal "openai", routed[:spec]["provider"]
+    assert_equal "gpt-4o", routed[:provider].model
+  end
+
   # Issue #951 review (M1): the mainline route normalized only the
   # provider, not the routed spec — an NBSP-padded configured name
   # reached Loop opts verbatim while provider.model was clean.

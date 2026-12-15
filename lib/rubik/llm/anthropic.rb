@@ -7,6 +7,7 @@ require_relative "formatter"
 require_relative "message_sanitizer"
 require_relative "message_shapes"
 require_relative "profiles"
+require_relative "provider_key"
 require_relative "../log"
 
 module Rubik
@@ -39,7 +40,7 @@ module Rubik
                      api_key: nil, api_key_env: nil, dialect: nil, capabilities: nil, capability_overrides: nil, catalog_capability_overrides: nil)
         super()
         @catalog_capability_overrides = catalog_capability_overrides.is_a?(Hash) ? catalog_capability_overrides.dup.freeze : catalog_capability_overrides
-        @name = name.to_s.downcase
+        @name = ProviderKey.normalize(name)
         @model = model
         # The endpoint is the full Messages URL, used verbatim (no path
         # appending, unlike the OpenAI-compatible providers). Blank values

@@ -6,6 +6,7 @@ require_relative "formatter"
 require_relative "message_sanitizer"
 require_relative "message_shapes"
 require_relative "profiles"
+require_relative "provider_key"
 require_relative "content_blocks"
 require "json"
 
@@ -171,7 +172,7 @@ module Rubik
                      model: Profiles::DEFAULT_MODELS["openai"], default_context_limit: nil, default_max_output_tokens: nil, tool_native: nil, formatter: nil,
                      dialect: nil, capabilities: nil, capability_overrides: nil, catalog_capability_overrides: nil)
         super()
-        @name = name.to_s.downcase
+        @name = ProviderKey.normalize(name)
         @catalog_capability_overrides = catalog_capability_overrides.is_a?(Hash) ? catalog_capability_overrides.dup.freeze : catalog_capability_overrides
         @api_key = api_key
         @api_key_env = api_key_env

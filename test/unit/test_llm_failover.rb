@@ -64,6 +64,19 @@ class TestLLMFailover < Minitest::Test
     [decorator, primary, fallback, breaker]
   end
 
+  # Issue #966: primary/fallback attempt keys go through
+  # ProviderKey.normalize at construction (trim + downcase, encoding-safe).
+  def test_attempt_keys_are_normalized_at_construction
+    breaker = Rubik::LLM::CircuitBreaker.new
+    decorator = Rubik::LLM::FailoverProvider.new(
+      primary: FakeProvider.new(:ok), primary_key: " OpenAI/GPT-4o ",
+      fallbacks: [[" Ollama/llama3 ", FakeProvider.new(:ok)]], circuit_breaker: breaker
+    )
+
+    assert_equal "openai/gpt-4o", decorator.primary_key
+    assert_equal ["ollama/llama3"], decorator.fallback_keys
+  end
+
   def test_transient_failure_fails_over_before_any_chunk
     decorator, primary, fallback, = build(:transient)
     chunks = []

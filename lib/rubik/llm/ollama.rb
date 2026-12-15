@@ -5,6 +5,7 @@ require_relative "client"
 require_relative "formatter"
 require_relative "message_shapes"
 require_relative "profiles"
+require_relative "provider_key"
 require_relative "content_blocks"
 require "json"
 
@@ -18,7 +19,7 @@ module Rubik
                      dialect: nil, capabilities: nil, capability_overrides: nil, catalog_capability_overrides: nil)
         super()
         @catalog_capability_overrides = catalog_capability_overrides.is_a?(Hash) ? catalog_capability_overrides.dup.freeze : catalog_capability_overrides
-        @name = name.to_s.downcase
+        @name = ProviderKey.normalize(name)
         @endpoint = endpoint || host || "http://localhost:11434"
         @model = model
         @num_ctx = num_ctx

@@ -12,6 +12,7 @@ require_relative "openai_responses"
 require_relative "circuit_breaker"
 require_relative "failover_provider"
 require_relative "profiles"
+require_relative "provider_key"
 require_relative "tool_call_id"
 require_relative "../prompt/context_compactor"
 require "uri"
@@ -264,9 +265,11 @@ module Rubik
       # (NBSP included, unlike ASCII String#strip) and downcased, blank
       # counts as "". Direct Registry API calls and llm.fallback entries
       # bypass the Config-layer strip, so every lookup boundary routes
-      # through here instead of a bare downcase.
+      # through here instead of a bare downcase. Issue #966: the spelling
+      # itself lives in ProviderKey.normalize (the SSOT every other name
+      # derivation shares); this delegating seam keeps the Registry API.
       def normalize_provider_name(value)
-        ToolCallId.present(value)&.downcase || ""
+        ProviderKey.normalize(value)
       end
 
       # Plan 61 D-5: role specs may carry per-role limits (context_limit /

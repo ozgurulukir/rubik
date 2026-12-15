@@ -111,6 +111,21 @@ module Rubik
           end
         end
 
+        # Issue #966: the provider half of the routed spec gets the same
+        # canonicalization — a padded provider name must not leak raw into
+        # the stamp/display consumers (Registry lookups already normalize,
+        # so this is SSOT hygiene, not a routing fix). Blank counts as
+        # nameless and drops the key, mirroring the model handling above.
+        normalized_provider = ProviderKey.normalize(spec["provider"])
+        if normalized_provider != spec["provider"]
+          spec = spec.dup
+          if normalized_provider.empty?
+            spec.delete("provider")
+          else
+            spec["provider"] = normalized_provider
+          end
+        end
+
         context_limit = @registry.context_limit_for(spec["provider"], spec["name"])
         max_output_tokens = @registry.max_output_tokens_for(spec["provider"], spec["name"])
 
@@ -193,7 +208,7 @@ module Rubik
       # Spec half of the failover seam (#910/#927): provider key plus the
       # registered instance's model, when it has one.
       def failover_spec_for_key(provider_key, registered = @registry.get(provider_key))
-        spec = { "provider" => provider_key.to_s }
+        spec = { "provider" => ProviderKey.normalize(provider_key) }
         model = registered.model if registered.respond_to?(:model)
         normalized_model = Profiles.normalize_model_name(model)
         spec["name"] = normalized_model if normalized_model

@@ -25,6 +25,27 @@ class TestLLMCircuitBreaker < Minitest::Test
     refute breaker.open?("openai")
   end
 
+  # Issue #966: attempt keys go through ProviderKey.normalize, so padded
+  # spellings share one bucket and garbage encodings never raise.
+  def test_padded_keys_share_one_bucket
+    breaker = Rubik::LLM::CircuitBreaker.new(threshold: 1)
+    breaker.record_failure(" OpenAI/GPT-4o ")
+
+    assert breaker.open?("openai/gpt-4o")
+    breaker.record_success(" OPENAI/gpt-4o")
+    refute breaker.open?("openai/gpt-4o")
+  end
+
+  def test_invalid_encoding_key_does_not_raise
+    breaker = Rubik::LLM::CircuitBreaker.new(threshold: 1)
+    invalid = "openai/\xFF".dup.force_encoding("UTF-8")
+
+    breaker.record_failure(invalid)
+    assert breaker.open?(invalid)
+    breaker.record_success(invalid)
+    refute breaker.open?(invalid)
+  end
+
   def test_half_opens_after_cooldown
     now = 1_000.0
     breaker = Rubik::LLM::CircuitBreaker.new(threshold: 1, cooldown_seconds: 60, clock: -> { now })

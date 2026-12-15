@@ -256,6 +256,51 @@ class TestLLMRouterStream < Minitest::Test
     assert_equal "testprov", Rubik::LLM::ProviderKey.derive(provider)
   end
 
+  # Issue #966: the explicit name goes through the one canonical spelling
+  # (Unicode trim + downcase) — a padded instance name must hit the same
+  # providers.<key>.* config as its clean twin, and a whitespace-only name
+  # counts as unnamed (the old downcase-only derive returned "   ").
+  def test_provider_key_normalizes_padded_explicit_name
+    provider = Object.new
+    def provider.name = " TestProv "
+    assert_equal "testprov", Rubik::LLM::ProviderKey.derive(provider)
+
+    nbsp = Object.new
+    def nbsp.name = "\u00A0TestProv\u00A0"
+    assert_equal "testprov", Rubik::LLM::ProviderKey.derive(nbsp)
+  end
+
+  def test_provider_key_whitespace_only_name_falls_back_to_class_name
+    stub_class = Class.new(Rubik::LLM::BaseProvider)
+    Object.const_set(:PadProvProvider, stub_class)
+    begin
+      provider = stub_class.new
+      def provider.name = "   "
+      assert_equal "padprov", Rubik::LLM::ProviderKey.derive(provider),
+                   "a whitespace-only name must not shadow the class-name fallback"
+    ensure
+      Object.send(:remove_const, :PadProvProvider)
+    end
+  end
+
+  # Issue #966: an invalid-encoding explicit name counts as unnamed
+  # instead of raising ArgumentError on downcase.
+  def test_provider_key_invalid_encoding_name_falls_back_without_raising
+    provider = Object.new
+    def provider.name = "TestProv\xFF".dup.force_encoding("UTF-8")
+    assert_equal "object", Rubik::LLM::ProviderKey.derive(provider)
+  end
+
+  def test_provider_key_normalize_pins
+    normalize = Rubik::LLM::ProviderKey.method(:normalize)
+    assert_equal "", normalize.call(nil)
+    assert_equal "", normalize.call("   ")
+    assert_equal "", normalize.call("OpenAI\xFF".dup.force_encoding("UTF-8"))
+    assert_equal "openai", normalize.call(" OpenAI ")
+    assert_equal "openai", normalize.call("\u00A0OpenAI\u00A0")
+    assert_equal "openai", normalize.call(:OpenAI)
+  end
+
   def test_provider_key_empty_name_counts_as_unnamed
     provider = Object.new
     def provider.name = ""

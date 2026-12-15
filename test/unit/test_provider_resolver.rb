@@ -23,6 +23,18 @@ module Rubik
         assert_equal "internlm", build(provider).registry_key
       end
 
+      # Issue #966: a padded explicit name resolves to the clean key, so
+      # per-provider config (providers.<key>.*) hits instead of silently
+      # falling through to the global llm.* value.
+      def test_registry_key_normalizes_padded_explicit_name
+        assert_equal "internlm", build(named(" InternLM ")).registry_key
+      end
+
+      def test_padded_provider_name_hits_scoped_config
+        cfg = config_with("providers.internlm.stream_timeout" => 90, "llm.stream_timeout" => 150)
+        assert_equal 90, build(named(" InternLM "), cfg).llm_config("stream_timeout", 120)
+      end
+
       def test_registry_key_strips_provider_suffix_from_class_name
         assert_equal "dummyshape", build(DummyShapeProvider.new).registry_key
       end
