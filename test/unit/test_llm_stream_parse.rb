@@ -93,6 +93,40 @@ class TestLLMStreamParse < Minitest::Test
     end
   end
 
+  def test_openai_scalar_tool_calls_degrades_to_no_deltas
+    data = JSON.dump("choices" => [{ "delta" => { "tool_calls" => 42 } }])
+    chunk = Rubik::LLM::OpenAIFormatter.parse_stream_event(type: "message", data: data)
+    assert_nil chunk.tool_use_delta
+  end
+
+  def test_openai_junk_tool_call_entries_skip_and_valid_keeps_wire_index
+    data = JSON.dump("choices" => [{
+                       "delta" => {
+                         "tool_calls" => [42, nil,
+                                          { "index" => 2, "id" => "call_1",
+                                            "function" => { "name" => "calc", "arguments" => "{}" } }]
+                       }
+                     }])
+    chunk = Rubik::LLM::OpenAIFormatter.parse_stream_event(type: "message", data: data)
+    assert_equal 1, chunk.tool_use_delta.size
+    assert_equal 2, chunk.tool_use_delta.first["index"]
+    assert_equal "call_1", chunk.tool_use_delta.first["id"]
+    assert_equal "calc", chunk.tool_use_delta.first["name"]
+    assert_equal "{}", chunk.tool_use_delta.first["arguments_delta"]
+  end
+
+  def test_openai_non_hash_function_degrades_to_blank_name
+    data = JSON.dump("choices" => [{
+                       "delta" => {
+                         "tool_calls" => [{ "index" => 0, "id" => "call_1", "function" => 42 }]
+                       }
+                     }])
+    chunk = Rubik::LLM::OpenAIFormatter.parse_stream_event(type: "message", data: data)
+    assert_equal 0, chunk.tool_use_delta.first["index"]
+    assert_nil chunk.tool_use_delta.first["name"]
+    assert_equal "", chunk.tool_use_delta.first["arguments_delta"]
+  end
+
   def test_openai_malformed_json_returns_nil
     chunk = Rubik::LLM::OpenAIFormatter.parse_stream_event(type: "message", data: "{not json")
     assert_nil chunk
@@ -205,6 +239,36 @@ class TestLLMStreamParse < Minitest::Test
       chunk = Rubik::LLM::OllamaFormatter.parse_stream_event(type: "message", data: data)
       assert_nil chunk.tool_use_delta.first["id"], "blank id #{blank.inspect} must normalize to nil"
     end
+  end
+
+  def test_ollama_scalar_tool_calls_degrades_to_no_deltas
+    data = JSON.dump("message" => { "tool_calls" => 42 }, "done" => false)
+    chunk = Rubik::LLM::OllamaFormatter.parse_stream_event(type: "message", data: data)
+    assert_nil chunk.tool_use_delta
+  end
+
+  def test_ollama_junk_tool_call_entries_skip_and_valid_keeps_wire_index
+    data = JSON.dump(
+      "message" => { "tool_calls" => [42, { "function" => { "name" => "calc", "arguments" => { "x" => 1 } } }] },
+      "done" => false
+    )
+    chunk = Rubik::LLM::OllamaFormatter.parse_stream_event(type: "message", data: data)
+    assert_equal 1, chunk.tool_use_delta.size
+    assert_equal 1, chunk.tool_use_delta.first["index"]
+    assert_equal "calc", chunk.tool_use_delta.first["name"]
+    assert_equal({ "x" => 1 }, chunk.tool_use_delta.first["args"])
+  end
+
+  def test_ollama_non_hash_function_degrades_to_blank_name
+    data = JSON.dump(
+      "message" => { "tool_calls" => [{ "id" => "c1", "function" => 42 }] },
+      "done" => false
+    )
+    chunk = Rubik::LLM::OllamaFormatter.parse_stream_event(type: "message", data: data)
+    assert_equal 0, chunk.tool_use_delta.first["index"]
+    assert_equal "c1", chunk.tool_use_delta.first["id"]
+    assert_nil chunk.tool_use_delta.first["name"]
+    refute chunk.tool_use_delta.first.key?("args")
   end
 
   def test_ollama_empty_response_field_no_text_delta

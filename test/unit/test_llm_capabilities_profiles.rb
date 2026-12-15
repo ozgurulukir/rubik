@@ -78,6 +78,18 @@ class TestLlmCapabilitiesProfiles < Minitest::Test
     assert_equal " gpt-4o ", frozen
   end
 
+  # Issue #958: non-scalar config junk counts as missing instead of
+  # stringifying into a garbage model name; Symbol/Numeric scalars
+  # keep working (the ToolCallId.present guard).
+  def test_normalize_model_name_rejects_non_scalar_values
+    assert_nil Profiles.normalize_model_name(["gpt-4"])
+    assert_nil Profiles.normalize_model_name({ "a" => 1 })
+    assert_nil Profiles.normalize_model_name(false)
+    assert_nil Profiles.normalize_model_name(true)
+    assert_equal "gpt-4", Profiles.normalize_model_name(:" gpt-4 ")
+    assert_equal "123", Profiles.normalize_model_name(123)
+  end
+
   # Issue #951: bare_model_name trims the whole name before stripping
   # the vendor prefix, and keeps its historical "" for nil/blank input.
   def test_bare_model_name_trims_padded_and_vendor_prefixed_names

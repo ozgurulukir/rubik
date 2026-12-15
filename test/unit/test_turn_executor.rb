@@ -415,6 +415,25 @@ class TestTurnExecutor < Minitest::Test
     assert_equal true, thought_event[:streamed]
   end
 
+  # Issue #960: the normalize funnel tolerates scalar/junk-entry
+  # tool_calls from any channel (including duck-typed responses that
+  # bypass Response) instead of crashing on #to_a / Hash lookups.
+  def test_normalize_tool_calls_tolerates_junk_from_channel
+    channel = @executor.channel
+    channel.define_singleton_method(:raw_tool_calls) { |_res| 42 }
+    assert_equal [], @executor.send(:normalize_tool_calls, Object.new, "")
+
+    channel.define_singleton_method(:raw_tool_calls) { |_res| [42, "x", nil] }
+    assert_equal [], @executor.send(:normalize_tool_calls, Object.new, "")
+
+    channel.define_singleton_method(:raw_tool_calls) do |_res|
+      [42, { "id" => "c1", "tool" => "read_file", "args" => { "path" => "note.txt" } }]
+    end
+    calls = @executor.send(:normalize_tool_calls, Object.new, "")
+    assert_equal 1, calls.size
+    assert_equal "read_file", calls.first["tool"]
+  end
+
   def test_unstreamed_tool_turn_passes_false_streamed_flag_to_llm_thought
     File.write(File.join(@temp_dir, "note.txt"), "hello")
     res = Rubik::LLM::Response.new(

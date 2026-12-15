@@ -375,6 +375,123 @@ class TestLLMProviderEdgeHardening < Minitest::Test
     end
   end
 
+  # Issue #960: Response is the provider-response boundary — scalar or
+  # junk-entry tool_calls degrade to no calls instead of crashing
+  # #tool_calls? or the stream fallback's #map.
+  def test_response_drops_junk_tool_calls
+    assert_equal [], Response.new(text: "hi", tool_calls: 42).tool_calls
+    refute Response.new(text: "hi", tool_calls: 42).tool_calls?
+    assert_equal [], Response.new(text: "hi", tool_calls: "junk").tool_calls
+    assert_equal [], Response.new(text: "hi", tool_calls: { "id" => "c1" }).tool_calls
+    assert_equal [], Response.new(text: "hi", tool_calls: nil).tool_calls
+
+    valid = { "id" => "c1", "tool" => "calc", "args" => {} }
+    res = Response.new(text: "hi", tool_calls: [42, "x", nil, valid])
+    assert_equal [valid], res.tool_calls
+    assert res.tool_calls?
+  end
+
+  def test_stream_fallback_tolerates_junk_tool_calls_in_response
+    provider = Class.new(BaseProvider) do
+      def complete(_messages, _opts = {})
+        Response.new(text: "ok", tool_calls: [42, { "id" => "c1", "tool" => "calc", "args" => {} }])
+      end
+    end.new
+
+    chunk = provider.stream_chat([{ role: "user", content: "hi" }]).first
+    assert_equal 1, chunk.tool_use_delta.size
+    assert_equal "calc", chunk.tool_use_delta.first["name"]
+  end
+
+  # The fallback renumbers deltas after Response drops junk, while the
+  # assembler re-ingests raw tool_calls at wire indexes — a nil-id call
+  # after a junk entry would land in two slots and dispatch twice.
+  def test_stream_fallback_does_not_double_dispatch_nil_id_call_after_junk_entry
+    wire_valid = { "function" => { "name" => "calc", "arguments" => { "x" => 1 } } }
+    response = Response.new(
+      text: "ok",
+      tool_calls: [42, { "tool" => "calc", "args" => { "x" => 1 } }],
+      raw: { "message" => { "tool_calls" => [42, wire_valid] } }
+    )
+    provider = Class.new(BaseProvider) do
+      define_method(:complete) { |_messages, _opts = {}| response }
+    end.new
+
+    chunks = provider.stream_chat([{ role: "user", content: "hi" }]).to_a
+    refute chunks.first.raw["message"].key?("tool_calls"), "fallback chunk raw must not re-ingest tool_calls"
+
+    assembler = Chunk::Assembler.new
+    chunks.each { |chunk| assembler.push(chunk) }
+    calls = assembler.finish.tool_calls
+    assert_equal 1, calls.size
+    assert_equal "calc", calls.first["tool"]
+    assert_equal({ "x" => 1 }, calls.first["args"])
+    assert_equal [42, wire_valid], response.raw["message"]["tool_calls"], "res.raw must not be mutated"
+  end
+
+  # Issue #960: raw assembler payloads are untrusted — junk entries, a
+  # scalar message, and a non-Hash function skip instead of crashing.
+  def test_assembler_raw_tool_calls_tolerate_junk_entries
+    assembler = Chunk::Assembler.new
+    assembler.push(Chunk.new(raw: { "message" => { "tool_calls" => [42, nil,
+                                                                    { "id" => "c1", "function" => { "name" => "calc", "arguments" => "{}" } }] } }))
+    assert_equal(["calc"], assembler.finish.tool_calls.map { |tc| tc["tool"] })
+
+    scalar_message = Chunk::Assembler.new
+    scalar_message.push(Chunk.new(raw: { "message" => 42 }))
+    assert_empty scalar_message.finish.tool_calls
+
+    bad_function = Chunk::Assembler.new
+    bad_function.push(Chunk.new(raw: { "message" => { "tool_calls" => [{ "id" => "c1", "function" => 42 }] } }))
+    assert_empty bad_function.finish.tool_calls
+  end
+
+  # Issue #960: batch provider parsing tolerates junk wire shapes.
+  def test_batch_providers_tolerate_junk_tool_calls
+    ollama_wire = { "message" => { "content" => "hi",
+                                   "tool_calls" => [42, { "id" => "c1", "function" => { "name" => "calc", "arguments" => "{}" } }] } }
+    Rubik::LLM::HTTPClient.stub(:post_json, ollama_wire) do
+      res = OllamaProvider.new.complete([{ role: "user", content: "hi" }])
+      assert_equal "hi", res.text
+      assert_equal(["calc"], res.tool_calls.map { |tc| tc["tool"] })
+    end
+
+    ollama_scalar = { "message" => { "content" => "hi", "tool_calls" => 42 } }
+    Rubik::LLM::HTTPClient.stub(:post_json, ollama_scalar) do
+      res = OllamaProvider.new.complete([{ role: "user", content: "hi" }])
+      assert_empty res.tool_calls
+    end
+
+    openai_wire = { "choices" => [{ "message" => { "content" => "hi",
+                                                   "tool_calls" => [nil, { "id" => "c1", "function" => { "name" => "calc", "arguments" => "{}" } }] } }] }
+    Rubik::LLM::HTTPClient.stub(:post_json, openai_wire) do
+      res = OpenAICompatibleProvider.new(api_key: "sk-test").complete([{ role: "user", content: "hi" }])
+      assert_equal(["calc"], res.tool_calls.map { |tc| tc["tool"] })
+    end
+
+    openai_scalar = { "choices" => [{ "message" => { "content" => "hi", "tool_calls" => "junk" } }] }
+    Rubik::LLM::HTTPClient.stub(:post_json, openai_scalar) do
+      res = OpenAICompatibleProvider.new(api_key: "sk-test").complete([{ role: "user", content: "hi" }])
+      assert_empty res.tool_calls
+    end
+  end
+
+  # Issue #960 (same family): junk Anthropic content blocks degrade to
+  # the valid blocks instead of crashing on b["type"].
+  def test_anthropic_batch_tolerates_junk_content_blocks
+    wire = { "content" => [42, { "type" => "text", "text" => "hi" }, nil] }
+    Rubik::LLM::HTTPClient.stub(:post_json, wire) do
+      res = AnthropicProvider.new(api_key: "sk-test").complete([{ role: "user", content: "hi" }])
+      assert_equal "hi", res.text
+      assert_empty res.tool_calls
+    end
+
+    Rubik::LLM::HTTPClient.stub(:post_json, { "content" => 42 }) do
+      res = AnthropicProvider.new(api_key: "sk-test").complete([{ role: "user", content: "hi" }])
+      assert_equal "", res.text
+    end
+  end
+
   def capture_provider_payload(provider, method, opts)
     payloads = []
     stub = lambda do |_url, **kwargs, &_block|

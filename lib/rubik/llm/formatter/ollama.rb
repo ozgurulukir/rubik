@@ -100,14 +100,20 @@ module Rubik
 
         tool_deltas = nil
         if chat_msg["tool_calls"].is_a?(Array) && !chat_msg["tool_calls"].empty?
-          tool_deltas = chat_msg["tool_calls"].map.with_index do |tc, idx|
-            fn = tc["function"] || {}
+          # Junk wire entries skip instead of crashing on tc["function"];
+          # wire indexes are preserved so a valid entry after junk keeps
+          # its original slot (filter_map.with_index, not a renumbering map).
+          deltas = chat_msg["tool_calls"].filter_map.with_index do |tc, idx|
+            next unless tc.is_a?(Hash)
+
+            fn = tc["function"].is_a?(Hash) ? tc["function"] : {}
             delta = { "index" => idx, "id" => ToolCallId.present(tc["id"]), "name" => fn["name"] }
             # Ollama sends complete argument objects, not partial JSON.
             args = fn["arguments"]
             delta["args"] = args if args.is_a?(Hash) || args.is_a?(String)
             delta
           end
+          tool_deltas = deltas.empty? ? nil : deltas
         end
 
         done = parsed["done"] == true

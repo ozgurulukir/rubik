@@ -3,6 +3,7 @@
 require_relative "provider"
 require_relative "client"
 require_relative "formatter"
+require_relative "message_shapes"
 require_relative "profiles"
 require_relative "content_blocks"
 require "json"
@@ -83,9 +84,11 @@ module Rubik
         in_tokens = res_json["prompt_eval_count"] || estimate_tokens(history_text(messages))
         out_tokens = res_json["eval_count"] || estimate_tokens(msg_content)
 
-        raw_tool_calls = res_json.dig("message", "tool_calls") || []
+        # Issue #960: scalar/junk-entry tool_calls from the wire degrade
+        # to no calls instead of crashing the batch turn.
+        raw_tool_calls = MessageShapes.valid_tool_calls(res_json.dig("message", "tool_calls"))
         parsed_tool_calls = raw_tool_calls.map do |tc|
-          fn = tc["function"] || {}
+          fn = tc["function"].is_a?(Hash) ? tc["function"] : {}
           args = fn["arguments"]
           malformed = nil
           if args.is_a?(String)

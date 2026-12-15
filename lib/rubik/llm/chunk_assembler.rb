@@ -128,10 +128,17 @@ module Rubik
             end
           end
 
-          return unless raw["message"] && raw["message"]["tool_calls"].is_a?(Array)
+          message = raw["message"]
+          return unless message.is_a?(Hash) && message["tool_calls"].is_a?(Array)
 
-          raw["message"]["tool_calls"].each_with_index do |tc, idx|
-            fn = tc["function"] || {}
+          # Issue #960: raw provider payloads are untrusted — junk
+          # entries (and a non-Hash function) skip instead of crashing
+          # the turn on tc["function"]. Raw indexes are preserved so a
+          # valid entry still lands in its wire slot.
+          message["tool_calls"].each_with_index do |tc, idx|
+            next unless tc.is_a?(Hash)
+
+            fn = tc["function"].is_a?(Hash) ? tc["function"] : {}
             tc_id = ToolCallId.present(tc["id"])
             key = resolve_slot(idx, tc_id)
             @second_call.notify(key, @tool_calls_map[key], tc_id, fn["name"], args_delta: fn["arguments"].to_s, wholesale: nil)

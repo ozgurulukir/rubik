@@ -245,8 +245,12 @@ module Rubik
       # blank guard and catalog key. ToolCallId.trim_unicode_whitespace
       # returns a new string (frozen-safe), "" for all-whitespace, and nil
       # for invalid byte sequences — all of which count as missing here.
+      # Issue #958: only String/Symbol/Numeric scalars count as names
+      # (the ToolCallId.present guard); Array/Hash/boolean config junk
+      # stringifying into garbage model names counts as missing instead
+      # of constructing a provider for '["gpt-4"]'.
       def normalize_model_name(value)
-        return nil if value.nil?
+        return nil unless value.is_a?(String) || value.is_a?(Symbol) || value.is_a?(Numeric)
 
         trimmed = ToolCallId.trim_unicode_whitespace(value.to_s)
         return nil if trimmed.nil? || trimmed.empty?
