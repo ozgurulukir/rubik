@@ -4,7 +4,7 @@ require_relative "provider_key"
 require_relative "profiles"
 require_relative "tool_call_id"
 require_relative "content_blocks"
-require_relative "formatter"
+require_relative "message_shapes"
 require_relative "../log"
 
 module Rubik
@@ -307,7 +307,7 @@ module Rubik
       # by every provider's batch fallback; per-dialect usage keys stay at
       # the call sites.
       def history_text(messages)
-        BaseFormatter.history_rows(messages).grep(Hash).map { |m| ContentBlocks.text_of(m[:content] || m["content"]) }.join
+        MessageShapes.history_rows(messages).grep(Hash).map { |m| ContentBlocks.text_of(m[:content] || m["content"]) }.join
       end
     end
   end

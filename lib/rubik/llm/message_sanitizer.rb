@@ -1,32 +1,26 @@
 # frozen_string_literal: true
 
+require_relative "../log"
+require_relative "../platform"
 require_relative "../prompt/conversation_rows"
 require_relative "../security/redactor"
 require_relative "content_blocks"
-require_relative "formatter"
+require_relative "message_shapes"
 require_relative "tool_call_id"
 
 module Rubik
   module LLM
     # Normalizes internal message histories into provider-safe shapes
-    # (Plan 61 D-6). Strict endpoints (Anthropic Messages API, some
-    # OpenAI-compatible gateways) reject histories with consecutive
-    # same-role turns — which this runtime can produce through compaction
-    # summaries, notification messages and restored sessions.
-    #
-    # Rules:
-    # * Consecutive plain same-role messages are folded together with a
-    #   blank-line join (user+user, assistant+assistant, system+system).
-    # * An assistant message carrying tool_calls always starts a new unit
-    #   (it pairs with the following role:"tool" results).
-    # * role:"tool" messages are never merged — each carries its own
-    #   tool_call_id; formatters emit them 1:1 (OpenAI/Anthropic alike).
-    # * Duplicate pairing repair: a tool_call_id that already produced a
-    #   role:"tool" row (or already sits in an assistant tool_calls list)
-    #   is dropped on the second sighting — strict Responses-style gateways
-    #   reject "Duplicate function_call_output for call_id ..." otherwise.
-    #   First occurrence wins; repair runs on every normalize pass until the
-    #   persisted history is rewritten clean.
+    # (Plan 61 D-6): strict endpoints reject consecutive same-role turns
+    # from compaction summaries, notifications, and restored sessions.
+    # Rules: consecutive plain same-role messages fold together (blank-line
+    # join); an assistant message carrying tool_calls always starts a new
+    # unit (pairs with following role:"tool" results); role:"tool" messages
+    # are never merged (each carries its own tool_call_id, emitted 1:1).
+    # Duplicate pairing repair: a tool_call_id already producing a tool row
+    # (or sitting in an assistant tool_calls list) is dropped on second
+    # sighting — strict gateways reject duplicate function_call_outputs.
+    # First occurrence wins; repair runs on every normalize pass.
     module MessageSanitizer
       # Issue #634: a rejected message used to be logged with msg.inspect,
       # dumping full prompts and tool arguments into debug logs. Only a short
@@ -39,7 +33,7 @@ module Rubik
         merged = []
         seen_output_ids = {}
         seen_call_ids = {}
-        BaseFormatter.history_rows(messages).each do |msg|
+        MessageShapes.history_rows(messages).each do |msg|
           unless Prompt::ConversationRows.row?(msg)
             Rubik::Platform.debug_warn(rejection_detail(msg))
             next
@@ -103,7 +97,7 @@ module Rubik
       # removed.
       def dedupe_tool_calls(msg, seen)
         raw = extract_tool_calls(msg)
-        tcs = BaseFormatter.valid_tool_calls(raw)
+        tcs = MessageShapes.valid_tool_calls(raw)
         kept = tcs.each_with_object([]) do |tc, out|
           id = extract_call_id(tc)
           next if id && !id.empty? && seen.key?(id)
@@ -118,7 +112,7 @@ module Rubik
         if kept.empty?
           content = Prompt::ConversationRows.content_of(copy)
           if ContentBlocks.empty?(content) || (content.is_a?(String) && content.strip.empty?)
-            reasoning = BaseFormatter.restorable_reasoning_blocks(copy[:reasoning_blocks] || copy["reasoning_blocks"])
+            reasoning = MessageShapes.restorable_reasoning_blocks(copy[:reasoning_blocks] || copy["reasoning_blocks"])
             return nil if reasoning.empty?
           end
 
