@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../platform"
+require_relative "ansi_c_decoder"
 require_relative "errors"
 
 module Rubik
@@ -137,45 +138,10 @@ module Rubik
       # (issue #741). Windows keeps `\` as a real separator, both when a
       # drive letter anchors the path and platform-wide.
       def decode_path_escapes(path)
-        s = path.to_s
-        s = decode_ansi_c(s[2..-2]) if s.start_with?("$'") && s.end_with?("'")
-        s = decode_ansi_c(s) if s.match?(/\\[xXuU0-7]/)
+        s = AnsiCDecoder.decode_token(path)
         return s.tr("\\", "/") if Rubik::Platform.windows? || s.match?(%r{\A[a-zA-Z]:[\\/]})
 
         s.delete("\\")
-      end
-
-      # Mirror of Classifier::Engine#decode_ansi_c (private there; the path
-      # policy must not depend on the classifier engine): bash $'...' tokens
-      # reach this policy with the wrapper stripped but \xNN / \nnn escapes
-      # still in place.
-      def decode_ansi_c(inner)
-        inner.gsub(/\\x([0-9a-fA-F]{1,2})/) { [Regexp.last_match(1).to_i(16)].pack("C") }
-             .gsub(/\\u([0-9a-fA-F]{4})/) { ansi_unicode_char(Regexp.last_match(1)) }
-             .gsub(/\\U([0-9a-fA-F]{8})/) { ansi_unicode_char(Regexp.last_match(1)) }
-             .gsub(/\\([0-7]{1,3})/) { [Regexp.last_match(1).to_i(8)].pack("C") }
-             .gsub(/\\([\\'"abfnrtv])/) do
-          case Regexp.last_match(1)
-          when "a" then "\a"
-          when "b" then "\b"
-          when "f" then "\f"
-          when "n" then "\n"
-          when "r" then "\r"
-          when "t" then "\t"
-          when "v" then "\v"
-          else Regexp.last_match(1)
-          end
-        end
-      end
-
-      # Bash expands \uHHHH / \UHHHHHHHH to a Unicode codepoint (UTF-8).
-      # Invalid codepoints collapse to U+FFFD so they never decode to a
-      # path character the kernel would accept.
-      def ansi_unicode_char(hex)
-        codepoint = hex.to_i(16)
-        return "\uFFFD" if codepoint > 0x10FFFF || (0xD800..0xDFFF).cover?(codepoint)
-
-        [codepoint].pack("U")
       end
 
       def pattern_matches?(pattern, segments)

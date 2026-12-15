@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative "../ansi_c_decoder"
 require_relative "models"
 require_relative "database"
 require_relative "parser"
@@ -609,46 +610,13 @@ module Rubik
         # a path. Compare the DECODED token so `/et\c/passwd` and
         # `$'\x2fetc/passwd'` cannot masquerade as a local path (issue #670).
         def decode_path_token(token)
-          s = token.to_s
-          s = decode_ansi_c(s[2..-2]) if s.start_with?("$'") && s.end_with?("'")
-          # tree-sitter already strips the `$'...'` wrapper but leaves the
-          # \xNN / \nnn escapes in the token. Decode them before matching.
-          s = decode_ansi_c(s) if s.match?(/\\[xXuU0-7]/)
+          s = AnsiCDecoder.decode_token(token)
           # Windows drive paths keep their backslashes: stripping them would
           # turn `C:\Windows\System32` into a non-system token.
           return s if s.match?(%r{\A[a-zA-Z]:[\\/]})
 
           s = s.gsub(/\\(.)/m) { Regexp.last_match(1) } if s.match?(%r{\A(?:[/~]|\$|\.\.?/)})
           s
-        end
-
-        def decode_ansi_c(inner)
-          inner.gsub(/\\x([0-9a-fA-F]{1,2})/) { [Regexp.last_match(1).to_i(16)].pack("C") }
-               .gsub(/\\u([0-9a-fA-F]{4})/) { ansi_unicode_char(Regexp.last_match(1)) }
-               .gsub(/\\U([0-9a-fA-F]{8})/) { ansi_unicode_char(Regexp.last_match(1)) }
-               .gsub(/\\([0-7]{1,3})/) { [Regexp.last_match(1).to_i(8)].pack("C") }
-               .gsub(/\\([\\'"abfnrtv])/) do
-                 case Regexp.last_match(1)
-                 when "a" then "\a"
-                 when "b" then "\b"
-                 when "f" then "\f"
-                 when "n" then "\n"
-                 when "r" then "\r"
-                 when "t" then "\t"
-                 when "v" then "\v"
-                 else Regexp.last_match(1)
-                 end
-               end
-        end
-
-        # Bash expands \uHHHH / \UHHHHHHHH to a Unicode codepoint (UTF-8).
-        # Invalid codepoints collapse to U+FFFD so they never decode to a
-        # path character the kernel would accept.
-        def ansi_unicode_char(hex)
-          codepoint = hex.to_i(16)
-          return "\uFFFD" if codepoint > 0x10FFFF || (0xD800..0xDFFF).cover?(codepoint)
-
-          [codepoint].pack("U")
         end
 
         # A glob metacharacter in a path-shaped argument can expand to a
