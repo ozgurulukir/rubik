@@ -52,12 +52,12 @@ module Rubik
         return nil unless ["user", "assistant", "tool"].include?(role)
 
         raw_content = content_of(turn)
-        tool_calls = value_of(turn, :tool_calls)
+        tool_calls = Rubik::LLM::MessageShapes.valid_tool_calls(value_of(turn, :tool_calls))
         tool_call_id = value_of(turn, :tool_call_id)
         tool_name = value_of(turn, :tool_name)
 
         empty_content = raw_content.nil? || (raw_content.is_a?(Array) ? raw_content.empty? : raw_content.to_s.strip.empty?)
-        no_tools = (tool_calls.nil? || tool_calls.empty?) && tool_call_id.nil?
+        no_tools = tool_calls.empty? && tool_call_id.nil?
         return nil if empty_content && no_tools
 
         # Issue #889: block-array content passes through as blocks (never
@@ -70,7 +70,7 @@ module Rubik
         end
 
         sanitized = { role: role, content: content }
-        sanitized[:tool_calls] = tool_calls if tool_calls && !tool_calls.empty?
+        sanitized[:tool_calls] = tool_calls unless tool_calls.empty?
         # Issue #888/#909: thinking and Responses reasoning items survive
         # restore; each formatter narrows to its own dialect on replay.
         blocks = Rubik::LLM::MessageShapes.restorable_reasoning_blocks(value_of(turn, :reasoning_blocks))

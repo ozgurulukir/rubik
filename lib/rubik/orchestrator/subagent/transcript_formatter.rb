@@ -7,6 +7,7 @@ require_relative "../../log"
 require_relative "../../security/redactor"
 require_relative "../../storage/layout"
 require_relative "../../tools/truncator"
+require_relative "../../llm/message_shapes"
 require_relative "../../llm/content_blocks"
 
 module Rubik
@@ -148,8 +149,8 @@ module Rubik
           when "system" then "[SYSTEM PROMPT]\n#{content}\n---"
           when "user" then "[USER PROMPT]\n#{content}\n---"
           when "assistant"
-            tcs = entry[:tool_calls] || entry["tool_calls"]
-            tc_desc = tcs&.map { |tc| "  • #{tc['tool'] || tc[:tool]}(#{tc['args'] || tc[:args]})" }&.join("\n")
+            tcs = Rubik::LLM::MessageShapes.valid_tool_calls(entry[:tool_calls] || entry["tool_calls"])
+            tc_desc = tcs.map { |tc| "  • #{tc['tool'] || tc[:tool]}(#{tc['args'] || tc[:args]})" }.join("\n") unless tcs.empty?
             out = []
             out << "[ASSISTANT]\n#{content}" unless content.empty?
             out << "[TOOL CALLS]\n#{tc_desc}" if tc_desc

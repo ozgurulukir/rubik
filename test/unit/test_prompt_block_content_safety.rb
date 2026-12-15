@@ -232,6 +232,22 @@ class TestPromptBlockContentSafety < Minitest::Test
     end
   end
 
+  # Issue #949: junk tool_calls render no [TOOL CALLS] section, never raise.
+  def test_transcript_tolerates_junk_tool_calls
+    formatter = Rubik::Orchestrator::Subagent::TranscriptFormatter
+    [42, "junk", [42, "x", nil]].each do |shape|
+      out = formatter.format_entry({ role: "assistant", content: "hi", tool_calls: shape })
+      assert_equal "[ASSISTANT]\nhi\n---", out, "shape #{shape.inspect} must render no tool calls"
+    end
+
+    mixed = formatter.format_entry(
+      { role: "assistant", content: "hi", tool_calls: [42, { "tool" => "calc", "args" => {} }] }
+    )
+    assert_includes mixed, "[TOOL CALLS]"
+    assert_includes mixed, "calc"
+    refute_includes mixed, "42"
+  end
+
   # ---------- ObservationProjection ----------
 
   def test_observation_tombstone_handles_block_content

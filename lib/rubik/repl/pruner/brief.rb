@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "rules"
+require_relative "../../llm/message_shapes"
 require_relative "../../llm/content_blocks"
 
 module Rubik
@@ -82,8 +83,8 @@ module Rubik
             "[#{role} #{Prompt::ConversationRows.value_of(row, :tool_name)} " \
             "status=#{Prompt::ConversationRows.value_of(row, :status)}] #{content}"
           when "assistant"
-            calls = row[:tool_calls] || row["tool_calls"]
-            suffix = calls && !calls.empty? ? " (tool_calls: #{names_of(calls)})" : ""
+            calls = Rubik::LLM::MessageShapes.valid_tool_calls(row[:tool_calls] || row["tool_calls"])
+            suffix = calls.empty? ? "" : " (tool_calls: #{names_of(calls)})"
             "[assistant]#{suffix} #{content}"
           else
             "[#{role}] #{content}"

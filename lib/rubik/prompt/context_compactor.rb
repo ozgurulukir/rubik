@@ -2,6 +2,7 @@
 
 require_relative "token_estimator"
 require_relative "conversation_rows"
+require_relative "../llm/message_shapes"
 require_relative "../llm/content_blocks"
 require_relative "../tools/truncator"
 
@@ -163,9 +164,9 @@ module Rubik
           end
 
           role = ConversationRows.role_of(msg)
-          tool_calls = msg[:tool_calls] || msg["tool_calls"]
+          tool_calls = Rubik::LLM::MessageShapes.valid_tool_calls(msg[:tool_calls] || msg["tool_calls"])
 
-          if role == "assistant" && tool_calls && !tool_calls.empty?
+          if role == "assistant" && !tool_calls.empty?
             unit = [msg]
             j = i + 1
             while j < history.size
