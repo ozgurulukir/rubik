@@ -382,6 +382,70 @@ class TestOperatorOnlyBrokerRouting < Minitest::Test
     assert_empty broker_records
   end
 
+  # Issue #982: the subcommand is normalized before the gate, so an
+  # NBSP-padded "list" is the same read-only listing — ungated, broker
+  # never consulted — instead of taking the broker-checked path.
+  def test_model_gate_nbsp_padded_list_stays_ungated
+    set_policy("auto", [])
+    ctx = agent_ctx
+    reset_out
+    model_handler.call(["\u00A0list\u00A0"], ctx)
+    refute_includes @out.string, "Security Error"
+    assert_includes @out.string, "Model Router Configuration"
+    assert_empty broker_records
+  end
+
+  # Issue #982: an invalid-encoding subcommand normalizes to missing
+  # ("") and is refused as an unknown form without consulting the
+  # broker or raising from a bare downcase ahead of the gate.
+  def test_model_gate_invalid_subcommand_refused_without_broker
+    set_policy("auto", [])
+    ctx = agent_ctx
+    reset_out
+    model_handler.call(["x\xFF".dup.force_encoding("UTF-8")], ctx)
+    assert_includes @out.string, "Unknown !model form"
+    assert_empty broker_records
+  end
+
+  # Issue #982: the subcommand is normalized before the gate, so an
+  # NBSP-padded "set" brokers as capability "model.set" — allowed by a
+  # matching envelope, denied by a non-matching one.
+  def test_model_gate_nbsp_padded_set_uses_model_set_capability
+    set_policy("allow", ["model.set"])
+    ctx = agent_ctx
+    reset_out
+    model_handler.call(["\u00A0set\u00A0", "fast", "ollama/padded-set-model"], ctx)
+    refute_includes @out.string, "Security Error"
+    assert_equal "padded-set-model", @config.fetch("models.fast.name")
+
+    details = last_broker_details
+    assert_equal "allowed", details["decision"]
+    assert_equal "policy", details["approver"]
+    assert_equal "model.set", details["capability"]
+
+    set_policy("allow", ["model.list"])
+    reset_out
+    model_handler.call(["\u00A0set\u00A0", "fast", "ollama/blocked-padded-model"], ctx)
+    assert_includes @out.string, "Security Error"
+    assert_equal "padded-set-model", @config.fetch("models.fast.name")
+    assert_equal "denied", last_broker_details["decision"]
+    assert_equal "model.set", last_broker_details["capability"]
+  end
+
+  # A blank (NBSP-only) first token normalizes to missing ("") and is
+  # refused as an unknown form before the gate — the broker is never
+  # consulted and the configured default model is untouched.
+  def test_model_gate_blank_token_refused_without_broker
+    ctx = agent_ctx
+    with_spy_broker do |consulted|
+      reset_out
+      model_handler.call(["\u00A0", "llama3"], ctx)
+      assert_includes @out.string, "Unknown !model form"
+      assert_empty consulted, "a blank first token must be refused before broker consultation"
+    end
+    assert_equal "qwen2.5-coder:7b", @config.fetch("model.name")
+  end
+
   def test_repl_permission_paths_never_reach_auto_select_fallback
     klass = Rubik::Tools::AskQuestionTool
     original = klass.instance_method(:auto_select_fallback)

@@ -66,7 +66,12 @@ module Rubik
         # the provider. Returns the Integer, or nil when the raw value is
         # not a plain positive integer.
         def self.parse_context_limit(raw)
-          value = raw.to_s.strip
+          # Issue #982: Unicode-trim (NBSP included) via the wire-edge leaf
+          # instead of ASCII String#strip — strip/match? raise
+          # Encoding::CompatibilityError/ArgumentError on invalid UTF-8,
+          # while trim counts invalid as missing (nil -> usage upstream).
+          value = Rubik::LLM::ToolCallId.trim_unicode_whitespace(raw.to_s)
+          return nil if value.nil?
           return nil unless value.match?(/\A\d+\z/)
 
           parsed = value.to_i
