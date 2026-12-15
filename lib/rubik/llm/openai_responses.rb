@@ -189,7 +189,10 @@ module Rubik
         }
         payload[:instructions] = instructions if instructions && !instructions.empty?
         payload[:stream] = true if stream
-        payload[:tools] = @formatter.format_tools(opts[:tools]) if opts[:tools] && !opts[:tools].empty?
+        if opts[:tools] && !opts[:tools].empty?
+          formatted_tools = @formatter.format_tools(opts[:tools])
+          payload[:tools] = formatted_tools unless formatted_tools.empty?
+        end
         payload[:tool_choice] = responses_tool_choice(opts[:tool_choice]) if opts.key?(:tool_choice) && caps.tool_choice && !opts[:tool_choice].nil?
         payload[:parallel_tool_calls] = (opts[:parallel_tool_calls] == true) if opts.key?(:parallel_tool_calls) && caps.parallel_tool_calls
 

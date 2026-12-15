@@ -296,16 +296,19 @@ module Rubik
           payload[:system] = caching ? [{ type: "text", text: system_text, cache_control: { type: "ephemeral" } }] : system_text
         end
         if opts[:tools] && !opts[:tools].empty?
-          payload[:tools] = format_tools(opts[:tools])
-          # Cache the tool definitions (a large, stable prefix) via a
-          # breakpoint on the LAST tool — Anthropic's documented position.
-          # Dup before stamping: format_tools may return the caller's own tool
-          # hashes, and mutating them would leak cache_control into the shared
-          # tool registry schemas.
-          if caching && !payload[:tools].empty?
-            tools = payload[:tools].dup
-            tools[-1] = tools.last.dup
-            tools[-1][:cache_control] = { type: "ephemeral" }
+          formatted_tools = format_tools(opts[:tools])
+          unless formatted_tools.empty?
+            # Cache the tool definitions (a large, stable prefix) via a
+            # breakpoint on the LAST tool — Anthropic's documented position.
+            # Dup before stamping: format_tools may return the caller's own
+            # tool hashes, and mutating them would leak cache_control into the
+            # shared tool registry schemas.
+            tools = formatted_tools
+            if caching
+              tools = formatted_tools.dup
+              tools[-1] = tools.last.dup
+              tools[-1][:cache_control] = { type: "ephemeral" }
+            end
             payload[:tools] = tools
           end
         end

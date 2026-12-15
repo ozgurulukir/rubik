@@ -37,7 +37,7 @@ module Rubik
         # (issue #929).
         def seeded_seen_call_ids(messages)
           seen = Set.new
-          Array(messages).each do |m|
+          history_rows(messages).each do |m|
             next unless m.is_a?(Hash)
 
             if extract_role(m) == "tool"

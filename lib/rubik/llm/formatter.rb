@@ -89,6 +89,41 @@ module Rubik
         [block[key], block[key.to_sym]].any? { |value| !value.nil? && !value.to_s.empty? }
       end
 
+      # History rows may arrive as nil, one Hash row, an Array, or any other
+      # Enumerable (issue #938): a non-Array top-level history must not crash
+      # the formatters (`NoMethodError: undefined method 'each'`), a bare Hash
+      # row is a one-row history rather than a Hash swept into key/value
+      # pairs, and an Enumerator/Set history still works as it did before.
+      def self.history_rows(messages)
+        return [] if messages.nil?
+        return [messages] if messages.is_a?(Hash)
+        return messages if messages.is_a?(Array)
+
+        messages.is_a?(Enumerable) ? messages.to_a : []
+      end
+
+      # Only Hash entries are valid tool calls (issue #938): a junk entry
+      # (String, nil) crashes the tool/args lookups with TypeError, and a
+      # non-Array tool_calls value is likewise junk. Dropping both here
+      # lets every dialect degrade to content-only instead of emitting an
+      # empty `tool_calls: []` shell.
+      def self.valid_tool_calls(tool_calls)
+        tool_calls.is_a?(Array) ? tool_calls.grep(Hash) : []
+      end
+
+      # Tool definitions may be nil, a single Hash tool, or an Array with
+      # junk entries (issue #938 follow-up): non-Hash entries crash the
+      # per-dialect `tool.key?` probes, so drop them with a warn.
+      def self.tool_definitions(tools)
+        list = tools.is_a?(Hash) ? [tools] : Array(tools)
+        list.select do |tool|
+          next true if tool.is_a?(Hash)
+
+          Rubik::Log.warn(:llm, "dropping non-hash tool definition (class=#{tool.class})")
+          false
+        end
+      end
+
       # Restore-validity union (issue #909): Responses reasoning items
       # survive dialogue/session sanitizing alongside Anthropic thinking
       # blocks. Each formatter still narrows to its own dialect on replay
@@ -123,6 +158,18 @@ module Rubik
 
       def extract_tool_calls(message)
         message[:tool_calls] || message["tool_calls"]
+      end
+
+      def history_rows(messages)
+        BaseFormatter.history_rows(messages)
+      end
+
+      def valid_tool_calls(tool_calls)
+        BaseFormatter.valid_tool_calls(tool_calls)
+      end
+
+      def tool_definitions(tools)
+        BaseFormatter.tool_definitions(tools)
       end
 
       # Verbatim reasoning blocks for replay (issue #888), string-keyed for
@@ -189,7 +236,7 @@ module Rubik
       # sending it earns a strict-provider 400, so formatters skip it.
       # Issue #889: an empty Array must count as empty (its to_s never is).
       def empty_assistant_shell?(role, content, tcs)
-        role == "assistant" && !tool_calls_present?(tcs) && ContentBlocks.empty?(content)
+        role == "assistant" && !tool_calls_present?(valid_tool_calls(tcs)) && ContentBlocks.empty?(content)
       end
     end
 
@@ -210,15 +257,16 @@ module Rubik
         caps = capabilities || @capabilities
         tool_native = caps ? caps.tool_native : @tool_native
         mid_system_inline = caps&.mid_system_role == :inline
-        return [] if messages.nil?
 
         formatted = []
         pending_call_ids = []
         seen_call_ids = seeded_seen_call_ids(messages)
-        messages.each_with_index do |m, idx|
+        history_rows(messages).each_with_index do |m, idx|
+          next unless m.is_a?(Hash)
+
           role = extract_role(m)
           content = extract_content(m)
-          tcs = extract_tool_calls(m)
+          tcs = valid_tool_calls(extract_tool_calls(m))
 
           if role == "assistant" && tool_calls_present?(tcs)
             formatted_tcs = tcs.map.with_index do |tc, call_index|
@@ -260,7 +308,10 @@ module Rubik
             end
           elsif role == "system"
             sys_text = ContentBlocks.text_of(content)
-            formatted << if idx.zero? || mid_system_inline
+            # Leading system placement follows the first *emitted* row, not
+            # the raw history index: a skipped junk row before it must not
+            # demote the opening system message to a mid-conversation notice.
+            formatted << if formatted.empty? || mid_system_inline
                            { "role" => "system", "content" => sys_text }
                          else
                            # Strict endpoints like DeepSeek/Groq reject mid-conversation system messages.
@@ -282,9 +333,7 @@ module Rubik
       end
 
       def format_tools(tools)
-        return [] if tools.nil?
-
-        tools.map do |tool|
+        tool_definitions(tools).map do |tool|
           if tool.key?(:function) || tool.key?("function")
             passthrough_strict(tool, :function)
           else
@@ -387,15 +436,15 @@ module Rubik
 
     class AnthropicFormatter < BaseFormatter
       def format_messages(messages, capabilities: nil)
-        return [] if messages.nil?
-
         formatted = []
         pending_call_ids = []
         seen_call_ids = seeded_seen_call_ids(messages)
-        messages.each_with_index do |m, idx|
+        history_rows(messages).each_with_index do |m, idx|
+          next unless m.is_a?(Hash)
+
           role = extract_role(m)
           content = extract_content(m)
-          tcs = extract_tool_calls(m)
+          tcs = valid_tool_calls(extract_tool_calls(m))
           # Issue #888: verbatim reasoning blocks replay only when the
           # resolved profile opts in (replay_reasoning); generic dialects
           # never reach this formatter, and rows without blocks emit none.
@@ -409,7 +458,7 @@ module Rubik
             elsif content && !content.empty?
               content_blocks << { "type" => "text", "text" => content }
             end
-            (tcs || []).each_with_index do |tc, call_index|
+            tcs.each_with_index do |tc, call_index|
               # Id-less legacy rows get a positional id (issue #885):
               # deterministic across requests, unique within one history
               # (#929: suffixed past any real id it would collide with).
@@ -464,9 +513,7 @@ module Rubik
       end
 
       def format_tools(tools)
-        return [] if tools.nil?
-
-        tools.map do |tool|
+        tool_definitions(tools).map do |tool|
           if tool.key?(:input_schema) || tool.key?("input_schema")
             passthrough_strict(tool, nil)
           else
@@ -566,10 +613,8 @@ module Rubik
 
     class OllamaFormatter < BaseFormatter
       def format_messages(messages, capabilities: nil) # rubocop:disable Lint/UnusedMethodArgument -- shared formatter interface
-        return [] if messages.nil?
-
         formatted = []
-        messages.each do |m|
+        history_rows(messages).each do |m|
           # Issue #933: Ollama skips MessageSanitizer upstream, so junk/nil
           # rows must not detonate on row access here (mirrors the
           # ResponsesFormatter Hash guard).
@@ -577,7 +622,7 @@ module Rubik
 
           role = extract_role(m)
           content = extract_content(m)
-          tcs = extract_tool_calls(m)
+          tcs = valid_tool_calls(extract_tool_calls(m))
 
           if role == "tool"
             tool_name = (m[:tool_name] || m["tool_name"]).to_s
@@ -591,7 +636,7 @@ module Rubik
               "content" => prefixed_content
             }
           elsif role == "assistant" && tool_calls_present?(tcs)
-            formatted_tcs = Array(tcs).grep(Hash).map do |tc|
+            formatted_tcs = tcs.map do |tc|
               fn_args = tc["args"] || tc[:args] || {}
               {
                 "function" => {
@@ -616,9 +661,7 @@ module Rubik
       end
 
       def format_tools(tools)
-        return [] if tools.nil?
-
-        tools.map do |tool|
+        tool_definitions(tools).map do |tool|
           if tool.key?(:function) || tool.key?("function")
             tool
           else

@@ -348,4 +348,48 @@ class TestLLMProviderEdgeHardening < Minitest::Test
 
     router.stream_chat([{ role: "user", content: "hi" }], provider: provider) { |_chunk| nil }
   end
+
+  # Issue #938 follow-up: when every tool definition is junk the formatters
+  # return [], so providers must omit the tools key entirely instead of
+  # sending `"tools": []` to strict endpoints. Valid tools still ride along.
+  def test_providers_omit_tools_when_all_tool_definitions_are_junk
+    providers = {
+      openai: OpenAICompatibleProvider.new(endpoint: "https://api.openai.com/v1", api_key: "sk-test", model: "gpt-4o"),
+      anthropic: AnthropicProvider.new(api_key: "sk-test"),
+      ollama: OllamaProvider.new,
+      responses: OpenAIResponsesProvider.new(endpoint: "https://api.openai.com/v1/responses", api_key: "sk-test", model: "gpt-5")
+    }
+    valid_tools = [{ name: "calc", description: "d", params_schema: { type: "object", properties: {} } }]
+
+    capture_io do
+      providers.each do |name, provider|
+        [:complete, :stream_chat].each do |method|
+          junk_payload = capture_provider_payload(provider, method, tools: ["junk", nil])
+          refute junk_payload.key?(:tools), "#{name} #{method} must omit tools when all definitions are junk"
+
+          valid_payload = capture_provider_payload(provider, method, tools: valid_tools)
+          assert valid_payload[:tools].is_a?(Array) && !valid_payload[:tools].empty?,
+                 "#{name} #{method} must still send valid tools"
+        end
+      end
+    end
+  end
+
+  def capture_provider_payload(provider, method, opts)
+    payloads = []
+    stub = lambda do |_url, **kwargs, &_block|
+      payloads << kwargs[:payload]
+      {}
+    end
+    Rubik::LLM::HTTPClient.stub(:post_json, stub) do
+      Rubik::LLM::HTTPClient.stub(:post_stream_json, stub) do
+        if method == :complete
+          provider.complete([{ role: "user", content: "hi" }], opts)
+        else
+          provider.stream_chat([{ role: "user", content: "hi" }], opts) { |_chunk| nil }
+        end
+      end
+    end
+    payloads.first
+  end
 end

@@ -436,6 +436,23 @@ class TestLLMProvider < Minitest::Test
     assert_equal "ab", provider.history_text([{ content: "a" }, { "content" => "b" }])
   end
 
+  # Issue #938 follow-up: a bare Hash history is a one-row history for
+  # token estimation, matching the formatters' history-shape rules.
+  def test_history_text_treats_bare_hash_history_as_one_row
+    provider = Rubik::LLM::OllamaProvider.new
+
+    assert_equal "hi", provider.history_text({ role: "user", content: "hi" })
+    assert_equal "hi", provider.history_text([{ role: "user", content: "hi" }].each)
+    assert_equal "", provider.history_text("junk")
+
+    expected_in = ("hi".length / 3.8).ceil
+    ollama_response = { "message" => { "content" => "bbbb" } }
+    Rubik::LLM::HTTPClient.stub :post_json, ollama_response do
+      res = provider.complete({ role: "user", content: "hi" })
+      assert_equal expected_in, res.usage[:input_tokens]
+    end
+  end
+
   # PR #926 review: a non-Hash Anthropic usage body counts as missing
   # usage, so both fields estimate instead of raising on lookup.
   def test_anthropic_non_hash_usage_estimates_both_fields

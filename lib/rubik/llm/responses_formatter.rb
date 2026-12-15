@@ -34,12 +34,12 @@ module Rubik
         items = []
         pending_call_ids = []
         seen_call_ids = seeded_seen_call_ids(messages)
-        Array(messages).each_with_index do |m, idx|
+        history_rows(messages).each_with_index do |m, idx|
           next unless m.is_a?(Hash)
 
           role = (m[:role] || m["role"]).to_s
           content = m[:content] || m["content"]
-          tcs = m[:tool_calls] || m["tool_calls"]
+          tcs = valid_tool_calls(m[:tool_calls] || m["tool_calls"])
           case role
           when "system"
             text = ContentBlocks.text_of(content)
@@ -51,13 +51,12 @@ module Rubik
           when "assistant"
             blocks = replay_blocks(m, capabilities)
             items.concat(blocks)
-            hash_tcs = tcs.is_a?(Array) ? tcs.grep(Hash) : []
-            if hash_tcs.empty?
+            if tcs.empty?
               items << message_item("assistant", content) unless ContentBlocks.empty?(content)
             else
               text = ContentBlocks.text_of(content)
               items << message_item("assistant", text) unless text.empty?
-              hash_tcs.each_with_index do |tc, call_index|
+              tcs.each_with_index do |tc, call_index|
                 # Id-less legacy rows get a positional id (issue #885):
                 # deterministic across requests, unique within one history
                 # (#929: suffixed past any real id it would collide with).
@@ -80,15 +79,7 @@ module Rubik
       end
 
       def format_tools(tools)
-        return [] if tools.nil?
-
-        list = tools.is_a?(Array) ? tools : [tools]
-        list.filter_map do |tool|
-          unless tool.is_a?(Hash)
-            Rubik::Log.warn(:llm, "dropping non-hash tool definition (class=#{tool.class})")
-            next
-          end
-
+        tool_definitions(tools).map do |tool|
           fn = tool[:function] || tool["function"]
           src = fn.is_a?(Hash) ? fn : tool
           entry = {

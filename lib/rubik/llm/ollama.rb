@@ -49,7 +49,10 @@ module Rubik
         }
         apply_num_ctx!(payload, opts)
 
-        payload[:tools] = format_tools(opts[:tools]) if opts[:tools] && !opts[:tools].empty?
+        if opts[:tools] && !opts[:tools].empty?
+          formatted_tools = format_tools(opts[:tools])
+          payload[:tools] = formatted_tools unless formatted_tools.empty?
+        end
 
         timeout = opts[:timeout] || opts[:stream_timeout] || 120
         open_timeout = opts[:open_timeout] || 15
@@ -140,7 +143,10 @@ module Rubik
           stream: true
         }
         apply_num_ctx!(payload, opts)
-        payload[:tools] = format_tools(opts[:tools]) if opts[:tools] && !opts[:tools].empty?
+        if opts[:tools] && !opts[:tools].empty?
+          formatted_tools = format_tools(opts[:tools])
+          payload[:tools] = formatted_tools unless formatted_tools.empty?
+        end
 
         return to_enum(:stream_chat, messages, opts) unless block
 
