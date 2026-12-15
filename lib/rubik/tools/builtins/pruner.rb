@@ -58,7 +58,7 @@ module Rubik
 
         begin
           case action
-          when "prune" then harness.prune(reason: arg(args, "reason") || "maestro")
+          when "prune" then harness.prune(reason: param(args, :reason) || "maestro")
           when "status" then harness.status_text
           else ToolOutput.error("Unknown prune_context action '#{action}' (valid: prune, status).")
           end
@@ -76,12 +76,6 @@ module Rubik
           ToolOutput.error("prune_context #{action} failed: #{e.class}: #{e.message} — retry the call " \
                            "or inspect dmesg(subsystem: 'repl').")
         end
-      end
-
-      private
-
-      def arg(args, key, default = nil)
-        args[key] || args[key.to_sym] || default
       end
     end
   end

@@ -83,15 +83,15 @@ module Rubik
 
         begin
           case action
-          when "recall" then harness.recall(arg(args, "query"), types: arg(args, "types"))
+          when "recall" then harness.recall(param(args, :query), types: param(args, :types))
           when "record"
-            receipt = harness.record(topic: arg(args, "topic"), body: arg(args, "body"),
-                                     links: arg(args, "links") || {}, tags: tags_arg(args))
+            receipt = harness.record(topic: param(args, :topic), body: param(args, :body),
+                                     links: param(args, :links) || {}, tags: tags_arg(args))
             record_line(harness, receipt)
           when "forget"
-            receipt = harness.forget(ref: arg(args, "ref"))
+            receipt = harness.forget(ref: param(args, :ref))
             forget_line(harness, receipt)
-          when "digest" then harness.digest(arg(args, "query"))
+          when "digest" then harness.digest(param(args, :query))
           when "topics" then harness.topics
           when "digest_status" then harness.digest_status
           else ToolOutput.error("Unknown vakanuvis action '#{action}' " \
@@ -149,10 +149,6 @@ module Rubik
           uri = harness.store.uri_for(receipt["type"] || "memory", receipt["id"])
           "Forgot '#{receipt['ref']}': superseded (status + trace link kept).\nURI: #{uri}"
         end
-      end
-
-      def arg(args, key, default = nil)
-        args[key] || args[key.to_sym] || default
       end
     end
   end

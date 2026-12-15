@@ -128,7 +128,7 @@ module Rubik
         # Only SUPPLIED fields are forwarded: Store#put preserves omitted
         # fields on update-by-id (issue #714), so forwarding a default here
         # would silently wipe them.
-        fields = { type: arg(args, "type"), id: arg(args, "id"), ref: arg(args, "ref") }
+        fields = { type: param(args, :type), id: param(args, :id), ref: param(args, :ref) }
         fields[:title] = Rubik::Security::Redactor.redact(field(args, "title").to_s) if supplied?(args, "title")
         fields[:body] = Rubik::Security::Redactor.redact(field(args, "body").to_s) if supplied?(args, "body")
         fields[:tags] = normalize_tags(args) if supplied?(args, "tags")
@@ -156,8 +156,8 @@ module Rubik
       end
 
       def handle_get(store, args, json)
-        type = arg(args, "type").to_s
-        id = arg(args, "id").to_s
+        type = param(args, :type, type: :string)
+        id = param(args, :id, type: :string)
         record = store.get(type: type, id: id)
         unless record
           return ToolOutput.error("Entity not found: #{type}/#{id} in project '#{store.project}'. " \
@@ -168,7 +168,7 @@ module Rubik
       end
 
       def handle_list(store, args, json)
-        type = arg(args, "type")
+        type = param(args, :type)
         summaries = store.list(type: type)
         return JSON.pretty_generate(summaries.map(&:to_h)) if json
 
@@ -179,7 +179,7 @@ module Rubik
       end
 
       def handle_search(store, args, json)
-        query = arg(args, "query").to_s
+        query = param(args, :query, type: :string)
         return ToolOutput.error "storage search: 'query' is required." if query.strip.empty?
 
         # require_all:false relaxes token-AND to token-OR via the existing
@@ -187,9 +187,9 @@ module Rubik
         # vakanuvis layer already used instead of guessing fewer keywords.
         relaxed = [false, "false", "0"].include?(field(args, "require_all"))
         hits = if relaxed
-                 store.search_ranked(query: query, type: arg(args, "type"), require_all: false)
+                 store.search_ranked(query: query, type: param(args, :type), require_all: false)
                else
-                 store.search(query: query, type: arg(args, "type"))
+                 store.search(query: query, type: param(args, :type))
                end
         return "No storage entities match '#{query}'." if hits.empty?
 
@@ -199,15 +199,15 @@ module Rubik
       end
 
       def handle_set_ref(store, args)
-        result = store.set_ref(arg(args, "ref").to_s, arg(args, "id").to_s)
+        result = store.set_ref(param(args, :ref, type: :string), param(args, :id, type: :string))
         "Ref set: #{result['ref']} → #{result['id']}\nURI: #{result['uri']}"
       end
 
       def handle_delete(store, args)
-        type = arg(args, "type").to_s
+        type = param(args, :type, type: :string)
         home_id = home_row_id(store, type)
-        deleted = store.delete(type: type, id: arg(args, "id").to_s)
-        return ToolOutput.error("Entity not found: #{arg(args, 'type')}/#{arg(args, 'id')}") unless deleted
+        deleted = store.delete(type: type, id: param(args, :id, type: :string))
+        return ToolOutput.error("Entity not found: #{param(args, :type)}/#{param(args, :id)}") unless deleted
 
         rebuild_home_quietly(store, type) unless home_id && deleted["id"] == home_id
         "Deleted: #{deleted['id']} (row #{deleted['row']} is never reused)."
@@ -234,10 +234,6 @@ module Rubik
           "wiki row deleted but home rebuild failed (#{e.class}: #{e.message}) — the chronicler's next " \
           "flush retries it when the chronicler is enabled; otherwise rewrite wiki.home manually"
         )
-      end
-
-      def arg(args, key, default = nil)
-        args[key] || args[key.to_sym] || default
       end
 
       def supplied?(args, key)
