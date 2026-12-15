@@ -175,6 +175,7 @@ module Rubik
       end
 
       def register_provider_spec(p_name, p_spec)
+        p_name = normalize_provider_name(p_name)
         endpoint = p_spec["endpoint"] || p_spec["host"] || p_spec["url"]
         global_headers = extract_global_headers(@config)
         spec_headers = p_spec["headers"] || {}

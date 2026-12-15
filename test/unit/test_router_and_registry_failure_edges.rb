@@ -334,6 +334,33 @@ class TestRouterAndRegistryFailureEdges < Minitest::Test
     refute_nil registry.get("\u00A0openai\u00A0")
   end
 
+  # Issue #957: direct register_provider_spec callers bypass the
+  # load_from_config pre-normalization, so the registration boundary
+  # itself must store the canonical key — otherwise get("custom")
+  # (which normalizes) can never reach the raw " Custom " entry.
+  def test_register_provider_spec_with_padded_name_stores_normalized_key
+    registry = Rubik::LLM::Registry.new
+    spec = { "type" => "openai_compatible", "endpoint" => "https://custom.example/v1/chat/completions",
+             "models" => [{ "name" => "m1" }] }
+
+    registry.register_provider_spec(" Custom ", spec)
+
+    refute_nil registry.get("custom")
+    refute_nil registry.get(" Custom ")
+    refute_nil registry.get_for_unwrapped({ "provider" => "custom", "name" => "m1" })
+    assert_includes registry.list, "custom"
+    assert registry.models_catalog.key?("custom/m1")
+  end
+
+  def test_register_with_padded_name_stores_normalized_key
+    registry = Rubik::LLM::Registry.new
+    instance = Object.new
+
+    registry.register(" Custom ", instance)
+
+    assert_same instance, registry.get("custom")
+  end
+
   # Issue #957: NBSP-padded provider segments in llm.fallback entries
   # match their clean provider key (ASCII strip alone would miss them).
   def test_fallback_entries_with_nbsp_padded_provider_matches_clean_key
