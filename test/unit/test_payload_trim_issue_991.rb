@@ -7,8 +7,10 @@ require_relative "../../lib/rubik/repl/commands/dmesg"
 require_relative "../../lib/rubik/repl/commands/plugins"
 require_relative "../../lib/rubik/repl/commands/subagents"
 require_relative "../../lib/rubik/storage/store"
+require_relative "../../lib/rubik/tools/builtins/exec"
 require_relative "../../lib/rubik/tools/builtins/lsp"
 require_relative "../../lib/rubik/tools/builtins/symbols"
+require_relative "../../lib/rubik/security/guard"
 
 # Issue #991 (payload slice): raw payload trims route through
 # LLM::ToolCallId.trim_unicode_whitespace instead of ASCII String#strip,
@@ -112,6 +114,54 @@ class TestPayloadTrimIssue991 < Minitest::Test
   class FakePluginStorage
     def discover_plugins
       []
+    end
+  end
+
+  # Records the lookup keys RunTestsTool asks for and always hands back
+  # the same fake adapter (issue #996) — no real runner is synthesized.
+  class RecordingAdapterRegistry
+    attr_reader :get_keys
+
+    def initialize(adapter)
+      @adapter = adapter
+      @get_keys = []
+    end
+
+    def get(key)
+      @get_keys << key
+      @adapter
+    end
+
+    def register(_key, _adapter); end
+  end
+
+  class FakeRunTestsAdapter
+    attr_reader :calls
+
+    def initialize
+      @calls = []
+    end
+
+    def run_tests(root, path: nil, timeout: nil)
+      @calls << { root: root, path: path, timeout: timeout }
+      { ok: true, duration: 0.1, output: "ok" }
+    end
+  end
+
+  class FakeRunner
+    attr_reader :calls
+
+    def initialize
+      @calls = []
+    end
+
+    def run(cmd, **_kwargs)
+      @calls << cmd
+      { ok: true, output: "hi", exit_code: 0 }
+    end
+
+    def config
+      nil
     end
   end
 
@@ -293,5 +343,54 @@ class TestPayloadTrimIssue991 < Minitest::Test
     assert_nil parse.call(["-l", "WARN", "-l", "\u00A0"])[:level]
     assert_nil parse.call(["-s", "kernel", "-s", invalid_payload])[:subsystem]
     assert_nil parse.call(["-s", "kernel", "-s", "\u00A0"])[:subsystem]
+  end
+
+  # --- RunTestsTool / RunCommandTool (issue #996) -----------------------------
+
+  def test_run_tests_with_invalid_language_defaults_to_ruby_without_raising
+    adapter = FakeRunTestsAdapter.new
+    registry = RecordingAdapterRegistry.new(adapter)
+    tool = Rubik::Tools::RunTestsTool.new(registry, root_dir: @root)
+
+    res = tool.execute({ "language" => invalid_payload })
+
+    assert_equal ["ruby"], registry.get_keys
+    assert_includes res, "Test run [PASSED]"
+  end
+
+  def test_run_tests_with_invalid_path_passes_nil_path_to_adapter
+    adapter = FakeRunTestsAdapter.new
+    registry = RecordingAdapterRegistry.new(adapter)
+    tool = Rubik::Tools::RunTestsTool.new(registry, root_dir: @root)
+
+    res = tool.execute({ "language" => "ruby", "path" => invalid_payload })
+
+    assert_includes res, "Test run [PASSED]"
+    assert_equal 1, adapter.calls.size
+    assert_nil adapter.calls.first[:path]
+  end
+
+  def test_run_tests_trims_padded_language_and_path
+    adapter = FakeRunTestsAdapter.new
+    registry = RecordingAdapterRegistry.new(adapter)
+    tool = Rubik::Tools::RunTestsTool.new(registry, root_dir: @root)
+
+    tool.execute({ "language" => " ruby ", "path" => " test/x.rb " })
+    tool.execute({ "language" => "\u00A0ruby\u00A0" })
+
+    assert_equal ["ruby", "ruby"], registry.get_keys
+    assert_equal "test/x.rb", adapter.calls.first[:path]
+  end
+
+  def test_run_command_with_invalid_command_hits_required_branch
+    runner = FakeRunner.new
+    tool = Rubik::Tools::RunCommandTool.new(guard: Rubik::Security::Guard.new, runner: runner)
+
+    res = tool.execute({ "command" => invalid_payload })
+
+    assert_kind_of Rubik::Tools::ToolOutput, res
+    assert res.error?
+    assert_includes res, "`command` parameter is required"
+    assert_empty runner.calls
   end
 end
