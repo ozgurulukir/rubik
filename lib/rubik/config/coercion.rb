@@ -30,6 +30,11 @@ module Rubik
 
         return typed unless typed.is_a?(Hash)
 
+        # Issue #997: nested keys of a whole-section write never passed
+        # KeyPath (only the top dotted key did), so a padded nested key
+        # planted an inert shadow. Validate every nested key by its
+        # joined path before coercion/mutation — for open sections too.
+        KeyPath.validate_nested_keys!(typed, key_str)
         typed = deep_dup(typed)
         Schema.coerce_nested!(typed, key_str)
         # Only spec'd sections validate their leaves — open sections

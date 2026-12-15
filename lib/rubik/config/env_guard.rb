@@ -73,6 +73,15 @@ module Rubik
             layer.delete(key)
           elsif val.is_a?(Hash)
             sanitize_file_layer!(val, warnings, section, full)
+          elsif Schema::DEFINITIONS.key?(full) && Schema::DEFINITIONS[full][:type] == :enum && val.is_a?(String) &&
+                (normalized_enum = Rubik::LLM::ToolCallId.trim_unicode_whitespace(val)&.downcase) &&
+                Schema::DEFINITIONS[full][:allowed].include?(normalized_enum)
+            # Issue #997: validate_value! accepts NBSP-padded enum values,
+            # so a padded file-layer value would survive verbatim and
+            # never match the canonical spelling downstream. Normalize
+            # in place when the trimmed/downcased form is allowed; other
+            # values fall through to the warning+delete branch below.
+            layer[key] = normalized_enum
           elsif Schema::DEFINITIONS.key?(full) && !validate_typed_value!(full, val, strict: false)
             warnings << "[CONFIG] Ignoring invalid value '#{full}=#{val.inspect}'; using the configured default instead."
             layer.delete(key)

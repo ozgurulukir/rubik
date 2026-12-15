@@ -25,6 +25,11 @@ module Rubik
         return unless overrides.is_a?(Hash)
 
         overrides.each do |k, v|
+          # Issue #997: extend() bypassed KeyPath entirely, so a padded
+          # dotted override key planted a shadow segment. Validate the
+          # override key before the shared pipeline; nested Hash keys
+          # are covered by normalize_value's nested-key validation.
+          KeyPath.valid_config_key_path!(k.to_s)
           # Hash overrides stringify keys before the shared pipeline so
           # extend(ui: {verbosity: 'x'}) is as strict as set('ui.verbosity', 'x').
           input = v.is_a?(Hash) ? deep_stringify_keys(v) : deep_dup(v)
@@ -85,7 +90,9 @@ module Rubik
         new_val = nil
         old_val = nil
         res = @monitor.synchronize do
-          KeyPath.valid_config_key_path!(key)
+          # Issue #997: delete stays able to remove pre-existing padded
+          # segments (see KeyPath's allow_edge_padded).
+          KeyPath.valid_config_key_path!(key, allow_edge_padded: true)
           old_val = fetch(key)
           deep_delete(@overrides, key)
           new_val = fetch(key)

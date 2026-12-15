@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../llm/tool_call_id"
+require_relative "key_path"
 
 module Rubik
   class Config
@@ -318,6 +319,13 @@ module Rubik
       # default value for keys that have no explicit DEFINITIONS entry.
       def coerce(key, val, spec = DEFINITIONS[key.to_s])
         return val unless spec && val.is_a?(String)
+
+        # Issue #997: the trim leaf transcodes non-UTF-8 with :replace, so
+        # BINARY "x\xFF" would coerce to ["x�"] (array) or a mangled enum
+        # instead of passing through to keyed strict validation. Bytes
+        # that cannot be strictly transcoded stay untouched; valid
+        # Latin-1 still coerces normally below.
+        return val if Rubik::Config::KeyPath.strict_transcode_utf8(val).nil?
 
         # Issue #991: route through the Unicode trim leaf instead of
         # ASCII strip — invalid UTF-8 counts as uncoercible and passes
