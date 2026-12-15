@@ -35,7 +35,7 @@ module Rubik
               content_blocks << {
                 "type" => "tool_use",
                 "id" => call_id,
-                "name" => tc["tool"] || tc[:tool],
+                "name" => tc["tool"] || tc[:tool] || tc["name"] || tc[:name],
                 "input" => tc["args"] || tc[:args] || {}
               }
             end

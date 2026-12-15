@@ -651,6 +651,36 @@ class TestLLMFormatter < Minitest::Test
     assert_empty Rubik::LLM::OllamaFormatter.new.format_messages(empty_only)
   end
 
+  # Issue #975: a tool_call_id-only history entry is tool-bearing like
+  # an id-only entry — the wire call carries the real id and pairs with
+  # the following tool result instead of orphaning it (name stays nil,
+  # the pre-existing id-only class). A name-only entry emits its name
+  # on the wire in every dialect (the "name" spelling is probed like
+  # "tool", mirroring BaseProvider's stream fallback).
+  def test_tool_call_id_only_entry_pairs_and_name_only_entry_emits_name
+    paired = [
+      { role: "assistant", content: "", tool_calls: [{ "tool_call_id" => "c1", "args" => {} }] },
+      { role: "tool", content: "ok", tool_call_id: "c1" }
+    ]
+    openai = Rubik::LLM::OpenAIFormatter.new.format_messages(paired)
+    assert_equal "c1", openai[0]["tool_calls"].first["id"]
+    assert_equal "c1", openai[1]["tool_call_id"]
+
+    anthropic = Rubik::LLM::AnthropicFormatter.new.format_messages(paired)
+    assert_equal "c1", anthropic[0]["content"].first["id"]
+    assert_equal "c1", anthropic[1]["content"].first["tool_use_id"]
+
+    _instructions, items = Rubik::LLM::ResponsesFormatter.new.format_input(paired)
+    assert_equal(["c1", "c1"], items.map { |i| i["call_id"] })
+
+    name_only = [{ role: "assistant", content: "", tool_calls: [{ "name" => "calc", "args" => { "x" => 1 } }] }]
+    assert_equal "calc", Rubik::LLM::OpenAIFormatter.new.format_messages(name_only).first["tool_calls"].first["function"]["name"]
+    assert_equal "calc", Rubik::LLM::AnthropicFormatter.new.format_messages(name_only).first["content"].first["name"]
+    assert_equal "calc", Rubik::LLM::OllamaFormatter.new.format_messages(name_only).first["tool_calls"].first["function"]["name"]
+    _instructions, items = Rubik::LLM::ResponsesFormatter.new.format_input(name_only)
+    assert_equal "calc", items.first["name"]
+  end
+
   # Issue #938: a non-Array top-level history must not raise in any dialect
   # (Responses tolerated it already); a bare Hash is a one-row history.
   def test_non_array_history_is_tolerated_by_all_dialects

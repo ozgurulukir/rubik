@@ -43,7 +43,7 @@ module Rubik
                 "id" => call_id,
                 "type" => "function",
                 "function" => {
-                  "name" => tc["tool"] || tc[:tool],
+                  "name" => tc["tool"] || tc[:tool] || tc["name"] || tc[:name],
                   "arguments" => args_str
                 }
               }
