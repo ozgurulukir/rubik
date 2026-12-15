@@ -83,8 +83,11 @@ module Rubik
                  else
                    failover_spec = failover_spec_for_key("ollama")
                    if failover_spec["name"].to_s.empty? && provider.respond_to?(:model)
-                     model = provider.model
-                     failover_spec["name"] = model.to_s.strip if model && !model.to_s.strip.empty?
+                     # Issue #951: Unicode-aware trim (NBSP-only models
+                     # are nameless, padded ones canonical) with the
+                     # guard on the normalized presence, not ASCII strip.
+                     normalized_model = Profiles.normalize_model_name(provider.model)
+                     failover_spec["name"] = normalized_model if normalized_model
                    end
                    failover_spec
                  end
@@ -174,7 +177,8 @@ module Rubik
       def failover_spec_for_key(provider_key, registered = @registry.get(provider_key))
         spec = { "provider" => provider_key.to_s }
         model = registered.model if registered.respond_to?(:model)
-        spec["name"] = model.to_s.strip if model && !model.to_s.strip.empty?
+        normalized_model = Profiles.normalize_model_name(model)
+        spec["name"] = normalized_model if normalized_model
         spec
       end
 

@@ -179,7 +179,17 @@ module Rubik
         spec_headers = p_spec["headers"] || {}
         headers = global_headers.merge(spec_headers)
         models = p_spec["models"] || []
-        default_model = p_spec["default_model"] || (models.is_a?(Array) && models.first.is_a?(Hash) ? models.first["name"] : models.first)
+        # Issue #951: normalize once at the registration boundary so the
+        # built provider never carries a padded model name. A blank
+        # default_model counts as missing and falls through to the first
+        # catalog entry, then to the branch default in
+        # build_provider_instance.
+        first_model_name = nil
+        if models.is_a?(Array) && !models.empty?
+          first_entry = models.first
+          first_model_name = first_entry.is_a?(Hash) ? first_entry["name"] : first_entry
+        end
+        default_model = Profiles.normalize_model_name(p_spec["default_model"]) || Profiles.normalize_model_name(first_model_name)
 
         # Issue #886: remember the dialect + capability inputs and the
         # per-model catalog BEFORE building, so capabilities_for can
@@ -280,9 +290,13 @@ module Rubik
       # fall back to their own constructor defaults as level-2 inputs.
       def capabilities_for(provider_name, model_name = nil)
         p_str = provider_name.to_s.downcase
-        entry = model_name ? @models_catalog["#{p_str}/#{model_name}"] : nil
+        # Issue #951: one normalized spelling drives both the catalog
+        # lookup and profile resolution, so padded configured names hit
+        # the same entry (and patterns) as their clean twins.
+        normalized_model = Profiles.normalize_model_name(model_name)
+        entry = normalized_model ? @models_catalog["#{p_str}/#{normalized_model}"] : nil
         Profiles.resolve(
-          model_name: model_name,
+          model_name: normalized_model,
           dialect: stored_dialect_for(p_str),
           endpoint: stored_endpoint_for(p_str),
           provider_name: p_str,
@@ -361,8 +375,7 @@ module Rubik
 
           provider_key, model = entry.split("/", 2)
           provider_key = provider_key&.strip&.downcase
-          model = model&.strip
-          model = nil if model && model.empty?
+          model = Profiles.normalize_model_name(model)
           if provider_key.nil? || provider_key.empty?
             Rubik::Log.warn(:llm, "failover: llm.fallback entry #{entry.inspect} is malformed (missing provider); skipping")
             next
@@ -385,7 +398,10 @@ module Rubik
         return nil unless spec.is_a?(Hash)
 
         provider_name = spec["provider"].to_s.downcase
-        model_name = spec["name"]
+        # Issue #951: whitespace-only names normalize to nil so the
+        # existing routed fallbacks (custom.model / branch defaults)
+        # apply instead of constructing a provider with a blank model.
+        model_name = Profiles.normalize_model_name(spec["name"])
         endpoint = spec["endpoint"] || spec["host"] || spec["url"]
 
         global_headers = extract_global_headers(@config)
@@ -499,7 +515,9 @@ module Rubik
 
       def context_limit_for(provider_name, model_name)
         p_str = provider_name.to_s.downcase
-        m_str = model_name.to_s
+        # Issue #951: "" preserves the historical catalog miss for
+        # nil/blank names while padded names hit their clean entry.
+        m_str = Profiles.normalize_model_name(model_name) || ""
 
         catalog_entry = @models_catalog["#{p_str}/#{m_str}"]
         catalog_limit = Capabilities.positive_int(catalog_entry && catalog_entry[:context_limit])
@@ -520,7 +538,7 @@ module Rubik
 
       def max_output_tokens_for(provider_name, model_name = nil)
         p_str = provider_name.to_s.downcase
-        m_str = model_name.to_s
+        m_str = Profiles.normalize_model_name(model_name) || ""
 
         catalog_entry = @models_catalog["#{p_str}/#{m_str}"]
         catalog_output = Capabilities.positive_int(catalog_entry && catalog_entry[:max_output_tokens])
@@ -529,7 +547,7 @@ module Rubik
         explicit = explicit_max_output_tokens_for(p_str, catalog_entry)
         return explicit if explicit
 
-        caps = capabilities_for(p_str, model_name)
+        caps = capabilities_for(p_str, m_str)
         default_for_p = caps.max_output_tokens || Profiles.generic_capabilities.max_output_tokens
 
         cfg_val = configured_default_max_output_tokens
@@ -583,8 +601,8 @@ module Rubik
       # Per-attempt breaker key: "provider/model" when the model is
       # known, else the bare provider key.
       def attempt_key(provider_key, model)
-        model_str = model.to_s.strip
-        model_str.empty? ? provider_key.to_s.downcase : "#{provider_key.to_s.downcase}/#{model_str}"
+        model_str = Profiles.normalize_model_name(model)
+        model_str.nil? ? provider_key.to_s.downcase : "#{provider_key.to_s.downcase}/#{model_str}"
       end
 
       def provider_model(provider)
@@ -699,7 +717,12 @@ module Rubik
 
         models.each do |m_entry|
           if m_entry.is_a?(Hash)
-            m_name = m_entry["name"]
+            # Issue #951: catalog keys and stored names share the one
+            # normalized spelling lookups use; blank junk is skipped
+            # instead of registering a "provider/" entry nobody hits.
+            m_name = Profiles.normalize_model_name(m_entry["name"])
+            next if m_name.nil?
+
             # Keep missing limits nil so context_limit_for can fall through
             # to the provider-level limit instead of pinning the generic
             # 32,768 default (issue #745). Non-numeric junk also reads as
@@ -715,9 +738,12 @@ module Rubik
               endpoint: endpoint
             }
           elsif m_entry.is_a?(String)
-            @models_catalog["#{p_name}/#{m_entry}"] = {
+            m_name = Profiles.normalize_model_name(m_entry)
+            next if m_name.nil?
+
+            @models_catalog["#{p_name}/#{m_name}"] = {
               provider: p_name,
-              name: m_entry,
+              name: m_name,
               context_limit: nil,
               max_output_tokens: nil,
               capabilities: nil,

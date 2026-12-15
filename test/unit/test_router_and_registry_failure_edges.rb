@@ -263,6 +263,75 @@ class TestRouterAndRegistryFailureEdges < Minitest::Test
     assert_equal [[:context, "ollama", "gpt-4"], [:max, "ollama", "gpt-4"]], limit_calls
   end
 
+  # Issue #951: the router failover seam trims Unicode-aware, so an
+  # NBSP-padded model routes under its canonical name.
+  def test_route_ollama_failover_with_nbsp_padded_model_strips_name
+    fake_ollama = Object.new
+    fake_ollama.define_singleton_method(:model) { "\u00A0qwen2.5-coder:7b\u00A0" }
+
+    routed, limit_calls, _warnings = route_via_ollama_failover(fake_ollama)
+
+    assert_same fake_ollama, routed[:provider]
+    assert_equal "qwen2.5-coder:7b", routed[:model]
+    assert_equal({ "provider" => "ollama", "name" => "qwen2.5-coder:7b" }, routed[:spec])
+    assert_equal [[:context, "ollama", "qwen2.5-coder:7b"], [:max, "ollama", "qwen2.5-coder:7b"]], limit_calls
+  end
+
+  # Issue #951: an NBSP-only model is nameless — ASCII strip would have
+  # leaked it into the routed spec as a real name.
+  def test_route_ollama_failover_with_nbsp_only_model_routes_without_name
+    fake_ollama = Object.new
+    fake_ollama.define_singleton_method(:model) { "\u00A0" }
+
+    routed, limit_calls, warnings = route_via_ollama_failover(fake_ollama)
+
+    assert_nameless_ollama_routing(fake_ollama, routed, limit_calls, warnings)
+  end
+
+  # Issue #951: a padded configured spec name is normalized at the
+  # registry boundary, so the routed provider is constructed with the
+  # canonical model instead of the padded spelling.
+  def test_get_for_unwrapped_with_padded_name_strips_model
+    registry = Rubik::LLM::Registry.new
+
+    provider = registry.get_for_unwrapped({ "provider" => "openai", "name" => " gpt-4o " })
+
+    assert_equal "gpt-4o", provider.model
+  end
+
+  # Issue #951: normalization never mutates its input — a frozen padded
+  # name routes stripped without FrozenError and stays untouched.
+  def test_get_for_unwrapped_with_frozen_padded_name_strips_without_mutating_input
+    registry = Rubik::LLM::Registry.new
+    frozen_name = " gpt-4o ".dup.freeze
+
+    provider = registry.get_for_unwrapped({ "provider" => "openai", "name" => frozen_name })
+
+    assert_equal "gpt-4o", provider.model
+    assert_equal " gpt-4o ", frozen_name
+    assert frozen_name.frozen?
+  end
+
+  # Issue #951: NBSP padding is trimmed too — String#strip alone would
+  # have passed it through to the provider verbatim.
+  def test_get_for_unwrapped_with_nbsp_padded_name_strips_model
+    registry = Rubik::LLM::Registry.new
+
+    provider = registry.get_for_unwrapped({ "provider" => "openai", "name" => "\u00A0gpt-4\u00A0" })
+
+    assert_equal "gpt-4", provider.model
+  end
+
+  # Issue #951: a whitespace-only configured name counts as missing, so
+  # the branch default applies instead of a blank model reaching the wire.
+  def test_get_for_unwrapped_with_whitespace_only_name_falls_back_to_default_model
+    registry = Rubik::LLM::Registry.new
+
+    provider = registry.get_for_unwrapped({ "provider" => "openai", "name" => "   " })
+
+    assert_equal "gpt-4o", provider.model
+  end
+
   def test_route_warns_no_provider_when_ollama_failover_also_unresolvable
     config = Rubik::Config.new(root_dir: @temp_dir)
     config.set_model_spec(:advanced, provider: "nope", name: "adv-model")

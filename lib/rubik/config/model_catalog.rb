@@ -10,9 +10,11 @@ module Rubik
     module ModelCatalog
       def set_model_spec(role, provider:, name:, endpoint: nil, host: nil, persist: nil)
         role_str = role.to_s.downcase
+        # Issue #951: persist canonical specs so padded CLI/config
+        # values never reach disk (or the next load) verbatim.
         spec_hash = {
-          "provider" => provider.to_s,
-          "name" => name.to_s
+          "provider" => provider.to_s.strip,
+          "name" => name.to_s.strip
         }
         target_endpoint = endpoint || host
         spec_hash["endpoint"] = target_endpoint if target_endpoint
@@ -72,6 +74,18 @@ module Rubik
       end
 
       private
+
+      # Issue #951: canonical dup of a complete model spec with
+      # provider/name stripped, so padded configured specs never leak
+      # verbatim into routing. ASCII strip only — Config stays
+      # independent of the LLM layer, and the registry's Unicode trim
+      # covers NBSP-padded names end to end. Merge returns a new hash
+      # and strip returns new strings, so frozen values are safe and
+      # the input is never mutated (Scoped#fetch hands out its live
+      # overrides node, unlike Config#fetch which deep-dups).
+      def stripped_model_spec(spec)
+        spec.merge("provider" => spec["provider"].to_s.strip, "name" => spec["name"].to_s.strip)
+      end
 
       # A complete spec replaces the merged one wholesale so a stale endpoint
       # from a lower-precedence layer is not inherited. Called per layer in
