@@ -2,6 +2,7 @@
 
 require "shellwords"
 require_relative "../llm/provider_key"
+require_relative "../llm/tool_call_id"
 
 module Rubik
   module REPL
@@ -13,23 +14,26 @@ module Rubik
       end
 
       def parse(input)
-        raw_text = input.to_s.strip
+        # Issue #991: trim through the Unicode leaf instead of ASCII
+        # strip — an NBSP-leading "!help" now classifies as a command
+        # (was :prompt), an NBSP-only line is :empty, and invalid UTF-8
+        # (leaf nil) keeps the #985 fail-safe below instead of raising.
+        raw_text = Rubik::LLM::ToolCallId.trim_unicode_whitespace(input.to_s)
+        if raw_text.nil?
+          # Invalid UTF-8: keep the #985 fail-safe — a bang line becomes
+          # an empty-named command (unknown at dispatch), anything else
+          # is empty; never a raise.
+          return ParsedInput.new(type: :command, command_name: "", args: [], raw: input.to_s) if input.to_s.start_with?("!")
+
+          return ParsedInput.new(type: :empty, raw: input.to_s)
+        end
+
         return ParsedInput.new(type: :empty, raw: raw_text) if raw_text.empty?
 
         if raw_text.start_with?("!")
           parse_command(raw_text)
         else
           ParsedInput.new(type: :prompt, raw: raw_text)
-        end
-      rescue Encoding::CompatibilityError, ArgumentError
-        # Issue #985: the ASCII strip above raises on invalid UTF-8 before
-        # parse_command can normalize the name — invalid counts as an
-        # empty command name (unknown at dispatch), never a raise. Valid
-        # input (incl. NBSP-leading) keeps the strip semantics above.
-        if input.to_s.start_with?("!")
-          ParsedInput.new(type: :command, command_name: "", args: [], raw: input.to_s)
-        else
-          ParsedInput.new(type: :empty, raw: input.to_s)
         end
       end
 
@@ -41,8 +45,14 @@ module Rubik
       # dispatching; #parse itself stays single-turn.
 
       # Non-empty stripped lines of a (possibly pasted) block.
+      # Issue #991: leaf trim per line (NBSP-leading bang lines classify
+      # as commands). Invalid UTF-8 anywhere makes split raise before
+      # the per-line leaf can run, so the whole block fails safe to []
+      # (predicates false; #parse then fail-safes the whole block).
       def self.command_block_lines(text)
-        text.to_s.split("\n").map(&:strip).reject(&:empty?)
+        text.to_s.split("\n").map { |line| Rubik::LLM::ToolCallId.trim_unicode_whitespace(line).to_s }.reject(&:empty?)
+      rescue ArgumentError, EncodingError
+        []
       end
 
       # True when the block carries multiple lines and EVERY one of them is a
@@ -72,12 +82,11 @@ module Rubik
       private
 
       def parse_command(text)
-        parts = text[1..].strip.split(/\s+/, 2)
+        name_part, arg_str = split_command_body(text[1..] || "")
         # Issue #985: command_name carries no "!" (text[1..] dropped it);
-        # ProviderKey.normalize trims NBSP padding the ASCII split left on
-        # the token and counts invalid UTF-8 as "" instead of raising.
-        cmd_name = parts[0] ? Rubik::LLM::ProviderKey.normalize(parts[0]) : ""
-        arg_str = parts[1] || ""
+        # ProviderKey.normalize trims NBSP padding and counts invalid
+        # UTF-8 as "" instead of raising.
+        cmd_name = Rubik::LLM::ProviderKey.normalize(name_part)
         args = parse_args(arg_str)
 
         ParsedInput.new(
@@ -86,6 +95,29 @@ module Rubik
           args: args,
           raw: text
         )
+      end
+
+      # Issue #991: split the command body on the first Unicode-
+      # whitespace run (/\\s+/ is ASCII-only, so "!help\\u00A0status"
+      # stayed a single token). Linear membership scan over the leaf
+      # set — same anti-ReDoS shape as the trim leaf; leading
+      # whitespace is skipped exactly like the old strip+split did.
+      # Argument splitting itself stays Shellwords (ASCII), so NBSP
+      # between arguments still joins them into one token downstream.
+      # NUL (0x00, in the leaf set) at the name/arg boundary also splits.
+      def split_command_body(body)
+        chars = body.each_char.to_a
+        start = 0
+        start += 1 while start < chars.length && unicode_whitespace?(chars[start])
+        split_at = start
+        split_at += 1 while split_at < chars.length && !unicode_whitespace?(chars[split_at])
+        arg_start = split_at
+        arg_start += 1 while arg_start < chars.length && unicode_whitespace?(chars[arg_start])
+        [chars[start...split_at].join, chars[arg_start..]&.join || ""]
+      end
+
+      def unicode_whitespace?(char)
+        Rubik::LLM::ToolCallId::UNICODE_WHITESPACE.include?(char.ord)
       end
     end
   end

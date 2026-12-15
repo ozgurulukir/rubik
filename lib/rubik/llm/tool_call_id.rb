@@ -29,8 +29,12 @@ module Rubik
       # FEFF-heavy input, while membership scans stay linear. White_Space is
       # a stable property across Unicode versions, so the list does not drift;
       # U+FEFF joins it as invisible padding (see the module doc above).
+      # U+0000 joins it too (issue #991 minor note B): Ruby's String#strip
+      # removes NUL, and the pre-#985 ASCII-strip sites all trimmed it, so
+      # excluding it silently changed scalar/command parsing for
+      # NUL-padded values ("\x00true\x00" stopped parsing as boolean true).
       UNICODE_WHITESPACE = Set.new([
-        0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x20, 0x85, 0xA0, 0x1680,
+        0x00, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x20, 0x85, 0xA0, 0x1680,
         0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF
       ] + (0x2000..0x200A).to_a).freeze
 
