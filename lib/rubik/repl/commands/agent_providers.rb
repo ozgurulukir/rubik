@@ -61,7 +61,12 @@ module Rubik
           case expected
           when :boolean then [true, false].include?(coerced)
           when :number then coerced.is_a?(Numeric)
-          when :string then coerced.is_a?(String) && !coerced.strip.empty?
+          when :string
+            # Issue #984: Unicode trim, not ASCII strip — strip raises
+            # Encoding::CompatibilityError on invalid UTF-8 and leaves
+            # NBSP-only values counting as present.
+            trimmed = coerced.is_a?(String) ? Rubik::LLM::ToolCallId.trim_unicode_whitespace(coerced) : nil
+            !trimmed.nil? && !trimmed.empty?
           else coerced.is_a?(Integer)
           end
         end
@@ -88,7 +93,11 @@ module Rubik
                                               "set <provider> <field> <val> | remove <provider>",
                                  usage: USAGE_PROVIDER) do |args, ctx|
             scope, clean_args = Base.parse_scope(args)
-            sub = clean_args.first&.downcase || "list"
+            # Issue #984: subcommand through ProviderKey.normalize —
+            # NBSP-padded spellings match their branch, invalid counts
+            # as missing ("" -> usage below). Absent defaults to list;
+            # normalize never returns nil, so `|| "list"` cannot be used.
+            sub = clean_args.first.nil? ? "list" : Rubik::LLM::ProviderKey.normalize(clean_args.first)
 
             case sub
             when "list", "ls", "status"
@@ -112,7 +121,7 @@ module Rubik
         end
 
         private_class_method def self.handle_add_provider(clean_args, ctx, scope)
-          p_name = clean_args[1]&.downcase
+          p_name = Rubik::LLM::ProviderKey.normalize(clean_args[1])
           arg2 = clean_args[2]
           arg3 = clean_args[3]
 
@@ -122,7 +131,7 @@ module Rubik
           if arg2 && (arg2.start_with?("http://") || arg2.start_with?("https://"))
             p_endpoint = arg2
           elsif arg2 && arg3
-            p_type = arg2.downcase
+            p_type = Rubik::LLM::ProviderKey.normalize(arg2)
             p_endpoint = arg3
           end
 
@@ -157,6 +166,22 @@ module Rubik
           # write reports failure. Valid values persist verbatim.
           if [api_key, key_env, m_name].compact.any? { |v| !v.valid_encoding? }
             ctx.out.puts "Error: --key/--api-key/--key-env/--model values must be valid UTF-8."
+            return
+          end
+          # Issue #984: the endpoint persists verbatim too, and
+          # normalize_endpoint raises Encoding::CompatibilityError on
+          # invalid UTF-8 — refuse before either can happen.
+          if p_endpoint.is_a?(String) && !p_endpoint.valid_encoding?
+            ctx.out.puts "Error: endpoint values must be valid UTF-8."
+            return
+          end
+          # Issue #984: --model= persists as the initial model name, so
+          # route it through normalize_model_name like !model add —
+          # NBSP padding must not persist verbatim (exact-string fetch
+          # downstream) and a blank value must not write an empty name.
+          m_name = Rubik::LLM::Profiles.normalize_model_name(m_name)
+          if m_name.nil?
+            ctx.out.puts "Error: --model value must not be blank."
             return
           end
 
@@ -197,8 +222,12 @@ module Rubik
         end
 
         private_class_method def self.handle_add_provider_model(clean_args, ctx, scope)
-          p_name = clean_args[1]&.downcase
-          m_name = clean_args[2]
+          p_name = Rubik::LLM::ProviderKey.normalize(clean_args[1])
+          # Issue #984: model name through normalize_model_name like
+          # !model add — Unicode trim (never persisted padded) and
+          # blank/invalid counts as missing (usage) instead of writing
+          # an empty-name entry via upsert's ASCII-strip fallback.
+          m_name = Rubik::LLM::Profiles.normalize_model_name(clean_args[2])
           if p_name.nil? || p_name.empty? || m_name.nil? || m_name.empty?
             ctx.out.puts "Usage: !provider add-model <provider_name> <model_name> [--context=LIMIT] [--project|--global]"
             return
@@ -228,8 +257,11 @@ module Rubik
         end
 
         private_class_method def self.handle_remove_provider_model(clean_args, ctx, scope)
-          p_name = clean_args[1]&.downcase
-          m_name = clean_args[2]
+          p_name = Rubik::LLM::ProviderKey.normalize(clean_args[1])
+          # Issue #984: same normalization as add-model, so a padded
+          # spelling removes the stored (trimmed) entry instead of
+          # silently no-oping on an exact-string miss.
+          m_name = Rubik::LLM::Profiles.normalize_model_name(clean_args[2])
           if p_name.nil? || p_name.empty? || m_name.nil? || m_name.empty?
             ctx.out.puts "Usage: !provider remove-model <provider_name> <model_name> [--project|--global]"
             return
@@ -248,10 +280,10 @@ module Rubik
         end
 
         private_class_method def self.handle_set_provider_field(clean_args, ctx, scope)
-          p_name = clean_args[1]&.downcase
-          field = clean_args[2]&.downcase
+          p_name = Rubik::LLM::ProviderKey.normalize(clean_args[1])
+          field = Rubik::LLM::ProviderKey.normalize(clean_args[2])
           val = clean_args[3]
-          if p_name.nil? || p_name.empty? || field.nil? || val.nil?
+          if p_name.nil? || p_name.empty? || field.nil? || field.empty? || val.nil?
             ctx.out.puts "Usage: !provider set <name> <endpoint|key|key-env|type|stream|stream_timeout|open_timeout|tool_native|num_ctx> <value> [--project|--global]"
             return
           end
@@ -272,6 +304,15 @@ module Rubik
             return
           end
 
+          # Issue #984: key/endpoint/free-form values persist verbatim
+          # (never normalized — that would corrupt secrets/URLs), so an
+          # invalid-UTF-8 value is refused here instead of poisoning
+          # the next config dump, mirroring !provider add (#982).
+          if val.is_a?(String) && !val.valid_encoding?
+            ctx.out.puts "Error: values must be valid UTF-8."
+            return
+          end
+
           case field
           when "key", "api_key"
             p_spec["api_key"] = val
@@ -287,9 +328,13 @@ module Rubik
             # Issue #761: the registry silently substitutes the
             # OpenAI-compatible provider for an unknown type — refuse here
             # instead of persisting a surprise.
-            return unless valid_provider_type?(val.downcase, ctx)
+            # Issue #984: type value through ProviderKey.normalize —
+            # NBSP-padded spellings match the allowlist, invalid
+            # counts as unsupported instead of raising.
+            normalized_type = Rubik::LLM::ProviderKey.normalize(val)
+            return unless valid_provider_type?(normalized_type, ctx)
 
-            p_spec["type"] = val.downcase
+            p_spec["type"] = normalized_type
           else
             # Free-form fields (stream, tool_native, num_ctx, ...) are
             # typed through parse_scalar_value so "false" becomes a
@@ -330,7 +375,7 @@ module Rubik
         end
 
         private_class_method def self.handle_remove_provider(clean_args, ctx, scope)
-          p_name = clean_args[1]&.downcase
+          p_name = Rubik::LLM::ProviderKey.normalize(clean_args[1])
           if p_name.nil? || p_name.empty?
             ctx.out.puts "Usage: !provider remove <name> [--project|--global]"
             return
@@ -357,8 +402,9 @@ module Rubik
         end
 
         private_class_method def self.handle_set_provider_context(clean_args, ctx, scope)
-          p_name = clean_args[1]&.downcase
-          m_name = clean_args[2]
+          p_name = Rubik::LLM::ProviderKey.normalize(clean_args[1])
+          # Issue #984: same model-name normalization as add-model.
+          m_name = Rubik::LLM::Profiles.normalize_model_name(clean_args[2])
           # Issue #761: bare `to_i` truncated "12abc" to 12 and silently
           # mis-set the limit; a positive integer or nothing.
           limit_val = clean_args[3] ? Base.parse_context_limit(clean_args[3]) : nil

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../../storage/layout"
+require_relative "../../llm/tool_call_id"
 require_relative "../../security/approval_broker"
 require_relative "../../security/catastrophic_veto"
 
@@ -184,7 +185,9 @@ module Rubik
         # Legacy shorthand (`!allow-cmd node`) still gets the same security
         # refusal; anything not refused is a typo, not an implicit `add`.
         def blocked_shorthand?(tokens)
-          entry = tokens.reject { |token| token == "--force" }.join(" ").strip
+          # Issue #984: Unicode trim — ASCII strip raises
+          # Encoding::CompatibilityError on invalid UTF-8 tokens.
+          entry = Rubik::LLM::ToolCallId.trim_unicode_whitespace(tokens.reject { |token| token == "--force" }.join(" ")).to_s
           broad_token_blocked?(entry) || catastrophic_pattern_blocked?(entry)
         end
 

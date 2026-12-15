@@ -3,6 +3,7 @@
 require "time"
 
 require_relative "base"
+require_relative "../../llm"
 require_relative "../../security/approval_broker"
 require_relative "../../storage/layout"
 require_relative "path_requests"
@@ -66,7 +67,12 @@ module Rubik
                                               '(e.g. add "node .gitnexus/run.cjs" --project)',
                                  usage: USAGE_ALLOW_CMD) do |args, ctx|
             scope, clean_args = Base.parse_scope(args)
-            sub = clean_args.first&.downcase || "list"
+            # Issue #984: subcommand through ProviderKey.normalize —
+            # NBSP-padded spellings match their branch (and the agent
+            # veto below), invalid counts as missing ("" -> unknown
+            # subcommand) instead of raising before dispatch. Absent
+            # defaults to list; normalize never returns nil.
+            sub = clean_args.first.nil? ? "list" : Rubik::LLM::ProviderKey.normalize(clean_args.first)
 
             case sub
             when "list", "status"
@@ -108,7 +114,9 @@ module Rubik
 
         # Thin adapter: allowlist mutation lives in CommandPrefixApproval.
         private_class_method def self.handle_allow_cmd_remove(ctx, clean_args, scope)
-          entry = clean_args[1..].join(" ").strip
+          # Issue #984: Unicode trim — ASCII strip raises
+          # Encoding::CompatibilityError on invalid UTF-8.
+          entry = Rubik::LLM::ToolCallId.trim_unicode_whitespace(clean_args[1..].join(" ")).to_s
           if entry.empty?
             ctx.out.puts "Usage: !allow-cmd remove \"<command prefix>\" [--project|--global]"
             return
@@ -132,7 +140,8 @@ module Rubik
                                               "valve: security.command_allowlist via !allow-cmd)",
                                  usage: USAGE_BROKER) do |args, ctx|
             scope, clean_args = Base.parse_scope(args)
-            sub = clean_args.first&.downcase || "show"
+            # Issue #984: same normalization as !allow-cmd above.
+            sub = clean_args.first.nil? ? "show" : Rubik::LLM::ProviderKey.normalize(clean_args.first)
 
             case sub
             when "show", "list", "status"
@@ -167,7 +176,8 @@ module Rubik
 
         # Thin adapter: envelope mutation lives in BrokerEnvelopeApproval.
         private_class_method def self.handle_broker_remove(ctx, clean_args, scope)
-          entry = clean_args[1..].join(" ").strip
+          # Issue #984: same Unicode trim as handle_allow_cmd_remove.
+          entry = Rubik::LLM::ToolCallId.trim_unicode_whitespace(clean_args[1..].join(" ")).to_s
           if entry.empty?
             ctx.out.puts 'Usage: !broker remove "<capability>" [--project|--global]'
             return
@@ -183,7 +193,8 @@ module Rubik
             is_rw = clean_args.include?("--rw") || clean_args.include?("-w")
             is_ro = clean_args.include?("--ro") || clean_args.include?("-r")
             clean_args = clean_args.reject { |a| ["--rw", "-w", "--ro", "-r"].include?(a) }
-            sub = clean_args.first&.downcase || "list"
+            # Issue #984: same normalization as !allow-cmd above.
+            sub = clean_args.first.nil? ? "list" : Rubik::LLM::ProviderKey.normalize(clean_args.first)
 
             effective_root = ctx.buffer_manager&.root_dir || Dir.pwd
 
@@ -303,7 +314,11 @@ module Rubik
             # Least privilege: a bare grant is read-only; write access must
             # be asked for explicitly with --rw (issue #688).
             mode_rw = is_rw && !is_ro
-            sub = clean_args.first&.downcase || "list"
+            # Issue #984: same normalization as !allow-cmd above. The
+            # else branch below treats an unknown first token as a
+            # target PATH, so a padded "remove"/"list" used to become
+            # an add attempt for a literal NBSP-named directory.
+            sub = clean_args.first.nil? ? "list" : Rubik::LLM::ProviderKey.normalize(clean_args.first)
             effective_root = ctx.buffer_manager&.root_dir || Dir.pwd
 
             case sub
@@ -314,9 +329,12 @@ module Rubik
             when "add"
               handle_allow_add(clean_args[1], ctx, scope, mode_rw)
             else
-              # First argument is target path directly
+              # First argument is target path directly. Issue #984: a
+              # present-but-blank/invalid token (normalized sub "") is
+              # usage, not a path — handle_allow_add would otherwise
+              # receive NBSP-only/invalid bytes as a directory name.
               target_path = clean_args.first
-              if target_path && !target_path.empty?
+              if target_path && !target_path.empty? && !sub.empty?
                 handle_allow_add(target_path, ctx, scope, mode_rw)
               else
                 cmd_name = invoked_as == :allow ? "allow" : "allow-dir"
@@ -548,7 +566,10 @@ module Rubik
           shell.register_command("config", description: "Get, set, or view runtime configuration (set|get|list|path)",
                                            usage: USAGE_CONFIG, audience: :both) do |args, ctx|
             scope, clean_args = Base.parse_scope(args)
-            sub = clean_args.first&.downcase
+            # Issue #984: subcommand through ProviderKey.normalize —
+            # the nil?/empty? guard below already treats "" (absent,
+            # blank, or invalid) as usage.
+            sub = Rubik::LLM::ProviderKey.normalize(clean_args.first)
 
             if sub.nil? || sub.empty?
               ctx.out.puts USAGE_CONFIG
@@ -602,7 +623,12 @@ module Rubik
                 end
               end
             elsif sub == "list"
-              filter = clean_args[1]&.downcase
+              # Issue #984: filter through ProviderKey.normalize —
+              # NBSP-padded filters match, blank/invalid counts as
+              # missing (nil -> unfiltered list) instead of raising
+              # or matching nothing. "" is truthy, hence the remap.
+              filter = Rubik::LLM::ProviderKey.normalize(clean_args[1])
+              filter = nil if filter.empty?
               flattened = {}
               flatten_proc = lambda do |hash, prefix|
                 hash.each do |k, v|
@@ -616,7 +642,7 @@ module Rubik
               end
               flatten_proc.call(ctx.config.data, "")
 
-              matched = filter ? flattened.select { |k, _| k.downcase.include?(filter) } : flattened
+              matched = filter ? flattened.select { |k, _| Rubik::LLM::ProviderKey.normalize(k).include?(filter) } : flattened
               if matched.empty?
                 ctx.out.puts "No configuration entries found#{" matching '#{filter}'" if filter}."
               else

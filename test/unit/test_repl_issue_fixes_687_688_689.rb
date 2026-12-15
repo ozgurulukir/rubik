@@ -683,6 +683,193 @@ class TestReplIssueFixes687688689 < Minitest::Test
     assert_equal [{ "name" => "n=2", "context_limit" => 32_768 }], @config.provider_spec("testproveq2")["models"]
   end
 
+  # Issue #984: every !provider handler routes its tokens through
+  # ProviderKey.normalize / Profiles.normalize_model_name, so invalid
+  # UTF-8 counts as missing (usage / refusal) instead of raising
+  # ArgumentError from a bare downcase — and never persists. Direct
+  # handler calls: the REPL tokenizer tends to crash on such input first.
+  def test_provider_handlers_refuse_invalid_encoding_tokens_without_raising
+    reset_out
+    @shell.execute_input("!provider add testprov openai https://api.example.com/v1")
+    assert_includes @out.string, "Successfully added provider 'testprov'", @out.string
+
+    @shell.agent_caller = false
+    ctx = Rubik::REPL::CommandContext.new(@shell)
+    handler = @shell.commands["provider"][:handler]
+    invalid = "x\xFF".dup.force_encoding("UTF-8")
+    models_before = @config.provider_spec("testprov")["models"].dup
+
+    {
+      [invalid] => "Usage: !provider",
+      ["add", invalid, "https://api.example.com/v1"] => "Usage: !provider add",
+      ["add", "newprov", invalid, "https://api.example.com/v1"] => "is not supported",
+      ["add-model", "testprov", invalid] => "Usage: !provider add-model",
+      ["add-model", invalid, "m2"] => "Usage: !provider add-model",
+      ["remove-model", "testprov", invalid] => "Usage: !provider remove-model",
+      ["set", "testprov", invalid, "x"] => "Usage: !provider set",
+      ["set", "testprov", "type", invalid] => "Error: values must be valid UTF-8.",
+      ["set", "testprov", "key", invalid] => "Error: values must be valid UTF-8.",
+      ["remove", invalid] => "Usage: !provider remove",
+      ["set-context", "testprov", "m2", invalid] => "Usage: !provider set-context",
+      ["set-context", "testprov", invalid, "8192"] => "Usage: !provider set-context"
+    }.each do |args, expected|
+      reset_out
+      handler.call(args, ctx)
+      assert_includes @out.string, expected, "#{args.inspect} must refuse cleanly: #{@out.string.inspect}"
+    end
+
+    assert_nil @config.provider_spec("newprov")
+    assert_equal models_before, @config.provider_spec("testprov")["models"],
+                 "no empty-name model entry may be persisted"
+    assert_equal "openai", @config.provider_spec("testprov")["type"]
+    assert_nil @config.provider_spec("testprov")["api_key"]
+
+    # The endpoint persists verbatim: an invalid-UTF-8 endpoint is
+    # refused before normalize_endpoint/persist can poison the config.
+    reset_out
+    handler.call(["add", "provenc", "openai", "https://api.example.com/\xFF".dup.force_encoding("UTF-8")], ctx)
+    assert_includes @out.string, "Error: endpoint values must be valid UTF-8.", @out.string
+    assert_nil @config.provider_spec("provenc")
+
+    # A blank --model= value (NBSP-only) must not write an empty name.
+    reset_out
+    handler.call(["add", "provblank", "https://api.example.com/v1", "--model=\u00A0"], ctx)
+    assert_includes @out.string, "Error: --model value must not be blank.", @out.string
+    assert_nil @config.provider_spec("provblank")
+  end
+
+  # Issue #984: the !steps agent gate and dispatch share the one
+  # normalized keyword — padded "status" stays the ungated read-only
+  # form, padded mutating forms still gate, invalid never raises.
+  def test_steps_gate_and_dispatch_share_the_normalized_keyword
+    handler = @shell.commands["steps"][:handler]
+
+    reset_out
+    handler.call(["\u00A0STATUS\u00A0"], agent_ctx)
+    assert_includes @out.string, "Agentic Step Budget Configuration", @out.string
+    refute_includes @out.string, "Security Error", @out.string
+
+    reset_out
+    handler.call(["\u00A0default\u00A0", "100"], agent_ctx)
+    assert_includes @out.string, "Security Error: agent step-budget changes are operator-only.", @out.string
+    assert_equal 40, @config.fetch("agent.max_steps"), "a gated change must not persist"
+
+    reset_out
+    handler.call(["x\xFF".dup.force_encoding("UTF-8")], agent_ctx)
+    assert_includes @out.string, "Security Error", "invalid from an agent must gate, not raise: #{@out.string.inspect}"
+    assert_equal 40, @config.fetch("agent.max_steps")
+
+    @shell.agent_caller = false
+    ctx = Rubik::REPL::CommandContext.new(@shell)
+
+    reset_out
+    handler.call(["x\xFF".dup.force_encoding("UTF-8")], ctx)
+    assert_includes @out.string, "Usage: !steps", @out.string
+    assert_equal 40, @config.fetch("agent.max_steps")
+
+    reset_out
+    handler.call(["\u00A05\u00A0"], ctx)
+    assert_includes @out.string, "Agent default max steps set to 5", @out.string
+    assert_equal 5, @config.fetch("agent.max_steps")
+  end
+
+  # Issue #984: !context / !verbosity / !verbose tokens refuse invalid
+  # UTF-8 cleanly (usage / toggle) instead of raising from downcase.
+  def test_context_family_refuses_invalid_encoding_tokens_without_raising
+    @shell.agent_caller = false
+    ctx = Rubik::REPL::CommandContext.new(@shell)
+    invalid = "x\xFF".dup.force_encoding("UTF-8")
+
+    reset_out
+    @shell.commands["context"][:handler].call([invalid], ctx)
+    assert_includes @out.string, "Usage: !context", @out.string
+
+    reset_out
+    @shell.commands["context"][:handler].call(["add", invalid], ctx)
+    assert_includes @out.string, "Usage: !context add", @out.string
+
+    reset_out
+    @shell.commands["context"][:handler].call(["add", "\u00A0"], ctx)
+    assert_includes @out.string, "Usage: !context add", "an NBSP-only file must count as missing: #{@out.string}"
+
+    reset_out
+    @shell.commands["verbosity"][:handler].call([invalid], ctx)
+    assert_includes @out.string, "Usage: !verbosity", @out.string
+
+    # Any unknown !verbose token toggles (pre-existing semantics);
+    # invalid must toggle without raising, like any other unknown token.
+    reset_out
+    @shell.commands["verbose"][:handler].call([invalid], ctx)
+    assert_includes @out.string, "Verbose mode toggled to", @out.string
+  end
+
+  # Issue #984: workspace-family subcommands refuse invalid tokens
+  # cleanly; padded mutating forms still hit the agent veto (gate and
+  # dispatch share the normalized subcommand), padded read-only forms
+  # stay ungated.
+  def test_workspace_family_refuses_invalid_tokens_and_vetoes_padded_mutations
+    @shell.agent_caller = false
+    ctx = Rubik::REPL::CommandContext.new(@shell)
+    invalid = "x\xFF".dup.force_encoding("UTF-8")
+
+    {
+      "workspace" => "Usage: !workspace",
+      "broker" => "Unknown !broker subcommand",
+      "config" => "Usage: !config"
+    }.each do |name, expected|
+      reset_out
+      @shell.commands[name][:handler].call([invalid], ctx)
+      assert_includes @out.string, expected, "!#{name} must refuse cleanly: #{@out.string.inspect}"
+    end
+
+    # !allow-cmd's unknown-subcommand path runs the shorthand blocker,
+    # which treats the (trimmed-to-empty) entry as broad and refuses it.
+    reset_out
+    @shell.commands["allow-cmd"][:handler].call([invalid], ctx)
+    assert_includes @out.string, "Blocked:", @out.string
+
+    # !allow-dir must not treat an invalid token as a target path.
+    reset_out
+    @shell.commands["allow-dir"][:handler].call([invalid], ctx)
+    assert_includes @out.string, "Usage: !allow-dir", @out.string
+
+    # !config list with an invalid filter counts as missing (unfiltered).
+    reset_out
+    @shell.commands["config"][:handler].call(["list", invalid], ctx)
+    assert_includes @out.string, "Rubik Configuration", @out.string
+    refute_includes @out.string, "No configuration entries found", @out.string
+
+    # Agent vetoes fire on padded mutating spellings (shared normalized
+    # subcommand), while padded read-only forms stay ungated.
+    reset_out
+    @shell.commands["broker"][:handler].call(["\u00A0allow\u00A0", "x"], agent_ctx)
+    assert_includes @out.string, "approval-envelope changes are operator-only", @out.string
+
+    reset_out
+    @shell.commands["broker"][:handler].call(["\u00A0show\u00A0"], agent_ctx)
+    assert_includes @out.string, "Approval Broker (operator envelope)", @out.string
+    refute_includes @out.string, "operator-only", @out.string
+
+    reset_out
+    @shell.commands["allow-cmd"][:handler].call(["\u00A0add\u00A0", "node"], agent_ctx)
+    assert_includes @out.string, "command allowlist changes are operator-only", @out.string
+  end
+
+  # Issue #984: Base.parse_context_limit caller pin — !history refuses
+  # an invalid limit with usage + the default listing, without raising.
+  def test_history_handler_refuses_invalid_limit_without_raising
+    @shell.recorder.record_user_turn("question 1")
+    @shell.recorder.record_user_turn("question 2")
+
+    @shell.agent_caller = false
+    ctx = Rubik::REPL::CommandContext.new(@shell)
+
+    reset_out
+    @shell.commands["history"][:handler].call(["x\xFF".dup.force_encoding("UTF-8")], ctx)
+    assert_includes @out.string, "Usage: !history", @out.string
+    assert_includes @out.string, "question 2", "an invalid limit must fall back to the default listing: #{@out.string}"
+  end
+
   def test_mcp_unknown_servers_report_not_found
     reset_out
     @shell.execute_input("!mcp disconnect nosuch")
