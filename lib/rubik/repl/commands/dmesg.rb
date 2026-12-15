@@ -77,10 +77,16 @@ module Rubik
               opts[:limit] = args[i].to_i if args[i]
             when "-l", "--level"
               i += 1
-              opts[:level] = args[i] if args[i]
+              if args[i]
+                v = Rubik::LLM::ToolCallId.trim_unicode_whitespace(args[i].to_s)
+                opts[:level] = v if v && !v.empty?
+              end
             when "-s", "--subsystem"
               i += 1
-              opts[:subsystem] = args[i] if args[i]
+              if args[i]
+                v = Rubik::LLM::ToolCallId.trim_unicode_whitespace(args[i].to_s)
+                opts[:subsystem] = v if v && !v.empty?
+              end
             when "--since"
               i += 1
               opts[:since_seq] = args[i].to_i if args[i]

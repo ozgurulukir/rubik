@@ -4,6 +4,7 @@ require_relative "../base"
 require_relative "../../coeffects"
 require_relative "../output"
 require_relative "../../platform"
+require_relative "../../llm/tool_call_id"
 
 module Rubik
   module Tools
@@ -104,7 +105,11 @@ module Rubik
         return ToolOutput.error("LSP manager is not connected.") unless mgr
         return ToolOutput.error("LSP is currently disabled in configuration (enable via '!lsp on').") unless mgr.enabled?
 
-        path = (args["file_path"] || args[:file_path] || "").to_s.strip
+        raw_path = (args["file_path"] || args[:file_path] || "").to_s
+        trimmed_path = Rubik::LLM::ToolCallId.trim_unicode_whitespace(raw_path)
+        return ToolOutput.error("File path contains invalid encoding.") if trimmed_path.nil?
+
+        path = trimmed_path
         bm = effective_buffer_manager
         mgr.sync_buffer_file_if_needed(path, bm) if bm && mgr.respond_to?(:sync_buffer_file_if_needed)
 
@@ -229,7 +234,7 @@ module Rubik
         return ToolOutput.error("LSP manager is not connected.") unless mgr
         return ToolOutput.error("LSP is currently disabled in configuration (enable via '!lsp on').") unless mgr.enabled?
 
-        path = (args["file_path"] || args[:file_path]).to_s.strip
+        path = Rubik::LLM::ToolCallId.trim_unicode_whitespace((args["file_path"] || args[:file_path]).to_s).to_s
         line = (args["line"] || args[:line]).to_i
         char = (args["character"] || args[:character] || args["col"] || args[:col]).to_i
 
@@ -282,7 +287,7 @@ module Rubik
         return ToolOutput.error("LSP manager is not connected.") unless mgr
         return ToolOutput.error("LSP is currently disabled in configuration (enable via '!lsp on').") unless mgr.enabled?
 
-        path = (args["file_path"] || args[:file_path]).to_s.strip
+        path = Rubik::LLM::ToolCallId.trim_unicode_whitespace((args["file_path"] || args[:file_path]).to_s).to_s
         line = (args["line"] || args[:line]).to_i
         char = (args["character"] || args[:character] || args["col"] || args[:col]).to_i
 
@@ -341,7 +346,7 @@ module Rubik
         return ToolOutput.error("LSP manager is not connected.") unless mgr
         return ToolOutput.error("LSP is currently disabled in configuration (enable via '!lsp on').") unless mgr.enabled?
 
-        path = (args["file_path"] || args[:file_path]).to_s.strip
+        path = Rubik::LLM::ToolCallId.trim_unicode_whitespace((args["file_path"] || args[:file_path]).to_s).to_s
         line = (args["line"] || args[:line]).to_i
         char = (args["character"] || args[:character] || args["col"] || args[:col]).to_i
 
