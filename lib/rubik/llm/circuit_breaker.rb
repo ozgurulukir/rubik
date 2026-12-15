@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "monitor"
+require_relative "provider_key"
 
 module Rubik
   module LLM
@@ -39,7 +40,7 @@ module Rubik
       # through (false); everyone else sees true until that trial
       # records success (closed) or failure (re-opened).
       def open?(key)
-        k = key.to_s.downcase
+        k = ProviderKey.normalize(key)
         @monitor.synchronize do
           stat = @stats[k]
           next false unless stat
@@ -53,7 +54,7 @@ module Rubik
       end
 
       def record_failure(key)
-        k = key.to_s.downcase
+        k = ProviderKey.normalize(key)
         @monitor.synchronize do
           stat = (@stats[k] ||= new_stat)
           if stat[:state] == :half_open
@@ -70,7 +71,7 @@ module Rubik
       end
 
       def record_success(key)
-        @monitor.synchronize { @stats.delete(key.to_s.downcase) }
+        @monitor.synchronize { @stats.delete(ProviderKey.normalize(key)) }
       end
 
       def reset!(key)

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "provider"
+require_relative "provider_key"
 require_relative "client"
 require_relative "transient"
 require_relative "../log"
@@ -37,8 +38,8 @@ module Rubik
 
       def initialize(primary:, primary_key:, circuit_breaker:, fallbacks: [])
         @primary = primary
-        @primary_key = primary_key.to_s.downcase
-        @fallbacks = fallbacks # [[key, provider], ...]
+        @primary_key = ProviderKey.normalize(primary_key)
+        @fallbacks = fallbacks.map { |key, provider| [ProviderKey.normalize(key), provider] } # [[key, provider], ...]
         @fallback_keys = @fallbacks.map(&:first)
         @circuit_breaker = circuit_breaker
       end

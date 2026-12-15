@@ -241,8 +241,8 @@ module Rubik
       end
 
       def capability_provider_name
-        name = instance_variable_get(:@name)
-        name.nil? || name.to_s.empty? ? Rubik::LLM::ProviderKey.derive(self) : name.to_s.downcase
+        normalized = Rubik::LLM::ProviderKey.normalize(instance_variable_get(:@name))
+        normalized.empty? ? Rubik::LLM::ProviderKey.derive(self) : normalized
       end
 
       def capability_provider_overrides
