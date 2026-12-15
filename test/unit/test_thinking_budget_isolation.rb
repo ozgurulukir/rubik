@@ -40,6 +40,21 @@ class TestThinkingBudgetIsolation < Minitest::Test
     assert_equal({ type: "enabled", budget_tokens: 3072 }, payload[:thinking])
   end
 
+  # Issue #959: a junk-only tool_calls array is not tool-bearing, so the
+  # replay gate stays vacuously true; a valid entry without reasoning
+  # blocks still fails the gate, and mixed valid+junk behaves the same.
+  def test_reasoning_replayable_treats_junk_tool_calls_as_no_calls
+    replayable = ->(msgs) { @anthropic.send(:reasoning_replayable?, msgs) }
+
+    assert replayable.call([{ role: "assistant", content: "hi", tool_calls: [42] }])
+    assert replayable.call([{ role: "assistant", content: "hi", tool_calls: 42 }])
+    refute replayable.call([{ role: "assistant", content: "hi", tool_calls: [{ "id" => "c1" }, 42] }])
+    assert replayable.call([
+                             { role: "assistant", content: "hi", tool_calls: [{ "id" => "c1" }],
+                               reasoning_blocks: [{ "type" => "thinking", "signature" => "sig" }] }
+                           ])
+  end
+
   def test_anthropic_thinking_disabled_when_explicitly_flagged
     payload = @anthropic.send(
       :build_payload,
