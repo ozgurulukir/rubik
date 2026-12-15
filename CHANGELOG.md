@@ -6,6 +6,98 @@ commits, 2026-08-23 → 2026-10-09, see `git log`).
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.20.0] - 2026-12-15
+
+The provider-resilience minor: the LLM layer grew routed provider failover
+with per-provider circuit breakers, an OpenAI Responses API adapter,
+structured output, typed content blocks, reasoning replay, and
+config-driven provider profiles — and spent the rest of the wave hardening
+every wire edge the new surface exposed (provider/model/call-id
+normalization, junk tool-call and history shapes, in-band error
+classification). Unicode-whitespace trimming got a shared leaf that config,
+REPL, tools, and payloads now route through, the OS temp dir is seeded into
+the default workspace boundary, and CI grew a tiered PR gate with an
+aggregate protection job.
+
+### Added
+
+- **Routed provider failover (PR series):** `Router#route` attempts the
+  routed providers in order when the primary fails, with a per-provider
+  circuit breaker (`llm.breaker` config) that parks failing providers and
+  recovers them after a cooldown, so one dead endpoint no longer kills a
+  session.
+- **OpenAI Responses API adapter (PR series):** a full dialect for the
+  Responses API — streamed reasoning capture and replay across turns (so
+  thinking works with tools), reasoning-block validation before replay,
+  and exclusion from vendor-prefix profile selection.
+- **Structured output, tool_choice, typed content blocks (PR series):**
+  `response_schema`-driven structured output; `tool_choice`,
+  `parallel_tool_calls`, and per-tool `strict` support; typed content
+  blocks in messages with hard wire-edge translation.
+- **Provider capability profiles (PR series):** provider capabilities
+  resolve from config-driven profiles, `RUBIK_PROVIDERS_*` env vars reach
+  the open providers map, profile `endpoint_path` is honoured for
+  dialect-selected providers on unknown hosts, and per-model catalog
+  capabilities resolve for direct provider calls with a different model.
+- **Provider request ids on `ClientError` (PR series):** failures carry the
+  provider's request id where the API returns one, so support tickets stop
+  guessing which call failed.
+- **Unicode trim leaf (PR series):** a shared Unicode-whitespace trim leaf
+  now serves config scalar probes and keys, schema coercion, REPL bang
+  commands (tokenized on Unicode whitespace), approval `add` entries,
+  `RunTestsTool` language/path trims, raw payload trims, and NUL-edge
+  LLM trims — replacing a dozen ad-hoc `String#strip`/`downcase` call
+  sites that each missed NBSP, CRLF, or padded-model edges.
+- **Workspace temp-dir seed:** the OS temp directory is seeded read-write
+  into the default workspace boundary, so tests and tools that stage in
+  temp no longer trip the path policy.
+- **Tiered CI gate (PRs #998-area, #932-area):** pull requests run a
+  focused gate while main pushes run the full matrix, both summarized by
+  an aggregate CI gate job for branch protection.
+
+### Fixed
+
+- **Provider wire-edge hardening (PR series, the bulk of the wave):**
+  provider names normalize through one `ProviderKey` seam (routed specs,
+  registry reload, dialect aliases); model names trim and validate at
+  registry/config/router boundaries (padded, blank, non-scalar, routed
+  failover, Ollama's own model/spec); deterministic tool-call ids are
+  minted for providers that omit them and blank/Unicode-only/invalid-
+  encoding ids are treated as missing; duplicate paired tool calls dedupe
+  instead of 400ing; junk-only `tool_calls` count as no-calls at every
+  history consumer; history shape and tool payload edges harden against
+  junk input; provider-response shapes pin scalar top-level and usage-chunk
+  forms; streaming formatters stop double-dispatching fallbacks and guard
+  formatter state; the Anthropic `cache_control` fallback retry bounds
+  itself; in-band errors classify per provider (Anthropic mixed-key tool
+  ids, compound timeout codes stay transient); host profiles resolve for
+  trailing-dot FQDN endpoints and schemeless hosts; removed providers evict
+  on reload; legacy provider knobs and profile defaults survive registry
+  rebuilds; primary options no longer leak into fallback attempts.
+- **Config residuals (issue #991, PR #998):** encoding and shadow-key
+  residue closed in the config layer; blank model names and invalid-encoding
+  provider flag values are refused before persisting.
+- **REPL dispatch edges (PR series):** command names normalize at dispatch
+  lookup (bare-downcase tokens, `unsynthesize` like synthesis, command
+  aliases resolve before exec session-control checks); pasted blocks with
+  invalid UTF-8 fail safe; repeated invalid dmesg flag values clear the
+  filter; `plugin_manager`-nil fallthrough reaches `command_context`.
+- **LLM call identity (PR series):** `ToolCallId.present_id` probes
+  `tool_call_id`/`call_id` spellings so history-call identity matches what
+  providers echo back, keeping tool-result pairing deterministic across
+  turn continuations.
+
+### Changed
+
+- **Formatter split (PR series):** LLM formatter dialects split into
+  per-dialect files with extracted message shapes and shared collision
+  helpers; token fallback estimation shares one history-text estimator;
+  seen formatter ids track in a `Set`.
+- **Tool arg routing (PR series):** storage, pruner, and vakanuvis tools
+  route their arguments through `BaseTool#param`; AST line/brace/walker
+  helpers unify; `!subagents` renderers extract into `SubagentsRender`;
+  the security path policy and classifier share an `AnsiCDecoder`.
+
 ## [0.19.0] - 2026-12-12
 
 The broker minor: the approval envelope closed its interpreter-continuation
@@ -2392,7 +2484,8 @@ installation section.
 - Context: serialized index mutations, snapshot-outside-lock reconcile,
   streaming-first truncation.
 
-[Unreleased]: https://github.com/ozgurulukir/rubik/compare/v0.19.0...HEAD
+[Unreleased]: https://github.com/ozgurulukir/rubik/compare/v0.20.0...HEAD
+[0.20.0]: https://github.com/ozgurulukir/rubik/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/ozgurulukir/rubik/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/ozgurulukir/rubik/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/ozgurulukir/rubik/compare/v0.16.1...v0.17.0
