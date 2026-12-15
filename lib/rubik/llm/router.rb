@@ -84,7 +84,7 @@ module Rubik
                    failover_spec = failover_spec_for_key("ollama")
                    if failover_spec["name"].to_s.empty? && provider.respond_to?(:model)
                      model = provider.model
-                     failover_spec["name"] = model if model && !model.to_s.strip.empty?
+                     failover_spec["name"] = model.to_s.strip if model && !model.to_s.strip.empty?
                    end
                    failover_spec
                  end
@@ -174,7 +174,7 @@ module Rubik
       def failover_spec_for_key(provider_key, registered = @registry.get(provider_key))
         spec = { "provider" => provider_key.to_s }
         model = registered.model if registered.respond_to?(:model)
-        spec["name"] = model if model && !model.to_s.strip.empty?
+        spec["name"] = model.to_s.strip if model && !model.to_s.strip.empty?
         spec
       end
 
