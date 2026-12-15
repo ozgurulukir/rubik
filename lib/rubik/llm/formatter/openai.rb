@@ -170,13 +170,19 @@ module Rubik
         reasoning_text = reasoning && !reasoning.to_s.empty? ? reasoning.to_s : nil
 
         tool_deltas = nil
-        if delta["tool_calls"] && !delta["tool_calls"].empty?
-          tool_deltas = delta["tool_calls"].map do |tc|
+        # Scalar/junk wire shapes degrade to no deltas instead of crashing
+        # on .empty?/.map/tc["index"] before the assembler guards run.
+        # valid_tool_calls keeps Hash entries; the explicit wire index on
+        # each entry is preserved untouched.
+        wire_tool_calls = valid_tool_calls(delta["tool_calls"])
+        unless wire_tool_calls.empty?
+          tool_deltas = wire_tool_calls.map do |tc|
+            fn = tc["function"].is_a?(Hash) ? tc["function"] : {}
             {
               "index" => tc["index"],
               "id" => ToolCallId.present(tc["id"]),
-              "name" => tc.dig("function", "name"),
-              "arguments_delta" => tc.dig("function", "arguments").to_s
+              "name" => fn["name"],
+              "arguments_delta" => fn["arguments"].to_s
             }
           end
         end

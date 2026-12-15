@@ -2,6 +2,7 @@
 
 require "json"
 require_relative "../platform"
+require_relative "../llm/message_shapes"
 require_relative "tool_call_id"
 require_relative "tool_history"
 require_relative "provider_recovery"
@@ -128,7 +129,12 @@ module Rubik
       # fallback (Plan 61) parses a non-native model's JSON reply into one
       # call.
       def normalize_tool_calls(res, text_resp)
-        raw_calls = channel.raw_tool_calls(res).to_a
+        # Issue #960: single funnel for both channels — scalar/junk-entry
+        # tool_calls (including duck-typed subagent responses that bypass
+        # Response) degrade to no calls instead of crashing on #to_a or
+        # Hash lookups. (.to_a was a false guard: NoMethodError on
+        # Integer/String, key/value pairs on Hash.)
+        raw_calls = Rubik::LLM::MessageShapes.valid_tool_calls(channel.raw_tool_calls(res))
         if raw_calls.empty?
           parsed = self.class.parse_tool_call(text_resp)
           raw_calls = [parsed] if parsed.is_a?(Hash) && (parsed["tool"] || parsed[:tool]).to_s.match?(/\S/) # only {"tool": ...} is a call (issue #678)

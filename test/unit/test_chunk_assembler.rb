@@ -239,6 +239,25 @@ class TestChunkAssembler < Minitest::Test
     assert_empty events, "the same call echoed via a second channel must not fire the suspected-second-call diagnostic"
   end
 
+  # Wire indexes are preserved on the raw path: a delta at index 2 merges
+  # into the raw slot at index 2 (junk entries before it do not renumber
+  # it), even with nil ids that the duplicate-id guard cannot dedupe.
+  def test_raw_tool_call_at_wire_index_merges_into_delta_slot
+    chunks = [
+      Rubik::LLM::Chunk.new(
+        tool_use_delta: [{ "index" => 2, "name" => "calc", "arguments_delta" => '{"x":1}' }]
+      ),
+      Rubik::LLM::Chunk.new(
+        raw: { "message" => { "tool_calls" => [42, nil,
+                                               { "function" => { "name" => "calc", "arguments" => '{"x":1}' } }] } }
+      )
+    ]
+    res = Rubik::LLM::ChunkAssembler.build(chunks)
+    assert_equal 1, res.tool_calls.size
+    assert_equal "calc", res.tool_calls.first["tool"]
+    assert_equal({ "x" => 1 }, res.tool_calls.first["args"])
+  end
+
   # Red-team B1: tool name'siz ama arguments üretilmiş yarım call, sessizce silinmek
   # yerine args içeriği metne bağlanır — böylece text boş kalmaz (empty response'tan
   # kaçınılır) ve bilgi kaybolmaz.

@@ -164,7 +164,11 @@ module Rubik
           )
         end
 
-        content_blocks = res_json["content"] || []
+        # Issue #960 (same family, found in validation): a scalar content
+        # or junk content-block entries must degrade to no blocks instead
+        # of crashing the batch turn on b["type"].
+        raw_content = res_json["content"]
+        content_blocks = raw_content.is_a?(Array) ? raw_content.grep(Hash) : []
         text_blocks = content_blocks.select { |b| b["type"] == "text" }.map { |b| b["text"] }
         text = text_blocks.join("\n")
 
