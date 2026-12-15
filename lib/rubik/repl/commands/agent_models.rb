@@ -36,7 +36,9 @@ module Rubik
         def self.parse_model_target(target, ctx)
           return ["ollama", ""] if target.nil? || target.empty?
 
-          raw_target = target.strip
+          # Issue #974: Unicode-trim (NBSP included, invalid-encoding-safe)
+          # while preserving case for model names; nil target handled above.
+          raw_target = Rubik::LLM::Profiles.normalize_model_name(target) || ""
 
           # Extract registered providers from registry and config
           registered_providers = registered_provider_names(ctx)
@@ -44,7 +46,7 @@ module Rubik
           # 1. Explicit provider prefix with colon: e.g. "openrouter:anthropic/claude-3.5-sonnet"
           if raw_target.include?(":")
             parts = raw_target.split(":", 2)
-            first_part = parts.first.downcase
+            first_part = Rubik::LLM::ProviderKey.normalize(parts.first)
 
             if registered_providers.include?(first_part)
               prov = first_part
@@ -56,7 +58,7 @@ module Rubik
           # 2. Explicit provider prefix with slash: e.g. "ollama/qwen2.5-coder:7b" or "openrouter/cline-pass/deepseek-v4-flash"
           if raw_target.include?("/")
             parts = raw_target.split("/")
-            first_part = parts.first.downcase
+            first_part = Rubik::LLM::ProviderKey.normalize(parts.first)
 
             if registered_providers.include?(first_part)
               prov = first_part
@@ -76,9 +78,10 @@ module Rubik
           end
 
           # 3. No slash, exactly registered provider name alone
-          if registered_providers.include?(raw_target.downcase)
-            default_mod = ctx.llm_registry.get(raw_target.downcase).respond_to?(:model) ? ctx.llm_registry.get(raw_target.downcase).model : raw_target
-            return [raw_target.downcase, default_mod]
+          normalized_target = Rubik::LLM::ProviderKey.normalize(raw_target)
+          if registered_providers.include?(normalized_target)
+            default_mod = ctx.llm_registry.get(normalized_target).respond_to?(:model) ? ctx.llm_registry.get(normalized_target).model : raw_target
+            return [normalized_target, default_mod]
           end
 
           # 4. Fallback: model name under default provider (e.g. "qwen2.5-coder:7b", "llama3")
@@ -93,7 +96,9 @@ module Rubik
           names = []
           names += ctx.llm_registry.list if ctx.llm_registry
           names += Rubik::Storage::Layout.config_get(ctx.config, "providers", {}).keys if ctx.config
-          names.map { |p| p.to_s.downcase }.uniq
+          # Issue #974: canonical provider spelling so padded/invalid
+          # registry or config keys cannot miss their comparisons.
+          names.map { |p| Rubik::LLM::ProviderKey.normalize(p) }.uniq
         end
 
         # A single token is always a model name under the default provider.
@@ -103,7 +108,7 @@ module Rubik
           args = Array(clean_args)
           return true if args.size <= 1
 
-          registered_provider_names(ctx).include?(args.first.to_s.downcase)
+          registered_provider_names(ctx).include?(Rubik::LLM::ProviderKey.normalize(args.first))
         end
 
         def self.parse_model_args(clean_args, ctx)
@@ -116,7 +121,7 @@ module Rubik
 
           # 1. If 2 or more space-separated arguments: e.g. ["openrouter", "deepseek/deepseek-v4-flash"]
           if clean_array.length >= 2
-            first_candidate = clean_array.first.to_s.strip.downcase
+            first_candidate = Rubik::LLM::ProviderKey.normalize(clean_array.first)
             if registered_providers.include?(first_candidate)
               prov = first_candidate
               mod = clean_array[1..].join(" ").strip

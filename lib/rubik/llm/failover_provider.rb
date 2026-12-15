@@ -123,7 +123,11 @@ module Rubik
       end
 
       def name
-        @primary.respond_to?(:name) && @primary.name && !@primary.name.to_s.empty? ? @primary.name : @primary_key
+        # Issue #973: normalize the primary's name through the canonical
+        # spelling so a padded/invalid-encoding name cannot shadow the
+        # already-normalized primary_key with a raw spelling.
+        normalized = @primary.respond_to?(:name) ? ProviderKey.normalize(@primary.name) : ""
+        normalized.empty? ? @primary_key : normalized
       end
 
       def model
