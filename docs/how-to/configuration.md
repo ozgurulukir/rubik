@@ -718,7 +718,7 @@ repair:
 
 > ℹ️ **Honest Network Policy:** In direct host execution (`sandbox.enabled: false`), Rubik does not inject deceptive `127.0.0.1:9999` proxy environment variables. Real hardware/kernel-level network isolation is provided only while the sandbox is active (`--unshare-net` with `bwrap`, `--network none` with `docker`/`podman`).
 
-> ⚠️ **`run_command` scope (chdir fence):** the command sandbox — in direct host execution AND under drivers — validates only the *starting directory* (`chdir`) against the allowed roots; it does not parse or contain absolute paths named inside command arguments, so `touch /tmp/x` executes even though the edit tools refuse `write_file /tmp/x` for the same path. The sanctioned writable area for throwaway agent files is `workspace.scratch_dir` (see the workspace block below): one session-scoped directory granted to BOTH the edit tools and the shell by construction. Any path outside the workspace and that scratch area needs an explicit operator grant (`!workspace add`, `!allow-dir`).
+> ⚠️ **`run_command` scope (chdir fence):** the command sandbox — in direct host execution AND under drivers — validates only the *starting directory* (`chdir`) against the allowed roots; it does not parse or contain absolute paths named inside command arguments, so a shell command targeting an arbitrary external path (e.g., `/var/tmp/x`) executes even though the edit tools refuse `write_file` for that path. By default, the OS temp directory (`workspace.allow_temp_dir: true`) and the session-scoped `workspace.scratch_dir` (see the workspace block below) are granted read-write to BOTH the edit tools and the shell by construction. Any path outside the workspace, the OS temp dir (when enabled), and that scratch area needs an explicit operator grant (`!workspace add`, `!allow-dir`).
 
 
 # ------------------------------------------------------------------------------
@@ -805,6 +805,12 @@ workspace:
   rw_allowed_dirs: null
   # Should writes to the additional root directories be allowed? (false: read-only, true: read-write)
   allow_external_writes: false
+  # Seed the OS temp directory (Dir.tmpdir; plus /tmp on macOS when distinct) into the
+  # default read-write boundary for both edit tools and run_command so agent scratch,
+  # git worktrees, and build artifacts work without a manual `!allow-dir` grant.
+  # All other security gates (critical-path blocks, symlink escape checks, command
+  # classification, dangerous-root validation) remain active. Operator-only.
+  allow_temp_dir: true
   # Session scratch root for throwaway agent files (issue #805). null (default):
   # a unique per-session temp dir is derived under the OS temp dir (created 0700,
   # deleted at session shutdown) and granted to BOTH the edit tools (write_file /

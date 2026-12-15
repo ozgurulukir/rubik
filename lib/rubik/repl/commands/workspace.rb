@@ -223,6 +223,7 @@ module Rubik
           allowed_ext = ctx.buffer_manager&.allowed_external_dirs || []
           rw_allowed_set = ctx.buffer_manager&.rw_allowed_dirs || Set.new
           glob_rw = ctx.buffer_manager&.allow_external_writes || false
+          allow_tmp = Rubik::Storage::Layout.config_get(ctx.config, "workspace.allow_temp_dir", true)
           auto_idx = Rubik::Storage::Layout.config_get(ctx.config, "workspace.auto_index_additional", true)
 
           ctx.out.puts "=== Configured Workspace Roots ==="
@@ -247,6 +248,7 @@ module Rubik
           end
 
           ctx.out.puts "External Writes Allowed Globally : #{glob_rw}"
+          ctx.out.puts "OS Temp Dir Allowed (Read-Write) : #{allow_tmp}"
           ctx.out.puts "Auto-Index Additional Roots      : #{auto_idx}"
         end
 

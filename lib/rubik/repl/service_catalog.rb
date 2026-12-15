@@ -239,12 +239,10 @@ module Rubik
         DEFINITION.new(
           name: :sandbox_runner,
           builder: lambda do |s|
-            runner = Rubik::Sandbox::Runner.new(root_dir: s.root_dir, config: s[:config],
-                                                allowed_external_dirs: s[:allowed_ext_dirs], guard: s[:guard],
-                                                context: s[:runtime_manager]&.context)
-            # Scratch grant on both guardrails + the Ω inverse (issue #805).
-            Rubik::Workspace::ScratchRoot.attach(path: s[:scratch_root], buffer: s[:buffer_manager],
-                                                 runner: runner, context: s[:runtime_manager]&.context)
+            ctx = s[:runtime_manager]&.context
+            runner = Rubik::Sandbox::Runner.new(root_dir: s.root_dir, config: s[:config], allowed_external_dirs: s[:allowed_ext_dirs], guard: s[:guard], context: ctx)
+            Rubik::Workspace::ScratchRoot.attach(path: s[:scratch_root], buffer: s[:buffer_manager], runner: runner, context: ctx)
+            Rubik::Workspace::TempDirBoundary.attach(config: s[:config], buffer: s[:buffer_manager], runner: runner, guard: s[:guard], context: ctx)
             runner
           end,
           provide: Rubik::Coeffects::SANDBOX_RUNNER

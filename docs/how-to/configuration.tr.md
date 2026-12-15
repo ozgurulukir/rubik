@@ -684,6 +684,10 @@ workspace:
   allowed_external_dirs: []
   # Ek kök dizinlere yazma izni verilsin mi? (false: Salt Okuma, true: Okuma-Yazma)
   allow_external_writes: false
+  # İşletim sistemi geçici dizinini (Dir.tmpdir; macOS'ta ayrıysa /tmp dahil) varsayılan
+  # okuma-yazma sınırına ekler; ajan scratch dosyaları ve git worktree'leri manuel
+  # `!allow-dir` izni olmadan çalışır. Diğer tüm güvenlik kontrolleri aktif kalır. Yalnızca operatör.
+  allow_temp_dir: true
   # Ek kök dizinler AST semantik grafı ve bağlam indeksine dahil edilsin mi?
   auto_index_additional: true
 

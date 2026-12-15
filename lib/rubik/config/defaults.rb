@@ -143,6 +143,7 @@ module Rubik
           # rw_allowed_dirs (#808): nil = unset (Buffer::Manager keeps the legacy pre-#688 fallback); [] revokes.
           "rw_allowed_dirs" => nil,
           "allow_external_writes" => false,
+          "allow_temp_dir" => true, # Seed OS temp dir (Dir.tmpdir) rw into default boundary; operator-only.
           # Session scratch root (issue #805): nil = derived per-session temp
           # dir (0700; derived-off under RUBIK_TEST), "" = off, explicit path.
           "scratch_dir" => nil,

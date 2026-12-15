@@ -117,6 +117,7 @@ module Rubik
         "ui.statusline" => { type: :boolean },
         "ui.prompt_grace_window_ms" => { type: :integer, min: 0 },
         "workspace.allow_external_writes" => { type: :boolean },
+        "workspace.allow_temp_dir" => { type: :boolean },
         # Session scratch root (issue #805): nil = derived temp dir, "" =
         # disabled, otherwise the scratch root path (workspace/scratch_root.rb).
         "workspace.scratch_dir" => { type: :string, nullable: true },

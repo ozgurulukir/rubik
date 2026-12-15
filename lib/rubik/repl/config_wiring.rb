@@ -131,11 +131,22 @@ module Rubik
               shell.sandbox_runner&.add_allowed_dir(d)
             end
             removed_dirs.each do |d|
+              next if shell.sandbox_runner&.scratch_dir && Rubik::Platform.path_equal?(shell.sandbox_runner.scratch_dir, d)
+              next if Rubik::Workspace::TempDirBoundary.seeded_dir?(d, config: shell.config, guard: shell.guard)
+
               shell.buffer_manager.remove_allowed_dir(d) if shell.buffer_manager.respond_to?(:remove_allowed_dir)
               shell.sandbox_runner&.remove_allowed_dir(d)
             end
           when "workspace.allow_external_writes"
             shell.buffer_manager.allow_external_writes = typed_val if shell.buffer_manager.respond_to?(:allow_external_writes=)
+          when "workspace.allow_temp_dir"
+            Rubik::Workspace::TempDirBoundary.sync!(
+              enabled: typed_val,
+              config: shell.config,
+              buffer: shell.buffer_manager,
+              runner: shell.sandbox_runner,
+              guard: shell.guard
+            )
           end
         end
 
