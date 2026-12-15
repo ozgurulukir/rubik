@@ -68,6 +68,14 @@ class TestTokenizerIssue991 < Minitest::Test
     assert_equal ["!help", "!status"], Rubik::REPL::CommandParser.command_block_lines("\u00A0!help\n!status\u00A0")
   end
 
+  def test_invalid_utf8_block_fails_safe_without_raising
+    block = "!help\nbad\xFFline\n!status".dup.force_encoding("UTF-8")
+
+    assert_equal [], Rubik::REPL::CommandParser.command_block_lines(block)
+    refute Rubik::REPL::CommandParser.bang_command_block?(block)
+    refute Rubik::REPL::CommandParser.bang_mixed_block?(block)
+  end
+
   # ── Minor note B: NUL edges trim like String#strip ───────────────────
   def test_trim_leaf_trims_nul_edges
     assert_equal "true", Rubik::LLM::ToolCallId.trim_unicode_whitespace("\x00true\x00")

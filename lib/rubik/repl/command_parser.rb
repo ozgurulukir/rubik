@@ -46,10 +46,13 @@ module Rubik
 
       # Non-empty stripped lines of a (possibly pasted) block.
       # Issue #991: leaf trim per line (NBSP-leading bang lines classify
-      # as commands; an invalid-UTF-8 line drops out as "" instead of
-      # raising mid-classification).
+      # as commands). Invalid UTF-8 anywhere makes split raise before
+      # the per-line leaf can run, so the whole block fails safe to []
+      # (predicates false; #parse then fail-safes the whole block).
       def self.command_block_lines(text)
         text.to_s.split("\n").map { |line| Rubik::LLM::ToolCallId.trim_unicode_whitespace(line).to_s }.reject(&:empty?)
+      rescue ArgumentError, EncodingError
+        []
       end
 
       # True when the block carries multiple lines and EVERY one of them is a
@@ -101,6 +104,7 @@ module Rubik
       # whitespace is skipped exactly like the old strip+split did.
       # Argument splitting itself stays Shellwords (ASCII), so NBSP
       # between arguments still joins them into one token downstream.
+      # NUL (0x00, in the leaf set) at the name/arg boundary also splits.
       def split_command_body(body)
         chars = body.each_char.to_a
         start = 0
