@@ -88,7 +88,9 @@ module Rubik
 
         private_class_method def self.handle_lsp_command(args, ctx, diag_handler)
           scope, clean_args = Base.parse_scope(args)
-          sub = clean_args.first&.downcase || "status"
+          # Issue #985: one normalized sub feeds both the agent gate
+          # below and dispatch — padded read-only stays ungated.
+          sub = clean_args.first.nil? ? "status" : Rubik::LLM::ProviderKey.normalize(clean_args.first)
 
           # Mirror the !mcp gate: agents may inspect LSP state but must not
           # enable it, spawn/stop language servers or reset the circuit

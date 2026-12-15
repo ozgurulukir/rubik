@@ -84,7 +84,9 @@ module Rubik
             # Askı alt-komutları (issue #106): !goal resume | !goal list.
             # Tek-argüman şartı: "Resume the deployment" gibi hedef metinleri
             # alt-komut olarak yakalanamaz.
-            sub = args.first.to_s.downcase
+            # Issue #985: sub through ProviderKey.normalize — a padded
+            # single-arg resume/list must not fall through to execute_goal.
+            sub = Rubik::LLM::ProviderKey.normalize(args.first)
             next Rubik::Orchestrator::GoalSession.resume_suspended_goal(ctx) if args.length == 1 && sub == "resume"
             next Rubik::Orchestrator::GoalSession.list_suspended_goals(ctx) if args.length == 1 && sub == "list"
 
@@ -109,14 +111,19 @@ module Rubik
           i = 0
           while i < args.length
             arg = args[i]
-            if (m = arg.match(/\A--steps=(\d+)\z/))
+            # Issue #985: flag token through ProviderKey.normalize for the
+            # --steps match; flag branches consume the token, only
+            # non-flag args flow into the goal text below.
+            normalized_arg = Rubik::LLM::ProviderKey.normalize(arg)
+            if (m = normalized_arg.match(/\A--steps=(\d+)\z/))
               custom_steps = m[1].to_i
-            elsif arg.start_with?("--steps=")
+            elsif normalized_arg.start_with?("--steps=")
               # --steps=X ama X sayı değil: flag metne sızmasın.
               bad_steps = true
-            elsif ["--steps", "-s"].include?(arg)
-              if i + 1 < args.length && args[i + 1] =~ /\A\d+\z/
-                custom_steps = args[i + 1].to_i
+            elsif ["--steps", "-s"].include?(normalized_arg)
+              normalized_next = i + 1 < args.length ? Rubik::LLM::ProviderKey.normalize(args[i + 1]) : ""
+              if normalized_next =~ /\A\d+\z/
+                custom_steps = normalized_next.to_i
                 i += 1
               else
                 # Değersiz/sayı-olmayan değer: kullanım hatası (sessiz
@@ -129,7 +136,9 @@ module Rubik
             i += 1
           end
 
-          goal_text = filtered_args.join(" ").strip
+          # Issue #985: Unicode trim — an NBSP-only goal is blank (usage
+          # upstream), not execute_goal(NBSP); invalid counts as blank.
+          goal_text = Rubik::LLM::ToolCallId.trim_unicode_whitespace(filtered_args.join(" ")).to_s
           valid = !bad_steps && (custom_steps.nil? || custom_steps >= 1)
           { custom_steps: custom_steps, goal_text: goal_text, valid: valid }
         end
@@ -289,7 +298,9 @@ module Rubik
         private_class_method def self.register_sandbox_command(shell)
           shell.register_command("sandbox", description: "Inspect or configure sandbox isolation (bwrap/docker/podman)") do |args, ctx|
             scope, clean_args = Base.parse_scope(args)
-            subcmd = clean_args.first.to_s.downcase
+            # Issue #985: subcommand through ProviderKey.normalize —
+            # padded status/on match, blank/invalid falls to unknown.
+            subcmd = Rubik::LLM::ProviderKey.normalize(clean_args.first)
 
             registered_map = Rubik::Sandbox::Driver.registered_drivers
             registered_keys = registered_map.keys.uniq

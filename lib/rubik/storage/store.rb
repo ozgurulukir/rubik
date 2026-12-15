@@ -12,6 +12,7 @@ require_relative "jsonl"
 require_relative "folding"
 require_relative "ranking"
 require_relative "search"
+require_relative "../llm/tool_call_id"
 
 module Rubik
   module Storage
@@ -100,7 +101,7 @@ module Rubik
         # call cannot resolve an existing record to inherit from.
         if title.equal?(UNSET)
           raise ArgumentError, "title is required" if id.nil? || replace
-        elsif title.to_s.strip.empty?
+        elsif Rubik::LLM::ToolCallId.trim_unicode_whitespace(title.to_s).to_s.empty? # Issue #985: invalid counts as blank, not Encoding::CompatibilityError
           raise ArgumentError, "title is required"
         end
 
@@ -409,7 +410,9 @@ module Rubik
       end
 
       def resolve_record(records, selector, meta)
-        selector = selector.to_s.strip
+        # Issue #985: Unicode trim — an invalid selector counts as missing
+        # (nil -> "" -> not found below) instead of raising on strip.
+        selector = Rubik::LLM::ToolCallId.trim_unicode_whitespace(selector.to_s).to_s
         return nil if selector.empty?
 
         # Tam id içerik adreslemesidir: birebir eşleşme (bayat hash → not

@@ -16,7 +16,9 @@ module Rubik
 
         def self.register(shell)
           handler = lambda do |args, ctx|
-            subcmd = args.first&.downcase
+            # Issue #985: subcommand through ProviderKey.normalize —
+            # absent stays nil (list), padded matches, blank -> unknown.
+            subcmd = args.first.nil? ? nil : Rubik::LLM::ProviderKey.normalize(args.first)
             task_mgr = ctx.task_manager
 
             unless task_mgr
@@ -33,7 +35,8 @@ module Rubik
               render_logs(ctx, task_mgr, args[1..])
             when "kill"
               task_id = args[1]
-              if task_id.to_s.strip.empty?
+              # Issue #985: Unicode-trim blank check (id payload untouched).
+              if Rubik::LLM::ToolCallId.trim_unicode_whitespace(task_id.to_s).to_s.empty?
                 ctx.out.puts "Usage: !tasks kill <task_id>"
               elsif task_mgr.kill(task_id)
                 ctx.out.puts "Task '#{task_id}' killed."
@@ -73,7 +76,8 @@ module Rubik
 
         def self.render_status(ctx, task_mgr, rest)
           task_id = rest&.first
-          if task_id.to_s.strip.empty?
+          # Issue #985: Unicode-trim blank check (id payload untouched).
+          if Rubik::LLM::ToolCallId.trim_unicode_whitespace(task_id.to_s).to_s.empty?
             ctx.out.puts "Usage: !tasks status <task_id>"
             return
           end
@@ -95,7 +99,8 @@ module Rubik
         def self.render_logs(ctx, task_mgr, rest)
           rest ||= []
           task_id = rest.first
-          if task_id.to_s.strip.empty?
+          # Issue #985: Unicode-trim blank check (id payload untouched).
+          if Rubik::LLM::ToolCallId.trim_unicode_whitespace(task_id.to_s).to_s.empty?
             ctx.out.puts "Usage: !tasks logs <task_id> [--tail N]"
             return
           end

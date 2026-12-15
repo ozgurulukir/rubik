@@ -21,9 +21,11 @@ module Rubik
 
         def self.dispatch(args, ctx)
           scope, clean_args = Base.parse_scope(args)
-          sub = clean_args.first&.downcase
+          # Issue #985: sub through ProviderKey.normalize — absent
+          # stays nil (backend), padded matches, blank -> usage.
+          sub = clean_args.first.nil? ? nil : Rubik::LLM::ProviderKey.normalize(clean_args.first)
           case sub
-          when nil, "", "backend"
+          when nil, "backend"
             render_backend(ctx)
           when "list"
             render_inventory(ctx)
