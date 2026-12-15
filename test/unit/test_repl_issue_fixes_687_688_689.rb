@@ -442,7 +442,7 @@ class TestReplIssueFixes687688689 < Minitest::Test
     assert_includes names, "ollama"
     assert_includes names, "openrouter"
     assert_equal 1, names.count("ollama"), "padded/cased duplicates must dedupe to one canonical name"
-    assert_includes names, "", "an invalid-encoding registry name counts as blank, not a raise"
+    refute_includes names, "", "blank/invalid registry names are dropped (#979), never matchable as provider \"\""
   end
 
   def test_valid_model_switch_args_accepts_nbsp_padded_provider_token
@@ -462,6 +462,41 @@ class TestReplIssueFixes687688689 < Minitest::Test
     assert_equal ["ollama", "llama3"], mod.parse_model_target("\u00A0Ollama\u00A0/llama3", ctx)
     assert_equal ["ollama", "llama3"], mod.parse_model_args(["\u00A0Ollama\u00A0", "llama3"], ctx)
     assert_equal ["ollama", ""], mod.parse_model_target("OpenAI\xFF".dup.force_encoding("UTF-8"), ctx)
+  end
+
+  # Issue #979: a blank/invalid registry entry must not make "" a
+  # matchable provider — junk spellings fall back to the default
+  # provider, and "/" must not crash on the empty split.
+  def test_blank_registry_entry_never_matches_as_provider
+    invalid = "OpenAI\xFF".dup.force_encoding("UTF-8")
+    ctx = model_switch_ctx(["ollama", invalid, "  "])
+    mod = Rubik::REPL::Commands::AgentModels
+
+    assert_equal ["ollama", ":foo"], mod.parse_model_target(":foo", ctx)
+    assert_equal ["ollama", "/foo"], mod.parse_model_target("/foo", ctx)
+    assert_equal ["ollama", "/"], mod.parse_model_target("/", ctx)
+    assert_equal ["ollama", ""], mod.parse_model_target("\u00A0", ctx)
+    assert_equal ["ollama", ""], mod.parse_model_target(invalid, ctx)
+    assert_equal ["ollama", "foo"], mod.parse_model_args(["", "foo"], ctx)
+    refute mod.valid_model_switch_args?(["", "foo"], ctx)
+    refute mod.valid_model_switch_args?([invalid, "foo"], ctx)
+  end
+
+  # Issue #979: parse_model_args is invalid-encoding-safe on every path
+  # (non-array strip/split, array model strip, joined target strip) and
+  # NBSP-padded model names are trimmed, not persisted verbatim.
+  def test_parse_model_args_is_invalid_encoding_safe_on_all_paths
+    ctx = model_switch_ctx(["ollama", "openrouter"])
+    mod = Rubik::REPL::Commands::AgentModels
+    invalid = "x\xFF".dup.force_encoding("UTF-8")
+
+    assert_equal ["ollama", ""], mod.parse_model_args(invalid, ctx)
+    assert_equal ["ollama", ""], mod.parse_model_args("ollama #{invalid}", ctx)
+    assert_equal ["ollama", ""], mod.parse_model_args(["ollama", invalid], ctx)
+    assert_equal ["ollama", ""], mod.parse_model_args([invalid], ctx)
+    assert_equal ["ollama", ""], mod.parse_model_args([invalid, "llama3"], ctx)
+    assert_equal ["ollama", "Llama"], mod.parse_model_args(["ollama", "\u00A0Llama\u00A0"], ctx)
+    assert_equal ["ollama", "llama3"], mod.parse_model_args("ollama llama3", ctx)
   end
 
   def test_mcp_unknown_servers_report_not_found

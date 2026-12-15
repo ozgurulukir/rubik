@@ -95,6 +95,42 @@ class TestReplIssueFixes761 < Minitest::Test
     assert model_names_for("testprov").include?("m2")
   end
 
+  # Issue #979: !model add and the 4-arg !model context route the
+  # provider through ProviderKey.normalize, so an NBSP-padded spelling
+  # finds the provider (exact-string fetch downstream) instead of
+  # reporting not-found.
+  def test_model_add_and_context_accept_nbsp_padded_provider
+    add_test_provider
+
+    reset_out
+    @shell.execute_input("!model add \"\u00A0TestProv\u00A0\" m2 --context=4096")
+    assert_includes @out.string, "Added model 'm2' (4096 tokens) to provider 'testprov'", @out.string
+    assert model_names_for("testprov").include?("m2")
+
+    reset_out
+    @shell.execute_input("!model context \"\u00A0TestProv\u00A0\" m2 8192")
+    assert_includes @out.string, "Updated context limit for testprov/m2 to 8192 tokens", @out.string
+  end
+
+  # Issue #979: the same handlers route the model name through
+  # Profiles.normalize_model_name, so an NBSP-padded model persists
+  # trimmed instead of verbatim.
+  def test_model_add_and_context_trim_nbsp_padded_model_name
+    add_test_provider
+
+    reset_out
+    @shell.execute_input("!model add testprov \"\u00A0m3\u00A0\" --context=4096")
+    assert_includes @out.string, "Added model 'm3' (4096 tokens) to provider 'testprov'", @out.string
+    assert model_names_for("testprov").include?("m3")
+    refute model_names_for("testprov").include?("\u00A0m3\u00A0")
+
+    reset_out
+    @shell.execute_input("!model context \"\u00A0TestProv\u00A0\" \"\u00A0m3\u00A0\" 8192")
+    assert_includes @out.string, "Updated context limit for testprov/m3 to 8192 tokens", @out.string
+    assert model_names_for("testprov").include?("m3")
+    refute model_names_for("testprov").include?("\u00A0m3\u00A0")
+  end
+
   def test_provider_set_context_rejects_truncated_and_non_positive_limits
     add_test_provider
     ["12abc", "0", "-3"].each do |limit|
