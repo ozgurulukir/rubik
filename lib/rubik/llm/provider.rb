@@ -238,7 +238,7 @@ module Rubik
         map = instance_variable_get(:@catalog_capability_overrides)
         return nil unless map.is_a?(Hash)
 
-        map[model_name.to_s] || map[Profiles.bare_model_name(model_name)]
+        map[Profiles.normalize_model_name(model_name)] || map[model_name.to_s] || map[Profiles.bare_model_name(model_name)]
       end
 
       # Issue #889: structured output requires profile support; there is no

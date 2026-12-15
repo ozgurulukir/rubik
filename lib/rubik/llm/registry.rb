@@ -114,7 +114,7 @@ module Rubik
           @providers["ollama"] = OllamaProvider.new(
             name: old.name,
             endpoint: old.endpoint,
-            model: old.model || Profiles::DEFAULT_MODELS["ollama"],
+            model: Profiles.normalize_model_name(old.model) || Profiles::DEFAULT_MODELS["ollama"],
             num_ctx: old.num_ctx,
             headers: global_headers,
             dialect: old.dialect,
@@ -127,7 +127,7 @@ module Rubik
           old = @providers["openai"]
           @providers["openai"] = OpenAIProvider.new(
             name: old.name.to_s.empty? ? "openai" : old.name,
-            model: old.model || Profiles::DEFAULT_MODELS["openai"],
+            model: Profiles.normalize_model_name(old.model) || Profiles::DEFAULT_MODELS["openai"],
             endpoint: old.endpoint.to_s.empty? ? DEFAULT_ENDPOINT_BY_PROVIDER_NAME["openai"] : old.endpoint,
             api_key: old.api_key,
             api_key_env: old.api_key_env,
@@ -146,7 +146,7 @@ module Rubik
           # name, key source, and formatter across the reload.
           @providers["anthropic"] = AnthropicProvider.new(
             name: @providers["anthropic"]&.name,
-            model: @providers["anthropic"]&.model || Profiles::DEFAULT_MODELS["anthropic"],
+            model: Profiles.normalize_model_name(@providers["anthropic"]&.model) || Profiles::DEFAULT_MODELS["anthropic"],
             endpoint: @providers["anthropic"]&.endpoint,
             formatter: @providers["anthropic"]&.formatter,
             api_key: @providers["anthropic"]&.api_key,
@@ -185,9 +185,12 @@ module Rubik
         # catalog entry, then to the branch default in
         # build_provider_instance.
         first_model_name = nil
-        if models.is_a?(Array) && !models.empty?
-          first_entry = models.first
-          first_model_name = first_entry.is_a?(Hash) ? first_entry["name"] : first_entry
+        if models.is_a?(Array)
+          first_entry = models.find do |entry|
+            candidate = entry.is_a?(Hash) ? entry["name"] : entry
+            Profiles.normalize_model_name(candidate)
+          end
+          first_model_name = first_entry.is_a?(Hash) ? first_entry["name"] : first_entry if first_entry
         end
         default_model = Profiles.normalize_model_name(p_spec["default_model"]) || Profiles.normalize_model_name(first_model_name)
 
@@ -331,7 +334,7 @@ module Rubik
 
         primary_provider_key = spec["provider"].to_s.downcase
         primary_provider_key = ProviderKey.derive(provider).to_s.downcase if primary_provider_key.empty?
-        primary_key = attempt_key(primary_provider_key, spec["name"] || provider_model(provider))
+        primary_key = attempt_key(primary_provider_key, Profiles.normalize_model_name(spec["name"]) || provider_model(provider))
 
         fallbacks = []
         seen = { primary_key => true }
@@ -373,9 +376,14 @@ module Rubik
             next
           end
 
-          provider_key, model = entry.split("/", 2)
-          provider_key = provider_key&.strip&.downcase
-          model = Profiles.normalize_model_name(model)
+          begin
+            provider_key, model = entry.split("/", 2)
+            provider_key = provider_key&.strip&.downcase
+            model = Profiles.normalize_model_name(model)
+          rescue ArgumentError, EncodingError
+            Rubik::Log.warn(:llm, "failover: llm.fallback entry #{entry.inspect} is malformed (invalid encoding); skipping")
+            next
+          end
           if provider_key.nil? || provider_key.empty?
             Rubik::Log.warn(:llm, "failover: llm.fallback entry #{entry.inspect} is malformed (missing provider); skipping")
             next
@@ -410,7 +418,7 @@ module Rubik
         # Responses (never as Chat Completions), routed model included.
         custom = get(provider_name)
         if Profiles.normalize_identifier(stored_dialect_for(provider_name)) == "openai_responses" || custom.is_a?(OpenAIResponsesProvider)
-          routed_model = model_name || (custom.model if custom.respond_to?(:model)) || Profiles::DEFAULT_MODELS["openai"]
+          routed_model = model_name || Profiles.normalize_model_name(custom.respond_to?(:model) ? custom.model : nil) || Profiles::DEFAULT_MODELS["openai"]
           return OpenAIResponsesProvider.new(
             name: custom.respond_to?(:name) && custom.name && !custom.name.to_s.empty? ? custom.name : provider_name,
             endpoint: (custom.respond_to?(:endpoint) ? custom.endpoint : nil) || endpoint,
@@ -432,7 +440,7 @@ module Rubik
           merged_headers = global_headers.merge(custom.headers || {})
           registered_endpoint = custom.endpoint
           registered_endpoint = nil if registered_endpoint.nil? || registered_endpoint.to_s.empty?
-          routed_model = model_name || custom.model
+          routed_model = model_name || Profiles.normalize_model_name(custom.model)
           return OpenAICompatibleProvider.new(
             name: custom.name,
             # The role spec's endpoint is often a stale copy of the provider's

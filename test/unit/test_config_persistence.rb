@@ -261,6 +261,29 @@ class TestConfigPersistence < Minitest::Test
     assert_equal " claude-3 ", scoped.fetch("models.advanced")["name"]
   end
 
+  # Issue #951 review (m1): an invalid-encoding name counts as missing
+  # ("") instead of raising ArgumentError from String#strip, so routing
+  # falls through to the provider default instead of detonating.
+  def test_model_spec_with_invalid_encoding_name_counts_as_missing_without_raising
+    cfg = Rubik::Config.new(root_dir: @temp_root, home_dir: @temp_home)
+    invalid = "\xFF".dup.force_encoding("UTF-8")
+    cfg.set("models.default", { "provider" => "openai", "name" => invalid })
+
+    spec = cfg.model_spec(:default)
+
+    assert_equal "openai", spec["provider"]
+    assert_equal "", spec["name"]
+  end
+
+  def test_set_model_spec_with_invalid_encoding_name_persists_blank_without_raising
+    cfg = Rubik::Config.new(root_dir: @temp_root, home_dir: @temp_home)
+    invalid = "\xFF".dup.force_encoding("UTF-8")
+
+    cfg.set_model_spec(:default, provider: "openai", name: invalid)
+
+    assert_equal "", cfg.fetch("models.default")["name"]
+  end
+
   def test_shell_config_set_and_paths
     out = StringIO.new
     cfg = Rubik::Config.new(root_dir: @temp_root, home_dir: @temp_home)

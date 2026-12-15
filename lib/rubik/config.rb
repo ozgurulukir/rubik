@@ -214,8 +214,8 @@ module Rubik
       return stripped_model_spec(spec) if spec.is_a?(Hash) && spec["provider"] && spec["name"] # issue #951: canonical stripped dup
 
       {
-        "provider" => fetch("model.provider", "ollama").to_s.strip,
-        "name" => fetch("model.name", "qwen2.5-coder:7b").to_s.strip,
+        "provider" => ascii_strip(fetch("model.provider", "ollama")),
+        "name" => ascii_strip(fetch("model.name", "qwen2.5-coder:7b")),
         "endpoint" => fetch("model.endpoint") || fetch("model.host", "http://localhost:11434")
       }
     end

@@ -13,8 +13,8 @@ module Rubik
         # Issue #951: persist canonical specs so padded CLI/config
         # values never reach disk (or the next load) verbatim.
         spec_hash = {
-          "provider" => provider.to_s.strip,
-          "name" => name.to_s.strip
+          "provider" => ascii_strip(provider),
+          "name" => ascii_strip(name)
         }
         target_endpoint = endpoint || host
         spec_hash["endpoint"] = target_endpoint if target_endpoint
@@ -48,9 +48,10 @@ module Rubik
       # given context limit. {ok: false, reason: :unknown_provider} when the
       # provider is unknown.
       def upsert_provider_model(provider, model, context_limit:, persist: nil)
+        stripped_model = ascii_strip(model)
         mutate_provider_models(provider, persist: persist) do |models|
-          models.reject! { |m| model_entry_name(m) == model }
-          models << { "name" => model, "context_limit" => context_limit }
+          models.reject! { |m| model_entry_name(m) == stripped_model }
+          models << { "name" => stripped_model, "context_limit" => context_limit }
         end
       end
 
@@ -59,8 +60,9 @@ module Rubik
       # absent model is a successful no-op (matches the historical
       # !provider remove-model report).
       def remove_provider_model(provider, model, persist: nil)
+        stripped_model = ascii_strip(model)
         mutate_provider_models(provider, persist: persist) do |models|
-          models.reject! { |m| model_entry_name(m) == model }
+          models.reject! { |m| model_entry_name(m) == stripped_model }
         end
       end
 
@@ -84,7 +86,17 @@ module Rubik
       # the input is never mutated (Scoped#fetch hands out its live
       # overrides node, unlike Config#fetch which deep-dups).
       def stripped_model_spec(spec)
-        spec.merge("provider" => spec["provider"].to_s.strip, "name" => spec["name"].to_s.strip)
+        spec.merge("provider" => ascii_strip(spec["provider"]), "name" => ascii_strip(spec["name"]))
+      end
+
+      # ASCII strip that counts invalid byte sequences as missing ("")
+      # instead of raising ArgumentError/EncodingError mid-routing —
+      # String#strip detonates on invalid UTF-8, mirroring
+      # ToolCallId.trim_unicode_whitespace's invalid-encoding guard.
+      def ascii_strip(value)
+        value.to_s.strip
+      rescue ArgumentError, EncodingError
+        ""
       end
 
       # A complete spec replaces the merged one wholesale so a stale endpoint
@@ -116,7 +128,7 @@ module Rubik
       # Catalog entries are Hash-shaped today; older configs stored bare model
       # name Strings. One predicate keeps the tolerance from drifting per verb.
       def model_entry_name(entry)
-        entry.is_a?(Hash) ? entry["name"] : entry.to_s
+        ascii_strip(entry.is_a?(Hash) ? entry["name"] : entry)
       end
     end
   end

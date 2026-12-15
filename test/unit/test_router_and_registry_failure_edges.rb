@@ -332,6 +332,55 @@ class TestRouterAndRegistryFailureEdges < Minitest::Test
     assert_equal "gpt-4o", provider.model
   end
 
+  # Issue #951 review (M1): the mainline route normalized only the
+  # provider, not the routed spec — an NBSP-padded configured name
+  # reached Loop opts verbatim while provider.model was clean.
+  def test_route_with_nbsp_padded_configured_model_routes_to_clean_model
+    config = Rubik::Config.new(root_dir: @temp_dir)
+    config.set_model_spec(:default, provider: "openai", name: "\u00A0gpt-4\u00A0")
+    registry = Rubik::LLM::Registry.new(config)
+    router = Rubik::LLM::Router.new(config: config, registry: registry)
+
+    routed = router.route(task_type: :default)
+
+    assert_equal "gpt-4", routed[:model]
+    assert_equal "gpt-4", routed[:spec]["name"]
+    assert_equal "gpt-4", routed[:provider].model
+  end
+
+  # Issue #951 review (M1): a whitespace-only configured name routed
+  # as "" (truthy) instead of the provider's default model.
+  def test_route_with_whitespace_only_configured_model_routes_to_default_model
+    config = Rubik::Config.new(root_dir: @temp_dir)
+    config.set_model_spec(:default, provider: "openai", name: "   ")
+    registry = Rubik::LLM::Registry.new(config)
+    router = Rubik::LLM::Router.new(config: config, registry: registry)
+
+    routed = router.route(task_type: :default)
+
+    assert_equal "gpt-4o", routed[:model]
+    assert_equal "gpt-4o", routed[:spec]["name"]
+    assert_equal "gpt-4o", routed[:provider].model
+  end
+
+  # Issue #951 review (m7): an invalid-encoding fallback entry is
+  # warned about and skipped instead of raising on split/strip.
+  def test_fallback_entries_skips_invalid_encoding_entry_without_raising
+    config = Rubik::Config.new(root_dir: @temp_dir)
+    invalid_entry = "openai/\xFF".dup.force_encoding("UTF-8")
+    config.set("llm.fallback", ["openai/gpt-5", invalid_entry])
+    registry = Rubik::LLM::Registry.new(config)
+
+    warnings = []
+    entries = nil
+    Rubik::Log.stub(:warn, ->(channel, msg) { warnings << [channel, msg] }) do
+      entries = registry.fallback_entries
+    end
+
+    assert_equal [["openai", "gpt-5", "openai/gpt-5"]], entries
+    assert(warnings.any? { |channel, msg| channel == :llm && msg.include?("invalid encoding") })
+  end
+
   def test_route_warns_no_provider_when_ollama_failover_also_unresolvable
     config = Rubik::Config.new(root_dir: @temp_dir)
     config.set_model_spec(:advanced, provider: "nope", name: "adv-model")

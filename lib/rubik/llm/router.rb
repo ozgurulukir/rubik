@@ -93,12 +93,30 @@ module Rubik
                  end
         end
 
+        # The routed spec name bypassed Registry normalization on the
+        # mainline path: NBSP-padded names reached the wire verbatim and
+        # whitespace-only names became a truthy "" model via Loop opts.
+        # Normalize here (falling back to the resolved provider's model,
+        # which FailoverProvider delegates to its primary) so limits and
+        # the returned model/spec always carry the canonical name. A
+        # nameless route keeps no "name" key, matching the failover seam.
+        normalized_model = Profiles.normalize_model_name(spec["name"])
+        normalized_model = Profiles.normalize_model_name(provider.model) if normalized_model.nil? && provider.respond_to?(:model)
+        if normalized_model != spec["name"]
+          spec = spec.dup
+          if normalized_model
+            spec["name"] = normalized_model
+          else
+            spec.delete("name")
+          end
+        end
+
         context_limit = @registry.context_limit_for(spec["provider"], spec["name"])
         max_output_tokens = @registry.max_output_tokens_for(spec["provider"], spec["name"])
 
         {
           provider: provider,
-          model: spec["name"],
+          model: normalized_model,
           role: role,
           spec: spec,
           context_limit: context_limit,
