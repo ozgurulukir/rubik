@@ -151,7 +151,9 @@ module Rubik
           m_name = model_arg ? model_arg.split("=", 2).last : "default"
           c_limit = 32_768
           if context_arg
-            c_limit = Base.parse_context_limit(context_arg.split("=", 2).last)
+            # Issue #982: delete_prefix, not split — split raises
+            # ArgumentError on an invalid-UTF-8 suffix.
+            c_limit = Base.parse_context_limit(context_arg.delete_prefix("--context="))
             if c_limit.nil?
               ctx.out.puts "Error: --context must be a positive integer."
               return
@@ -195,7 +197,8 @@ module Rubik
           context_arg = clean_args.find { |a| a.start_with?("--context=") }
           c_limit = 32_768
           if context_arg
-            c_limit = Base.parse_context_limit(context_arg.split("=", 2).last)
+            # Issue #982: delete_prefix, not split (invalid-UTF-8 safe).
+            c_limit = Base.parse_context_limit(context_arg.delete_prefix("--context="))
             if c_limit.nil?
               ctx.out.puts "Error: --context must be a positive integer."
               return

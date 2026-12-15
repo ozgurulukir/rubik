@@ -33,8 +33,16 @@ module Rubik
           verdict.equal?(true)
         end
 
+        # Configured default provider, or "ollama" when unconfigured.
+        # Single home for the fallback every parse path below shares, so
+        # missing/blank/invalid targets resolve identically (issue #982).
+        def self.default_provider_name(ctx)
+          config = ctx&.config
+          config&.model_spec(:default)&.dig("provider") || "ollama"
+        end
+
         def self.parse_model_target(target, ctx)
-          return ["ollama", ""] if target.nil? || target.empty?
+          return [default_provider_name(ctx), ""] if target.nil? || target.empty?
 
           # Issue #974: Unicode-trim (NBSP included, invalid-encoding-safe)
           # while preserving case for model names; nil target handled above.
@@ -73,8 +81,7 @@ module Rubik
             end
 
             # First part is not a known provider; treat entire string as model under default provider
-            current_default_prov = ctx.config.model_spec(:default)&.dig("provider") || "ollama"
-            return [current_default_prov, raw_target]
+            return [default_provider_name(ctx), raw_target]
           end
 
           # 3. No slash, exactly registered provider name alone
@@ -85,8 +92,7 @@ module Rubik
           end
 
           # 4. Fallback: model name under default provider (e.g. "qwen2.5-coder:7b", "llama3")
-          current_default_prov = ctx.config.model_spec(:default)&.dig("provider") || "ollama"
-          [current_default_prov, raw_target]
+          [default_provider_name(ctx), raw_target]
         end
 
         # Provider names are the only valid first token of a multi-argument
@@ -117,22 +123,26 @@ module Rubik
         end
 
         def self.parse_model_args(clean_args, ctx)
-          return ["ollama", ""] if clean_args.nil? || clean_args.empty?
+          return [default_provider_name(ctx), ""] if clean_args.nil? || clean_args.empty?
 
           # Issue #979: route every path through the Unicode-trimming,
           # invalid-encoding-safe normalizers. A bare strip/split raises
           # Encoding::CompatibilityError on invalid input and lets NBSP
           # padding leak into model names; normalize_model_name counts
           # invalid/blank as missing instead.
+          # Issue #982: a blank/invalid wholesale String delegates to
+          # parse_model_target like the equivalent Array shape, so both
+          # resolve to the configured default provider — no shape may
+          # fall back to a hardcoded provider the other shape avoids.
           if clean_args.is_a?(Array)
             clean_array = clean_args
           else
             text = Rubik::LLM::Profiles.normalize_model_name(clean_args.to_s)
-            return ["ollama", ""] if text.nil?
+            return parse_model_target(clean_args.to_s, ctx) if text.nil?
 
             clean_array = text.split(/\s+/)
           end
-          return ["ollama", ""] if clean_array.empty?
+          return [default_provider_name(ctx), ""] if clean_array.empty?
 
           registered_providers = registered_provider_names(ctx)
 
@@ -193,7 +203,10 @@ module Rubik
         end
 
         private_class_method def self.handle_route_command(clean_args, ctx, scope)
-          mode = clean_args[1].to_s.downcase
+          # Issue #982: ProviderKey.normalize (Unicode trim + downcase,
+          # invalid-safe) — a bare downcase missed NBSP-padded modes and
+          # raised ArgumentError on invalid UTF-8.
+          mode = Rubik::LLM::ProviderKey.normalize(clean_args[1])
           if ["auto", "manual"].include?(mode)
             res = ctx.config.set("router.mode", mode, persist: scope)
             return if Base.report_persist_failure(ctx, res, scope)
@@ -222,7 +235,10 @@ module Rubik
             context_arg = clean_args.find { |a| a.start_with?("--context=") }
             c_limit = 32_768
             if context_arg
-              c_limit = Base.parse_context_limit(context_arg.split("=", 2).last)
+              # Issue #982: delete_prefix, not split — split raises
+              # ArgumentError on an invalid-UTF-8 suffix before
+              # parse_context_limit can refuse it.
+              c_limit = Base.parse_context_limit(context_arg.delete_prefix("--context="))
               if c_limit.nil?
                 ctx.out.puts "Error: --context must be a positive integer."
                 return
@@ -248,9 +264,13 @@ module Rubik
             def_spec = ctx.config.model_spec(:default)
             update_context_limit(ctx, scope, def_spec["provider"], def_spec["name"],
                                  limit, "default model #{def_spec['provider']}/#{def_spec['name']}")
-          elsif clean_args.size == 3 && ["default", "fast", "advanced"].include?(clean_args[1].downcase) &&
+          elsif clean_args.size == 3 &&
+                ["default", "fast", "advanced"].include?(role_name = Rubik::LLM::ProviderKey.normalize(clean_args[1])) &&
                 (limit = Base.parse_context_limit(clean_args[2]))
-            role = clean_args[1].downcase.to_sym
+            # Issue #982: role through ProviderKey.normalize like the
+            # provider below — bare downcase missed NBSP-padded roles
+            # and raised ArgumentError on invalid UTF-8.
+            role = role_name.to_sym
             spec = ctx.config.model_spec(role)
             update_context_limit(ctx, scope, spec["provider"], spec["name"],
                                  limit, "#{role} model #{spec['provider']}/#{spec['name']}")
@@ -269,7 +289,9 @@ module Rubik
         end
 
         private_class_method def self.handle_set_role_command(clean_args, ctx, scope)
-          role = clean_args[1].to_s.downcase
+          # Issue #982: ProviderKey.normalize — NBSP-padded roles match,
+          # invalid counts as missing (usage), never raises.
+          role = Rubik::LLM::ProviderKey.normalize(clean_args[1])
           model_args = clean_args[2..]
           unless ["default", "fast", "advanced"].include?(role)
             ctx.out.puts "Usage: !model set <default|fast|advanced> [<provider>] <model_name> [--project|--global]"
@@ -303,14 +325,19 @@ module Rubik
                                  audience: :both,
                                  description: "Switch or view LLM provider/model roles (default, fast, advanced) with auto-persistence") do |args, ctx|
             scope, clean_args = Base.parse_scope(args)
-            subcmd = clean_args.first&.downcase
+            # Issue #982: subcommand through ProviderKey.normalize — an
+            # NBSP-padded spelling matches its branch (a padded "list" is
+            # the read-only listing, ungated like the plain spelling) and
+            # an invalid token counts as missing ("") instead of raising
+            # ArgumentError before the gate below.
+            subcmd = Rubik::LLM::ProviderKey.normalize(clean_args.first)
 
             # Model/router selection is runtime policy — an agent must not
             # redirect the runtime at another provider (issue #687).
             # Issue #809: the refusal may be narrowed ONLY by the mode-aware
             # approval broker (Security::ApprovalBroker); deny keeps this
             # gate byte-identical.
-            if ctx.agent_caller && !subcmd.nil? && subcmd != "list" &&
+            if ctx.agent_caller && !subcmd.empty? && subcmd != "list" &&
                !brokered_model_change_approved?(subcmd, ctx)
               ctx.out.puts "Security Error: model routing changes are operator-only and cannot be altered by autonomous agents."
               next
@@ -326,10 +353,13 @@ module Rubik
               handle_context_command(clean_args, ctx, scope)
             elsif subcmd == "set"
               handle_set_role_command(clean_args, ctx, scope)
-            elsif !valid_model_switch_args?(clean_args, ctx)
+            elsif subcmd.empty? || !valid_model_switch_args?(clean_args, ctx)
               # `!model contekt 100` is a mistyped `context`, and any other
               # unknown first token is equally not a provider/model switch.
               # Refuse instead of silently writing it as a model name (#689).
+              # A present-but-blank/invalid first token (normalized subcmd
+              # "") is refused the same way (#982) — never an empty-model
+              # write under the default provider.
               ctx.out.puts "Unknown !model form '#{clean_args.first}'. " \
                            "Use a subcommand (list|route|add|context|set) or a registered provider."
             else

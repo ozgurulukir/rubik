@@ -415,7 +415,7 @@ class TestReplIssueFixes687688689 < Minitest::Test
   # Issue #974: provider-name comparisons route through
   # ProviderKey.normalize, so NBSP padding matches the registered
   # provider and padded/invalid registry names canonicalize (no raise).
-  def model_switch_ctx(registry_list)
+  def model_switch_ctx(registry_list, default_provider: "ollama")
     registry = Object.new
     registry.define_singleton_method(:list) { registry_list }
     registry.define_singleton_method(:models_catalog) { nil }
@@ -425,7 +425,7 @@ class TestReplIssueFixes687688689 < Minitest::Test
       provider
     end
     config = Object.new
-    config.define_singleton_method(:model_spec) { |_role| { "provider" => "ollama", "name" => "qwen2.5-coder:7b" } }
+    config.define_singleton_method(:model_spec) { |_role| { "provider" => default_provider, "name" => "qwen2.5-coder:7b" } }
     ctx = Object.new
     ctx.define_singleton_method(:llm_registry) { registry }
     ctx.define_singleton_method(:config) { config }
@@ -497,6 +497,86 @@ class TestReplIssueFixes687688689 < Minitest::Test
     assert_equal ["ollama", ""], mod.parse_model_args([invalid, "llama3"], ctx)
     assert_equal ["ollama", "Llama"], mod.parse_model_args(["ollama", "\u00A0Llama\u00A0"], ctx)
     assert_equal ["ollama", "llama3"], mod.parse_model_args("ollama llama3", ctx)
+  end
+
+  # Issue #982: every missing/blank/invalid wholesale shape — String or
+  # Array, nil or present-but-blank — resolves to the configured default
+  # provider, never a hardcoded one shape-dependent fallback.
+  def test_parse_model_args_missing_shapes_agree_on_configured_default
+    ctx = model_switch_ctx(["ollama", "openrouter"], default_provider: "customprov")
+    mod = Rubik::REPL::Commands::AgentModels
+    invalid = "x\xFF".dup.force_encoding("UTF-8")
+
+    [nil, "", [], [""], "   ", ["   "], "\u00A0", ["\u00A0"], invalid, [invalid]].each do |shape|
+      assert_equal ["customprov", ""], mod.parse_model_args(shape, ctx),
+                   "shape #{shape.inspect} must resolve to the configured default"
+    end
+    assert_equal ["customprov", ""], mod.parse_model_target(nil, ctx)
+    assert_equal ["customprov", ""], mod.parse_model_target("", ctx)
+  end
+
+  # Issue #982: Base.parse_context_limit Unicode-trims (NBSP-padded
+  # numbers parse) and counts invalid UTF-8 as missing instead of
+  # raising Encoding::CompatibilityError/ArgumentError from strip.
+  def test_parse_context_limit_is_invalid_safe_and_unicode_trimmed
+    base = Rubik::REPL::Commands::Base
+    invalid = "4096\xFF".dup.force_encoding("UTF-8")
+
+    assert_equal 4096, base.parse_context_limit("4096")
+    assert_equal 4096, base.parse_context_limit(" 4096 ")
+    assert_equal 4096, base.parse_context_limit("\u00A04096\u00A0")
+    assert_equal 4096, base.parse_context_limit(4096)
+    assert_nil base.parse_context_limit(invalid)
+    assert_nil base.parse_context_limit("\xFF4096".dup.force_encoding("UTF-8"))
+    assert_nil base.parse_context_limit(nil)
+    assert_nil base.parse_context_limit("")
+    assert_nil base.parse_context_limit("0")
+    assert_nil base.parse_context_limit("12abc")
+  end
+
+  # Issue #982: role/mode/subcommand/limit tokens with invalid UTF-8
+  # fall through to usage (or the unknown-form refusal) through the
+  # registered handlers instead of raising ArgumentError from a bare
+  # downcase/strip. Direct handler calls — the REPL tokenizer tends to
+  # crash on such input first (broader, pre-existing).
+  def test_model_handlers_refuse_invalid_encoding_tokens_without_raising
+    @shell.agent_caller = false
+    ctx = Rubik::REPL::CommandContext.new(@shell)
+    handler = @shell.commands["model"][:handler]
+    invalid = "x\xFF".dup.force_encoding("UTF-8")
+
+    {
+      ["context", invalid, "8192"] => "Usage: !model context",
+      ["context", "fast", invalid] => "Usage: !model context",
+      ["context", invalid] => "Usage: !model context",
+      ["set", invalid, "ollama/llama3"] => "Usage: !model set",
+      ["route", invalid] => "Usage: !model route",
+      [invalid] => "Unknown !model form",
+      [invalid, "llama3"] => "Unknown !model form",
+      ["add", "testprov", "m2", "--context=#{invalid}"] => "Error: --context must be a positive integer."
+    }.each do |args, expected|
+      reset_out
+      handler.call(args, ctx)
+      assert_includes @out.string, expected, "#{args.inspect} must refuse cleanly: #{@out.string.inspect}"
+    end
+  end
+
+  # Issue #982: the !provider add-model --context= suffix goes through
+  # the same delete_prefix extraction, so an invalid suffix is refused
+  # instead of raising from split before parse_context_limit runs.
+  def test_provider_add_model_refuses_invalid_context_flag_without_raising
+    reset_out
+    @shell.execute_input("!provider add testprov openai https://api.example.com/v1")
+    assert_includes @out.string, "Successfully added provider 'testprov'", @out.string
+
+    @shell.agent_caller = false
+    ctx = Rubik::REPL::CommandContext.new(@shell)
+    handler = @shell.commands["provider"][:handler]
+    invalid = "4096\xFF".dup.force_encoding("UTF-8")
+
+    reset_out
+    handler.call(["add-model", "testprov", "m2", "--context=#{invalid}"], ctx)
+    assert_includes @out.string, "Error: --context must be a positive integer.", @out.string
   end
 
   def test_mcp_unknown_servers_report_not_found

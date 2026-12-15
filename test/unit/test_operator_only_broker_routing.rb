@@ -382,6 +382,31 @@ class TestOperatorOnlyBrokerRouting < Minitest::Test
     assert_empty broker_records
   end
 
+  # Issue #982: the subcommand is normalized before the gate, so an
+  # NBSP-padded "list" is the same read-only listing — ungated, broker
+  # never consulted — instead of taking the broker-checked path.
+  def test_model_gate_nbsp_padded_list_stays_ungated
+    set_policy("auto", [])
+    ctx = agent_ctx
+    reset_out
+    model_handler.call(["\u00A0list\u00A0"], ctx)
+    refute_includes @out.string, "Security Error"
+    assert_includes @out.string, "Model Router Configuration"
+    assert_empty broker_records
+  end
+
+  # Issue #982: an invalid-encoding subcommand normalizes to missing
+  # ("") and is refused as an unknown form without consulting the
+  # broker or raising from a bare downcase ahead of the gate.
+  def test_model_gate_invalid_subcommand_refused_without_broker
+    set_policy("auto", [])
+    ctx = agent_ctx
+    reset_out
+    model_handler.call(["x\xFF".dup.force_encoding("UTF-8")], ctx)
+    assert_includes @out.string, "Unknown !model form"
+    assert_empty broker_records
+  end
+
   def test_repl_permission_paths_never_reach_auto_select_fallback
     klass = Rubik::Tools::AskQuestionTool
     original = klass.instance_method(:auto_select_fallback)

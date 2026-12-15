@@ -131,6 +131,51 @@ class TestReplIssueFixes761 < Minitest::Test
     refute model_names_for("testprov").include?("\u00A0m3\u00A0")
   end
 
+  # Issue #982: the 3-arg !model context role, !model set role, !model
+  # route mode and the !model subcommands themselves route through
+  # ProviderKey.normalize, so NBSP-padded spellings take their branch
+  # instead of falling through to usage / an unknown form.
+  def test_model_context_accepts_nbsp_padded_role_and_limit
+    add_test_provider
+    reset_out
+    @shell.execute_input("!model add testprov m2 --context=4096")
+    assert_includes @out.string, "Added model 'm2' (4096 tokens)"
+    reset_out
+    @shell.execute_input("!model set fast testprov m2")
+    assert_includes @out.string, "Set model role 'fast' to testprov/m2", @out.string
+
+    reset_out
+    @shell.execute_input("!model context \"\u00A0fast\u00A0\" \"\u00A08192\u00A0\"")
+    assert_includes @out.string, "Updated context limit for fast model testprov/m2 to 8192 tokens", @out.string
+    spec = @config.provider_spec("testprov")["models"].find { |m| m["name"] == "m2" }
+    assert_equal 8192, spec["context_limit"]
+  end
+
+  def test_model_set_accepts_nbsp_padded_subcommand_and_role
+    add_test_provider
+    reset_out
+    @shell.execute_input("!model add testprov m2 --context=4096")
+    assert_includes @out.string, "Added model 'm2' (4096 tokens)"
+
+    reset_out
+    @shell.execute_input("!model \"\u00A0set\u00A0\" \"\u00A0fast\u00A0\" testprov m2")
+    assert_includes @out.string, "Set model role 'fast' to testprov/m2", @out.string
+    assert_equal "m2", @config.model_spec(:fast)["name"]
+  end
+
+  def test_model_route_accepts_nbsp_padded_subcommand_and_mode
+    reset_out
+    @shell.execute_input("!model \"\u00A0route\u00A0\" \"\u00A0manual\u00A0\"")
+    assert_includes @out.string, "Router mode set to manual", @out.string
+    assert_equal "manual", @config.fetch("router.mode")
+  end
+
+  def test_model_list_accepts_nbsp_padded_subcommand
+    reset_out
+    @shell.execute_input("!model \"\u00A0list\u00A0\"")
+    assert_includes @out.string, "Model Router Configuration", @out.string
+  end
+
   def test_provider_set_context_rejects_truncated_and_non_positive_limits
     add_test_provider
     ["12abc", "0", "-3"].each do |limit|
