@@ -123,7 +123,7 @@ module Rubik
           end
 
           expanded = @buffer_manager&.remove_allowed_dir(@path)
-          @sandbox_runner&.remove_allowed_dir(@path, rw: @rw)
+          @sandbox_runner&.remove_allowed_dir(@path)
 
           current_dirs.reject! { |d| File.expand_path(d.to_s, @effective_root) == expanded || d == @path }
           res = @config.set("workspace.allowed_external_dirs", current_dirs, persist: @scope)

@@ -58,6 +58,9 @@ module Rubik
             @allowed_dirs_config_touched = true
             reconfigure!
           end
+          # Write grants are read from config when the drivers are built, so
+          # an edit must rebuild them to reach the sandbox mounts.
+          @cleanups << @config.on_change("workspace.rw_allowed_dirs") { rebuild_drivers! }
         end
 
         @context.on_dispose { dispose } if @context.respond_to?(:on_dispose)
@@ -104,13 +107,19 @@ module Rubik
           end
           baseline = @baseline_allowed_dirs || []
           config_allowed = raw_allowed.map { |d| File.expand_path(d.to_s, @root_dir) }
-          config_allowed.delete(@revoking) if @revoking
           runtime_added = (@allowed_external_dirs - baseline) - config_allowed
           @allowed_external_dirs = (config_allowed + runtime_added).uniq
         end
         # Key untouched: construction baseline + runtime mutations stand —
         # an unrelated sandbox key (enabled, timeout…, 15) must not wipe dirs.
 
+        rebuild_drivers!
+      end
+
+      # Rebuild both drivers from the current grants. Config is read for the
+      # driver options only: the allowed-dir lists are taken as they are, so
+      # an explicit runtime removal cannot be undone by a config re-read.
+      def rebuild_drivers!
         @sandbox_enabled = sandbox_enabled?
         if @sandbox_enabled && Rubik::Storage::Layout.config_get(@config, "workspace.allow_external_writes", false)
           Rubik::Log.warn_once(:sandbox_external_writes, :security,
@@ -171,10 +180,17 @@ module Rubik
         writable.uniq
       end
 
-      def add_allowed_dir(path, rw: false) # rubocop:disable Naming/MethodParameterName
+      # `rw: nil` keeps the dir's current write mode, as in Buffer::Manager; an
+      # explicit flag is authoritative, so a read-only grant downgrades an
+      # earlier writable one.
+      def add_allowed_dir(path, rw: nil) # rubocop:disable Naming/MethodParameterName -- rw: bilinçli kisa kwarg
         expanded = File.expand_path(path.to_s, @root_dir)
         @allowed_external_dirs << expanded unless @allowed_external_dirs.include?(expanded)
-        @rw_allowed_dirs << expanded if rw && !@rw_allowed_dirs.include?(expanded)
+        if rw
+          @rw_allowed_dirs << expanded unless @rw_allowed_dirs.include?(expanded)
+        elsif rw == false
+          @rw_allowed_dirs.delete(expanded)
+        end
         expanded
       end
 
@@ -185,21 +201,18 @@ module Rubik
       def register_scratch_dir(path)
         expanded = add_allowed_dir(path, rw: true)
         @scratch_dir = expanded
-        reconfigure!
+        rebuild_drivers!
         expanded
       end
 
-      def remove_allowed_dir(path, rw: nil) # rubocop:disable Naming/MethodParameterName
+      # Revocation is absolute: the read mount and any write grant both end.
+      def remove_allowed_dir(path)
         expanded = File.expand_path(path.to_s, @root_dir)
         @allowed_external_dirs.delete(expanded)
         @rw_allowed_dirs.delete(expanded)
-        @scratch_dir = nil if Rubik::Platform.path_equal?(@scratch_dir, expanded)
-        _ = rw # revocation is absolute; the flag mirrors the caller's add-side argument
-        @revoking = expanded # keep the config-side reconfigure from restoring a just-revoked dir
-        reconfigure!
+        @scratch_dir = nil if @scratch_dir && Rubik::Platform.path_equal?(@scratch_dir, expanded)
+        rebuild_drivers!
         expanded
-      ensure
-        @revoking = nil
       end
 
       def verify_chdir_safety!(chdir)

@@ -59,12 +59,12 @@ class TestWorkspaceApproval < Minitest::Test
       @calls = []
     end
 
-    def add_allowed_dir(path, rw: false) # rubocop:disable Naming/MethodParameterName
+    def add_allowed_dir(path, rw: nil) # rubocop:disable Naming/MethodParameterName
       @calls << [:add, path, rw]
     end
 
-    def remove_allowed_dir(path, rw: nil) # rubocop:disable Naming/MethodParameterName
-      @calls << [:remove, path, rw]
+    def remove_allowed_dir(path)
+      @calls << [:remove, path]
     end
 
     def reconfigure!
@@ -221,7 +221,7 @@ class TestWorkspaceApproval < Minitest::Test
     approval.remove_allowed_dir!
 
     assert_includes buffer_manager.calls, [:remove_allowed_dir, extra_path]
-    assert_includes sandbox.calls, [:remove, extra_path, true]
+    assert_includes sandbox.calls, [:remove, extra_path]
     remaining, = config2.stored["workspace.allowed_external_dirs"]
     assert_empty remaining
     assert_includes @out.string, "[Rubik::Allow] Removed allowed external directory: #{extra_path}"

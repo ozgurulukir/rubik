@@ -220,6 +220,44 @@ class TestSecurityIssue1007 < Minitest::Test
     refute_includes runner.writable_allowed_paths, granted
   end
 
+  def test_read_only_grant_downgrades_an_earlier_write_grant
+    runner = Rubik::Sandbox::Runner.new(root_dir: @tmp)
+    granted = File.join(@tmp, "granted")
+
+    runner.add_allowed_dir(granted, rw: true)
+    runner.add_allowed_dir(granted)
+    assert_includes runner.writable_allowed_paths, granted, "a grant without a flag keeps the current mode"
+
+    runner.add_allowed_dir(granted, rw: false)
+    refute_includes runner.writable_allowed_paths, granted
+  end
+
+  def test_revoking_a_config_write_grant_rebuilds_the_drivers
+    cfg = Rubik::Config.new(root_dir: @tmp, home_dir: File.join(@tmp, "home"))
+    runner = Rubik::Sandbox::Runner.new(root_dir: @tmp, config: cfg)
+    granted = File.join(@tmp, "granted")
+
+    cfg.set("workspace.rw_allowed_dirs", [granted])
+    assert_includes runner.host_driver.options[:writable_dirs], granted
+
+    cfg.set("workspace.rw_allowed_dirs", [])
+    refute_includes runner.host_driver.options[:writable_dirs], granted
+  end
+
+  def test_revoked_dir_stays_revoked_while_config_still_lists_it
+    cfg = Rubik::Config.new(root_dir: @tmp, home_dir: File.join(@tmp, "home"))
+    runner = Rubik::Sandbox::Runner.new(root_dir: @tmp, config: cfg)
+    listed = File.join(@tmp, "listed")
+    cfg.set("workspace.allowed_external_dirs", [listed])
+
+    runner.add_allowed_dir(listed, rw: true)
+    runner.remove_allowed_dir(listed)
+
+    refute_includes runner.allowed_paths, listed
+    refute_includes runner.host_driver.options[:allowed_dirs], listed
+    refute_includes runner.host_driver.options[:writable_dirs], listed
+  end
+
   def test_temp_dir_boundary_seeds_runner_writable_dir_and_revokes_it
     cfg = Rubik::Config.new(root_dir: @tmp, home_dir: File.join(@tmp, "home"))
     runner = Rubik::Sandbox::Runner.new(root_dir: @tmp, config: cfg)
