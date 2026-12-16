@@ -11,10 +11,11 @@ module Rubik
       # cannot trigger catastrophic backtracking (CodeQL ReDoS).
       GO_DIAGNOSTIC = /^(\S+?):(\d+):(\d+):(.*)$/m
 
-      # Ruby's "file:line: message" header. The path is split from the right
-      # so a Windows drive qualifier (`C:/src/foo.rb`) or any other colon in
-      # the path stays intact — a negated character class cannot express that.
-      RUBY_SYNTAX_LOCATION = /:(\d+): (syntax error, unexpected .*)\z/
+      # Ruby's "file:line: message" header is split by scanning for the
+      # marker instead of a regex: a `:(\d+): (….*)\z` pattern backtracks
+      # across repeated ":9: syntax error, unexpected " fragments in
+      # compiler output (CodeQL ReDoS).
+      SYNTAX_ERROR_MARKER = ": syntax error, unexpected "
 
       def self.parse(output, lang = :unknown)
         new.parse(output, lang)
@@ -75,15 +76,22 @@ module Rubik
         entries
       end
 
-      # Split the header at the LAST ":line: syntax error" separator, leaving
-      # every earlier colon (notably a Windows drive) inside the file path.
-      # Anchoring the message tail keeps the scan linear even for a
-      # colon-heavy path (CodeQL ReDoS).
+      # Split at the FIRST ":digits: syntax error" header, leaving every
+      # earlier colon (notably a Windows drive) inside the file path. A
+      # single forward scan is linear even for a message with thousands of
+      # repeated location-like fragments (CodeQL ReDoS).
       def ruby_syntax_location_parts(line)
-        m = RUBY_SYNTAX_LOCATION.match(line)
-        return nil unless m && m[1].length.positive?
+        cursor = 0
+        while (colon = line.index(":", cursor))
+          digits_end = colon + 1
+          digits_end += 1 while digits_end < line.length && line.getbyte(digits_end).between?(48, 57)
+          if digits_end > colon + 1 && line[digits_end, SYNTAX_ERROR_MARKER.length] == SYNTAX_ERROR_MARKER
+            return [line[0...colon], line[(colon + 1)...digits_end], line[(digits_end + 1)..]]
+          end
 
-        [m.pre_match, m[1], m[2]]
+          cursor = colon + 1
+        end
+        nil
       end
 
       # Minitest failure headers are "[path:line]:"-shaped. String scans keep

@@ -27,6 +27,17 @@ class TestDiagnosticsParser < Minitest::Test
     assert_includes e.message, "unexpected end-of-input"
   end
 
+  def test_parse_ruby_syntax_error_survives_repeated_location_fragments
+    line = "a#{':9: syntax error, unexpected ' * 5_000}end-of-input"
+
+    entries = Rubik::Diagnostics::Parser.parse(line, :ruby)
+
+    assert_equal 1, entries.size
+    assert_equal "a", entries.first.file
+    assert_equal 9, entries.first.line
+    assert_includes entries.first.message, "end-of-input"
+  end
+
   def test_parse_go_undefined_error
     stderr = "main.go:10:5: undefined: my_var"
     entries = Rubik::Diagnostics::Parser.parse(stderr, :go)
