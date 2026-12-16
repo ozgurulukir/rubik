@@ -14,6 +14,19 @@ class TestDiagnosticsParser < Minitest::Test
     assert_equal :syntax, e.category
   end
 
+  def test_parse_ruby_syntax_error_with_windows_drive_path
+    stderr = "C:/src/foo.rb:12: syntax error, unexpected end-of-input"
+
+    entries = Rubik::Diagnostics::Parser.parse(stderr, :ruby)
+
+    assert_equal 1, entries.size
+    e = entries.first
+    assert_equal "C:/src/foo.rb", e.file, "the drive qualifier must stay in the file path"
+    assert_equal 12, e.line
+    assert_equal :syntax, e.category
+    assert_includes e.message, "unexpected end-of-input"
+  end
+
   def test_parse_go_undefined_error
     stderr = "main.go:10:5: undefined: my_var"
     entries = Rubik::Diagnostics::Parser.parse(stderr, :go)
@@ -69,6 +82,24 @@ class TestDiagnosticsParser < Minitest::Test
     assert_equal 9, e.col
     assert_equal "E0382", e.code
     assert_equal :type, e.category
+  end
+
+  def test_parse_rust_header_only_errors_are_kept_and_merged_with_later_location
+    stderr = "error: could not compile `x`\nerror[E0308]: mismatched types\n  --> src/main.rs:7:12\n"
+
+    entries = Rubik::Diagnostics::Parser.parse(stderr, :rust)
+
+    assert_equal 2, entries.size, "neither the summary header nor the coded error may be lost"
+    summary, coded = entries
+    assert_nil summary.file, "a header with no location stays location-less"
+    assert_equal "could not compile `x`", summary.message
+    assert_equal :error, summary.severity
+    assert_equal :type, summary.category
+    assert_equal "src/main.rs", coded.file, "the following location line must merge into the coded error"
+    assert_equal 7, coded.line
+    assert_equal 12, coded.col
+    assert_equal "E0308", coded.code
+    assert_equal "mismatched types", coded.message
   end
 
   def test_parse_rust_survives_repetition_flood_in_location_line

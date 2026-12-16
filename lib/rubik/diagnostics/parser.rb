@@ -11,6 +11,11 @@ module Rubik
       # cannot trigger catastrophic backtracking (CodeQL ReDoS).
       GO_DIAGNOSTIC = /^(\S+?):(\d+):(\d+):(.*)$/m
 
+      # Ruby's "file:line: message" header. The path is split from the right
+      # so a Windows drive qualifier (`C:/src/foo.rb`) or any other colon in
+      # the path stays intact — a negated character class cannot express that.
+      RUBY_SYNTAX_LOCATION = /:(\d+): (syntax error, unexpected .*)\z/
+
       def self.parse(output, lang = :unknown)
         new.parse(output, lang)
       end
@@ -48,8 +53,9 @@ module Rubik
         entries = []
         lines = text.lines
         lines.each_with_index do |line, idx|
-          if (m = line.match(/\A([^:]+):(\d+): (syntax error, unexpected .*)\z/))
-            entries << Entry.new(file: m[1], line: m[2], message: m[3], category: :syntax, raw_text: line)
+          if (parts = ruby_syntax_location_parts(line))
+            file, line_no, message = parts
+            entries << Entry.new(file: file, line: line_no, message: message, category: :syntax, raw_text: line)
           elsif (m = line.match(/\Aruby:\s+(\S+):(\d+):\s+syntax errors? found\b/i))
             # Ruby 3.4+ ruby -c emits a annotated multi-line diagnostic whose
             # first line names the file and line; keep it as one syntax entry.
@@ -67,6 +73,17 @@ module Rubik
           end
         end
         entries
+      end
+
+      # Split the header at the LAST ":line: syntax error" separator, leaving
+      # every earlier colon (notably a Windows drive) inside the file path.
+      # Anchoring the message tail keeps the scan linear even for a
+      # colon-heavy path (CodeQL ReDoS).
+      def ruby_syntax_location_parts(line)
+        m = RUBY_SYNTAX_LOCATION.match(line)
+        return nil unless m && m[1].length.positive?
+
+        [m.pre_match, m[1], m[2]]
       end
 
       # Minitest failure headers are "[path:line]:"-shaped. String scans keep
@@ -114,11 +131,16 @@ module Rubik
 
         text.each_line do |line|
           if (m = line.match(/^error(?:\[(E\d+)\])?:[ \t]*(\S.*)?$/))
-            current_error = { code: m[1], message: m[2].to_s.strip, category: :type, severity: :error }
+            # rustc emits summary headers ("could not compile `x`") that have
+            # no following location. Keep each header as its own entry so a
+            # later `-->` can fill in the location without losing the error.
+            current_error = rust_error_header(m, line, :type, :error)
+            entries << current_error[:entry]
           elsif (m = line.match(/^warning(?:\[(\w+)\])?:[ \t]*(\S.*)?$/))
-            current_error = { code: m[1], message: m[2].to_s.strip, category: :lint, severity: :warning }
+            current_error = rust_error_header(m, line, :lint, :warning)
+            entries << current_error[:entry]
           elsif current_error && (m = line.match(/-->\s*+([^:\s]++):(\d++):(\d++)/))
-            entries << Entry.new(
+            located = Entry.new(
               file: m[1],
               line: m[2],
               col: m[3],
@@ -126,12 +148,32 @@ module Rubik
               code: current_error[:code],
               message: current_error[:message],
               category: current_error[:category],
-              raw_text: line
+              raw_text: current_error[:raw_text]
             )
+            index = entries.rindex(current_error[:entry])
+            index ? entries[index] = located : entries << located
             current_error = nil
           end
         end
         entries
+      end
+
+      # Build a rustc header record. The Entry is installed in the result
+      # list immediately; a following location line replaces that same slot
+      # with a located Entry (see #parse_rust). Header and entry share one
+      # message computation so a deferred location never changes the payload.
+      def rust_error_header(match, line, category, severity)
+        message = match[2].to_s.strip
+        code = match[1]
+        header = Entry.new(code: code, message: message, category: category, severity: severity, raw_text: line)
+        {
+          code: code,
+          message: message,
+          category: category,
+          severity: severity,
+          raw_text: line,
+          entry: header
+        }
       end
 
       def parse_zig_c(text)
