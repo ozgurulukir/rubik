@@ -76,10 +76,8 @@ class TestStorageStoreReliability < Minitest::Test
     assert_equal({ "note" => 1 }, snapshot["projects"][@store.project]["entity_counts"])
   end
 
-  # Issue #811 step 5: documented recovery rule for a crash between the
-  # meta/records/index writes. A crash after save_meta but before write_records
-  # leaves meta ahead of the rows; the next put re-derives counts from the
-  # record set (SSOT) so the gap heals without compounding.
+  # The allocator cursor commits before rows, so a crash between the two writes
+  # leaves counts behind the rows; the next put re-derives them from disk.
   def test_crash_between_meta_and_records_heals_counts_on_next_put
     original = Rubik::Platform.method(:atomic_write)
     records_path = Rubik::Storage::Layout.entities_path(@store.project_dir, "note")
@@ -103,9 +101,7 @@ class TestStorageStoreReliability < Minitest::Test
     assert_equal "after recovery", restarted.list(type: "note").first["title"]
   end
 
-  # Issue #1011: a crash between the meta and records writes must never
-  # expose counts ahead of committed rows. The pre-commit meta carries only
-  # the allocator cursor; readers derive counts from the rows themselves.
+  # A crash before rows land must not publish counts for uncommitted rows.
   def test_crash_between_meta_and_records_never_publishes_ahead_counts
     original = Rubik::Platform.method(:atomic_write)
     records_path = Rubik::Storage::Layout.entities_path(@store.project_dir, "note")
@@ -134,8 +130,7 @@ class TestStorageStoreReliability < Minitest::Test
     assert_equal({ "note" => 1 }, snapshot["projects"][restarted.project]["entity_counts"])
   end
 
-  # Issue #1011: a pre-existing inflated counter (hand edit / older crash)
-  # must not be projected by readers or survive the next write.
+  # Readers and the next write derive counts from rows, not a stale counter.
   def test_stale_counts_are_derived_from_rows_before_readers_project_them
     @store.put(type: "note", title: "one")
     meta_path = Rubik::Storage::Layout.meta_path(@store.project_dir)
@@ -148,6 +143,25 @@ class TestStorageStoreReliability < Minitest::Test
     @store.put(type: "note", title: "two")
     meta = JSON.parse(File.read(meta_path))
     assert_equal({ "note" => 2 }, meta["counts"])
+  end
+
+  def test_put_parses_each_untouched_record_file_at_most_once
+    @store.put(type: "note", title: "note-0")
+    @store.put(type: "goal", title: "goal-0")
+    @store.put(type: "memory", title: "memory-0")
+    @store.instance_variable_set(:@records_cache, {})
+
+    parse_counts = Hash.new(0)
+    @store.define_singleton_method(:parse_records_file) do |path|
+      parse_counts[File.basename(path)] += 1
+      super(path)
+    end
+
+    @store.put(type: "note", title: "note-1")
+
+    ["goal", "memory"].each do |untouched|
+      assert_equal 1, parse_counts["#{untouched}.jsonl"], "an untouched file must be parsed once with a cold cache"
+    end
   end
 
   def test_corrupt_meta_is_quarantined_and_logged_before_a_rewrite
