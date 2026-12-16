@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../errors"
+require_relative "../log"
 
 module Rubik
   module AST
@@ -255,12 +256,52 @@ module Rubik
 
       private
 
-      # Caller must hold @mutex. outline_for does the (disk-reading) extraction
-      # outside the lock and only merges the finished result through here.
+      # Source identity is size plus mtime; a changed file invalidates results
+      # parsed before the change (issue #1005).
+      def _source_stamp(file_path)
+        stat = File.stat(file_path)
+        [stat.mtime, stat.size]
+      rescue SystemCallError, TypeError
+        nil
+      end
+
+      # Caller holds @mutex. Discard a result whose source changed while it was
+      # parsed; only a current result may merge and update freshness bookkeeping.
+      def _merge_with_freshness(file_path, result, observed_stamp:, content_authoritative:)
+        key = _file_key_unlocked(file_path)
+        current_stamp = _source_stamp(file_path)
+        unless content_authoritative || observed_stamp.nil? || observed_stamp == current_stamp
+          Rubik::Log.debug(:ast, "discarded stale extraction for #{key}; source changed during parse")
+          return _get_file_symbols_unlocked(key).dup
+        end
+
+        clean_empty = result.status == :ok && result.symbols.empty?
+        @empty_outlines.delete(key) unless clean_empty
+        merged = _merge_extraction_result_unlocked(file_path, result)
+        @file_versions[key] += 1
+        @empty_outlines[key] = current_stamp if clean_empty && merged.empty?
+        merged
+      end
+
+      # Caller holds @mutex. A memo is valid only for a clean empty extraction
+      # of the current source; failed or partial results stay visible.
+      def _empty_outline_memo_stale?(file_path)
+        key = _file_key_unlocked(file_path)
+        return true unless @empty_outlines.key?(key)
+
+        status = _get_extraction_status_unlocked(file_path)
+        if [:failed, :partial].include?(status)
+          @empty_outlines.delete(key)
+          return true
+        end
+
+        @empty_outlines[key] != _source_stamp(file_path)
+      end
+
+      # Caller must hold @mutex. Extraction itself runs outside the lock.
       def _merge_extraction_result_unlocked(file_path, result)
-        # The canonical key keeps a file's identity stable when it is later
-        # re-indexed through a relative, absolute, or symlinked spelling.
-        stored_key = @lookup_index.canonical_or_self(file_path)
+        # The canonical key keeps a file's identity stable across path spellings.
+        stored_key = _file_key_unlocked(file_path)
         @extraction_status[stored_key] = result.status
         @extraction_source[stored_key] = result.source
 
