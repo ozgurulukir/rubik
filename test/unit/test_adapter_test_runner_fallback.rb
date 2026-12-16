@@ -40,6 +40,37 @@ class TestAdapterTestRunnerFallback < Minitest::Test
     assert_equal ["cargo nextest run", "cargo test"], runs, "exactly one fallback retry with the next candidate"
   end
 
+  def test_missing_plugin_runner_exhausts_all_candidates_until_one_works
+    runs = []
+    with_runner_stub(["cargo nextest run", "cargo llvm-cov nextest", "cargo test"],
+                     runner: lambda { |cmd|
+                       runs << cmd
+                       (cmd == "cargo test" ? CARGO_PASS : NEXTFAIL).dup
+                     }) do
+      res = @adapter.run_tests("/tmp/whatever")
+      assert res[:ok], "the third candidate must be reached and decide the outcome"
+      assert_includes res[:output], "[Test runner fallback]"
+      assert_includes res[:output], "cargo test"
+    end
+    assert_equal ["cargo nextest run", "cargo llvm-cov nextest", "cargo test"], runs,
+                 "every missing candidate must be tried before giving up"
+  end
+
+  def test_missing_plugin_runner_reports_all_dead_end_attempts
+    runs = []
+    with_runner_stub(["cargo nextest run", "cargo llvm-cov nextest"], runner: lambda { |cmd|
+      runs << cmd
+      NEXTFAIL.dup
+    }) do
+      res = @adapter.run_tests("/tmp/whatever")
+      refute res[:ok]
+      assert_includes res[:output], "[Test runner fallback]"
+      assert_includes res[:output], "cargo llvm-cov nextest"
+      assert_equal :missing_binary, res[:diagnostic].category
+    end
+    assert_equal ["cargo nextest run", "cargo llvm-cov nextest"], runs
+  end
+
   def test_genuine_test_failure_never_triggers_a_fallback
     failure = {
       ok: false, exit_code: 1, stdout: "3 runs, 1 assertions, 1 failures", stderr: "",

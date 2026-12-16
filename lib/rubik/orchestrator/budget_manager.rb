@@ -38,6 +38,8 @@ module Rubik
         true
       end
 
+      # Ceiling precedence lives in ContextCompactor: config > per-call > default;
+      # the hard context_limit is never configurable and reserved tokens precede the floor (#1008).
       def evaluate_context_compaction!
         project_goal_ledger_observations! if @deps.respond_to?(:goal_mode?) && @deps.goal_mode?
 

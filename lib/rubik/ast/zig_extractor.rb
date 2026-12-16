@@ -75,7 +75,7 @@ module Rubik
           i += 1
         end
 
-        symbols
+        share_body_source(symbols)
       end
 
       private

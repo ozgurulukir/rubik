@@ -106,6 +106,66 @@ class TestContextCompactorAndTruncation < Minitest::Test
     assert_equal 1_024, low_ceiling
   end
 
+  # The floor keeps a positive input budget when a tiny hard limit is exceeded (#1008).
+  def test_effective_input_ceiling_floor_may_exceed_a_tiny_hard_limit
+    ceiling = Rubik::Prompt::ContextCompactor.effective_input_ceiling(
+      context_limit: 500, max_output_tokens: 4096, safety_margin: 1024
+    )
+    assert_equal Rubik::Prompt::ContextCompactor::MIN_INPUT_CEILING, ceiling
+    assert_operator ceiling, :>, 500
+  end
+
+  # Both entry points share config > per-call > default precedence (#1008).
+  def test_max_tokens_ratio_precedence_for_needs_compaction
+    history = Array.new(20) { |i| { role: (i.even? ? "user" : "assistant"), content: "y" * 2000 } }
+    args = { context_limit: 20_000, max_output_tokens: 0, safety_margin: 0 }
+
+    refute Rubik::Prompt::ContextCompactor.needs_compaction?(history, **args)
+    assert Rubik::Prompt::ContextCompactor.needs_compaction?(history, **args, max_tokens_ratio: 0.1)
+    refute Rubik::Prompt::ContextCompactor.needs_compaction?(history, **args, max_tokens_ratio: 0.1, config: { "max_tokens_ratio" => 0.9 })
+  end
+
+  def test_max_tokens_ratio_precedence_for_compact_history
+    history = Array.new(20) { |i| { role: (i.even? ? "user" : "assistant"), content: "y" * 2000 } }
+    args = { context_limit: 20_000, max_output_tokens: 0, safety_margin: 0 }
+
+    default = Rubik::Prompt::ContextCompactor.compact_history(history, **args)
+    assert_equal history.size, default.size
+
+    per_call = Rubik::Prompt::ContextCompactor.compact_history(history, **args, max_tokens_ratio: 0.1)
+    assert_operator per_call.size, :<, history.size
+
+    configured = Rubik::Prompt::ContextCompactor.compact_history(history, **args, max_tokens_ratio: 0.1, config: { "max_tokens_ratio" => 0.9 })
+    assert_equal history.size, configured.size
+  end
+
+  # A hard context limit bounds both entry points regardless of configured budget (#1008).
+  def test_hard_context_limit_wins_over_configured_budget
+    history = Array.new(20) { |i| { role: (i.even? ? "user" : "assistant"), content: "y" * 2000 } }
+    cfg = { "max_tokens_ratio" => 1.0, "max_output_tokens" => 0, "safety_margin_tokens" => 0 }
+
+    assert Rubik::Prompt::ContextCompactor.needs_compaction?(history, context_limit: 2_000, config: cfg)
+    compacted = Rubik::Prompt::ContextCompactor.compact_history(history, context_limit: 2_000, config: cfg)
+    assert_operator compacted.size, :<, history.size
+  end
+
+  # Issue #1008: explicit ceiling precedence is config > per-call > default,
+  # while the hard context_limit is never overridden by configuration.
+  def test_budget_ceiling_precedence_config_over_call_over_default
+    assert_equal 9_000, Rubik::Prompt::ContextCompactor.effective_input_ceiling(
+      context_limit: 20_000, max_output_tokens: 9_000, safety_margin: 2_000
+    )
+
+    history = [{ role: "user", content: "x" * 10_000 }]
+    # A huge configured output budget lowers the effective input ceiling,
+    # so compaction is required even with a generous per-call keyword.
+    cfg = { "max_output_tokens" => 18_000 }
+    assert Rubik::Prompt::ContextCompactor.needs_compaction?(
+      history, context_limit: 20_000, max_output_tokens: 1_000, config: cfg
+    )
+    refute Rubik::Prompt::ContextCompactor.needs_compaction?(history, context_limit: 100_000, config: cfg)
+  end
+
   def test_needs_compaction
     short_history = [
       { role: "system", content: "Short system prompt" },

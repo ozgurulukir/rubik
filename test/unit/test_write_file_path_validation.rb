@@ -81,6 +81,20 @@ class TestWriteFilePathValidation < Minitest::Test
     assert Rubik::Buffer::PathValidator.valid?("/tmp/allowed/root/file.rb")
   end
 
+  # Shape validity never implies an authorization decision.
+  def test_shape_gate_boundaries_do_not_authorize_paths
+    ["../", "C:/tmp/x.rb", "C:\\tmp\\x.rb", "/tmp/allowed/root/file.rb"].each do |path|
+      assert Rubik::Buffer::PathValidator.valid?(path), "#{path.inspect} is shape-valid by design"
+    end
+
+    refute Rubik::Buffer::PathValidator.valid?("..")
+    refute Rubik::Buffer::PathValidator.valid?(".")
+    refute Rubik::Buffer::PathValidator.contained_relative?("..")
+    refute Rubik::Buffer::PathValidator.contained_relative?("../secret.rb")
+    refute Rubik::Buffer::PathValidator.contained_relative?("C:/tmp/x.rb")
+    assert Rubik::Buffer::PathValidator.contained_relative?("lib/app.rb")
+  end
+
   def test_validator_rejects_null_byte
     refute Rubik::Buffer::PathValidator.valid?("file\0.rb")
   end

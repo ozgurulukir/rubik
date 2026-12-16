@@ -74,10 +74,18 @@ module Rubik
           bwrap_cmd.push("--tmpfs", tmpfs_dest)
           bwrap_cmd.push("--bind", workspace, workspace)
 
+          # Only the working tree and granted roots are writable.
+          writable = Array(@options[:writable_dirs]).map { |d| File.expand_path(d.to_s) }
+          writable << workspace
+          writable << @options[:chdir] if @options[:chdir] && @options[:chdir] != Dir.pwd
+          writable.map! { |d| File.expand_path(d.to_s) }.uniq!
           if @options[:allowed_dirs]
             Array(@options[:allowed_dirs]).each do |dir|
               expanded = File.expand_path(dir.to_s)
-              bwrap_cmd.push("--bind", expanded, expanded) if File.directory?(expanded)
+              next unless File.directory?(expanded)
+
+              flag = writable_mount?(expanded, writable) ? "--bind" : "--ro-bind"
+              bwrap_cmd.push(flag, expanded, expanded)
             end
           end
 

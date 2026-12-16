@@ -3,7 +3,7 @@
 require_relative "../test_helper"
 require "rubik/llm/failover_provider"
 require "rubik/llm/circuit_breaker"
-require "rubik/llm/provider"
+require "rubik/llm/profiles"
 
 # Issue #890: failover only on transient errors after the retry budget,
 # never mid-stream, never on permanent errors; breaker-open skips.
@@ -193,6 +193,46 @@ class TestLLMFailover < Minitest::Test
     assert_equal "gpt-5", opts[:model], "per-attempt dup must leave the caller's opts untouched"
   end
 
+  # Issue #1008: the primary's :max_completion_tokens is re-expressed under
+  # the target provider's declared wire name, for every supported spelling.
+  def test_fallback_normalizes_output_limit_to_target_token_param
+    ["max_tokens", "max_output_tokens"].each do |token_param|
+      breaker = Rubik::LLM::CircuitBreaker.new(threshold: 3)
+      primary = FakeProvider.new(:transient)
+      fallback = FakeProvider.new(:ok, capabilities: Rubik::LLM::Capabilities.new(token_param: token_param))
+      decorator = Rubik::LLM::FailoverProvider.new(
+        primary: primary, primary_key: "primary",
+        fallbacks: [["fallback", fallback]], circuit_breaker: breaker
+      )
+
+      decorator.complete([{ role: "user", content: "hi" }], { max_completion_tokens: 1_234 })
+
+      opts = fallback.received_opts.fetch(0)
+      assert_equal 1_234, opts[token_param.to_sym], "target #{token_param} must carry the explicit limit"
+      refute opts.key?(:max_completion_tokens), "primary spelling must not reach the fallback"
+      refute opts.key?("max_completion_tokens"), "string spelling must not reach the fallback"
+    end
+  end
+
+  # Both spellings may arrive from different middleware layers; neither may
+  # survive into the fallback's wire options (#1008).
+  def test_fallback_drops_both_spellings_of_primary_limit
+    breaker = Rubik::LLM::CircuitBreaker.new(threshold: 3)
+    fallback = FakeProvider.new(:ok)
+    decorator = Rubik::LLM::FailoverProvider.new(
+      primary: FakeProvider.new(:transient), primary_key: "primary",
+      fallbacks: [["fallback", fallback]], circuit_breaker: breaker
+    )
+
+    decorator.complete([{ role: "user", content: "hi" }],
+                       { max_completion_tokens: 1_234, "max_completion_tokens" => 5_678 })
+
+    opts = fallback.received_opts.fetch(0)
+    assert_equal 1_234, opts[:max_tokens], "symbol spelling wins when both are present"
+    refute opts.key?(:max_completion_tokens)
+    refute opts.key?("max_completion_tokens"), "string spelling must be deleted even after a symbol hit"
+  end
+
   def test_transient_standard_error_fails_over
     decorator, _primary, fallback, breaker = build(:transient_stdlib)
     res = decorator.complete([{ role: "user", content: "hi" }])
@@ -346,5 +386,36 @@ class TestLLMFailover < Minitest::Test
 
     refute_same first, registry.circuit_breaker
     assert_equal 7, registry.circuit_breaker.threshold
+  end
+
+  # Breaker doubles that hide the capability must still get the failure signal (#1008).
+  class CapabilityHiddenBreaker
+    attr_reader :events
+
+    def initialize
+      @events = []
+    end
+
+    def open?(_key) = false
+    def record_success(key) = @events << [:success, key]
+    def record_failure(key) = @events << [:failure, key]
+    def record_permanent_failure(key) = @events << [:permanent, key]
+
+    def respond_to?(name, ...)
+      return false if name == :record_permanent_failure
+
+      super
+    end
+  end
+
+  def test_permanent_failure_is_recorded_without_capability_probe
+    breaker = CapabilityHiddenBreaker.new
+    decorator = Rubik::LLM::FailoverProvider.new(
+      primary: FakeProvider.new(:transient), primary_key: "primary",
+      fallbacks: [["fallback", FakeProvider.new(:nontransient_stdlib)]], circuit_breaker: breaker
+    )
+
+    assert_raises(ArgumentError) { decorator.complete([{ role: "user", content: "hi" }]) }
+    assert_includes breaker.events, [:permanent, "fallback"]
   end
 end

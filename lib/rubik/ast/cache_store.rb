@@ -242,17 +242,27 @@ module Rubik
       # A rel_path read back from cache JSON is untrusted: confine it under
       # @root_dir so a tampered ".." or absolute entry cannot make the loader
       # stat/hash (and key symbols by) a file outside the project root.
-      def confined_path(rel_path)
+      # Confinement resolves both sides: symlinked roots stay usable,
+      # symlinked escapes fail closed (issue #1005).
+      # `resolved_root` lets a bulk caller resolve @root_dir once instead of
+      # paying a realpath walk per entry (see #resolve_root).
+      def confined_path(rel_path, resolved_root = resolve_root)
         full = File.expand_path(rel_path, @root_dir)
         prefix = @root_dir.end_with?(File::SEPARATOR) ? @root_dir : "#{@root_dir}#{File::SEPARATOR}"
         return nil unless full == @root_dir || full.start_with?(prefix)
+        return nil unless resolved_root
 
-        # Symlink-based escapes are deliberately out of scope here: resolving
-        # every entry with realpath makes warm cache loads slower than a cold
-        # scan and breaks the runtime capacity gate. Tracked as a follow-up.
-        full
+        # Same both-sides resolution as Platform.resolved_path_under?, with
+        # the parent side supplied by the caller.
+        resolved = Rubik::Platform.resolved_path(full, strict: true)
+        resolved && Rubik::Platform.path_under?(resolved, resolved_root) ? full : nil
       rescue ArgumentError, TypeError
         nil
+      end
+
+      # nil when the root cannot be resolved; every entry then fails closed.
+      def resolve_root
+        Rubik::Platform.resolved_path(@root_dir, strict: true)
       end
 
       def load_with_statuses
@@ -271,10 +281,15 @@ module Rubik
         result = {}
         statuses = {}
         sources = {}
+        rejected = 0
+        resolved_root = resolve_root
         data["files"].each do |rel_path, cached_info|
-          full_path = confined_path(rel_path)
-          next unless full_path
-          next unless valid_entry?(full_path, cached_info)
+          full_path = confined_path(rel_path, resolved_root)
+          unless full_path
+            rejected += 1
+            next
+          end
+          next unless source_matches_entry?(full_path, cached_info)
 
           symbols_raw = cached_info["symbols"] || []
           symbols = symbols_raw.map do |s|
@@ -311,6 +326,7 @@ module Rubik
           raw_source = cached_info["source"]
           sources[full_path] = raw_source.is_a?(String) ? raw_source.to_sym : :unknown
         end
+        Rubik::Log.warn(:ast, "cache load rejected #{rejected} path-confinement violation(s)") if rejected.positive?
 
         [result, statuses, sources]
       rescue JSON::ParserError, Errno::ENOENT, Errno::EACCES, TypeError, NoMethodError
@@ -325,6 +341,15 @@ module Rubik
 
         full_path = confined_path(file_path)
         return false unless full_path
+
+        source_matches_entry?(full_path, cached_info)
+      end
+      alias valid_cache_entry? valid_entry?
+
+      # Freshness of an already-confined path: size, mtime, and digest must
+      # still match the cached entry.
+      def source_matches_entry?(full_path, cached_info)
+        return false unless cached_info.is_a?(Hash)
         return false unless File.exist?(full_path) && File.file?(full_path)
 
         stat = File.stat(full_path)
@@ -357,7 +382,6 @@ module Rubik
         # one invalid entry, not a reason to rebuild the whole cache.
         false
       end
-      alias valid_cache_entry? valid_entry?
 
       def clear!
         target_path = cache_path

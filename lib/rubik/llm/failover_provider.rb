@@ -31,8 +31,13 @@ module Rubik
     # routed model/limits (:model, :context_limit, :max_tokens,
     # :max_output_tokens, :num_ctx) so the fallback instance's own
     # model and defaults apply instead of the primary's.
+    #
+    # An explicit per-call output limit crosses into the fallback re-keyed to
+    # the target's token_param; routed model/limit defaults do not (#1008).
     class FailoverProvider
       FALLBACK_OPTS_TO_DROP = [:model, :context_limit, :max_tokens, :max_output_tokens, :num_ctx].freeze
+      # Explicit per-call limit keys re-keyed to the target's token_param (#1008).
+      NORMALIZED_OUTPUT_LIMIT_KEYS = [:max_completion_tokens].freeze
 
       attr_reader :primary_key, :fallback_keys, :circuit_breaker
 
@@ -56,7 +61,7 @@ module Rubik
 
           delivered = false
           begin
-            result = provider.stream_chat(messages, attempt_opts(opts, primary: idx.zero?)) do |chunk|
+            result = provider.stream_chat(messages, attempt_opts(opts, primary: idx.zero?, provider: provider)) do |chunk|
               delivered = true
               block.call(chunk)
             end
@@ -73,6 +78,7 @@ module Rubik
             @circuit_breaker.record_failure(key) if transient
             last_error = e
             log_request_id(key, e)
+            record_permanent_failure(key) unless transient
             raise if delivered
 
             next_key = attempts[idx + 1]&.first
@@ -100,7 +106,7 @@ module Rubik
           end
 
           begin
-            result = provider.complete(messages, attempt_opts(opts, primary: idx.zero?))
+            result = provider.complete(messages, attempt_opts(opts, primary: idx.zero?, provider: provider))
             @circuit_breaker.record_success(key)
             return result
           rescue StandardError => e
@@ -108,6 +114,7 @@ module Rubik
             @circuit_breaker.record_failure(key) if transient
             last_error = e
             log_request_id(key, e)
+            record_permanent_failure(key) unless transient
             next_key = attempts[idx + 1]&.first
             # See #stream_chat: a permanent fallback error tries the next
             # fallback; a permanent primary error propagates.
@@ -158,18 +165,39 @@ module Rubik
         [[@primary_key, @primary]] + @fallbacks
       end
 
-      # Fresh hash per attempt; fallbacks shed the primary's routed
-      # model/limit keys (symbol and string spellings) so their own
-      # instance model/defaults apply.
-      def attempt_opts(opts, primary:)
+      # A definitive non-transient failure reopens a half-open circuit (#1008).
+      def record_permanent_failure(key)
+        @circuit_breaker.record_permanent_failure(key)
+      end
+
+      # Fallbacks shed the primary's routed model/limit keys (both spellings);
+      # an explicit output limit is re-keyed to the target's token_param (#1008).
+      def attempt_opts(opts, primary:, provider: nil)
         copy = (opts || {}).dup
         return copy if primary
 
+        explicit_limit = NORMALIZED_OUTPUT_LIMIT_KEYS.filter_map do |key|
+          symbol_value = copy.delete(key)
+          string_value = copy.delete(key.to_s)
+          symbol_value || string_value
+        end.first
         FALLBACK_OPTS_TO_DROP.each do |key|
           copy.delete(key)
           copy.delete(key.to_s)
         end
+        return copy if explicit_limit.nil?
+
+        param = provider_token_param(provider)
+        copy[param.to_sym] = explicit_limit
         copy
+      end
+
+      # Capabilities are the single source of truth for the wire name.
+      # A duck-typed fallback without capabilities uses max_tokens.
+      def provider_token_param(provider)
+        capabilities = provider.respond_to?(:capabilities) ? provider.capabilities : nil
+        param = capabilities.respond_to?(:token_param) ? capabilities.token_param : nil
+        param.to_s.empty? ? "max_tokens" : param.to_s
       end
 
       def transient_failure?(error)

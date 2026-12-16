@@ -4,22 +4,24 @@ module Rubik
   module AST
     class Symbol
       attr_reader :name, :kind, :file, :line_start, :line_end, :signature, :calls, :docstring
+      attr_accessor :shared_body_source
 
       # All string fields are scrubbed to valid UTF-8 at construction: a
       # broken-encoding source file must never leak invalid bytes into JSON
       # payloads (request bodies, cache writes) — they raise
       # JSON::GeneratorError far away from the read that caused them.
-      def initialize(name:, kind:, file:, line_start:, line_end:, signature: nil, calls: [], body: nil, docstring: nil, body_loader: nil)
+      def initialize(name:, kind:, file:, line_start:, line_end:, signature: nil, calls: [], body: nil, docstring: nil, body_loader: nil, shared_body_source: nil)
         scrub = self.class.method(:scrub_if_invalid)
         @name = scrub.call(name)
         @kind = kind.to_sym
-        @file = file
+        @file = scrub.call(file)
         @line_start = line_start
         @line_end = line_end
         @signature = scrub.call(signature || name)
         @calls = (calls || []).map { |c| scrub.call(c) }
         @body = scrub.call(body)
         @body_loader = body_loader
+        @shared_body_source = shared_body_source
         @docstring = scrub.call(docstring)
         @body_mutex = Mutex.new
       end
@@ -40,16 +42,33 @@ module Rubik
             @body_loader = nil
             @body = self.class.scrub_if_invalid(loader.call)
           end
+          if @body.nil? && @shared_body_source
+            source = @shared_body_source
+            @body = self.class.extract_shared_range(source, @line_start, @line_end)
+          end
           @body ||= self.class.read_source_range(@file, @line_start, @line_end) if @file && !@line_start.nil?
           @body
         end
       end
 
       def body_available?
-        return true if @body || @body_loader
+        return true if @body || @body_loader || @shared_body_source
         return false if @file.nil? || !File.exist?(@file)
 
         true
+      end
+
+      # Extract a body slice from the line array shared by one extraction,
+      # avoiding a source reread per symbol (issue #1005).
+      def self.extract_shared_range(lines, l_start, l_end)
+        return nil if lines.nil? || l_start.nil? || l_start < 1
+
+        source = lines.respond_to?(:lines) ? lines.lines : lines
+        s_idx = l_start - 1
+        e_idx = [(l_end || l_start) - 1, source.length - 1].min
+        return "" if e_idx < s_idx
+
+        scrub_if_invalid(source[s_idx..e_idx].join)
       end
 
       def self.read_source_range(file, l_start, l_end)

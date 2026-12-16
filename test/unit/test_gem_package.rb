@@ -52,6 +52,11 @@ class TestGemPackage < Minitest::Test
     [
       "lib/rubik.rb",
       "bin/rubik",
+      # Issue #1009: Windows launchers ship with the gem so the installed
+      # CLI is usable from cmd.exe and PowerShell too.
+      "bin/rubik.bat",
+      "bin/rubik.cmd",
+      "bin/rubik.ps1",
       "README.md",
       "LICENSE",
       "CHANGELOG.md",
@@ -60,9 +65,6 @@ class TestGemPackage < Minitest::Test
     ].each { |f| assert_includes contents, f, "package must ship #{f}" }
 
     [
-      "bin/rubik.bat",
-      "bin/rubik.cmd",
-      "bin/rubik.ps1",
       "rubik.gemspec",
       "test/unit/test_gem_package.rb"
     ].each { |f| refute_includes contents, f, "package must not ship #{f}" }
