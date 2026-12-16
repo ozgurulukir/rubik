@@ -6,6 +6,66 @@ commits, 2026-08-23 → 2026-10-09, see `git log`).
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.20.1] - 2026-12-16
+
+The robustness patch: the AST layer stopped caching failed parses as clean
+results and made failed parser acquisition retryable at batch boundaries,
+diagnostics and LSP document sync preserve Windows paths and reject stale
+pulls, the sandbox allowlist parses quoted arguments (and fails closed on
+backslashes), plugin installs roll back crash-safely, and the event bus
+keeps per-context unsubscribes across dispatcher swaps.
+
+### Fixed
+
+- **AST extraction, caching, and symbol serialization (issue #1005):**
+  unavailable Tree-Sitter results are no longer labelled `:ok` or cached as
+  authoritative clean parses; failed parser acquisition retries once per
+  indexing batch; cache confinement resolves both entry and root and fails
+  closed on symlink escapes; stale parses are discarded under the merge
+  lock; cache loads evict graph entries absent from the snapshot; empty
+  clean outlines are memoized instead of re-extracted; and all extractors
+  share one body-source line array so body reads stay linear rather than
+  quadratic.
+- **Diagnostics, LSP document sync, and runner fallback (issue #1006):**
+  Ruby syntax regex preserves Windows drive paths; rustc header-only
+  errors merge with later locations; `didChange` on unopened documents
+  falls back to `didOpen` so failed writes cannot delete content; pull
+  diagnostics carry a generation token checked at apply time so stale
+  pulls after restart are ignored; runner fallback exhausts all candidates.
+- **Security allowlist, credential scrub, and mount policy (issue #1007):**
+  quoted multi-word arguments parse as one argv token via `Shellwords`
+  (invalid quoting fails closed); child-process env scrubbing strips
+  suffix variants such as `MYTOKEN` while sparing names like `MONKEY`;
+  working-tree and sanctioned writable roots stay rw in docker/podman/bwrap
+  while other allowed roots mount read-only. Writable grants now reach
+  sandbox drivers, the `rw` flag is authoritative, and any argument carrying
+  a backslash is refused because quote context is lost after parsing.
+- **LLM failover limits, breaker, streaming, and compaction (issue #1008):**
+  `max_completion_tokens` normalizes to the fallback provider's declared
+  token parameter; a permanent error during a half-open trial reopens the
+  circuit immediately; streamed chunk assembly and context compaction edges
+  harden.
+- **Plugin install rollback, MCP guard parity, and packaging (issue #1009):**
+  crash-safe rollback restores backups even when a partial or concurrent
+  destination exists and keeps staging until rollback succeeds; install
+  heartbeats stop stale sweeps reclaiming slow live installs; the MCP spawn
+  guard classifies resolved binaries by their own name; the gem ships
+  `bin/rubik.bat`/`.cmd`/`.ps1` with an integrity test; truncation
+  warn-once is bounded at 256 knob/value pairs.
+- **Event bus migration, shutdown, and task lifetime (issue #1010):**
+  per-context unsubscribe tokens survive dispatcher swaps; dispatcher
+  shutdown seals the queue, flushes every accepted event, and reports
+  honestly when a wedged subscriber forces abandonment; disposed
+  TaskManagers always deregister.
+- **Config scalar normalization and commit ordering (issue #1011):**
+  signed, decimal, and exponent scalars normalize consistently and rows
+  commit before counts are computed.
+- **REPL cancel timeout and catalog model routing (issue #1012):**
+  `subagents.cancel_timeout` clamps numeric strings and falls back to a
+  bounded grace period for invalid values so Ctrl-C still stops foreground
+  tasks; exact provider-catalog model names resolve before colon/slash
+  provider splitting so names like `llama3.1:8b-instruct/q4` route correctly.
+
 ## [0.20.0] - 2026-12-15
 
 The provider-resilience minor: the LLM layer grew routed provider failover
@@ -2484,7 +2544,8 @@ installation section.
 - Context: serialized index mutations, snapshot-outside-lock reconcile,
   streaming-first truncation.
 
-[Unreleased]: https://github.com/ozgurulukir/rubik/compare/v0.20.0...HEAD
+[Unreleased]: https://github.com/ozgurulukir/rubik/compare/v0.20.1...HEAD
+[0.20.1]: https://github.com/ozgurulukir/rubik/compare/v0.20.0...v0.20.1
 [0.20.0]: https://github.com/ozgurulukir/rubik/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/ozgurulukir/rubik/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/ozgurulukir/rubik/compare/v0.17.0...v0.18.0
