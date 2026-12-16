@@ -89,32 +89,48 @@ class TestConfigIssueFixes985 < Minitest::Test
     assert_equal 0.5, @config.fetch("agent.warn_at_ratio")
   end
 
-  # Issue #1011: table-driven numeric spellings. Numeric strings (including
-  # ENV/YAML "1e3" and "+7" conventions) must become Numeric; anything else
-  # must come back as the very same String object, uncoerced.
+  # Numeric spellings parse by type; anything else keeps the original String.
   def test_parse_scalar_numeric_spellings_table
     cases = {
-      "123" => 123,
-      "-42" => -42,
-      "+7" => 7,
-      "1.5" => 1.5,
-      "-.5" => -0.5,
-      "2." => 2.0,
-      "1e3" => 1000.0,
-      "1E3" => 1000.0,
-      "-2.5E-4" => -0.00025,
-      "+1.25e+2" => 125.0,
-      "\u00A0+7\u00A0" => 7
+      "123" => [123, Integer],
+      "-42" => [-42, Integer],
+      "+7" => [7, Integer],
+      "007" => [7, Integer],
+      "1.5" => [1.5, Float],
+      "-.5" => [-0.5, Float],
+      "2." => [2.0, Float],
+      "2.5" => [2.5, Float],
+      "1e3" => [1000, Integer],
+      "1E3" => [1000, Integer],
+      "2.5e2" => [250, Integer],
+      "+1.25e+2" => [125, Integer],
+      "-2.5E-4" => [-0.00025, Float],
+      "\u00A0+7\u00A0" => [7, Integer]
     }
-    cases.each do |raw, expected|
+    cases.each do |raw, (expected, klass)|
       parsed = @config.parse_scalar_value(raw)
-      assert_kind_of Numeric, parsed, "#{raw.inspect} must parse as Numeric"
+      assert_instance_of klass, parsed, "#{raw.inspect} must parse as #{klass}"
       assert_equal expected, parsed, "#{raw.inspect} must parse to #{expected.inspect}"
     end
 
-    ["abc", "1e", "1e+", "1.2.3", "0x10", "1_000", "true-ish"].each do |raw|
+    ["abc", "1e", "1e+", "1.2.3", "0x10", "0x1F", "1_000", "true-ish", "", "1e999"].each do |raw|
       assert_same raw, @config.parse_scalar_value(raw), "#{raw.inspect} must stay a String"
     end
+  end
+
+  def test_non_finite_float_spelling_cannot_be_stored
+    assert_same "1e999", @config.parse_scalar_value("1e999")
+
+    err = assert_raises(ArgumentError) { @config.set("llm.backoff_base", "1e999") }
+    assert_includes err.message, "llm.backoff_base must be a float"
+    assert_equal 0.2, @config.fetch("llm.backoff_base")
+  end
+
+  def test_integer_typed_key_accepts_integral_exponent_spelling
+    @config.set("agent.max_steps", "1e3")
+
+    assert_equal 1000, @config.fetch("agent.max_steps")
+    assert_instance_of Integer, @config.fetch("agent.max_steps")
   end
 
   def test_parse_scalar_collection_preserves_case

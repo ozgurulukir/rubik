@@ -198,7 +198,6 @@ module Rubik
         parsed = NumericScalar.parse_collection(trimmed)
         return parsed if parsed
 
-        # Issue #1011: non-numeric spellings keep the ORIGINAL String.
         NumericScalar.parse_numeric(trimmed) || val
       end
     end
