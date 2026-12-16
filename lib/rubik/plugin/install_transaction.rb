@@ -11,6 +11,11 @@ module Rubik
     # the new copy becomes visible, and every failure restores the old copy.
     module InstallTransaction
       UNKNOWN_OWNER_MAX_AGE_SECONDS = 24 * 60 * 60
+      # A heartbeat is a live install's proof of progress. While its mtime is
+      # younger than this, even a same-PID or unknowable-owner directory is
+      # off-limits to the stale sweep (issue #1009 finding 4): a slow install
+      # must never be reclaimed just because its owner cannot be classified.
+      HEARTBEAT_FRESH_SECONDS = 24 * 60 * 60
 
       module_function
 
@@ -34,6 +39,7 @@ module Rubik
         suffix = ".tmp.#{::Process.pid}.#{SecureRandom.hex(8)}"
         staged = "#{dest}#{suffix}"
         backup = "#{dest}.old#{suffix}"
+        conflict = "#{dest}.conflict#{suffix}"
         had_previous = Dir.exist?(dest)
         dir = File.dirname(dest)
         begin
@@ -43,16 +49,64 @@ module Rubik
           entry = File.join(staged, "lib", "#{name}.rb") unless File.exist?(entry)
           raise ArgumentError, "Plugin package '#{name}' has no entry file (#{name}.rb)." unless File.exist?(entry)
 
+          touch_heartbeat(staged)
           consent.call(staged)
           FileUtils.mv(dest, backup) if had_previous
+          touch_heartbeat(staged)
           FileUtils.mv(staged, dest)
         rescue Exception # rubocop:disable Lint/RescueException -- Interrupt/SystemExit between the renames must roll back too (issue #748)
-          FileUtils.rm_rf(staged)
-          FileUtils.mv(backup, dest) if had_previous && File.exist?(backup) && !File.exist?(dest)
+          # Keep staging untouched until rollback succeeds: the staged copy is
+          # the evidence for diagnosing a failed mv (issue #1009 finding 1).
+          rolled_back = rollback_directory(dest, backup, conflict, had_previous)
+          FileUtils.rm_rf(staged) if rolled_back
           restore_manifest_entry(store, dir, baseline, name)
           raise
         end
         FileUtils.rm_rf(backup) if had_previous
+      end
+
+      # A fresh heartbeat marks an in-flight install regardless of PID
+      # liveness: a slow install must not be swept just because its owner is
+      # a different process (or cannot be classified at all).
+      def touch_heartbeat(staged)
+        File.utime(Time.now, Time.now, staged)
+      rescue SystemCallError
+        nil
+      end
+
+      def heartbeat_fresh?(path)
+        Time.now - File.mtime(path) < HEARTBEAT_FRESH_SECONDS
+      rescue SystemCallError
+        false
+      end
+
+      # Restore the previous package even when the failed mv left a partial
+      # (or concurrently created) dest behind: move that copy aside to a
+      # unique conflict path first, then put the backup back. Staging is
+      # deliberately left in place on a rollback failure so the original
+      # evidence survives for diagnosis (issue #1009 finding 1).
+      def rollback_directory(dest, backup, conflict, had_previous)
+        return true unless had_previous && File.exist?(backup)
+
+        if File.exist?(dest)
+          FileUtils.mv(dest, conflict)
+          Rubik::Log.warn(:plugin, "install rollback moved a conflicting destination aside to #{conflict}")
+        end
+
+        FileUtils.mv(backup, dest)
+        true
+      rescue Exception # rubocop:disable Lint/RescueException -- rollback must survive Interrupt/SystemExit raised by a fault-injected mv too
+        begin
+          # Last resort: a backup that is still intact can be copied back
+          # without relying on a second rename.
+          FileUtils.cp_r(backup, dest) if File.exist?(backup) && !File.exist?(dest)
+          FileUtils.rm_rf(backup) if File.exist?(backup) && File.exist?(dest)
+          true
+        rescue Exception => e # rubocop:disable Lint/RescueException -- preserve the original install failure above all else
+          Rubik::Log.error(:plugin, "install rollback could not restore #{dest} from #{backup} " \
+                                    "(#{e.class}: #{e.message}); staging and backup were preserved")
+          false
+        end
       end
 
       # Reclaim staging/backup directories left behind by an interrupted
@@ -82,6 +136,10 @@ module Rubik
       # UNKNOWN_OWNER_MAX_AGE_SECONDS is reclaimed, so a concurrent install
       # is never swept from under it.
       def reclaimable?(owner, path)
+        # A recent heartbeat wins over every other signal: this install may
+        # still be progressing even when its owner is dead/unknowable (the
+        # owner may have forked, or liveness probing may be unreliable).
+        return false if heartbeat_fresh?(path)
         return true if owner == ::Process.pid
 
         case Rubik::Platform.process_liveness(owner)

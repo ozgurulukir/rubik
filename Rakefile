@@ -19,7 +19,9 @@ namespace :test do
     t.libs << "lib"
     t.libs << "test"
     t.test_files = FileList["test/unit/**/test_*.rb"]
-    t.warning = false
+    # Ruby warning gate (issue #1009 finding 6): at least one task must run
+    # with -w so deprecations/frozen-string mistakes surface in CI.
+    t.warning = true
   end
 
   Rake::TestTask.new(:integration) do |t|
@@ -46,7 +48,9 @@ namespace :test do
     t.libs << "lib"
     t.libs << "test"
     t.test_files = FileList[SLOW_UNIT_FILES]
-    t.warning = false
+    # CI runs test:slow on main pushes: warnings enabled here make the
+    # issue #1009 gate effective in the default workflow.
+    t.warning = true
   end
 
   desc "Profile per-file unit test wall time (resumable; CSV in _report/)"

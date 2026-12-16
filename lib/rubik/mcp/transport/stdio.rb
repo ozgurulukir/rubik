@@ -98,18 +98,20 @@ module Rubik
             # call that RunCommandTool uses — the narrow DANGEROUS_COMMAND_PATTERNS
             # subset below was a bypass: it misses many dangerous commands the
             # classifier flags. Fails closed on any dangerous/unmanaged command.
-            full_cmd = Shellwords.shelljoin(cmd_parts)
+            # Classify BOTH spellings: a PATH entry may shadow the requested
+            # binary with a different (absolute) executable, so the argv that
+            # is actually spawned must pass the same gate (issue #1009 F2).
             begin
-              @guard.verify_command_safety!(full_cmd)
+              verify_spawn_argv!(cmd_parts)
+              resolved_bin = Rubik::Platform.which(bin)
+              cmd_parts[0] = resolved_bin if resolved_bin
+              verify_spawn_argv!(cmd_parts) if resolved_bin
             rescue Rubik::Security::BlockedWriteError => e
               # No manual audit here: verify_command_safety! already logged
               # "blocked_command" with the TRUE classifier reason before raising
               # — a second hardcoded entry would double-log and mislabel it.
               raise ConnectionError, "Security blocked MCP process: #{e.message}"
             end
-
-            resolved_bin = Rubik::Platform.which(bin)
-            cmd_parts[0] = resolved_bin if resolved_bin
 
             # Match the LSP client's spawn hygiene: the host's bundler/Ruby
             # runtime variables are unset for the child, so an MCP server never
@@ -150,6 +152,13 @@ module Rubik
           end
         end
         alias start open
+
+        # The guard consumes a single shell string; shelljoin keeps the
+        # check aligned with the exact argv (including resolved absolute
+        # paths) that Open3.popen3 receives below.
+        def verify_spawn_argv!(cmd_parts)
+          @guard.verify_command_safety!(Shellwords.shelljoin(cmd_parts))
+        end
 
         def send_request(method, params = {}, timeout: 10)
           raise ConnectionError, "MCP transport is not running" unless running? && @stdin

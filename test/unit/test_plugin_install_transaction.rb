@@ -59,12 +59,94 @@ class TestPluginInstallTransaction < Minitest::Test
     assert_empty leftovers, "no staging or backup directories may remain, got: #{leftovers.inspect}"
   end
 
+  # A failed mv that still left a partial destination behind used to strand
+  # the old package at its backup path. Rollback must put it back at dest
+  # and keep the staged evidence until that is done (issue #1009 F1).
+  def test_partial_move_failure_restores_previous_package_and_keeps_staging_until_rollback
+    installed = @storage.add_plugin(write_source("srcA", "puts 'v1'"), scope: :project)
+    assert installed[:ok], installed[:error]
+    dest = installed[:path]
+    dir = @storage.project_plugins_dir
+    baseline = @storage.load_manifest(dir)
+
+    original_mv = FileUtils.method(:mv)
+    calls = 0
+    staged_path = nil
+    staged_alive_at_rollback = false
+    original_rm_rf = FileUtils.method(:rm_rf)
+    FileUtils.stub(:mv, lambda { |src, target|
+      calls += 1
+      if calls == 2
+        staged_path = src
+        # Simulate a partial rename: the new copy is already partly visible.
+        FileUtils.mkdir_p(target)
+        File.write(File.join(target, "partial.txt"), "half moved")
+        raise Errno::EIO, "partial mv"
+      end
+      original_mv.call(src, target)
+    }) do
+      FileUtils.stub(:rm_rf, lambda { |path|
+        staged_alive_at_rollback = true if path == staged_path && File.directory?(staged_path)
+        original_rm_rf.call(path)
+      }) do
+        assert_raises(Errno::EIO) do
+          Rubik::Plugin::InstallTransaction.directory(write_source("srcA", "puts 'v2'"), dest, @storage, baseline, "srcA") do |staged|
+            @storage.record_package(staged, "srcA", scope: :project)
+          end
+        end
+      end
+    end
+
+    assert_equal "puts 'v1'", File.read(File.join(dest, "lib", "srcA.rb")), "old package must be back at dest"
+    refute File.exist?(File.join(dest, "partial.txt")), "partial new copy must be moved aside"
+    assert staged_alive_at_rollback, "staging must not be deleted before rollback restores the old package"
+    refute File.exist?(staged_path), "staging is cleaned only after a successful rollback"
+    assert_equal baseline["srcA"], @storage.load_manifest(dir)["srcA"]
+  end
+
+  # A concurrent process creates dest between our mv(dest, backup) and
+  # mv(staged, dest): the old package must still be restored.
+  def test_concurrent_destination_does_not_strand_the_backup
+    installed = @storage.add_plugin(write_source("srcA", "puts 'v1'"), scope: :project)
+    assert installed[:ok], installed[:error]
+    dest = installed[:path]
+    dir = @storage.project_plugins_dir
+    baseline = @storage.load_manifest(dir)
+
+    original_mv = FileUtils.method(:mv)
+    calls = 0
+    FileUtils.stub(:mv, lambda { |src, target|
+      calls += 1
+      if calls == 2
+        FileUtils.mkdir_p(target)
+        File.write(File.join(target, "intruder.txt"), "concurrent install")
+        raise Errno::EEXIST, "destination appeared"
+      end
+      original_mv.call(src, target)
+    }) do
+      assert_raises(Errno::EEXIST) do
+        Rubik::Plugin::InstallTransaction.directory(write_source("srcA", "puts 'v2'"), dest, @storage, baseline, "srcA") { |_staged| nil }
+      end
+    end
+
+    assert_equal "puts 'v1'", File.read(File.join(dest, "lib", "srcA.rb"))
+    leftovers = Dir.children(dir).grep(/\.old\.tmp\./)
+    assert_empty leftovers, "backup dirs must not linger after a successful rollback: #{leftovers.inspect}"
+    # The concurrent copy is preserved as forensic evidence under a distinct
+    # conflict name; the old package occupies dest again.
+    assert(Dir.children(dir).any? { |e| e.include?(".conflict.tmp.") })
+  end
+
   def test_discovery_sweeps_stale_install_directories
     dir = @storage.project_plugins_dir
     stale = File.join(dir, "srcA.tmp.#{Process.pid}.#{'a' * 16}")
     stale_backup = File.join(dir, "srcA.old.tmp.#{Process.pid}.#{'b' * 16}")
     FileUtils.mkdir_p(stale)
     FileUtils.mkdir_p(stale_backup)
+    # Simulate an interrupted install: no heartbeat since the crash.
+    old = Time.now - Rubik::Plugin::InstallTransaction::HEARTBEAT_FRESH_SECONDS - 60
+    File.utime(old, old, stale)
+    File.utime(old, old, stale_backup)
 
     @storage.discover_plugins(scope: :project)
 
@@ -77,6 +159,28 @@ class TestPluginInstallTransaction < Minitest::Test
     FileUtils.mkdir_p(path)
     File.utime(Time.now - age_seconds, Time.now - age_seconds, path)
     path
+  end
+
+  # A staging directory with a fresh heartbeat must not be swept even when
+  # its recorded owner is this process (issue #1009 finding 4).
+  def test_fresh_heartbeat_protects_a_slow_live_install
+    dir = @storage.project_plugins_dir
+    live = stage_foreign(dir, Process.pid, age_seconds: 0)
+
+    @storage.discover_plugins(scope: :project)
+
+    assert File.directory?(live), "a heartbeat-fresh staging directory belongs to a live install"
+  end
+
+  def test_unknown_owner_with_fresh_heartbeat_is_never_swept
+    dir = @storage.project_plugins_dir
+    live = stage_foreign(dir, 999_995, age_seconds: 0)
+    old = stage_foreign(dir, 999_996, age_seconds: Rubik::Plugin::InstallTransaction::UNKNOWN_OWNER_MAX_AGE_SECONDS + 60)
+
+    Rubik::Platform.stub(:process_liveness, :unknown) { @storage.discover_plugins(scope: :project) }
+
+    assert File.directory?(live), "a fresh heartbeat must outrank the unknowable-owner age check"
+    refute File.exist?(old)
   end
 
   def test_unknown_liveness_sweeps_only_old_directories
@@ -93,7 +197,8 @@ class TestPluginInstallTransaction < Minitest::Test
   def test_live_foreign_owner_is_kept_and_dead_owner_is_swept
     dir = @storage.project_plugins_dir
     live = stage_foreign(dir, 999_993, age_seconds: 10 * 24 * 3600)
-    dead = stage_foreign(dir, 999_994)
+    # A "dead" owner's old interrupted install has no heartbeat anymore.
+    dead = stage_foreign(dir, 999_994, age_seconds: Rubik::Plugin::InstallTransaction::HEARTBEAT_FRESH_SECONDS + 60)
 
     liveness = ->(pid) { pid == 999_993 ? :alive : :dead }
     Rubik::Platform.stub(:process_liveness, liveness) { @storage.discover_plugins(scope: :project) }

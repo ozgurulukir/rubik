@@ -16,7 +16,10 @@ Gem::Specification.new do |spec|
   # Windows) and 3.4 was verified on Linux; 3.3 is untested and not claimed.
   spec.required_ruby_version = ">= 3.4.0"
 
-  spec.files         = Dir["lib/**/*.{rb,yaml}", "bin/rubik", "README.md", "LICENSE", "CHANGELOG.md", "ATTRIBUTION.md"]
+  # All launchers ship together: the .bat/.cmd/.ps1 shims are how Windows
+  # users invoke the installed executable (issue #1009 finding 5).
+  spec.files         = Dir["lib/**/*.{rb,yaml}", "bin/rubik", "bin/rubik.bat", "bin/rubik.cmd", "bin/rubik.ps1",
+                           "README.md", "LICENSE", "CHANGELOG.md", "ATTRIBUTION.md"]
   spec.bindir        = "bin"
   spec.executables   = ["rubik"]
   spec.require_paths = ["lib"]

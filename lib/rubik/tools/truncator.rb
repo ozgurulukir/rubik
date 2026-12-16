@@ -14,6 +14,10 @@ module Rubik
       # is the honest frontier — resolve_strategy warns against it, and a
       # new strategy added to #truncate must register here to be reachable.
       STRATEGIES = [:head_tail, :head_only, :tail_only].freeze
+      # Bound on the warn-once dedup frontier (issue #1009 finding 3): past
+      # this many DISTINCT knob+value pairs the set stops growing and a
+      # single warn_once notice reports the saturation.
+      UNKNOWN_STRATEGY_FRONTIER_MAX = 256
 
       class << self
         # Configured-value resolver for the strategy fetch sites (root
@@ -49,8 +53,21 @@ module Rubik
         # config value must never turn tool results into errors.
         def warn_unknown_strategy(value, key)
           shown = value.to_s.dup.force_encoding(Encoding::UTF_8).scrub
-          return unless unknown_strategies.add?([key, shown])
+          frontier = unknown_strategies
+          return if frontier.include?([key, shown])
 
+          # Bounded dedup (issue #1009 F3): once the cap is reached, emit
+          # exactly one "frontier full" diagnostic and stay silent for all
+          # later unknown values. A fuzzed config knob can no longer grow the
+          # set without bound or storm stderr.
+          if frontier.size >= UNKNOWN_STRATEGY_FRONTIER_MAX
+            Rubik::Log.warn_once(:truncator_unknown_strategy_frontier, :tools,
+                                 "unknown strategy dedup frontier is full (#{UNKNOWN_STRATEGY_FRONTIER_MAX}); " \
+                                 "further unknown values fall back to #{DEFAULT_STRATEGY} silently")
+            return
+          end
+
+          frontier.add([key, shown])
           Rubik::Log.warn(:tools, "#{key}='#{shown}' is not a known strategy (#{STRATEGIES.join('/')}) — using #{DEFAULT_STRATEGY}")
         end
 
