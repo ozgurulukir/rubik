@@ -41,6 +41,26 @@ module Rubik
           config&.model_spec(:default)&.dig("provider") || "ollama"
         end
 
+        # Only ambiguous targets consult the catalog; explicit provider
+        # prefixes and bare names keep their positional resolution (issue #1012).
+        def self.catalog_target_match(raw_target, ctx, registered_providers)
+          return nil unless raw_target.include?(":") || raw_target.include?("/")
+
+          first = Rubik::LLM::ProviderKey.normalize(raw_target.split(%r{[:/]}, 2).first)
+          return nil if registered_providers.include?(first)
+
+          registry = ctx&.llm_registry
+          return nil unless registry.respond_to?(:catalog_providers_for)
+
+          providers = registry.catalog_providers_for(raw_target)
+          default = Rubik::LLM::ProviderKey.normalize(default_provider_name(ctx))
+          chosen = providers.include?(default) ? default : providers.first
+          return nil if chosen.nil? || chosen.empty?
+
+          [chosen, raw_target]
+        end
+        private_class_method :catalog_target_match
+
         def self.parse_model_target(target, ctx)
           return [default_provider_name(ctx), ""] if target.nil? || target.empty?
 
@@ -50,6 +70,11 @@ module Rubik
 
           # Extract registered providers from registry and config
           registered_providers = registered_provider_names(ctx)
+
+          # A catalog hit disambiguates names carrying a separator, where a
+          # leading token can otherwise look like a provider (issue #1012).
+          catalog_hit = catalog_target_match(raw_target, ctx, registered_providers)
+          return catalog_hit if catalog_hit
 
           # 1. Explicit provider prefix with colon: e.g. "openrouter:anthropic/claude-3.5-sonnet"
           if raw_target.include?(":")
@@ -72,12 +97,6 @@ module Rubik
               prov = first_part
               mod = parts[1..].join("/")
               return [prov, mod]
-            end
-
-            # Check if this exact target is registered in any provider's model catalog
-            if ctx.llm_registry&.models_catalog
-              catalog_match = ctx.llm_registry.models_catalog.find { |_k, v| v[:name] == raw_target }
-              return [catalog_match[1][:provider], raw_target] if catalog_match
             end
 
             # First part is not a known provider; treat entire string as model under default provider
