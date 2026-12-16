@@ -41,6 +41,35 @@ module Rubik
           config&.model_spec(:default)&.dig("provider") || "ollama"
         end
 
+        # Issue #1012: resolve the whole normalized target against configured
+        # provider catalogs before guessing a provider from a separator. Only
+        # exact normalized names hit; a catalog key's "provider/" prefix is
+        # the fallback when the entry itself carries no provider field.
+        def self.catalog_target_match(raw_target, ctx)
+          registry = ctx&.llm_registry
+          catalog = registry.models_catalog if registry.respond_to?(:models_catalog)
+          return nil unless catalog.is_a?(Hash)
+
+          catalog.each do |key, entry|
+            next unless entry.is_a?(Hash)
+
+            key_text = Rubik::LLM::Profiles.normalize_model_name(key.to_s)
+            key_provider, key_model = key_text.to_s.split("/", 2)
+            name = Rubik::LLM::Profiles.normalize_model_name(entry[:name] || entry["name"])
+            name ||= key_model if key_model
+            name ||= key_text
+            next if name.nil? || name != raw_target
+
+            provider = entry[:provider] || entry["provider"]
+            provider ||= key_provider if key_model && !Rubik::LLM::ProviderKey.normalize(key_provider).empty?
+            provider ||= registered_provider_names(ctx).find { |p| catalog.key?("#{p}/#{raw_target}") }
+            provider = Rubik::LLM::ProviderKey.normalize(provider)
+            return [provider, raw_target] unless provider.empty?
+          end
+          nil
+        end
+        private_class_method :catalog_target_match
+
         def self.parse_model_target(target, ctx)
           return [default_provider_name(ctx), ""] if target.nil? || target.empty?
 
@@ -50,6 +79,14 @@ module Rubik
 
           # Extract registered providers from registry and config
           registered_providers = registered_provider_names(ctx)
+
+          # Issue #1012: an exact registry catalog hit wins before any
+          # positional splitting. Model names legitimately carry both ":"
+          # (Ollama tags) and "/" (quantization suffixes); splitting those
+          # first can mistake the leading token for a provider and route to
+          # a provider that was never configured.
+          catalog_hit = catalog_target_match(raw_target, ctx)
+          return catalog_hit if catalog_hit
 
           # 1. Explicit provider prefix with colon: e.g. "openrouter:anthropic/claude-3.5-sonnet"
           if raw_target.include?(":")
@@ -72,12 +109,6 @@ module Rubik
               prov = first_part
               mod = parts[1..].join("/")
               return [prov, mod]
-            end
-
-            # Check if this exact target is registered in any provider's model catalog
-            if ctx.llm_registry&.models_catalog
-              catalog_match = ctx.llm_registry.models_catalog.find { |_k, v| v[:name] == raw_target }
-              return [catalog_match[1][:provider], raw_target] if catalog_match
             end
 
             # First part is not a known provider; treat entire string as model under default provider
