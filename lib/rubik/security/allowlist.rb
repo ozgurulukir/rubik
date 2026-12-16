@@ -87,7 +87,7 @@ module Rubik
                      raw.split(/\s+/).reject(&:empty?)
                    end
           return [nil, nil, raw] if tokens.empty? || tokens.any?(&:empty?)
-          return [nil, "arguments with backslash escapes cannot be matched (remove the escapes)", raw] if escaped_argument?(tokens)
+          return [nil, "arguments with backslash escapes cannot be matched (use forward slashes in paths)", raw] if escaped_argument?(tokens)
 
           [tokens, nil, raw]
         rescue ArgumentError => e

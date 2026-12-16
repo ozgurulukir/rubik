@@ -77,24 +77,29 @@ class TestSecurityIssue1007 < Minitest::Test
   # The parsed command keeps raw escape text without its quote context: the
   # benign double-quoted spelling and its single-quoted twin, where the `;`
   # is live on the remote host, arrive with an identical argv. Neither can be
-  # verified, so both stay blocked.
+  # verified, so no entry rescues them; the same prefix still matches once
+  # the escape is gone.
   def test_backslash_argument_is_never_allowlisted_on_the_ast_path
     benign = 'ssh host "echo \\"a; rm -rf x\\""'
     twin = %(ssh host 'echo \\"a; rm -rf x\\"')
     refute_equal benign, twin
 
-    [benign, twin, %(ruby -e 'say \\"hi\\"')].each do |entry|
+    ["ssh host", "ruby -e"].each do |entry|
       allowlist = Rubik::Security::Allowlist.new([entry])
-      [benign, twin].each do |command|
+      [benign, twin, 'ruby -e "puts \\"hi\\""', %(ruby -e 'puts \\"hi\\"')].each do |command|
         refute allowlist.command_allowlisted?(Rubik::Security::Classifier.classify(command)),
                "#{command.inspect} must not be rescued by #{entry.inspect}"
       end
     end
+
+    plain = Rubik::Security::Allowlist.new(["ssh host"])
+    assert plain.command_allowlisted?(Rubik::Security::Classifier.classify('ssh host "echo a"')),
+           "the same prefix still matches a command without escapes"
   end
 
   def test_entry_with_backslash_argument_is_diagnosed_as_unusable
     entry = %(ruby -e 'say \\"hi\\"')
-    assert_match(/backslash/, Rubik::Security::Allowlist.malformed_entry_reason(entry))
+    assert_match(/backslash.*forward slashes/, Rubik::Security::Allowlist.malformed_entry_reason(entry))
 
     out = StringIO.new
     cfg = Rubik::Config.new(root_dir: @tmp, home_dir: File.join(@tmp, "home"))
@@ -110,6 +115,12 @@ class TestSecurityIssue1007 < Minitest::Test
 
     assert_equal [["C:\\Tools\\rubik.exe", "--version"]], Rubik::Security::Allowlist.new([entry]).command_allowlist
     assert_nil Rubik::Security::Allowlist.malformed_entry_reason(entry)
+  end
+
+  def test_forward_slash_path_argument_is_a_usable_entry
+    entry = "node C:/scripts/build.js"
+
+    assert_equal [["node", "C:/scripts/build.js"]], Rubik::Security::Allowlist.new([entry]).command_allowlist
   end
 
   def test_credential_env_pattern_covers_suffix_variants
