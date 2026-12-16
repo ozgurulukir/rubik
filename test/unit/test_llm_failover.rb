@@ -3,7 +3,7 @@
 require_relative "../test_helper"
 require "rubik/llm/failover_provider"
 require "rubik/llm/circuit_breaker"
-require "rubik/llm/provider"
+require "rubik/llm/profiles"
 
 # Issue #890: failover only on transient errors after the retry budget,
 # never mid-stream, never on permanent errors; breaker-open skips.
@@ -191,6 +191,27 @@ class TestLLMFailover < Minitest::Test
     refute fallback_opts.key?(:num_ctx)
     assert_equal 0.5, fallback_opts[:temperature]
     assert_equal "gpt-5", opts[:model], "per-attempt dup must leave the caller's opts untouched"
+  end
+
+  # Issue #1008: the primary's :max_completion_tokens is re-expressed under
+  # the target provider's declared wire name, for every supported spelling.
+  def test_fallback_normalizes_output_limit_to_target_token_param
+    ["max_tokens", "max_output_tokens"].each do |token_param|
+      breaker = Rubik::LLM::CircuitBreaker.new(threshold: 3)
+      primary = FakeProvider.new(:transient)
+      fallback = FakeProvider.new(:ok, capabilities: Rubik::LLM::Capabilities.new(token_param: token_param))
+      decorator = Rubik::LLM::FailoverProvider.new(
+        primary: primary, primary_key: "primary",
+        fallbacks: [["fallback", fallback]], circuit_breaker: breaker
+      )
+
+      decorator.complete([{ role: "user", content: "hi" }], { max_completion_tokens: 1_234 })
+
+      opts = fallback.received_opts.fetch(0)
+      assert_equal 1_234, opts[token_param.to_sym], "target #{token_param} must carry the explicit limit"
+      refute opts.key?(:max_completion_tokens), "primary spelling must not reach the fallback"
+      refute opts.key?("max_completion_tokens"), "string spelling must not reach the fallback"
+    end
   end
 
   def test_transient_standard_error_fails_over
