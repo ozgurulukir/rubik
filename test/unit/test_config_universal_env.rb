@@ -168,6 +168,28 @@ class TestConfigUniversalEnv < Minitest::Test
     restore_env(snapshot)
   end
 
+  # Issue #1011: numeric ENV spellings must not remain Strings downstream —
+  # here a Float timeout and an Integer concurrency budget.
+  def test_numeric_env_spellings_reach_config_as_numeric_values
+    keys = ["RUBIK_LLM_BACKOFF_BASE", "RUBIK_AGENT_MAX_STEPS", "RUBIK_SUBAGENTS_AUTO_RESUME_AFTER"]
+    snapshot = snapshot_env(*keys)
+    ENV["RUBIK_LLM_BACKOFF_BASE"] = "1e-1"
+    ENV["RUBIK_AGENT_MAX_STEPS"] = "+55"
+    ENV["RUBIK_SUBAGENTS_AUTO_RESUME_AFTER"] = "1e2"
+
+    loaded = Rubik::Config::EnvLoader.load_env(ENV, Rubik::Config::DEFAULT_CONFIG, [])
+
+    assert_equal 0.1, loaded.dig("llm", "backoff_base")
+    assert_equal 55, loaded.dig("agent", "max_steps")
+    assert_equal 100.0, loaded.dig("subagents", "auto_resume_after")
+
+    config = Rubik::Config.new(root_dir: @temp_root, home_dir: @temp_home)
+    assert_in_delta 0.1, config.fetch("llm.backoff_base")
+    assert_equal 0, config.warnings.count { |warn| warn.include?("Ignoring invalid environment value") }.to_i
+  ensure
+    restore_env(snapshot)
+  end
+
   def test_string_typed_env_keys_stay_strings
     simulated_env = {
       "RUBIK_PROJECT_TEST_COMMAND" => "0.5",

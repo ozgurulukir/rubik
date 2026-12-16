@@ -89,6 +89,34 @@ class TestConfigIssueFixes985 < Minitest::Test
     assert_equal 0.5, @config.fetch("agent.warn_at_ratio")
   end
 
+  # Issue #1011: table-driven numeric spellings. Numeric strings (including
+  # ENV/YAML "1e3" and "+7" conventions) must become Numeric; anything else
+  # must come back as the very same String object, uncoerced.
+  def test_parse_scalar_numeric_spellings_table
+    cases = {
+      "123" => 123,
+      "-42" => -42,
+      "+7" => 7,
+      "1.5" => 1.5,
+      "-.5" => -0.5,
+      "2." => 2.0,
+      "1e3" => 1000.0,
+      "1E3" => 1000.0,
+      "-2.5E-4" => -0.00025,
+      "+1.25e+2" => 125.0,
+      "\u00A0+7\u00A0" => 7
+    }
+    cases.each do |raw, expected|
+      parsed = @config.parse_scalar_value(raw)
+      assert_kind_of Numeric, parsed, "#{raw.inspect} must parse as Numeric"
+      assert_equal expected, parsed, "#{raw.inspect} must parse to #{expected.inspect}"
+    end
+
+    ["abc", "1e", "1e+", "1.2.3", "0x10", "1_000", "true-ish"].each do |raw|
+      assert_same raw, @config.parse_scalar_value(raw), "#{raw.inspect} must stay a String"
+    end
+  end
+
   def test_parse_scalar_collection_preserves_case
     assert_equal ["AbC"], @config.parse_scalar_value("\u00A0[AbC]\u00A0")
     assert_equal({ "AbC" => 1 }, @config.parse_scalar_value("\u00A0{AbC: 1}\u00A0"))

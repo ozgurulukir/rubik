@@ -2,6 +2,7 @@
 
 require_relative "../llm/tool_call_id"
 require_relative "key_path"
+require_relative "numeric_scalar"
 
 module Rubik
   class Config
@@ -345,11 +346,13 @@ module Rubik
           else val
           end
         when :integer
-          trimmed =~ /^-?\d+$/ ? trimmed.to_i : val
+          # Issue #1011: "+"-prefixed integers are a common YAML/ENV spelling;
+          # anchored to match the numeric grammar in Config#parse_scalar_value.
+          trimmed =~ /\A[+-]?\d+\z/ ? trimmed.to_i : val
         when :float
           # Accept leading-dot (.2), trailing-dot (2.) and exponent (1e-3,
           # -2.5E+2) forms that Ruby's Float() understands.
-          trimmed =~ /\A[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\z/ ? trimmed.to_f : val
+          NUMERIC_SCALAR_RE.match?(trimmed) ? trimmed.to_f : val
         when :array
           # Comma-separated env values (e.g. "ls,cat") become a typed list;
           # blank entries are dropped so trailing commas stay harmless.

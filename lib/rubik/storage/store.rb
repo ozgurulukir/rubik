@@ -114,6 +114,11 @@ module Rubik
             preflight_index_lock!
             meta = load_meta(quarantine: true)
             records = load_records(type)
+            # Issue #1011: derive ALL type counts from the rows actually on disk
+            # — including the types this put does not touch. A stale counter
+            # inherited from a crashed pre-commit meta must never survive into
+            # the next meta (SSOT: rows are the authority).
+            reconcile_counts_from_disk!(meta)
             existing = id && resolve_record(records, id.to_s, meta)
             raise ArgumentError, "entity '#{id}' not found in #{type}" if id && !existing
 
@@ -140,29 +145,23 @@ module Rubik
 
             records = records.reject { |r| r["row"] == record["row"] } << record
             ensure_project_dirs
-            # Counts are re-derived from the record set on every write (SSOT),
-            # so a stale counter left by a crash between save_meta and
-            # write_records heals on the next put instead of compounding
-            # (issue #764). Delete already derives the same way.
-            meta["counts"] = (meta["counts"] || {}).merge(type => records.size)
             meta_set_ref(meta, ref, record["id"]) if ref
-            reconcile_canonical_meta!(meta, written_type: type, written_count: records.size)
-            # Journal order (issue #562): commit the allocator state BEFORE the
-            # entity row. A crash between the two writes then costs a row number
-            # (harmless gap) instead of leaving a row on disk with a stale
-            # next_row — which the next put would reallocate and silently evict.
-            #
-            # Crash-recovery rule (issue #811 step 5), per seam:
-            #   • meta -> records: counts/next_row in meta may be ahead of the
-            #     rows on disk. The next put re-derives counts from the record
-            #     set (SSOT, issue #764) and allocate_row refuses to reuse a
-            #     live row, so the gap heals without data loss.
-            #   • records -> index: the index is a best-effort read hint
-            #     (touch_index rescues); readers (list/get/search) go through
-            #     load_records, so a stale index never changes correctness and
-            #     the next write re-touches it.
+            # Issue #1011: commit rows BEFORE publishing counts. The pre-commit
+            # meta carries only the allocator cursor (next_row) — a crash in the
+            # meta -> records seam then costs a harmless row gap, never an
+            # inflated count or a central index entry ahead of the rows.
+            # Journal order (issue #562) and the no-eviction rule of
+            # allocate_row stay intact; issue #811 step 5's recovery rule now
+            # needs no healing pass because no count ever runs ahead.
+            reconcile_canonical_meta!(meta, written_type: type, written_count: nil)
             save_meta(meta)
             write_records(type, records.sort_by { |r| r["row"].to_i })
+            # Post-commit: counts are SSOT-derived from the rows now on disk.
+            # Persist them before the index so project_summary/index agree with
+            # the committed set; a crash in the records -> counts seam leaves
+            # a count BEHIND the rows (safe: the next write re-derives it).
+            reconcile_counts_from_disk!(meta)
+            save_meta(meta)
             touch_index(meta)
             record.dup
           end
@@ -282,20 +281,19 @@ module Rubik
             target = resolve_record(records, id.to_s, meta)
             return nil unless target
 
+            reconcile_counts_from_disk!(meta)
             remaining = records.reject { |r| r["row"] == target["row"] }
-            # Derive the count from the records that will remain on disk: a
-            # previously drifted counter heals here instead of compounding a
-            # -1 on top of stale state (issue #764).
-            meta["counts"] = (meta["counts"] || {}).then { |c| c.merge(type => remaining.size) }
             meta["refs"] = meta.fetch("refs", {}).reject { |_k, v| v == target["id"] }
-            reconcile_canonical_meta!(meta, written_type: type, written_count: remaining.size)
-            # Journal order mirrors put (issue #562): commit the meta state
-            # BEFORE the entity row disappears. A crash in between then costs
-            # a stale count on a still-readable row — the next write of the
-            # type re-derives it — instead of a dangling ref and an
-            # over-count that never self-heal (issue #764).
+            # Journal order mirrors put (issue #562): commit the allocator
+            # cursor and the ref removal BEFORE the entity row disappears, but
+            # issue #1011: never publish a count for rows still on disk. A
+            # crash in the meta -> records seam then leaves a count BEHIND the
+            # rows (self-healing), never a dangling ref or a count ahead.
+            reconcile_canonical_meta!(meta, written_type: type, written_count: nil)
             save_meta(meta)
             write_records(type, remaining)
+            reconcile_counts_from_disk!(meta)
+            save_meta(meta)
             touch_index(meta)
             target
           end
@@ -306,6 +304,9 @@ module Rubik
       def project_summary
         @monitor.synchronize do
           meta = load_meta
+          # Issue #1011: a summary must never project counts ahead of the
+          # committed rows (e.g. after a crash between meta and records).
+          reconcile_counts_from_disk!(meta)
           summary = {
             "project" => @project, "path" => project_dir,
             "entity_counts" => effective_counts,
@@ -663,21 +664,34 @@ module Rubik
       end
 
       def reconcile_canonical_meta!(meta, written_type:, written_count:)
-        counts = {}
         next_row = {}
         existing_next_row = meta.fetch("next_row", {})
         TYPES.each do |t|
-          canonical = Layout.entities_path(project_dir, t)
-          if t == written_type
-            counts[t] = written_count
-            next_row[t] = existing_next_row[t] if existing_next_row.key?(t)
-          elsif File.exist?(canonical)
-            counts[t] = count_records_at(t, canonical)
-            next_row[t] = existing_next_row[t] if existing_next_row.key?(t)
-          end
+          next unless t == written_type || File.exist?(Layout.entities_path(project_dir, t))
+
+          next_row[t] = existing_next_row[t] if existing_next_row.key?(t)
+        end
+        # Issue #1011: written_count is nil on the pre-commit put path — the
+        # rows are not on disk yet, so publishing a count here would run
+        # ahead of them. Post-commit callers derive counts from disk instead.
+        meta["counts"] = written_count.nil? ? {} : meta.fetch("counts", {})
+        meta["next_row"] = next_row
+      end
+
+      # Issue #1011: counts always mirror the rows actually on disk. Called
+      # on read paths that consume meta (put/delete preflight and summary)
+      # so a count left stale by an older crash cannot project a false total.
+      def reconcile_counts_from_disk!(meta)
+        counts = TYPES.each_with_object({}) do |type, acc|
+          # Canonical meta describes CANONICAL rows only; a legacy fallback
+          # file is a read-only migration view and must not leak its counts
+          # into the canonical record (issue #715 contract).
+          path = Layout.entities_path(project_dir, type)
+          next unless File.exist?(path)
+
+          acc[type] = count_records_at(type, path)
         end
         meta["counts"] = counts
-        meta["next_row"] = next_row
       end
 
       def count_records_at(type, path)

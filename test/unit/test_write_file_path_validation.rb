@@ -81,6 +81,24 @@ class TestWriteFilePathValidation < Minitest::Test
     assert Rubik::Buffer::PathValidator.valid?("/tmp/allowed/root/file.rb")
   end
 
+  # Issue #1011: pin the boundary between the shape gate and containment.
+  # valid? is NOT an authorization check: ".." and drive-prefixed paths pass
+  # the shape gate by design; only contained_relative? rejects traversal.
+  def test_shape_gate_boundaries_do_not_authorize_paths
+    ["../", "C:/tmp/x.rb", "C:\\tmp\\x.rb", "/tmp/allowed/root/file.rb"].each do |path|
+      assert Rubik::Buffer::PathValidator.valid?(path), "#{path.inspect} is shape-valid by design"
+    end
+
+    # Dot-shaped garbage is rejected by the extension arm (nothing after
+    # the final dot); callers must still not treat a passing shape as safe.
+    refute Rubik::Buffer::PathValidator.valid?("..")
+    refute Rubik::Buffer::PathValidator.valid?(".")
+    refute Rubik::Buffer::PathValidator.contained_relative?("..")
+    refute Rubik::Buffer::PathValidator.contained_relative?("../secret.rb")
+    refute Rubik::Buffer::PathValidator.contained_relative?("C:/tmp/x.rb")
+    assert Rubik::Buffer::PathValidator.contained_relative?("lib/app.rb")
+  end
+
   def test_validator_rejects_null_byte
     refute Rubik::Buffer::PathValidator.valid?("file\0.rb")
   end

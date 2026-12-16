@@ -103,6 +103,53 @@ class TestStorageStoreReliability < Minitest::Test
     assert_equal "after recovery", restarted.list(type: "note").first["title"]
   end
 
+  # Issue #1011: a crash between the meta and records writes must never
+  # expose counts ahead of committed rows. The pre-commit meta carries only
+  # the allocator cursor; readers derive counts from the rows themselves.
+  def test_crash_between_meta_and_records_never_publishes_ahead_counts
+    original = Rubik::Platform.method(:atomic_write)
+    records_path = Rubik::Storage::Layout.entities_path(@store.project_dir, "note")
+
+    Rubik::Platform.stub(:atomic_write, lambda { |path, *args|
+      raise IOError, "crash before records write" if path == records_path
+
+      original.call(path, *args)
+    }) do
+      assert_raises(IOError) { @store.put(type: "note", title: "never landed") }
+    end
+
+    meta = JSON.parse(File.read(Rubik::Storage::Layout.meta_path(@store.project_dir)))
+    assert_nil meta.dig("counts", "note"),
+               "the pre-commit meta must not claim a row that is not on disk"
+    assert_empty @store.list(type: "note"), "no row may be visible after the crash"
+    assert_empty @store.project_summary["entity_counts"], "summary must not report phantom rows"
+
+    restarted = Rubik::Storage::Store.new(root: @root, project: "reliability")
+    assert_empty restarted.project_summary["entity_counts"]
+    restarted.put(type: "note", title: "after recovery")
+    assert_equal({ "note" => 1 }, restarted.project_summary["entity_counts"])
+    meta = JSON.parse(File.read(Rubik::Storage::Layout.meta_path(restarted.project_dir)))
+    assert_equal 1, meta.dig("counts", "note")
+    snapshot = Rubik::Storage::Store.index_snapshot(@root)
+    assert_equal({ "note" => 1 }, snapshot["projects"][restarted.project]["entity_counts"])
+  end
+
+  # Issue #1011: a pre-existing inflated counter (hand edit / older crash)
+  # must not be projected by readers or survive the next write.
+  def test_stale_counts_are_derived_from_rows_before_readers_project_them
+    @store.put(type: "note", title: "one")
+    meta_path = Rubik::Storage::Layout.meta_path(@store.project_dir)
+    meta = JSON.parse(File.read(meta_path))
+    meta["counts"] = { "note" => 5, "goal" => 9 }
+    File.write(meta_path, JSON.generate(meta))
+
+    assert_equal({ "note" => 1 }, @store.project_summary["entity_counts"])
+
+    @store.put(type: "note", title: "two")
+    meta = JSON.parse(File.read(meta_path))
+    assert_equal({ "note" => 2 }, meta["counts"])
+  end
+
   def test_corrupt_meta_is_quarantined_and_logged_before_a_rewrite
     meta_path = Rubik::Storage::Layout.meta_path(@store.project_dir)
     FileUtils.mkdir_p(File.dirname(meta_path))
