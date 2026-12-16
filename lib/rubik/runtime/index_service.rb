@@ -29,9 +29,7 @@ module Rubik
         if ast_graph
           root_d = index.root_dir
 
-          # A parser that failed an earlier batch (offline grammar download,
-          # transient IO) is retried once per new indexing batch rather than
-          # staying negatively memoized for the whole session (issue #1005).
+          # Retry failed parsers at each new indexing batch (issue #1005).
           Rubik::AST::TreeSitterExtractor.retry_failed_parsers! if defined?(Rubik::AST::TreeSitterExtractor)
 
           # Re-index all supported files known to the context index.

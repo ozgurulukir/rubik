@@ -171,15 +171,12 @@ class TestASTSymbolQueryOutcomes < Minitest::Test
     assert_includes empty_output, "No symbols found"
     refute empty_output.error? if empty_output.respond_to?(:error?)
 
-    # Issue #1005: a clean empty outline is memoized; a later partial result
-    # must invalidate that memo so callers still see the updated status.
-    @graph.instance_variable_get(:@extraction_status).delete(path)
-    @graph.instance_variable_get(:@empty_outlines).delete(path)
+    # A real re-index invalidates the empty memo so the new status is visible.
+    File.binwrite(path, "class Known\nend\n")
     partial_symbol = Rubik::AST::Symbol.new(name: "Known", kind: :class, file: path, line_start: 1, line_end: 1)
     partial = Rubik::AST::ExtractionResult.new(symbols: [partial_symbol], status: :partial, source: :ruby)
-    partial_output = Rubik::AST::Extractor.stub(:extract_result, partial) do
-      tool.execute(file_path: path)
-    end
+    Rubik::AST::Extractor.stub(:extract_result, partial) { @graph.index_file(path) }
+    partial_output = tool.execute(file_path: path)
     assert_includes partial_output, "Partial extraction"
     assert_includes partial_output, "Known"
   end

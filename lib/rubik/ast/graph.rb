@@ -102,16 +102,12 @@ module Rubik
       end
 
       def index_file(file_path, content = nil)
-        # Parse outside the lock (issue #696); a version check then guards the
-        # merge against a fresher concurrent entry (issue #1005).
-        version = @mutex.synchronize { @file_versions[_file_key_unlocked(file_path)] }
+        # Parse outside the lock (issue #696); capture the source stamp first so
+        # a stale result cannot replace a fresher merge (issue #1005).
+        stamp = content.nil? ? _source_stamp(file_path) : nil
         result = Extractor.extract_result(file_path, content)
         @mutex.synchronize do
-          return result if @file_versions[_file_key_unlocked(file_path)] != version
-
-          merged = _merge_extraction_result_unlocked(file_path, result)
-          @file_versions[_file_key_unlocked(file_path)] = version + 1
-          merged
+          _merge_with_freshness(file_path, result, observed_stamp: stamp, content_authoritative: !content.nil?)
         end
       end
 
@@ -127,9 +123,9 @@ module Rubik
         return 0 unless cache_store
 
         loaded_files, statuses, sources = cache_store.load_with_statuses
-        return 0 if loaded_files.nil? || loaded_files.empty?
+        loaded_files ||= {}
 
-        # Re-extract degraded fallback entries outside the lock (#696/#1005).
+        # Re-extract degraded fallback entries outside the lock (issue #1005).
         refreshed = {}
         loaded_files.each_key do |file_path|
           next unless sources && sources[file_path] == :fallback
@@ -138,12 +134,15 @@ module Rubik
         end
 
         @mutex.synchronize do
-          # Evict files absent from the cache snapshot (#1005).
-          @file_symbols.each_key do |stale|
+          # Evict entries absent from the cache snapshot (issue #1005).
+          evicted = @file_symbols.keys
+          evicted.each do |stale|
             _remove_file_unlocked(stale, clear_status: true)
             @file_versions.delete(stale)
             @empty_outlines.delete(stale)
           end
+          Rubik::Log.debug(:ast, "cache load evicted #{evicted.length} in-memory entries") if evicted.any?
+          return 0 if loaded_files.empty?
 
           total_symbols = 0
           loaded_files.each do |file_path, syms|
@@ -156,7 +155,7 @@ module Rubik
               syms = result.symbols
               statuses[file_path] = result.status
               sources[file_path] = result.source
-              # Stale-pin guard: save must not pin symbols under newer content.
+              # Pin symbols to the digest of the source they came from.
               @extraction_digest[stored_key] = result.content_digest if result.content_digest
             end
 
@@ -217,23 +216,12 @@ module Rubik
         syms = @mutex.synchronize { _get_file_symbols_unlocked(file_path).dup }
         if syms.empty?
           return "No symbols found in '#{file_path}'." unless File.exist?(file_path)
+          return "No symbols found in '#{file_path}'." unless @mutex.synchronize { _empty_outline_memo_stale?(file_path) }
 
-          key = @mutex.synchronize { _file_key_unlocked(file_path) }
-          # Clean empty results are memoized (#1005); failed/partial statuses
-          # stay visible to GetOutlineTool by invalidating the memo.
-          status = @mutex.synchronize { _get_extraction_status_unlocked(file_path) }
-          if @mutex.synchronize { @empty_outlines.key?(key) }
-            return "No symbols found in '#{file_path}'." unless [:failed, :partial].include?(status)
-
-            @mutex.synchronize { @empty_outlines.delete(key) }
-          end
-
+          stamp = _source_stamp(file_path)
           result = Extractor.extract_result(file_path, nil)
-          # Merge below so failed statuses remain visible to GetOutlineTool.
           syms = @mutex.synchronize do
-            merged = _merge_extraction_result_unlocked(file_path, result)
-            @empty_outlines[key] = true if merged.empty? && result.status == :ok
-            merged.dup
+            _merge_with_freshness(file_path, result, observed_stamp: stamp, content_authoritative: false).dup
           end
         end
 

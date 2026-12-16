@@ -205,8 +205,7 @@ class TestASTExtractionRobustness < Minitest::Test
       end
 
       fallback = Rubik::AST::Extractor.extract_result("a.py", "def a(): pass\n")
-      # Issue #1005: the regex fallback symbols are still merged, but an
-      # acquisition failure must never be promoted to an authoritative :ok.
+      # Fallback symbols are kept, but acquisition failure is not :ok (issue #1005).
       assert_equal :unavailable, fallback.status
       assert_equal :fallback, fallback.source
     ensure

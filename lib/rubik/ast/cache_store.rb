@@ -242,10 +242,8 @@ module Rubik
       # A rel_path read back from cache JSON is untrusted: confine it under
       # @root_dir so a tampered ".." or absolute entry cannot make the loader
       # stat/hash (and key symbols by) a file outside the project root.
-      # Symlink policy (issue #1005): a symlink inside the root that resolves
-      # outside it is rejected too. Both sides are resolved so a symlinked
-      # ROOT containing a real entry stays loadable; resolution failure fails
-      # closed (unprovable containment).
+      # Confinement resolves both sides: symlinked roots stay usable,
+      # symlinked escapes fail closed (issue #1005).
       def confined_path(rel_path)
         full = File.expand_path(rel_path, @root_dir)
         prefix = @root_dir.end_with?(File::SEPARATOR) ? @root_dir : "#{@root_dir}#{File::SEPARATOR}"
@@ -273,9 +271,13 @@ module Rubik
         result = {}
         statuses = {}
         sources = {}
+        rejected = 0
         data["files"].each do |rel_path, cached_info|
           full_path = confined_path(rel_path)
-          next unless full_path
+          unless full_path
+            rejected += 1
+            next
+          end
           next unless valid_entry?(full_path, cached_info)
 
           symbols_raw = cached_info["symbols"] || []
@@ -313,6 +315,7 @@ module Rubik
           raw_source = cached_info["source"]
           sources[full_path] = raw_source.is_a?(String) ? raw_source.to_sym : :unknown
         end
+        Rubik::Log.warn(:ast, "cache load rejected #{rejected} path-confinement violation(s)") if rejected.positive?
 
         [result, statuses, sources]
       rescue JSON::ParserError, Errno::ENOENT, Errno::EACCES, TypeError, NoMethodError

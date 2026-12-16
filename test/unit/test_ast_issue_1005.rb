@@ -14,8 +14,6 @@ class TestASTIssue1005 < Minitest::Test
     remove_temp_dir(@temp_home)
   end
 
-  # 1 — a Tree-Sitter result that never acquired a parser must never be :ok.
-
   def test_unavailable_treesitter_result_is_not_relabeled_ok
     ts = Rubik::AST::ExtractionResult.new(symbols: [], status: :unavailable, source: :fallback, detail: "no parser")
 
@@ -49,8 +47,6 @@ class TestASTIssue1005 < Minitest::Test
     end
   end
 
-  # 2 — invalid UTF-8 in @file must not break cache serialization.
-
   def test_symbol_scrubs_invalid_utf8_file_before_json_generation
     bad_path = "/tmp/bad_\xE9.rb".dup.force_encoding("UTF-8")
     refute bad_path.valid_encoding?
@@ -63,16 +59,11 @@ class TestASTIssue1005 < Minitest::Test
 
   def test_cache_save_accepts_symbol_with_invalid_encoding_path
     bad_path = "/tmp/bad_\xE9.rb".dup.force_encoding("UTF-8")
-
     sym = Rubik::AST::Symbol.from_h({ "name" => "foo", "kind" => "function", "file" => bad_path, "line_start" => 1, "line_end" => 1 })
 
-    # Save cannot stat a nonexistent path, so prove serialization directly at
-    # the exact boundary that previously raised JSON::GeneratorError.
     data = { "files" => { "bad.rb" => { "symbols" => [sym.to_h(include_body: false)] } } }
     assert JSON.generate(data)
   end
-
-  # 3 — cache confinement must resolve symlinks on both sides.
 
   def test_confined_path_rejects_symlink_escape
     skip "symlinks unavailable" unless File.respond_to?(:symlink)
@@ -92,8 +83,6 @@ class TestASTIssue1005 < Minitest::Test
     assert_equal full, @store.send(:confined_path, "normal.rb")
   end
 
-  # 4 — a transient parser acquisition failure must be retryable.
-
   def test_parser_acquisition_retries_after_transient_failure
     skip "tree-sitter unavailable" unless Rubik::AST::TreeSitterExtractor.available?
 
@@ -111,9 +100,7 @@ class TestASTIssue1005 < Minitest::Test
         first = Rubik::AST::TreeSitterExtractor.extract_result("a.py", "def a(): pass\n")
         assert_equal :unavailable, first.status
 
-        # Production retry happens at the batch boundary (index_service /
-        # warmup), not on every extraction — otherwise a failed acquisition
-        # would be retried twice within one batch.
+        # Retries belong at batch boundaries, not inside one batch.
         Rubik::AST::TreeSitterExtractor.retry_failed_parsers!
         second = Rubik::AST::TreeSitterExtractor.extract_result("a.py", "def a(): pass\n")
         assert_equal :failed, second.status, "the retried parser must actually be used"
@@ -124,101 +111,124 @@ class TestASTIssue1005 < Minitest::Test
     end
   end
 
-  # 5 — stale parses must not overwrite fresher graph entries.
-
-  def test_stale_parse_does_not_overwrite_concurrent_file_update
+  def test_stale_index_parse_does_not_overwrite_fresher_merge
     graph = Rubik::AST::Graph.new
     file_path = File.join(@temp_root, "race.rb")
-    File.write(file_path, "def fresh; end\n")
-    fresh = Rubik::AST::Symbol.new(name: "fresh", kind: :function, file: file_path, line_start: 1, line_end: 1)
-    fresh_result = Rubik::AST::ExtractionResult.new(symbols: [fresh], status: :ok, source: :ruby)
+    File.binwrite(file_path, "\n")
+
+    fresh_symbol = Rubik::AST::Symbol.new(name: "fresh", kind: :function, file: file_path, line_start: 1, line_end: 1)
+    fresh = Rubik::AST::ExtractionResult.new(symbols: [fresh_symbol], status: :ok, source: :ruby)
     stale = Rubik::AST::ExtractionResult.new(symbols: [], status: :ok, source: :fallback)
 
-    # Install a fresh entry, then let a concurrent writer bump the version
-    # while the stale parse is in flight. index_file's version guard must
-    # discard that stale result rather than merging it. Stub the lock's
-    # synchronize to inject the interleaving deterministically.
-    graph.send(:_merge_extraction_result_unlocked, file_path, fresh_result)
-    versions = graph.instance_variable_get(:@file_versions)
-    versions[file_path] = (versions[file_path] || 0) + 1
-
-    stubbed_mutex = Object.new
-    calls = 0
-    stubbed_mutex.define_singleton_method(:synchronize) do |&block|
-      calls += 1
-      versions[file_path] += 1 unless calls == 1
-      block.call
+    mode = :stale
+    extractor = lambda do |_path, content = nil|
+      if mode == :stale && content.nil?
+        mode = :nested
+        File.binwrite(file_path, "def fresh; end\n# a longer line\n")
+        graph.outline_for(file_path)
+        mode = :done
+        stale
+      else
+        fresh
+      end
     end
-    graph.instance_variable_set(:@mutex, stubbed_mutex)
+    Rubik::AST::Extractor.stub(:extract_result, extractor) { graph.index_file(file_path) }
 
-    Rubik::AST::Extractor.stub(:extract_result, ->(*) { stale }) do
-      graph.index_file(file_path)
-    end
-
-    assert_equal :ok, graph.extraction_status(file_path)
-    refute_empty graph.file_symbols[file_path], "a stale empty parse must not evict a fresher entry"
+    assert_equal ["fresh"], graph.file_symbols[file_path].map(&:name)
   end
 
-  # 6 — one shared file body across symbols (no per-symbol reread).
+  def test_stale_outline_parse_does_not_overwrite_fresher_index
+    graph = Rubik::AST::Graph.new
+    file_path = File.join(@temp_root, "race_outline.rb")
+    File.binwrite(file_path, "\n")
 
-  def test_large_file_body_reads_share_one_source_read
-    skip "prism unavailable" unless Rubik::AST::RubyExtractor::PRISM_AVAILABLE
+    fresh_symbol = Rubik::AST::Symbol.new(name: "fresh", kind: :function, file: file_path, line_start: 1, line_end: 1)
+    fresh = Rubik::AST::ExtractionResult.new(symbols: [fresh_symbol], status: :ok, source: :ruby)
+    stale = Rubik::AST::ExtractionResult.new(symbols: [], status: :ok, source: :fallback)
 
-    lines = ["# frozen_string_literal: true"] + Array.new(400) { |i| "def sym_#{i}; #{i}; end" }
-    code = "#{lines.join("\n")}\n"
+    mode = :stale
+    extractor = lambda do |_path, _content = nil|
+      if mode == :stale
+        mode = :nested
+        File.binwrite(file_path, "def fresh; end\n# a longer line\n")
+        graph.index_file(file_path, File.binread(file_path))
+        mode = :done
+        stale
+      else
+        fresh
+      end
+    end
+    outline = Rubik::AST::Extractor.stub(:extract_result, extractor) { graph.outline_for(file_path) }
+
+    assert_includes outline, "fresh"
+    assert_equal ["fresh"], graph.file_symbols[file_path].map(&:name)
+  end
+
+  def test_large_extraction_shares_one_body_source
+    code = Array.new(400) { |i| "class Generated#{i}\n  VALUE = #{i}\nend\n" }.join
     file_path = File.join(@temp_root, "large.rb")
-    File.write(file_path, code)
+    File.binwrite(file_path, code)
 
     reads = 0
-    original_read = File.method(:readlines)
-    counting_read = lambda do |path, *args|
+    original_read = File.method(:read)
+    original_foreach = File.method(:foreach)
+    count_read = lambda do |path, *args, &block|
       reads += 1 if path.to_s == file_path
-      original_read.call(path, *args)
+      original_read.call(path, *args, &block)
+    end
+    count_foreach = lambda do |path, *args, &block|
+      reads += 1 if path.to_s == file_path
+      original_foreach.call(path, *args, &block)
     end
 
     symbols = nil
-    File.stub(:readlines, counting_read) do
-      symbols = Rubik::AST::Extractor.extract(file_path)
+    File.stub(:read, count_read) do
+      File.stub(:foreach, count_foreach) do
+        symbols = Rubik::AST::Extractor.extract(file_path)
+        symbols.each(&:body)
+      end
     end
-    assert_operator symbols.size, :>=, 400
 
-    # Consume every body with the on-disk fallback disabled: extraction must
-    # have precomputed bodies, so no additional File.readlines call is needed.
-    File.stub(:readlines, counting_read) do
-      symbols.each(&:body)
-    end
-    assert_operator reads, :<=, 2, "body reads must be shared, not one per symbol"
+    assert_operator symbols.size, :>=, 400
+    assert_equal 1, reads, "bodies must come from the shared source, not one read per symbol"
+    refute_nil symbols.first.shared_body_source
+    assert(symbols.all? { |sym| sym.shared_body_source.equal?(symbols.first.shared_body_source) })
   end
 
-  # 7 — load_from_cache evicts stale entries.
-
-  def test_load_from_cache_evicts_previously_indexed_files
+  def test_load_from_cache_evicts_entries_absent_from_empty_snapshot
     graph = Rubik::AST::Graph.new
     old_path = File.join(@temp_root, "old.rb")
-    File.write(old_path, "def gone; end\n")
+    File.binwrite(old_path, "def gone; end\n")
     graph.index_file(old_path)
     assert graph.indexed?(old_path)
 
-    new_path = File.join(@temp_root, "new.rb")
-    File.write(new_path, "def kept; end\n")
+    empty_store = Object.new
+    empty_store.define_singleton_method(:load_with_statuses) { [{}, {}, {}] }
+
+    assert_equal 0, graph.load_from_cache(empty_store)
+    refute graph.indexed?(old_path)
+  end
+
+  def test_load_from_cache_keeps_entries_present_in_snapshot
+    graph = Rubik::AST::Graph.new
+    old_path = File.join(@temp_root, "stale.rb")
+    File.binwrite(old_path, "def gone; end\n")
+    graph.index_file(old_path)
+
+    new_path = File.join(@temp_root, "kept.rb")
+    File.binwrite(new_path, "def kept; end\n")
     sym = Rubik::AST::Symbol.new(name: "kept", kind: :function, file: new_path, line_start: 1, line_end: 1)
     @store.save({ new_path => [sym] })
+    graph.load_from_cache(@store)
 
-    original_load = @store.method(:load_with_statuses)
-    @store.stub(:load_with_statuses, -> { original_load.call }) do
-      graph.load_from_cache(@store)
-    end
-
-    refute graph.indexed?(old_path), "entries absent from cache must be evicted"
+    refute graph.indexed?(old_path)
     assert graph.indexed?(new_path)
   end
 
-  # 8 — empty outlines are memoized.
-
-  def test_outline_for_memoizes_empty_outline
+  def test_outline_for_memoizes_clean_empty_result
     graph = Rubik::AST::Graph.new
     file_path = File.join(@temp_root, "empty.rb")
-    File.write(file_path, "\n")
+    File.binwrite(file_path, "\n")
 
     calls = 0
     extractor = lambda do |_path, _content = nil|
@@ -230,5 +240,33 @@ class TestASTIssue1005 < Minitest::Test
       3.times { assert_equal "No symbols found in '#{file_path}'.", graph.outline_for(file_path) }
     end
     assert_equal 1, calls, "an empty outline must be extracted only once"
+  end
+
+  def test_out_of_band_edit_invalidates_empty_outline_memo
+    graph = Rubik::AST::Graph.new
+    file_path = File.join(@temp_root, "empty_then_filled.rb")
+    File.binwrite(file_path, "\n")
+    assert_equal "No symbols found in '#{file_path}'.", graph.outline_for(file_path)
+
+    File.binwrite(file_path, "def appeared; end\n# a longer line\n")
+
+    assert_includes graph.outline_for(file_path), "appeared"
+  end
+
+  def test_cache_load_warns_once_about_confined_entries
+    data = {
+      "version" => Rubik::AST::CacheStore::SCHEMA_VERSION,
+      "files" => {
+        "../outside_one.rb" => { "symbols" => [] },
+        "../outside_two.rb" => { "symbols" => [] }
+      }
+    }
+    FileUtils.mkdir_p(File.dirname(@store.cache_path))
+    File.binwrite(@store.cache_path, JSON.generate(data))
+
+    _out, err = capture_io { @store.load_with_statuses }
+
+    assert_equal 1, err.scan("path-confinement violation").length
+    assert_includes err, "2"
   end
 end

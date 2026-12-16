@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "grammar_pack" # guarded require + TREE_SITTER_AVAILABLE (issue #871)
+
 require_relative "../log"
 require_relative "extraction_result"
 require_relative "treesitter/base_walker"
@@ -58,9 +59,7 @@ module Rubik
           LANGUAGE_MAP.keys
         end
 
-        # Shared resolver for grammar-pack call sites. Negative memoization
-        # fails closed within a batch; retry_failed_parsers! clears it between
-        # batches so a transient failure does not poison the session (#1005).
+        # Grammar-pack resolver with negative memoization per batch.
         def parser_for(lang_name)
           generation, failed = @generation_mutex.synchronize { [@parser_generation, @failed_parsers.key?(lang_name)] }
           return nil if failed
@@ -78,7 +77,6 @@ module Rubik
           end
         end
 
-        # Retry seam: called once per indexing batch.
         def retry_failed_parsers!
           failed = @generation_mutex.synchronize { !@failed_parsers.empty? }
           @generation_mutex.synchronize { @failed_parsers.clear } if failed

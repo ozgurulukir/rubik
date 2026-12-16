@@ -25,9 +25,8 @@ module Rubik
         LOADER_FACTORY.build(extract_lines(start_line, end_line))
       end
 
-      # Share one already-materialized line array across all symbols of a
-      # single extraction (issue #1005): building a separate loader per symbol
-      # made body access O(file length) per symbol on the fallback path.
+      # One line array is shared across symbols from a single extraction.
+      # Per-symbol loaders would rescan the source for each body (issue #1005).
       def share_body_source(symbols)
         return symbols if symbols.empty?
 

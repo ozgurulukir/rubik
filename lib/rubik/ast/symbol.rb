@@ -58,8 +58,8 @@ module Rubik
         true
       end
 
-      # Body slices shared by every symbol from one extraction: a single line
-      # array is kept instead of rereading the source per symbol (issue #1005).
+      # Extract a body slice from the line array shared by one extraction,
+      # avoiding a source reread per symbol (issue #1005).
       def self.extract_shared_range(lines, l_start, l_end)
         return nil if lines.nil? || l_start.nil? || l_start < 1
 
