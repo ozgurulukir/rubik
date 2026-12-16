@@ -720,6 +720,8 @@ repair:
 
 > ⚠️ **`run_command` scope (chdir fence):** the command sandbox — in direct host execution AND under drivers — validates only the *starting directory* (`chdir`) against the allowed roots; it does not parse or contain absolute paths named inside command arguments, so a shell command targeting an arbitrary external path (e.g., `/var/tmp/x`) executes even though the edit tools refuse `write_file` for that path. By default, the OS temp directory (`workspace.allow_temp_dir: true`) and the session-scoped `workspace.scratch_dir` (see the workspace block below) are granted read-write to BOTH the edit tools and the shell by construction. Any path outside the workspace, the OS temp dir (when enabled), and that scratch area needs an explicit operator grant (`!workspace add`, `!allow-dir`).
 
+> 📝 **Sandbox mount policy:** with a sandbox driver active, commands mount the working tree, the OS temp dir (when enabled), the session scratch dir and every `workspace.rw_allowed_dirs` entry read-write. Other allowed roots — `workspace.additional_roots` and `workspace.allowed_external_dirs` — are mounted read-only. `workspace.allow_external_writes` governs the edit tools only; it never widens sandbox mounts, so grant shell writes with `workspace.rw_allowed_dirs` or `!allow-dir <path> --rw`.
+
 
 # ------------------------------------------------------------------------------
 # 📁 8. Context Scanning and Smart Compaction (Context Engine & Compactor)

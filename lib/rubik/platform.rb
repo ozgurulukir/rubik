@@ -20,17 +20,20 @@ module Rubik
       "echo", "dir", "cd", "cls", "set", "type", "copy", "move", "del", "md", "rd", "exit", "rem", "ver", "vol"
     ].freeze
 
-    # Credential-shaped variable names stripped from child-process
-    # environments (issue #586). Matching is by underscore-delimited
-    # segment (case-insensitive) so OPENAI_API_KEY, MY_SECRET and
-    # AWS_ACCESS_KEY_ID are covered without matching words like
-    # "tokenizer". NOTE: integrity hygiene, NOT a confinement boundary.
-    # Defined at module level (not inside class << self) so every spawn
-    # path can reference Rubik::Platform::CREDENTIAL_ENV_PATTERN directly.
+    # Credential-shaped names are unset for child processes (issue #1007).
+    # Joined segments keep their own flags; benign names are not scrubbed.
+    CREDENTIAL_SUFFIX_PATTERN = Regexp.union(
+      /\A(?:[A-Z][A-Z0-9]*_)*(?:MY|API|ACCESS|AUTH|BEARER|SESSION|REFRESH|PRIVATE|PUBLIC|CLIENT|OAUTH|JWT|GITHUB)(?:[A-Z0-9_]*_)?(?:TOKEN|KEY)\z/i,
+      /\A(?:[A-Z][A-Z0-9]*_)*(?:AWS|AZURE|GOOGLE|SLACK|STRIPE|ADMIN|USER|TEST|DEV|PROD)(?:[A-Z0-9_]*_)?(?:TOKEN|KEY)\z/i,
+      /\A(?:DATABASE|REDIS|MONGO|POSTGRES|MYSQL|AMQP)_URL\z/i,
+      /_(?:DATABASE|REDIS|CONNECTION)_URL\z/i
+    )
+    private_constant :CREDENTIAL_SUFFIX_PATTERN
+
     CREDENTIAL_ENV_PATTERN = /
       (?:_|\A)(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PAT|CREDENTIALS?)(?:_|\z)
-      |\A(?:DATABASE|REDIS|MONGO|POSTGRES|MYSQL|AMQP)_URL\z
-      |_(?:DATABASE|REDIS|CONNECTION)_URL\z
+      # A qualifier is required so benign words keep their environment values.
+      |#{CREDENTIAL_SUFFIX_PATTERN}
     /ix
 
     class << self
