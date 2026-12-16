@@ -28,6 +28,9 @@ module Rubik
 
         content = deps.buffer_manager.read(written_file)
         synced = deps.lsp_manager.sync_buffer_file(written_file, content)
+        if !synced && deps.lsp_manager.auto_diagnostics? && server_tracking?(deps.lsp_manager, written_file)
+          return append_message(tool_result, "\n\n⚠️ LSP diagnostics were skipped: document sync failed for '#{written_file}'.")
+        end
         return tool_result unless synced && deps.lsp_manager.auto_diagnostics?
 
         append_diagnostics(deps, written_file, tool_result)
@@ -64,6 +67,12 @@ module Rubik
                   "Please fix these compilation/type errors before proceeding."
         lsp_msg = "\n\nℹ️ LSP omitted the document version; diagnostic freshness is unverified.#{lsp_msg}" if snapshot[:state] == :unversioned
         append_message(tool_result, lsp_msg)
+      end
+
+      # A failed sync only costs diagnostics when a server tracks the file;
+      # a file without one is simply not an LSP document.
+      def server_tracking?(manager, written_file)
+        manager.respond_to?(:client_for) && manager.client_for(written_file)&.running
       end
 
       def append_message(tool_result, message)

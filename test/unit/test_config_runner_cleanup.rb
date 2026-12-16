@@ -5,6 +5,8 @@ require "tmpdir"
 require "fileutils"
 
 class TestConfigRunnerCleanup < Minitest::Test
+  RUNNER_LISTENERS = ["sandbox", "workspace.allowed_external_dirs", "workspace.rw_allowed_dirs"].freeze
+
   def setup
     @temp_dir = Dir.mktmpdir("rubik-runner-cleanup-")
   end
@@ -15,25 +17,25 @@ class TestConfigRunnerCleanup < Minitest::Test
 
   def test_runner_unregisters_listeners_on_dispose
     config = Rubik::Config.new(root_dir: @temp_dir)
-    initial_listener_count = config.instance_variable_get(:@listeners).size
+    initial_listeners = listener_prefixes(config)
 
     runner = Rubik::Sandbox::Runner.new(root_dir: @temp_dir, config: config)
-    assert_equal initial_listener_count + 2, config.instance_variable_get(:@listeners).size
+    assert_equal initial_listeners + RUNNER_LISTENERS, listener_prefixes(config)
 
     runner.dispose
-    assert_equal initial_listener_count, config.instance_variable_get(:@listeners).size
+    assert_equal initial_listeners, listener_prefixes(config)
   end
 
   def test_context_dispose_automatically_triggers_runner_dispose
     config = Rubik::Config.new(root_dir: @temp_dir)
     ctx = Rubik::Runtime::Context.new
-    initial_listener_count = config.instance_variable_get(:@listeners).size
+    initial_listeners = listener_prefixes(config)
 
     _runner = Rubik::Sandbox::Runner.new(root_dir: @temp_dir, config: config, context: ctx)
-    assert_equal initial_listener_count + 2, config.instance_variable_get(:@listeners).size
+    assert_equal initial_listeners + RUNNER_LISTENERS, listener_prefixes(config)
 
     ctx.dispose
-    assert_equal initial_listener_count, config.instance_variable_get(:@listeners).size
+    assert_equal initial_listeners, listener_prefixes(config)
   end
 
   def test_zero_listener_leak_under_repeated_creation_cycles
@@ -47,5 +49,11 @@ class TestConfigRunnerCleanup < Minitest::Test
     end
 
     assert_equal baseline_listeners, config.instance_variable_get(:@listeners).size
+  end
+
+  private
+
+  def listener_prefixes(config)
+    config.instance_variable_get(:@listeners).map { |entry| entry[:prefix] }
   end
 end

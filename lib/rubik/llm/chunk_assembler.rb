@@ -144,8 +144,33 @@ module Rubik
             @second_call.notify(key, @tool_calls_map[key], tc_id, fn["name"], args_delta: fn["arguments"].to_s, wholesale: nil)
             @tool_calls_map[key]["id"] ||= tc_id
             @tool_calls_map[key]["tool"] ||= fn["name"]
-            @tool_calls_map[key]["args"] ||= fn["arguments"]
+            # A raw String is a complete payload (authoritative) or a fragment
+            # appended to args_json so later deltas still land (#1008).
+            raw_args = fn["arguments"]
+            if raw_args.is_a?(String)
+              if complete_json_object?(raw_args)
+                @tool_calls_map[key]["args"] = raw_args
+              else
+                fragment = args_delta_for(raw_args)
+                @tool_calls_map[key]["args_json"] += fragment unless fragment.empty?
+              end
+            elsif !raw_args.nil?
+              @tool_calls_map[key]["args"] = raw_args
+            end
           end
+        end
+
+        # A complete JSON object from the raw channel is authoritative; a
+        # partial string is one more fragment of args_json (#1008).
+        def complete_json_object?(value)
+          JSON.parse(value).is_a?(Hash)
+        rescue JSON::ParserError
+          false
+        end
+
+        # A raw String is a delta fragment; nil and non-Strings carry no delta.
+        def args_delta_for(value)
+          value.is_a?(String) ? value : ""
         end
 
         # Red-team B2: üç montaj yolu (tool_use_delta, content_block_start, raw

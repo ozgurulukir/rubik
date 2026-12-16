@@ -83,6 +83,10 @@ module Rubik
                                         source: :tree_sitter, detail: ts.detail)
           end
 
+          # An unavailable parser is not a successful parse; keep fallback
+          # symbols without promoting the result to :ok (issue #1005).
+          return fallback_result(file_path, content, ext, status: :unavailable, detail: ts.detail) if ts.status == :unavailable
+
           # The language parser failed (crash / unparsable): the regex
           # fallback is best-effort only, and the status says so.
           return fallback_result(file_path, content, ext, status: :failed, detail: ts.detail) if ts.failed?

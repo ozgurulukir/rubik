@@ -18,9 +18,8 @@ module Rubik
     # trial slot; concurrent callers still see open? == true. A trial
     # success closes the circuit (stat deleted), a trial failure
     # re-opens it immediately for a full cooldown instead of needing a
-    # fresh threshold of failures. A trial abandoned without a recorded
-    # outcome (permanent error, Interrupt) wedges only until another
-    # cooldown elapses from the trial start, when a new probe is granted.
+    # fresh threshold of failures. A non-transient error is a definitive trial
+    # outcome and reopens immediately; an unrecorded trial wedges until timeout (#1008).
     class CircuitBreaker
       DEFAULT_THRESHOLD = 3
       DEFAULT_COOLDOWN_SECONDS = 300
@@ -50,6 +49,16 @@ module Rubik
           when :open then cooldown_elapsed?(stat) ? claim_trial(stat) : true
           else false
           end
+        end
+      end
+
+      # Non-transient failures are definitive trial outcomes and use the same
+      # reopen path as transient failures (#1008).
+      def record_permanent_failure(key)
+        k = ProviderKey.normalize(key)
+        @monitor.synchronize do
+          stat = @stats[k]
+          reopen(stat) if stat && stat[:state] == :half_open
         end
       end
 

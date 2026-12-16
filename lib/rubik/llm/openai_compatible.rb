@@ -425,7 +425,8 @@ module Rubik
         end
 
         if caps.reasoning != :none || opts.key?(:reasoning_effort)
-          tokens = opts[:max_completion_tokens] || opts[:max_tokens]
+          # An explicit limit may already be keyed for the target wire (#1008).
+          tokens = opts[caps.token_param.to_sym] || opts[:max_completion_tokens] || opts[:max_tokens]
           payload[caps.token_param.to_sym] = tokens.to_i if tokens
           payload[:reasoning_effort] = opts[:reasoning_effort].to_s if opts[:reasoning_effort]
         else
