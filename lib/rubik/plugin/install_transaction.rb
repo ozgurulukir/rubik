@@ -98,9 +98,14 @@ module Rubik
       rescue Exception # rubocop:disable Lint/RescueException -- rollback must survive Interrupt/SystemExit raised by a fault-injected mv too
         begin
           # Last resort: a backup that is still intact can be copied back
-          # without relying on a second rename.
-          FileUtils.cp_r(backup, dest) if File.exist?(backup) && !File.exist?(dest)
-          FileUtils.rm_rf(backup) if File.exist?(backup) && File.exist?(dest)
+          # without relying on a second rename. A partial destination from
+          # the failed rename must be moved aside first; deleting the backup
+          # before a verified copy would lose the old plugin permanently.
+          return false unless File.exist?(backup)
+
+          FileUtils.mv(dest, conflict) if File.exist?(dest)
+          FileUtils.cp_r(backup, dest)
+          FileUtils.rm_rf(backup) if File.exist?(dest)
           true
         rescue Exception => e # rubocop:disable Lint/RescueException -- preserve the original install failure above all else
           Rubik::Log.error(:plugin, "install rollback could not restore #{dest} from #{backup} " \

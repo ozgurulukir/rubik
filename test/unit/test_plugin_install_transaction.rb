@@ -104,6 +104,36 @@ class TestPluginInstallTransaction < Minitest::Test
     assert_equal baseline["srcA"], @storage.load_manifest(dir)["srcA"]
   end
 
+  # Rollback's own backup→dest rename can fail too. The intact backup must
+  # still be copied back; it must never be deleted while dest holds only a
+  # partial copy (issue #1009 finding 1).
+  def test_failed_backup_rename_keeps_and_restores_the_intact_backup
+    installed = @storage.add_plugin(write_source("srcA", "puts 'v1'"), scope: :project)
+    assert installed[:ok], installed[:error]
+    dest = installed[:path]
+    suffix = ".old.tmp.#{Process.pid}.#{'b' * 16}"
+    backup = "#{dest}#{suffix}"
+    conflict = "#{dest}.conflict#{suffix}"
+    FileUtils.mv(dest, backup)
+    FileUtils.mkdir_p(dest)
+    File.write(File.join(dest, "partial.txt"), "half restored")
+
+    original_mv = FileUtils.method(:mv)
+    calls = 0
+    FileUtils.stub(:mv, lambda { |src, target|
+      calls += 1
+      raise Errno::EIO, "backup mv failed" if calls == 1 && src == backup
+
+      original_mv.call(src, target)
+    }) do
+      assert Rubik::Plugin::InstallTransaction.send(:rollback_directory, dest, backup, conflict, true)
+    end
+
+    assert_equal "puts 'v1'", File.read(File.join(dest, "lib", "srcA.rb")), "old package must be restored from backup"
+    refute File.exist?(File.join(dest, "partial.txt")), "partial destination must be moved aside"
+    refute File.exist?(backup), "restored backup must be cleaned up"
+  end
+
   # A concurrent process creates dest between our mv(dest, backup) and
   # mv(staged, dest): the old package must still be restored.
   def test_concurrent_destination_does_not_strand_the_backup
