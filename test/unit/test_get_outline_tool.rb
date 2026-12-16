@@ -99,6 +99,19 @@ class TestGetOutlineTool < Minitest::Test
     assert_includes res, "send_event"
   end
 
+  def test_unavailable_extraction_adds_degradation_note
+    file_path = File.join(@temp_dir, "unavailable.rb")
+    File.binwrite(file_path, "def listed; end\n")
+    @ast_graph.index_file(file_path)
+
+    result = @ast_graph.stub(:extraction_status, :unavailable) do
+      Rubik::Tools::GetOutlineTool.new(@ast_graph).execute(file_path: file_path)
+    end
+
+    assert_includes result, "listed"
+    assert_includes result, "Unavailable parser"
+  end
+
   def test_ast_graph_resolution_from_runtime_context
     ctx = Rubik::Runtime::Context.new
     manager = Rubik::Runtime::Manager.new(ctx)

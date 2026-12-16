@@ -5,6 +5,7 @@ require "monitor"
 require "time"
 require_relative "../log"
 require_relative "../platform"
+require_relative "task_registry"
 require_relative "task_retention"
 require_relative "task_watchers"
 require_relative "../security/guard" unless defined?(Rubik::Security::Guard)
@@ -89,22 +90,12 @@ module Rubik
       attr_reader :guard, :context, :root_dir, :max_buffer_lines
       attr_accessor :init
 
-      @instances = ObjectSpace::WeakMap.new
-      @at_exit_installed = false
-
       def self.register_instance(mgr)
-        @instances[mgr] = true
-        return if @at_exit_installed
+        TaskRegistry.register(mgr)
+      end
 
-        @at_exit_installed = true
-        at_exit do
-          # Error-isolated sweep keeps one failure from skipping the rest.
-          @instances.each_key do |mgr|
-            mgr.kill_all
-          rescue StandardError => e
-            Rubik::Log.warn(:runtime, "[TaskManager] at_exit kill_all failed: #{e.class}: #{e.message}")
-          end
-        end
+      def self.unregister_instance(mgr)
+        TaskRegistry.unregister(mgr)
       end
 
       def initialize(guard: nil, context: nil, root_dir: Dir.pwd, max_buffer_lines: 500, init: nil)
@@ -240,12 +231,20 @@ module Rubik
         end
       end
 
+      # kill_all is operational: the manager stays registered for children it
+      # may still start. Only dispose releases it from the exit sweep (#1010).
       def kill_all
         @monitor.synchronize do
           @tasks.dup.each_key { |id| kill(id) }
         end
+        self
       end
-      alias dispose kill_all
+
+      def dispose
+        kill_all
+      ensure
+        self.class.unregister_instance(self)
+      end
 
       private
 
@@ -309,7 +308,10 @@ module Rubik
       # Init unit owns it.
 
       def resolve_init(target_ctx)
-        @init || (target_ctx.respond_to?(:get) && Rubik::Coeffects.get(target_ctx, Rubik::Coeffects::INIT))
+        return @init if @init
+        return nil unless target_ctx.respond_to?(:get)
+
+        Rubik::Coeffects.get(target_ctx, Rubik::Coeffects::INIT)
       end
 
       # Atomic rollback of a failed start (AGENTS.md §6): stop any process
@@ -325,10 +327,12 @@ module Rubik
         end
       end
 
+      # A disposed context ends the manager: kill its children and leave
+      # the exit sweep instead of being held strongly forever.
       def bind_context(ctx)
         return unless ctx.respond_to?(:on_dispose)
 
-        ctx.on_dispose { kill_all }
+        ctx.on_dispose { dispose }
       end
     end
   end

@@ -98,18 +98,23 @@ module Rubik
             # call that RunCommandTool uses — the narrow DANGEROUS_COMMAND_PATTERNS
             # subset below was a bypass: it misses many dangerous commands the
             # classifier flags. Fails closed on any dangerous/unmanaged command.
-            full_cmd = Shellwords.shelljoin(cmd_parts)
+            # The classifier keys on the binary name and reads an absolute
+            # path as a system-path argument, so a resolved binary that
+            # carries another name passes the gate under that name (#1009).
             begin
-              @guard.verify_command_safety!(full_cmd)
+              verify_spawn_argv!(cmd_parts)
+              resolved_bin = Rubik::Platform.which(bin)
+              if resolved_bin
+                cmd_parts[0] = resolved_bin
+                spawned_name = resolved_binary_name(resolved_bin)
+                verify_spawn_argv!([spawned_name, *cmd_parts[1..]]) unless spawned_name == bin
+              end
             rescue Rubik::Security::BlockedWriteError => e
               # No manual audit here: verify_command_safety! already logged
               # "blocked_command" with the TRUE classifier reason before raising
               # — a second hardcoded entry would double-log and mislabel it.
               raise ConnectionError, "Security blocked MCP process: #{e.message}"
             end
-
-            resolved_bin = Rubik::Platform.which(bin)
-            cmd_parts[0] = resolved_bin if resolved_bin
 
             # Match the LSP client's spawn hygiene: the host's bundler/Ruby
             # runtime variables are unset for the child, so an MCP server never
@@ -150,6 +155,21 @@ module Rubik
           end
         end
         alias start open
+
+        # The guard consumes one shell string: shelljoin keeps it aligned
+        # with the argv Open3.popen3 receives.
+        def verify_spawn_argv!(cmd_parts)
+          @guard.verify_command_safety!(Shellwords.shelljoin(cmd_parts))
+        end
+
+        # Executable name without a Windows extension (ruby.exe → ruby).
+        def resolved_binary_name(path)
+          name = File.basename(path)
+          return name unless Rubik::Platform.windows?
+
+          ext = File.extname(name)
+          Rubik::Platform.pathext.include?(ext.downcase) ? name.delete_suffix(ext) : name
+        end
 
         def send_request(method, params = {}, timeout: 10)
           raise ConnectionError, "MCP transport is not running" unless running? && @stdin

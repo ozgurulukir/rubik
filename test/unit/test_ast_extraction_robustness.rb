@@ -205,7 +205,8 @@ class TestASTExtractionRobustness < Minitest::Test
       end
 
       fallback = Rubik::AST::Extractor.extract_result("a.py", "def a(): pass\n")
-      assert_equal :ok, fallback.status, "an unavailable parser must still merge the regex fallback"
+      # Fallback symbols are kept, but acquisition failure is not :ok (issue #1005).
+      assert_equal :unavailable, fallback.status
       assert_equal :fallback, fallback.source
     ensure
       Rubik::AST::TreeSitterExtractor.clear_parsers!

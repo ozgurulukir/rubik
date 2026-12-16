@@ -288,6 +288,7 @@ class TestKernelDispatcher < Minitest::Test
     dmesg_logs = []
     mock_dmesg.define_singleton_method(:log) { |*args, **kwargs| dmesg_logs << [args, kwargs] }
 
+    mock_logger.define_singleton_method(:error) { |_msg| nil }
     disp = Rubik::Kernel::Dispatcher.new(dmesg: mock_dmesg, logger: mock_logger)
     disp.instance_variable_get(:@worker_thread)&.kill
 

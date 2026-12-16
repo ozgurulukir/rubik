@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
+require "monitor"
 require_relative "log"
+require_relative "event_bus/listener_migration"
 require_relative "kernel/dispatcher"
 
 module Rubik
@@ -13,27 +15,36 @@ module Rubik
     def initialize(dispatcher: nil, logger: Rubik::Log.forwarder(:event_bus))
       @logger = logger
       @dispatcher = dispatcher || Rubik::Kernel::Dispatcher.new(logger: @logger)
+      @lock = Monitor.new
     end
 
+    # A hot swap copies every listener once; context inverses are owned by
+    # the bus, so they keep targeting whichever dispatcher is current (#1010).
     def dispatcher=(new_dispatcher)
-      return if @dispatcher == new_dispatcher
+      old_dispatcher = @lock.synchronize do
+        current = @dispatcher
+        next if current.equal?(new_dispatcher)
 
-      old_dispatcher = @dispatcher
-      if old_dispatcher && new_dispatcher && old_dispatcher.respond_to?(:all_subscribers)
-        old_dispatcher.all_subscribers.each do |event_name, procs|
-          procs.each { |pr| new_dispatcher.subscribe(event_name, &pr) }
-        end
+        ListenerMigration.migrate(current, new_dispatcher) if current && new_dispatcher
+        @dispatcher = new_dispatcher
+        current
       end
-      @dispatcher = new_dispatcher
       old_dispatcher&.stop
     end
 
-    def subscribe(event_name, context: nil, &)
-      @dispatcher.subscribe(event_name, context: context, &)
+    def subscribe(event_name, context: nil, &block)
+      listener = @lock.synchronize do
+        token = ListenerMigration.registration_token(@dispatcher, event_name, block)
+        @dispatcher.subscribe(event_name, &token)
+        token
+      end
+      # One inverse per registration, never one per swap.
+      context.on_dispose { unsubscribe(event_name, listener) } if context.respond_to?(:on_dispose)
+      listener
     end
 
     def unsubscribe(event_name, listener)
-      @dispatcher.unsubscribe(event_name, listener)
+      @lock.synchronize { @dispatcher&.unsubscribe(event_name, listener) }
     end
 
     def post(event_name, payload = {}, subsystem: :kernel, level: :info, facility_id: nil, **)
