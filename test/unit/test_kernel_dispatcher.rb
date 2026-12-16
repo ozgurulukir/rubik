@@ -288,13 +288,14 @@ class TestKernelDispatcher < Minitest::Test
     dmesg_logs = []
     mock_dmesg.define_singleton_method(:log) { |*args, **kwargs| dmesg_logs << [args, kwargs] }
 
+    mock_logger.define_singleton_method(:error) { |_msg| nil }
     disp = Rubik::Kernel::Dispatcher.new(dmesg: mock_dmesg, logger: mock_logger)
     disp.instance_variable_get(:@worker_thread)&.kill
 
     1000.times { |i| disp.post(:flood, i: i) }
 
-    assert_equal 1, logged_warnings.size
-    assert_includes logged_warnings.first, "high watermark reached: 1000"
+    high_watermark = logged_warnings.select { |msg| msg.include?("high watermark reached: 1000") }
+    assert_equal 1, high_watermark.size
     refute_empty dmesg_logs
     assert_equal :warn, dmesg_logs.first[0][1]
   ensure

@@ -13,6 +13,10 @@ module Rubik
     def initialize(dispatcher: nil, logger: Rubik::Log.forwarder(:event_bus))
       @logger = logger
       @dispatcher = dispatcher || Rubik::Kernel::Dispatcher.new(logger: @logger)
+      # Listener -> owning contexts. Dispatcher#all_subscribers exposes only
+      # blocks, so the facade keeps the context side of the registration to
+      # preserve context-scoped unsubscribe across dispatcher swaps (#1010).
+      @registration_contexts = {}
     end
 
     def dispatcher=(new_dispatcher)
@@ -20,8 +24,16 @@ module Rubik
 
       old_dispatcher = @dispatcher
       if old_dispatcher && new_dispatcher && old_dispatcher.respond_to?(:all_subscribers)
+        # The original block is the token a context registered with its
+        # inverse. Re-register THAT token, with its context, on the new
+        # dispatcher so the same inverse removes it after a hot swap
+        # (issue #1010). Context-less listeners keep their original token.
         old_dispatcher.all_subscribers.each do |event_name, procs|
-          procs.each { |pr| new_dispatcher.subscribe(event_name, &pr) }
+          procs.each do |pr|
+            @registration_contexts.fetch(pr, [nil]).each do |context|
+              new_dispatcher.subscribe(event_name, context: context, &pr)
+            end
+          end
         end
       end
       @dispatcher = new_dispatcher
@@ -29,10 +41,13 @@ module Rubik
     end
 
     def subscribe(event_name, context: nil, &)
-      @dispatcher.subscribe(event_name, context: context, &)
+      listener = @dispatcher.subscribe(event_name, context: context, &)
+      (@registration_contexts[listener] ||= []) << context if context.respond_to?(:on_dispose)
+      listener
     end
 
     def unsubscribe(event_name, listener)
+      @registration_contexts.delete(listener)
       @dispatcher.unsubscribe(event_name, listener)
     end
 
