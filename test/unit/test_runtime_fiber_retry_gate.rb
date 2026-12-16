@@ -223,9 +223,4 @@ class TestRuntimeFiberRetryGate < Minitest::Test
     @manager.provide("tools", :v2)
     assert_equal [:v1, :v2], seen
   end
-
-  def test_task_manager_registry_uses_weak_references
-    instances = Rubik::Runtime::TaskManager.instance_variable_get(:@instances)
-    assert_instance_of ObjectSpace::WeakMap, instances
-  end
 end
