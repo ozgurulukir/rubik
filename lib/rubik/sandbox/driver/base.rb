@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../../security/guard" unless defined?(Rubik::Security::Guard)
+require_relative "../../platform"
 
 module Rubik
   module Sandbox
@@ -86,16 +87,33 @@ module Rubik
           }
         end
 
-        # Issue #591: bind-mount every configured allowed dir read-write,
-        # mirroring BubblewrapDriver's loop, so commands legitimately touching
-        # an allowed external dir work identically across drivers.
+        # Bind allowed dirs; only the working tree and granted roots are writable.
+        # Legacy callers without chdir keep rw mounts by contract.
         def allowed_dir_mounts
+          writable = writable_dirs
+          legacy = @options[:chdir].nil?
+
           Array(@options[:allowed_dirs]).filter_map do |dir|
             expanded = File.expand_path(dir.to_s)
             next unless File.directory?(expanded)
 
-            ["-v", "#{expanded}:#{expanded}:rw"]
+            mode = legacy || writable_mount?(expanded, writable) ? "rw" : "ro"
+            ["-v", "#{expanded}:#{expanded}:#{mode}"]
           end.flatten
+        end
+
+        def writable_dirs
+          explicit = Array(@options[:writable_dirs]).map { |dir| File.expand_path(dir.to_s) }
+          root = @options[:chdir]
+          explicit << File.expand_path(root.to_s) unless root.nil?
+          explicit.uniq
+        end
+
+        # One mount-mode decision for every driver, case- and separator-aware.
+        def writable_mount?(dir, writable_dirs)
+          writable_dirs.any? do |root|
+            Rubik::Platform.path_equal?(dir, root) || Rubik::Platform.path_under?(dir, root)
+          end
         end
       end
     end

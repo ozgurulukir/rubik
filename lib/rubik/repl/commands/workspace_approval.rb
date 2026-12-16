@@ -3,6 +3,7 @@
 require_relative "../../storage/layout"
 require_relative "../../llm/tool_call_id"
 require_relative "../../security/approval_broker"
+require_relative "../../security/allowlist"
 require_relative "../../security/catastrophic_veto"
 
 module Rubik
@@ -68,7 +69,8 @@ module Rubik
         # sync) and persist.
         def allow_dir!
           expanded = @buffer_manager.add_allowed_dir(@path, rw: @rw)
-          @sandbox_runner&.add_allowed_dir(@path)
+          @sandbox_runner&.add_allowed_dir(@path, rw: @rw)
+          @sandbox_runner&.reconfigure!
 
           current_dirs = Array(Rubik::Storage::Layout.config_get(@config, "workspace.allowed_external_dirs", [])).dup
           current_dirs << expanded unless current_dirs.include?(expanded)
@@ -162,6 +164,11 @@ module Rubik
           entry = Rubik::LLM::ToolCallId.trim_unicode_whitespace(entry_tokens.join(" ")).to_s
           if entry.empty?
             @out.puts 'Usage: !allow-cmd add "<command prefix>" [--project|--global] [--force]'
+            return
+          end
+
+          if (reason = Rubik::Security::Allowlist.malformed_entry_reason(entry))
+            @out.puts "Blocked: '#{entry}' is not a usable allowlist entry: #{reason}."
             return
           end
 

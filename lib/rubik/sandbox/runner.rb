@@ -10,7 +10,7 @@ require_relative "../storage/layout"
 module Rubik
   module Sandbox
     class Runner
-      attr_reader :root_dir, :driver, :allowed_external_dirs, :config, :guard, :context, :scratch_dir
+      attr_reader :root_dir, :driver, :host_driver, :allowed_external_dirs, :config, :guard, :context, :scratch_dir
 
       # Honest description of what sandboxing actually guarantees. The drivers
       # restrict writes/network and strip credential-shaped env vars, but they
@@ -26,6 +26,7 @@ module Rubik
         @config = config
         @context = context
         @scratch_dir = nil # set via register_scratch_dir (issue #805 composition wiring)
+        @rw_allowed_dirs = []
         @preferred_driver = driver
         # Shared session guard (Composition provides it). Injected into every
         # driver_opts rebuild below so reconfigure! cycles never strand a
@@ -57,6 +58,9 @@ module Rubik
             @allowed_dirs_config_touched = true
             reconfigure!
           end
+          # Write grants are read from config when the drivers are built, so
+          # an edit must rebuild them to reach the sandbox mounts.
+          @cleanups << @config.on_change("workspace.rw_allowed_dirs") { rebuild_drivers! }
         end
 
         @context.on_dispose { dispose } if @context.respond_to?(:on_dispose)
@@ -109,12 +113,27 @@ module Rubik
         # Key untouched: construction baseline + runtime mutations stand —
         # an unrelated sandbox key (enabled, timeout…, 15) must not wipe dirs.
 
+        rebuild_drivers!
+      end
+
+      # Rebuild both drivers from the current grants. Config is read for the
+      # driver options only: the allowed-dir lists are taken as they are, so
+      # an explicit runtime removal cannot be undone by a config re-read.
+      def rebuild_drivers!
         @sandbox_enabled = sandbox_enabled?
+        if @sandbox_enabled && Rubik::Storage::Layout.config_get(@config, "workspace.allow_external_writes", false)
+          Rubik::Log.warn_once(:sandbox_external_writes, :security,
+                               "[SANDBOX] workspace.allow_external_writes governs edit tools only; " \
+                               "grant sandbox write mounts via workspace.rw_allowed_dirs")
+        end
 
         driver_opts = {
           image: @config&.fetch("sandbox.image", "rubik-sandbox:latest"),
           shell: Rubik::Storage::Layout.config_get(@config, "sandbox.shell", "auto"),
           allowed_dirs: allowed_paths,
+          # Only the working tree and sanctioned roots are writable.
+          chdir: @root_dir,
+          writable_dirs: writable_allowed_paths,
           guard: @guard
         }
 
@@ -148,9 +167,30 @@ module Rubik
         roots.uniq
       end
 
-      def add_allowed_dir(path)
+      # Writable mount roots: the working tree plus explicitly granted dirs.
+      # allow_external_writes governs edit tools only, never sandbox mounts.
+      def writable_allowed_paths
+        writable = [@root_dir]
+        if @config
+          explicit = Rubik::Storage::Layout.config_get(@config, "workspace.rw_allowed_dirs", nil)
+          Array(explicit).each { |d| writable << File.expand_path(d.to_s, @root_dir) }
+        end
+        writable.concat(@rw_allowed_dirs)
+        writable << @scratch_dir if @scratch_dir
+        writable.uniq
+      end
+
+      # `rw: nil` keeps the dir's current write mode, as in Buffer::Manager; an
+      # explicit flag is authoritative, so a read-only grant downgrades an
+      # earlier writable one.
+      def add_allowed_dir(path, rw: nil) # rubocop:disable Naming/MethodParameterName -- rw: bilinçli kisa kwarg
         expanded = File.expand_path(path.to_s, @root_dir)
         @allowed_external_dirs << expanded unless @allowed_external_dirs.include?(expanded)
+        if rw
+          @rw_allowed_dirs << expanded unless @rw_allowed_dirs.include?(expanded)
+        elsif rw == false
+          @rw_allowed_dirs.delete(expanded)
+        end
         expanded
       end
 
@@ -159,15 +199,19 @@ module Rubik
       # the sanctioned writable area. Added AFTER construction, so it lands
       # in the runtime-added set and survives config-touched reconfigure!.
       def register_scratch_dir(path)
-        expanded = add_allowed_dir(path)
+        expanded = add_allowed_dir(path, rw: true)
         @scratch_dir = expanded
+        rebuild_drivers!
         expanded
       end
 
+      # Revocation is absolute: the read mount and any write grant both end.
       def remove_allowed_dir(path)
         expanded = File.expand_path(path.to_s, @root_dir)
         @allowed_external_dirs.delete(expanded)
-        @scratch_dir = nil if @scratch_dir == expanded
+        @rw_allowed_dirs.delete(expanded)
+        @scratch_dir = nil if @scratch_dir && Rubik::Platform.path_equal?(@scratch_dir, expanded)
+        rebuild_drivers!
         expanded
       end
 
@@ -279,7 +323,8 @@ module Rubik
         scratch_note = @scratch_dir ? " Sanctioned scratch area for throwaway files: #{@scratch_dir}." : ""
         if sandbox_enabled? && @driver
           net_status = allow_network? ? "allowed" : "none"
-          "🔍 Isolation: sandbox (#{@driver.name}, network=#{net_status}) — #{INTEGRITY_ONLY_NOTE}#{scratch_note}"
+          "🔍 Isolation: sandbox (#{@driver.name}, network=#{net_status}) — #{INTEGRITY_ONLY_NOTE}#{scratch_note} " \
+            "Other allowed roots are mounted read-only."
         else
           "🔍 Execution: direct (safe execution guardrails active; sandbox disabled)#{scratch_note}"
         end
