@@ -27,6 +27,17 @@ class TestDiagnosticsParser < Minitest::Test
     assert_includes e.message, "unexpected end-of-input"
   end
 
+  def test_parse_ruby_syntax_error_with_non_ascii_path
+    stderr = "café/src/foo.rb:12: syntax error, unexpected end-of-input"
+
+    entries = Rubik::Diagnostics::Parser.parse(stderr, :ruby)
+
+    assert_equal 1, entries.size
+    assert_equal "café/src/foo.rb", entries.first.file
+    assert_equal 12, entries.first.line
+    assert_equal :syntax, entries.first.category
+  end
+
   def test_parse_ruby_syntax_error_survives_repeated_location_fragments
     line = "a#{':9: syntax error, unexpected ' * 5_000}end-of-input"
 
@@ -120,6 +131,17 @@ class TestDiagnosticsParser < Minitest::Test
 
     assert_equal 1, entries.size
     assert_equal "src/main.rs", entries.first.file
+  end
+
+  def test_parse_rust_many_header_location_pairs
+    count = 5_000
+    stderr = (1..count).map { |i| "error[E000#{i}]: boom\n  --> src/mod#{i}.rs:#{i}:1\n" }.join
+
+    entries = Rubik::Diagnostics::Parser.parse(stderr, :rust)
+
+    assert_equal count, entries.size
+    assert_equal "src/mod#{count}.rs", entries.last.file
+    assert_equal count, entries.last.line
   end
 
   def test_parse_ts_js_survives_digit_flood_in_error_line

@@ -15,7 +15,7 @@ module Rubik
       # marker instead of a regex: a `:(\d+): (….*)\z` pattern backtracks
       # across repeated ":9: syntax error, unexpected " fragments in
       # compiler output (CodeQL ReDoS).
-      SYNTAX_ERROR_MARKER = ": syntax error, unexpected "
+      SYNTAX_ERROR_MARKER = ": syntax error, unexpected ".b
 
       def self.parse(output, lang = :unknown)
         new.parse(output, lang)
@@ -81,12 +81,19 @@ module Rubik
       # single forward scan is linear even for a message with thousands of
       # repeated location-like fragments (CodeQL ReDoS).
       def ruby_syntax_location_parts(line)
+        bytes = line.b
         cursor = 0
-        while (colon = line.index(":", cursor))
+        while (colon = bytes.index(":", cursor))
+          if colon.zero?
+            cursor = colon + 1
+            next
+          end
+
           digits_end = colon + 1
-          digits_end += 1 while digits_end < line.length && line.getbyte(digits_end).between?(48, 57)
-          if digits_end > colon + 1 && line[digits_end, SYNTAX_ERROR_MARKER.length] == SYNTAX_ERROR_MARKER
-            return [line[0...colon], line[(colon + 1)...digits_end], line[(digits_end + 1)..]]
+          digits_end += 1 while digits_end < bytes.length && bytes.getbyte(digits_end).between?(48, 57)
+          if digits_end > colon + 1 && bytes[digits_end, SYNTAX_ERROR_MARKER.length] == SYNTAX_ERROR_MARKER
+            return [line.byteslice(0...colon), line.byteslice((colon + 1)...digits_end),
+                    line.byteslice((digits_end + 1)..)]
           end
 
           cursor = colon + 1
@@ -143,9 +150,11 @@ module Rubik
             # no following location. Keep each header as its own entry so a
             # later `-->` can fill in the location without losing the error.
             current_error = rust_error_header(m, line, :type, :error)
+            current_error[:entry_index] = entries.length
             entries << current_error[:entry]
           elsif (m = line.match(/^warning(?:\[(\w+)\])?:[ \t]*(\S.*)?$/))
             current_error = rust_error_header(m, line, :lint, :warning)
+            current_error[:entry_index] = entries.length
             entries << current_error[:entry]
           elsif current_error && (m = line.match(/-->\s*+([^:\s]++):(\d++):(\d++)/))
             located = Entry.new(
@@ -158,8 +167,7 @@ module Rubik
               category: current_error[:category],
               raw_text: current_error[:raw_text]
             )
-            index = entries.rindex(current_error[:entry])
-            index ? entries[index] = located : entries << located
+            entries[current_error[:entry_index]] = located
             current_error = nil
           end
         end
