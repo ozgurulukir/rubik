@@ -11,10 +11,8 @@ module Rubik
       # cannot trigger catastrophic backtracking (CodeQL ReDoS).
       GO_DIAGNOSTIC = /^(\S+?):(\d+):(\d+):(.*)$/m
 
-      # Ruby's "file:line: message" header is split by scanning for the
-      # marker instead of a regex: a `:(\d+): (….*)\z` pattern backtracks
-      # across repeated ":9: syntax error, unexpected " fragments in
-      # compiler output (CodeQL ReDoS).
+      # Locate the syntax-error header by scan, not regex, to stay linear
+      # on colon-heavy compiler output.
       SYNTAX_ERROR_MARKER = ": syntax error, unexpected ".b
 
       def self.parse(output, lang = :unknown)
@@ -76,10 +74,8 @@ module Rubik
         entries
       end
 
-      # Split at the FIRST ":digits: syntax error" header, leaving every
-      # earlier colon (notably a Windows drive) inside the file path. A
-      # single forward scan is linear even for a message with thousands of
-      # repeated location-like fragments (CodeQL ReDoS).
+      # Split at the first location header so earlier colons stay in the path.
+      # The forward scan stays linear on repeated location-like fragments.
       def ruby_syntax_location_parts(line)
         bytes = line.b
         cursor = 0
@@ -146,9 +142,8 @@ module Rubik
 
         text.each_line do |line|
           if (m = line.match(/^error(?:\[(E\d+)\])?:[ \t]*(\S.*)?$/))
-            # rustc emits summary headers ("could not compile `x`") that have
-            # no following location. Keep each header as its own entry so a
-            # later `-->` can fill in the location without losing the error.
+            # Keep header-only rustc errors so a later location line can
+            # fill in their position without losing the message.
             current_error = rust_error_header(m, line, :type, :error)
             current_error[:entry_index] = entries.length
             entries << current_error[:entry]
@@ -174,10 +169,8 @@ module Rubik
         entries
       end
 
-      # Build a rustc header record. The Entry is installed in the result
-      # list immediately; a following location line replaces that same slot
-      # with a located Entry (see #parse_rust). Header and entry share one
-      # message computation so a deferred location never changes the payload.
+      # Header and located entry share one message computation so a deferred
+      # location never changes the payload.
       def rust_error_header(match, line, category, severity)
         message = match[2].to_s.strip
         code = match[1]

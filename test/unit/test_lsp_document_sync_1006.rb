@@ -4,10 +4,8 @@ require_relative "../test_helper"
 require "stringio"
 require "minitest/mock"
 
-# Issue #1006 findings 3 and 4: a didChange for a never-opened document must
-# not stage an edit that a failed write rolls back into oblivion, and a pull
-# started by a previous client incarnation must not install diagnostics after
-# stop/start even when the restarted document has the same path and version.
+# Document lifecycle and pull-incarnation guards for issue #1006: failed
+# writes must not stage phantom state, and stale pulls must not land after restart.
 class TestLspDocumentSync1006 < Minitest::Test
   class WriteBoomStdin
     def closed? = false
@@ -44,7 +42,8 @@ class TestLspDocumentSync1006 < Minitest::Test
     assert_equal "puts :fresh", sent.first.last.dig(:textDocument, :text)
     assert @client.document_open?(path)
     store = @client.instance_variable_get(:@document_store)
-    assert_equal "puts :fresh", store.content_for(path)
+    normalized = @client.send(:normalized_document_path, path)
+    assert_equal "puts :fresh", store.content_for(normalized)
   end
 
   def test_did_change_on_unopened_document_fails_without_staging_or_deleting_content
@@ -80,7 +79,11 @@ class TestLspDocumentSync1006 < Minitest::Test
 
     item = { "range" => { "start" => { "line" => 0, "character" => 0 }, "end" => { "line" => 0, "character" => 1 } },
              "message" => "stale pull from old client" }
-    @client.send(:apply_pull_diagnostics_result, abs, version, { "kind" => "full", "items" => [item] }, generation: old_generation)
+    debug_lines = []
+    Rubik::Log.stub(:debug, ->(subsystem, message) { debug_lines << [subsystem, message] }) do
+      @client.send(:apply_pull_diagnostics_result, abs, version, { "kind" => "full", "items" => [item] }, generation: old_generation)
+    end
+    assert debug_lines.any? { |subsystem, message| subsystem == :lsp && message.include?("stale") }, "dropping a stale pull must be logged"
 
     snapshot = @client.diagnostics_snapshot_for(path)
     assert_equal :pending, snapshot[:state], "a stale incarnation must not resolve the restarted document"
@@ -97,8 +100,7 @@ class TestLspDocumentSync1006 < Minitest::Test
       @client.instance_variable_get(:@pull_in_flight)[abs] = 99
     end
     before = @client.instance_variable_get(:@pull_generation)
-    # A dead waiter double matches the sibling error-path suite: stop() must
-    # not reach kill_tree's pid lookup on a plain Thread double.
+    # A dead waiter double keeps stop() off kill_tree's pid lookup.
     dead_waiter = Object.new
     dead_waiter.define_singleton_method(:alive?) { false }
     dead_waiter.define_singleton_method(:join) { |*_| nil }
@@ -111,11 +113,112 @@ class TestLspDocumentSync1006 < Minitest::Test
     assert_empty @client.instance_variable_get(:@pull_in_flight)
   end
 
+  def test_generation_is_checked_atomically_with_the_apply
+    path = "atomic_generation.rb"
+    abs = @client.send(:normalized_document_path, path)
+    assert @client.did_open(path, "v1")
+    version = @client.instance_variable_get(:@document_store).version_for(abs)
+    generation = @client.instance_variable_get(:@pull_generation)
+
+    client = @client
+    doc_mutex = client.instance_variable_get(:@document_mutex)
+    original_synchronize = doc_mutex.method(:synchronize)
+    bumped = false
+    doc_mutex.define_singleton_method(:synchronize) do |&blk|
+      unless bumped
+        bumped = true
+        client.instance_variable_get(:@pull_mutex).synchronize do
+          client.instance_variable_set(:@pull_generation, generation + 1)
+        end
+      end
+      original_synchronize.call(&blk)
+    end
+
+    item = { "message" => "stale result" }
+    begin
+      client.send(:apply_pull_diagnostics_result, abs, version, { "kind" => "full", "items" => [item] }, generation: generation)
+    ensure
+      doc_mutex.singleton_class.send(:remove_method, :synchronize)
+    end
+
+    snapshot = client.diagnostics_snapshot_for(path)
+    assert_equal :pending, snapshot[:state]
+    assert_empty snapshot[:diagnostics]
+  end
+
+  def test_stale_pull_cleanup_preserves_new_incarnation_marker
+    path = "dedupe_marker.rb"
+    abs = @client.send(:normalized_document_path, path)
+    assert @client.did_open(path, "v1")
+    version = @client.instance_variable_get(:@document_store).version_for(abs)
+
+    client = @client
+    transport = client.transport
+    entered = Queue.new
+    proceed = Queue.new
+    thread_box = Queue.new
+    transport.define_singleton_method(:send_request) do |*_args, **_kwargs|
+      thread_box << Thread.current
+      entered << :entered
+      proceed.pop
+      nil
+    end
+
+    begin
+      client.send(:send_pull_diagnostics_unlocked, abs, version)
+      entered.pop
+      old_thread = thread_box.pop
+
+      client.instance_variable_get(:@pull_mutex).synchronize do
+        pull_generation = client.instance_variable_get(:@pull_generation)
+        client.instance_variable_set(:@pull_generation, pull_generation + 1)
+        client.instance_variable_get(:@pull_in_flight).clear
+        client.instance_variable_get(:@pull_in_flight)[abs] = version
+      end
+
+      proceed << :go
+      old_thread.join
+    ensure
+      transport.singleton_class.send(:remove_method, :send_request)
+    end
+
+    assert_equal version, client.instance_variable_get(:@pull_in_flight)[abs]
+  end
+
+  def test_failed_open_fallback_logs_the_path
+    path = File.join(@tmp, "write_failure.rb")
+    @client.transport.instance_variable_set(:@stdin, WriteBoomStdin.new)
+    normalized = @client.send(:normalized_document_path, path)
+
+    logged = []
+    Rubik::Log.stub(:warn, ->(subsystem, message) { logged << [subsystem, message] }) do
+      refute @client.did_change(path, "puts :edited")
+    end
+
+    assert logged.any? { |subsystem, message| subsystem == :lsp && message.include?(normalized) }, "a failed write must be logged with its path"
+  end
+
+  def test_feedback_reports_skipped_diagnostics_when_sync_fails
+    path = File.join(@tmp, "sync_failed.rb")
+    writer = Struct.new(:name).new("write_file")
+    result = Rubik::Tools::Result.new(tool_name: "write_file", output: "done")
+    lsp = Object.new
+    lsp.define_singleton_method(:enabled?) { true }
+    lsp.define_singleton_method(:sync_buffer_file) { |*_args| false }
+    buffers = Object.new
+    buffers.define_singleton_method(:read) { |*_args| "puts :x" }
+    deps = Struct.new(:lsp_manager, :buffer_manager).new(lsp, buffers)
+
+    refreshed = Rubik::Orchestrator::LspFeedback.refresh(
+      deps: deps, tool_instance: writer, tool_args: { "path" => path }, tool_result: result
+    )
+
+    assert_includes refreshed.output, "document sync failed"
+  end
+
   private
 
-  # Re-arm the transport after a simulated write failure (see the shared
-  # test_helper#rearm_fake_transport! contract): running/reader flags and a
-  # fresh writable stdin. The poke is unavoidable — no public seam injects IO.
+  # Re-arm the transport after a simulated write failure with a fresh stdin.
   def rearm_fake_transport!
     @client.transport.mark_running
     @client.transport.instance_variable_set(:@reader_alive, true)

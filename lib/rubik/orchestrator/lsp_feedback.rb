@@ -28,7 +28,8 @@ module Rubik
 
         content = deps.buffer_manager.read(written_file)
         synced = deps.lsp_manager.sync_buffer_file(written_file, content)
-        return tool_result unless synced && deps.lsp_manager.auto_diagnostics?
+        return append_message(tool_result, "\n\n⚠️ LSP diagnostics were skipped: document sync failed for '#{written_file}'.") unless synced
+        return tool_result unless deps.lsp_manager.auto_diagnostics?
 
         append_diagnostics(deps, written_file, tool_result)
       rescue StandardError => e

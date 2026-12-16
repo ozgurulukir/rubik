@@ -102,12 +102,8 @@ module Rubik
         # pulled via textDocument/diagnostic instead of (or in addition to)
         # push publishDiagnostics.
         @pull_diagnostics = false
-        # In-flight pull registry: path -> document version the outstanding
-        # textDocument/diagnostic request was issued for. Doubles as a
-        # dedupe guard (one pull per path+version) so polling loops cannot
-        # spawn unbounded threads. The generation token is bumped on every
-        # stop/start: a thread from a previous incarnation must not install
-        # its result on a restarted document at the same version (issue #1006).
+        # Per-path dedupe guard for in-flight pulls. A generation token
+        # invalidates results from a previous incarnation (issue #1006).
         @pull_in_flight = {}
         @pull_generation = 0
         @pull_mutex = Mutex.new
@@ -276,10 +272,7 @@ module Rubik
 
         abs_path = normalized_document_path(file_path)
         @document_mutex.synchronize do
-          # A didChange for a document the server never saw is not a delta:
-          # stage it as a didOpen. Without this, a failed write rolls the
-          # staged version back and silently deletes the only copy of the
-          # editor's content (issue #1006).
+          # An unknown document needs a didOpen, not a delta (issue #1006).
           return send_document_open_unlocked(abs_path, content) unless @document_store.open?(abs_path)
 
           send_document_change_unlocked(abs_path, content)
@@ -428,7 +421,7 @@ module Rubik
           Rubik::Log.warn(:lsp, "diagnostic pull failed for #{abs_path}: #{e.class}: #{e.message}")
         ensure
           @pull_mutex.synchronize do
-            @pull_in_flight.delete(abs_path) if @pull_in_flight[abs_path] == version
+            @pull_in_flight.delete(abs_path) if generation == @pull_generation && @pull_in_flight[abs_path] == version
           end
         end
         true
@@ -460,12 +453,15 @@ module Rubik
       # rubik never opened are skipped without erroring.
       def apply_pull_diagnostics_result(abs_path, pulled_version, result, generation: nil)
         return unless result.is_a?(Hash)
-        # A pull started before the last stop/start belongs to a dead client
-        # incarnation. Even an identical path/version must not touch the
-        # restarted document's diagnostics (issue #1006).
-        return if generation && @pull_mutex.synchronize { generation != @pull_generation }
 
         @document_mutex.synchronize do
+          # Check the incarnation while holding the document lock so a
+          # restart cannot interleave before the write (issue #1006).
+          if generation && @pull_mutex.synchronize { generation != @pull_generation }
+            Rubik::Log.debug(:lsp, "discarded stale diagnostic pull for #{abs_path}")
+            return
+          end
+
           current = @document_store.version_for(abs_path)
           return unless current == pulled_version
 
@@ -655,10 +651,8 @@ module Rubik
         Rubik::Platform.which(bin)
       end
 
-      # didOpen transition shared by did_open and did_change-on-unopened.
-      # Callers hold @document_mutex. A failed notification restores the
-      # pre-transition snapshot, which for a never-opened path means "absent"
-      # — no partial state, and no content silently committed to the void.
+      # Shared didOpen transition; callers hold @document_mutex. A failed
+      # send restores the pre-transition snapshot (issue #1006).
       def send_document_open_unlocked(abs_path, content, language_id = @language)
         return false unless alive? && @sync_capabilities[:open_close]
 
@@ -674,6 +668,7 @@ module Rubik
                                      }
                                    })
           send_pull_diagnostics_unlocked(abs_path, version) if sent && pull_diagnostics?
+          Rubik::Log.warn(:lsp, "didOpen write failed for #{abs_path}; document not synced") unless sent
           sent
         end
       end
