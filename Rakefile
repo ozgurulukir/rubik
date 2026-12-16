@@ -19,8 +19,7 @@ namespace :test do
     t.libs << "lib"
     t.libs << "test"
     t.test_files = FileList["test/unit/**/test_*.rb"]
-    # Ruby warning gate (issue #1009 finding 6): at least one task must run
-    # with -w so deprecations/frozen-string mistakes surface in CI.
+    # Warnings on, so deprecations and frozen-string mistakes surface (#1009).
     t.warning = true
   end
 
@@ -48,8 +47,7 @@ namespace :test do
     t.libs << "lib"
     t.libs << "test"
     t.test_files = FileList[SLOW_UNIT_FILES]
-    # CI runs test:slow on main pushes: warnings enabled here make the
-    # issue #1009 gate effective in the default workflow.
+    # CI runs this gate on main pushes: its warnings are the CI warning gate (#1009).
     t.warning = true
   end
 

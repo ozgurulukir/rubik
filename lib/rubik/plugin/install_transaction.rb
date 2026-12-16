@@ -11,11 +11,12 @@ module Rubik
     # the new copy becomes visible, and every failure restores the old copy.
     module InstallTransaction
       UNKNOWN_OWNER_MAX_AGE_SECONDS = 24 * 60 * 60
-      # A heartbeat is a live install's proof of progress. While its mtime is
-      # younger than this, even a same-PID or unknowable-owner directory is
-      # off-limits to the stale sweep (issue #1009 finding 4): a slow install
-      # must never be reclaimed just because its owner cannot be classified.
+      # A directory stamped within this window belongs to a live install and
+      # is off-limits to the stale sweep (#1009).
       HEARTBEAT_FRESH_SECONDS = 24 * 60 * 60
+      STALE_DIR_PATTERN = /\.(?:old\.)?tmp\.\d+\.[0-9a-f]{16}\z/
+      BACKUP_SUFFIX_PATTERN = /\.old\.tmp\.\d+\.[0-9a-f]{16}\z/
+      PRESERVED_SUFFIX = ".preserved"
 
       module_function
 
@@ -56,36 +57,31 @@ module Rubik
           touch_heartbeat(staged)
           FileUtils.mv(staged, dest)
         rescue Exception # rubocop:disable Lint/RescueException -- Interrupt/SystemExit between the renames must roll back too (issue #748)
-          # Keep staging untouched until rollback succeeds: the staged copy is
-          # the evidence for diagnosing a failed mv (issue #1009 finding 1).
-          rolled_back = rollback_directory(dest, backup, conflict, had_previous)
-          FileUtils.rm_rf(staged) if rolled_back
+          # Staging is the evidence for a failed mv: it goes only once the
+          # rollback has put the previous package back (#1009).
+          FileUtils.rm_rf(staged) if rollback_directory(dest, backup, conflict, had_previous)
           restore_manifest_entry(store, dir, baseline, name)
           raise
         end
         FileUtils.rm_rf(backup) if had_previous
       end
 
-      # A fresh heartbeat marks an in-flight install regardless of PID
-      # liveness: a slow install must not be swept just because its owner is
-      # a different process (or cannot be classified at all).
-      def touch_heartbeat(staged)
-        File.utime(Time.now, Time.now, staged)
-      rescue SystemCallError
-        nil
+      def touch_heartbeat(path)
+        File.utime(Time.now, Time.now, path)
+      rescue SystemCallError => e
+        Rubik::Log.warn(:plugin, "could not stamp the install heartbeat on #{path} (#{e.class})")
       end
 
+      # An unreadable timestamp counts as live: the sweep must err toward
+      # keeping a directory it cannot date.
       def heartbeat_fresh?(path)
         Time.now - File.mtime(path) < HEARTBEAT_FRESH_SECONDS
       rescue SystemCallError
-        false
+        true
       end
 
       # Restore the previous package even when the failed mv left a partial
-      # (or concurrently created) dest behind: move that copy aside to a
-      # unique conflict path first, then put the backup back. Staging is
-      # deliberately left in place on a rollback failure so the original
-      # evidence survives for diagnosis (issue #1009 finding 1).
+      # (or concurrently created) dest behind: that copy is moved aside first.
       def rollback_directory(dest, backup, conflict, had_previous)
         return true unless had_previous && File.exist?(backup)
 
@@ -102,28 +98,43 @@ module Rubik
         FileUtils.mv(nested, backup) if File.directory?(nested)
         raise Errno::EEXIST, "destination reappeared during backup rename"
       rescue Exception # rubocop:disable Lint/RescueException -- rollback must survive Interrupt/SystemExit raised by a fault-injected mv too
-        begin
-          # Last resort: a backup that is still intact can be copied back
-          # without relying on a second rename. A partial destination from
-          # the failed rename must be moved aside first; deleting the backup
-          # before a verified copy would lose the old plugin permanently.
-          return false unless File.exist?(backup)
+        restore_by_copy(dest, backup, conflict)
+      end
 
-          move_dest_aside(dest, conflict)
-          raise Errno::EEXIST, "destination reappeared during restore" if File.exist?(dest)
+      # Last resort: copy the intact backup back without a second rename. The
+      # backup is deleted only after the restored copy is verified.
+      def restore_by_copy(dest, backup, conflict)
+        raise Errno::ENOENT, "backup is gone" unless File.directory?(backup)
 
-          expected = Dir.children(backup).sort
-          FileUtils.cp_r(backup, dest)
-          return false unless Dir.children(dest).sort == expected
+        move_dest_aside(dest, conflict)
+        raise Errno::EEXIST, "destination reappeared during restore" if File.exist?(dest)
 
-          FileUtils.rm_rf(backup)
-          true
-        rescue Exception => e # rubocop:disable Lint/RescueException -- preserve the original install failure above all else
-          touch_heartbeat(backup) if File.exist?(backup)
-          Rubik::Log.error(:plugin, "install rollback could not restore #{dest} from #{backup} " \
-                                    "(#{e.class}: #{e.message}); staging and backup were preserved")
-          false
+        expected = Dir.children(backup).sort
+        FileUtils.cp_r(backup, dest)
+        raise Errno::EIO, "restored copy does not match the backup" unless Dir.children(dest).sort == expected
+
+        FileUtils.rm_rf(backup)
+        true
+      rescue Exception => e # rubocop:disable Lint/RescueException -- preserve the original install failure above all else
+        preserve_failed_restore(dest, backup, e)
+        false
+      end
+
+      # A backup that could not be restored is the last copy of the old
+      # package: move it out of the sweep's reach and say where it is.
+      def preserve_failed_restore(dest, backup, error)
+        kept = "no backup remains at #{backup}"
+        if File.directory?(backup)
+          touch_heartbeat(backup)
+          preserved = "#{backup}#{PRESERVED_SUFFIX}"
+          FileUtils.mv(backup, preserved) unless File.exist?(preserved)
+          kept = "the previous package is preserved at #{preserved}"
         end
+        Rubik::Log.error(:plugin, "install rollback could not restore #{dest} " \
+                                  "(#{error.class}: #{error.message}); #{kept}")
+      rescue StandardError => e
+        Rubik::Log.error(:plugin, "install rollback could not restore #{dest} " \
+                                  "(#{error.class}: #{e.class}: #{e.message}); the backup stays at #{backup}")
       end
 
       def move_dest_aside(dest, conflict)
@@ -134,8 +145,7 @@ module Rubik
       end
 
       # Reclaim staging/backup directories left behind by an interrupted
-      # install (issue #748). Only directories named by this module's suffix
-      # are touched; a different live PID's in-flight staging dir is kept.
+      # install (issue #748). A different live PID's directory is kept.
       def sweep_stale_dirs(dir)
         return unless Dir.exist?(dir)
 
@@ -143,11 +153,12 @@ module Rubik
           path = File.join(dir, entry)
           # Invalid-byte filenames make the regex match raise ArgumentError;
           # they cannot be one of our ASCII staging names anyway.
-          next unless entry.valid_encoding? && entry.match?(/\.(?:old\.)?tmp\.\d+\.[0-9a-f]{16}\z/)
+          next unless entry.valid_encoding? && entry.match?(STALE_DIR_PATTERN)
           next unless File.directory?(path)
 
           owner = entry[/\.(?:old\.)?tmp\.(\d+)\./, 1].to_i
           next unless reclaimable?(owner, path)
+          next if last_copy_backup?(entry, path)
 
           FileUtils.rm_rf(path)
         rescue SystemCallError, ArgumentError => e
@@ -155,14 +166,21 @@ module Rubik
         end
       end
 
+      # A backup is stale only once the new package is in place. Without its
+      # destination it is the last copy of the old package.
+      def last_copy_backup?(entry, path)
+        suffix = entry[BACKUP_SUFFIX_PATTERN]
+        return false if suffix.nil? || File.exist?(path.delete_suffix(suffix))
+
+        Rubik::Log.warn_once(path, :plugin, "keeping #{path}: its plugin is not installed, so this backup is the last copy")
+        true
+      end
+
       # A live foreign owner keeps its directory. When the platform cannot
       # report liveness (:unknown), only a directory older than
-      # UNKNOWN_OWNER_MAX_AGE_SECONDS is reclaimed, so a concurrent install
-      # is never swept from under it.
+      # UNKNOWN_OWNER_MAX_AGE_SECONDS is reclaimed.
       def reclaimable?(owner, path)
-        # A recent heartbeat wins over every other signal: this install may
-        # still be progressing even when its owner is dead/unknowable (the
-        # owner may have forked, or liveness probing may be unreliable).
+        # A recent heartbeat outranks every other signal (#1009).
         return false if heartbeat_fresh?(path)
         return true if owner == ::Process.pid
 
@@ -173,9 +191,8 @@ module Rubik
         end
       end
 
-      # Roll back only the entry this install touched. Re-saving the whole
-      # baseline snapshot would clobber consent entries another process wrote
-      # between the snapshot and the failed install.
+      # Roll back only the entry this install touched, so consent entries
+      # another process wrote meanwhile survive.
       def restore_manifest_entry(store, dir, baseline, name)
         manifests = store.manifest_store
         manifests.with_manifest_lock(dir) do
@@ -189,8 +206,7 @@ module Rubik
           store.save_manifest(dir, current) unless current == before
         end
       rescue StandardError => e
-        # Never mask the install failure that brought us here; surface the
-        # rollback gap for the operator instead.
+        # Never mask the install failure that brought us here.
         Rubik::Log.warn(:plugin,
                         "rollback could not restore manifest entry '#{name}' in #{dir} (#{e.class}: #{e.message})")
       end
