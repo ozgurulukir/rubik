@@ -52,6 +52,7 @@ module Rubik
           touch_heartbeat(staged)
           consent.call(staged)
           FileUtils.mv(dest, backup) if had_previous
+          touch_heartbeat(backup) if had_previous
           touch_heartbeat(staged)
           FileUtils.mv(staged, dest)
         rescue Exception # rubocop:disable Lint/RescueException -- Interrupt/SystemExit between the renames must roll back too (issue #748)
@@ -88,13 +89,18 @@ module Rubik
       def rollback_directory(dest, backup, conflict, had_previous)
         return true unless had_previous && File.exist?(backup)
 
-        if File.exist?(dest)
-          FileUtils.mv(dest, conflict)
-          Rubik::Log.warn(:plugin, "install rollback moved a conflicting destination aside to #{conflict}")
-        end
+        move_dest_aside(dest, conflict)
+        raise Errno::EEXIST, "destination reappeared during rollback" if File.exist?(dest)
 
+        expected = Dir.children(backup).sort
         FileUtils.mv(backup, dest)
-        true
+        return true if Dir.children(dest).sort == expected
+
+        # A concurrent writer recreated dest during the rename, so mv nested
+        # the backup inside it. Pull the intact copy back out and fail closed.
+        nested = File.join(dest, File.basename(backup))
+        FileUtils.mv(nested, backup) if File.directory?(nested)
+        raise Errno::EEXIST, "destination reappeared during backup rename"
       rescue Exception # rubocop:disable Lint/RescueException -- rollback must survive Interrupt/SystemExit raised by a fault-injected mv too
         begin
           # Last resort: a backup that is still intact can be copied back
@@ -103,15 +109,28 @@ module Rubik
           # before a verified copy would lose the old plugin permanently.
           return false unless File.exist?(backup)
 
-          FileUtils.mv(dest, conflict) if File.exist?(dest)
+          move_dest_aside(dest, conflict)
+          raise Errno::EEXIST, "destination reappeared during restore" if File.exist?(dest)
+
+          expected = Dir.children(backup).sort
           FileUtils.cp_r(backup, dest)
-          FileUtils.rm_rf(backup) if File.exist?(dest)
+          return false unless Dir.children(dest).sort == expected
+
+          FileUtils.rm_rf(backup)
           true
         rescue Exception => e # rubocop:disable Lint/RescueException -- preserve the original install failure above all else
+          touch_heartbeat(backup) if File.exist?(backup)
           Rubik::Log.error(:plugin, "install rollback could not restore #{dest} from #{backup} " \
                                     "(#{e.class}: #{e.message}); staging and backup were preserved")
           false
         end
+      end
+
+      def move_dest_aside(dest, conflict)
+        return unless File.exist?(dest)
+
+        FileUtils.mv(dest, conflict)
+        Rubik::Log.warn(:plugin, "install rollback moved a conflicting destination aside to #{conflict}")
       end
 
       # Reclaim staging/backup directories left behind by an interrupted

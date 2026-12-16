@@ -104,6 +104,34 @@ class TestPluginInstallTransaction < Minitest::Test
     assert_equal baseline["srcA"], @storage.load_manifest(dir)["srcA"]
   end
 
+  # A concurrent destination appearing during the backup→dest rename must
+  # not turn the restore into a nested copy and then delete the backup.
+  def test_concurrent_dest_during_backup_rename_never_loses_the_backup
+    installed = @storage.add_plugin(write_source("srcA", "puts 'v1'"), scope: :project)
+    assert installed[:ok], installed[:error]
+    dest = installed[:path]
+    suffix = ".old.tmp.#{Process.pid}.#{'c' * 16}"
+    backup = "#{dest}#{suffix}"
+    conflict = "#{dest}.conflict#{suffix}"
+    FileUtils.mv(dest, backup)
+    FileUtils.mkdir_p(dest)
+
+    original_mv = FileUtils.method(:mv)
+    FileUtils.stub(:mv, lambda { |src, target|
+      if src == backup && target == dest
+        FileUtils.mkdir_p(File.join(target, "intruder"))
+        File.write(File.join(target, "intruder.txt"), "concurrent")
+      end
+      original_mv.call(src, target)
+    }) do
+      assert Rubik::Plugin::InstallTransaction.send(:rollback_directory, dest, backup, conflict, true)
+    end
+
+    assert_equal "puts 'v1'", File.read(File.join(dest, "lib", "srcA.rb"))
+    refute File.exist?(File.join(dest, File.basename(backup))), "backup must not remain nested in dest"
+    refute File.exist?(backup)
+  end
+
   # Rollback's own backup→dest rename can fail too. The intact backup must
   # still be copied back; it must never be deleted while dest holds only a
   # partial copy (issue #1009 finding 1).
@@ -132,6 +160,37 @@ class TestPluginInstallTransaction < Minitest::Test
     assert_equal "puts 'v1'", File.read(File.join(dest, "lib", "srcA.rb")), "old package must be restored from backup"
     refute File.exist?(File.join(dest, "partial.txt")), "partial destination must be moved aside"
     refute File.exist?(backup), "restored backup must be cleaned up"
+  end
+
+  # A preserved backup must carry a heartbeat: otherwise the next discovery
+  # sweep deletes the only copy of the old plugin (issue #1009 finding 4).
+  def test_backup_is_heartbeated_when_created
+    installed = @storage.add_plugin(write_source("srcA", "puts 'v1'"), scope: :project)
+    assert installed[:ok], installed[:error]
+    dest = installed[:path]
+    baseline = @storage.load_manifest(@storage.project_plugins_dir)
+
+    touched = []
+    original_touch = Rubik::Plugin::InstallTransaction.method(:touch_heartbeat)
+    original_mv = FileUtils.method(:mv)
+    calls = 0
+    Rubik::Plugin::InstallTransaction.stub(:touch_heartbeat, lambda { |path|
+      touched << path
+      original_touch.call(path)
+    }) do
+      FileUtils.stub(:mv, lambda { |src, target|
+        calls += 1
+        raise Errno::EIO, "install mv failed" if calls == 2
+
+        original_mv.call(src, target)
+      }) do
+        assert_raises(Errno::EIO) do
+          Rubik::Plugin::InstallTransaction.directory(write_source("srcA", "puts 'v2'"), dest, @storage, baseline, "srcA") { |_staged| nil }
+        end
+      end
+    end
+
+    assert touched.any? { |path| path.include?(".old.tmp.") }, "backup must be stamped as live when created"
   end
 
   # A concurrent process creates dest between our mv(dest, backup) and
