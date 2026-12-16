@@ -105,6 +105,9 @@ class TestConfigIssueFixes985 < Minitest::Test
       "2.5e2" => [250, Integer],
       "+1.25e+2" => [125, Integer],
       "-2.5E-4" => [-0.00025, Float],
+      "2.e3" => [2000, Integer],
+      "0.1e1" => [1, Integer],
+      "-2.5e2" => [-250, Integer],
       "\u00A0+7\u00A0" => [7, Integer]
     }
     cases.each do |raw, (expected, klass)|
@@ -115,6 +118,20 @@ class TestConfigIssueFixes985 < Minitest::Test
 
     ["abc", "1e", "1e+", "1.2.3", "0x10", "0x1F", "1_000", "true-ish", "", "1e999"].each do |raw|
       assert_same raw, @config.parse_scalar_value(raw), "#{raw.inspect} must stay a String"
+    end
+  end
+
+  # A plain integer is exact at any size; an exponent spelling becomes an
+  # Integer only when no precision is lost.
+  def test_integer_spellings_never_change_value
+    huge = "9" * 400
+    assert_equal huge.to_i, @config.parse_scalar_value(huge)
+    assert_instance_of Integer, @config.parse_scalar_value(huge)
+
+    ["9007199254740993e0", "1e30", "1e-3"].each do |raw|
+      parsed = Rubik::Config::NumericScalar.parse_numeric(raw)
+      assert_instance_of Float, parsed, "#{raw} is not exactly an Integer"
+      assert_equal raw.to_f, parsed
     end
   end
 

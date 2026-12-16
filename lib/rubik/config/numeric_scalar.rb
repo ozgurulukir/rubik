@@ -9,17 +9,26 @@ module Rubik
     module NumericScalar
       module_function
 
-      # Only exactly representable integral exponents normalize to Integer;
-      # non-finite and non-numeric spellings return nil so callers keep the String.
+      # A plain integer stays exact and a decimal stays a Float. An exponent
+      # spelling becomes an Integer only when its exact value is one; a
+      # non-finite value returns nil so the caller keeps the String.
       def parse_numeric(trimmed)
         return nil unless NUMERIC_SCALAR_RE.match?(trimmed)
+        return trimmed.to_i unless trimmed.match?(/[eE.]/)
 
         value = trimmed.to_f
         return nil unless value.finite?
-        return value.to_i if trimmed.match?(/[eE]/) && value == value.to_i && value.abs <= 2**53
-        return value if trimmed.match?(/[eE]/) || trimmed.include?(".")
+        return value unless trimmed.match?(/[eE]/)
 
-        trimmed.to_i
+        exact = exact_exponent_value(trimmed)
+        exact&.denominator == 1 && exact.abs <= 2**53 ? exact.to_i : value
+      end
+
+      # "2.e3" lacks the fraction digit Rational expects, so the dot is completed.
+      def exact_exponent_value(trimmed)
+        Rational(trimmed.gsub(/\.([eE])/, ".0\\1"))
+      rescue ArgumentError
+        nil
       end
 
       # Collections delegate to the YAML leaf; malformed shapes keep the String.
