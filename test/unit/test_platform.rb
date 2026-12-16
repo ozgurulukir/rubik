@@ -233,29 +233,36 @@ class TestPlatform < Minitest::Test
     # G13: the Windows transient-lock retry arm — rename fails twice with a
     # SystemCallError, then the real rename succeeds on attempt three.
     target = File.join(@temp_dir, "retry.txt")
-    calls = 0
-    real_rename = File.method(:rename)
-    File.stub(:rename, lambda { |src, dst|
-      calls += 1
-      raise Errno::EACCES if calls <= 2
-
-      real_rename.call(src, dst)
-    }) do
+    attempts = with_failing_rename(target, failures: 2) do
       capture_io do
         Rubik::Platform.atomic_write(target, "retry-body")
       end
     end
 
     assert_equal "retry-body", File.read(target)
-    assert_equal 3, calls
+    assert_equal 3, attempts
     assert_empty Dir.glob("#{target}.tmp.*"), "temp file must be cleaned up after success"
+  end
+
+  # A writer on another thread renames a different path while the stub is
+  # active: it must neither be counted nor see the injected failure.
+  def test_failing_rename_stub_leaves_other_paths_to_the_real_rename
+    target = File.join(@temp_dir, "scoped.txt")
+    other = File.join(@temp_dir, "other.txt")
+
+    attempts = with_failing_rename(target) do
+      Thread.new { Rubik::Platform.atomic_write(other, "other-body") }.join
+    end
+
+    assert_equal 0, attempts
+    assert_equal "other-body", File.read(other)
   end
 
   def test_atomic_write_raises_without_clobbering_when_rename_always_fails
     # #525: rename exhausts all retries -> debug_warn + raise; never clobbers
     # live target with non-atomic binwrite and cleans up the temp file.
     target = File.join(@temp_dir, "fallback.txt")
-    File.stub(:rename, ->(*, **) { raise Errno::EACCES }) do
+    with_failing_rename(target) do
       capture_io do
         assert_raises(Errno::EACCES) do
           Rubik::Platform.atomic_write(target, "fallback-body")
@@ -659,7 +666,7 @@ class TestPlatform < Minitest::Test
     events = []
     real_rename = File.method(:rename)
     File.stub(:rename, lambda { |src, dst|
-      events << :rename
+      events << :rename if File.expand_path(dst.to_s) == File.expand_path(target)
       real_rename.call(src, dst)
     }) do
       Rubik::Platform.stub(:fsync_parent_directory, ->(*) { events << :dir_fsync }) do
@@ -790,7 +797,7 @@ class TestPlatform < Minitest::Test
     target = File.join(@temp_dir, "meta.json")
     File.binwrite(target, "ORIGINAL")
 
-    File.stub(:rename, ->(_src, _dst) { raise Errno::EACCES, "locked" }) do
+    with_failing_rename(target) do
       assert_raises(Errno::EACCES) do
         Rubik::Platform.atomic_write(target, "NEW-CONTENT")
       end

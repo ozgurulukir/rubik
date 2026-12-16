@@ -119,6 +119,26 @@ def wait_until(pos_timeout = 5.0, pos_step = nil, step: 0.01, timeout: nil)
   yield
 end
 
+# Runs the block with File.rename failing for `target` on its first `failures`
+# attempts, or on every attempt when `failures` is nil. Renames for any other
+# path reach the real implementation untouched, so a concurrent writer on
+# another thread is neither counted nor broken by the stub. Returns the number
+# of attempts made for `target`.
+def with_failing_rename(target, failures: nil, &)
+  attempts = 0
+  real_rename = File.method(:rename)
+  failing = lambda { |src, dst|
+    next real_rename.call(src, dst) unless File.expand_path(dst.to_s) == File.expand_path(target)
+
+    attempts += 1
+    raise Errno::EACCES, "stubbed rename failure" if failures.nil? || attempts <= failures
+
+    real_rename.call(src, dst)
+  }
+  File.stub(:rename, failing, &)
+  attempts
+end
+
 # Mints a private workspace root for test Supervisor/Instance constructions
 # (Plan 110): the transcript storage root is dependency-injected, so
 # transcripts land under a per-test temp dir instead of the repo's real

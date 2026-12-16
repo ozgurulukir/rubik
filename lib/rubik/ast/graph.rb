@@ -40,6 +40,8 @@ module Rubik
         @extraction_status = {}
         @extraction_source = {}
         @extraction_digest = {}
+        @file_versions = Hash.new(0)
+        @empty_outlines = {}
         @lookup_index = LookupIndex.new
         @mutex = Mutex.new
         @warmup_generation = 0
@@ -91,6 +93,8 @@ module Rubik
           @extraction_status.clear
           @extraction_source.clear
           @extraction_digest.clear
+          @file_versions.clear
+          @empty_outlines.clear
           @lookup_index.clear
           @warmup_generation += 1
           @warmup_status = { state: :ready, indexed: 0, total: nil, generation: @warmup_generation }
@@ -98,16 +102,20 @@ module Rubik
       end
 
       def index_file(file_path, content = nil)
-        # Parsing is the slowest path through here (issue #696): do it before
-        # taking the lock so concurrent symbol lookups are not serialized
-        # behind a re-index, then merge the finished result atomically.
+        # Parse outside the lock (issue #696); capture the source stamp first so
+        # a stale result cannot replace a fresher merge (issue #1005).
+        stamp = content.nil? ? _source_stamp(file_path) : nil
         result = Extractor.extract_result(file_path, content)
-        @mutex.synchronize { _merge_extraction_result_unlocked(file_path, result) }
+        @mutex.synchronize do
+          _merge_with_freshness(file_path, result, observed_stamp: stamp, content_authoritative: !content.nil?)
+        end
       end
 
       def remove_file(file_path)
         @mutex.synchronize do
           _remove_file_unlocked(file_path, clear_status: true)
+          @file_versions.delete(_file_key_unlocked(file_path))
+          @empty_outlines.delete(_file_key_unlocked(file_path))
         end
       end
 
@@ -115,12 +123,9 @@ module Rubik
         return 0 unless cache_store
 
         loaded_files, statuses, sources = cache_store.load_with_statuses
-        return 0 if loaded_files.nil? || loaded_files.empty?
+        loaded_files ||= {}
 
-        # A degraded regex-fallback entry must be re-extracted: a language
-        # parser installed since the cache was written should get the chance
-        # to produce a better result for the unchanged file. Do this outside
-        # the lock (issue #696) — extraction reads source from disk.
+        # Re-extract degraded fallback entries outside the lock (issue #1005).
         refreshed = {}
         loaded_files.each_key do |file_path|
           next unless sources && sources[file_path] == :fallback
@@ -129,6 +134,16 @@ module Rubik
         end
 
         @mutex.synchronize do
+          # Evict entries absent from the cache snapshot (issue #1005).
+          evicted = @file_symbols.keys
+          evicted.each do |stale|
+            _remove_file_unlocked(stale, clear_status: true)
+            @file_versions.delete(stale)
+            @empty_outlines.delete(stale)
+          end
+          Rubik::Log.debug(:ast, "cache load evicted #{evicted.length} in-memory entries") if evicted.any?
+          return 0 if loaded_files.empty?
+
           total_symbols = 0
           loaded_files.each do |file_path, syms|
             stored_key = @lookup_index.canonical_or_self(file_path)
@@ -140,9 +155,7 @@ module Rubik
               syms = result.symbols
               statuses[file_path] = result.status
               sources[file_path] = result.source
-              # Same stale-pin guard as the live index path: these symbols were
-              # extracted from `result.content_digest`, so save must not pin
-              # them under a newer file content.
+              # Pin symbols to the digest of the source they came from.
               @extraction_digest[stored_key] = result.content_digest if result.content_digest
             end
 
@@ -150,6 +163,7 @@ module Rubik
             @extraction_status[stored_key] = statuses[file_path] || :ok
             @extraction_source[stored_key] = sources ? sources[file_path] : :unknown
             @lookup_index.register_path(stored_key, stored_key)
+            @file_versions[stored_key] = (@file_versions[stored_key] || 0) + 1
             syms.each do |sym|
               @symbols[sym.name] = sym
               q_key = "#{lang}:#{stored_key}##{sym.name}"
@@ -198,15 +212,17 @@ module Rubik
       end
 
       def outline_for(file_path)
-        # Snapshot under the lock, but do the parse/source read outside it:
-        # the extractor reads from disk and is the slowest path through here.
+        # Snapshot under the lock; parse outside it (disk I/O, issue #696).
         syms = @mutex.synchronize { _get_file_symbols_unlocked(file_path).dup }
         if syms.empty?
           return "No symbols found in '#{file_path}'." unless File.exist?(file_path)
+          return "No symbols found in '#{file_path}'." unless @mutex.synchronize { _empty_outline_memo_stale?(file_path) }
 
+          stamp = _source_stamp(file_path)
           result = Extractor.extract_result(file_path, nil)
-          # Re-acquire only to merge the parse into the in-memory maps.
-          syms = @mutex.synchronize { _merge_extraction_result_unlocked(file_path, result).dup }
+          syms = @mutex.synchronize do
+            _merge_with_freshness(file_path, result, observed_stamp: stamp, content_authoritative: false).dup
+          end
         end
 
         return "No symbols found in '#{file_path}'." if syms.empty?
@@ -284,6 +300,10 @@ module Rubik
 
         key = @lookup_index.key_for_path(file_path)
         key ? @extraction_status[key] : nil
+      end
+
+      def _file_key_unlocked(file_path)
+        @lookup_index.canonical_or_self(file_path)
       end
     end
   end
