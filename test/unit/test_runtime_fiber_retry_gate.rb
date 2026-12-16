@@ -223,13 +223,4 @@ class TestRuntimeFiberRetryGate < Minitest::Test
     @manager.provide("tools", :v2)
     assert_equal [:v1, :v2], seen
   end
-
-  def test_task_manager_registry_uses_strong_references_with_explicit_disposal
-    registry = Rubik::Runtime::TaskRegistry
-    manager = Rubik::Runtime::TaskManager.new
-    assert_includes registry.to_a, manager
-
-    manager.dispose
-    refute_includes registry.to_a, manager
-  end
 end

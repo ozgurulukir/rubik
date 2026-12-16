@@ -2,9 +2,9 @@
 
 require_relative "../test_helper"
 
-# Issue #1010, finding 3: a manager with live children must stay strongly
-# registered for the process-exit sweep, even if the caller drops its own
-# reference. Explicit disposal kills the child and releases the registry.
+# Issue #1010: a manager with live children stays registered for the
+# process-exit sweep even when nothing else references it; only disposal
+# kills the children and releases the registry.
 class TestTaskManagerLifetimeIssue1010 < Minitest::Test
   def child_alive?(pid)
     Process.kill(0, pid)
@@ -17,7 +17,7 @@ class TestTaskManagerLifetimeIssue1010 < Minitest::Test
     wait_until(5.0, step: 0.01) { !child_alive?(pid) }
   end
 
-  def test_exit_sweep_keeps_child_of_dropped_manager
+  def test_exit_sweep_kills_the_child_of_a_dropped_manager
     guard = Rubik::Security::Guard.new(command_allowlist: ["ruby"])
     manager = Rubik::Runtime::TaskManager.new(guard: guard)
     task = manager.start('ruby -e "sleep 30"')
@@ -28,7 +28,7 @@ class TestTaskManagerLifetimeIssue1010 < Minitest::Test
     GC.start
     Rubik::Runtime::TaskRegistry.sweep
 
-    assert wait_for_exit(pid), "at_exit sweep must kill a child whose manager was dropped"
+    assert wait_for_exit(pid), "the exit sweep must kill a child whose manager was dropped"
   end
 
   def test_kill_all_keeps_manager_registered_for_later_children
@@ -54,6 +54,38 @@ class TestTaskManagerLifetimeIssue1010 < Minitest::Test
     manager.dispose
 
     assert wait_for_exit(pid), "dispose must kill the child immediately"
+    refute_includes Rubik::Runtime::TaskRegistry.to_a, manager
+  end
+
+  def test_registry_holds_managers_strongly_until_disposal
+    registry = Rubik::Runtime::TaskRegistry
+    manager = Rubik::Runtime::TaskManager.new
+    assert_includes registry.to_a, manager
+
+    manager.dispose
+    refute_includes registry.to_a, manager
+  end
+
+  def test_disposing_the_bound_context_releases_the_manager_from_the_registry
+    context = Rubik::Runtime::Context.new
+    manager = Rubik::Runtime::TaskManager.new(context: context)
+    assert_includes Rubik::Runtime::TaskRegistry.to_a, manager
+
+    context.dispose
+
+    refute_includes Rubik::Runtime::TaskRegistry.to_a, manager, "a disposed context must not leave a manager pinned"
+  end
+
+  def test_dispose_releases_the_registry_even_when_a_kill_fails
+    manager = Rubik::Runtime::TaskManager.new
+    failing = Rubik::Runtime::Task.new(id: "task-boom", pid: 123_456, status: :running)
+    manager.instance_variable_get(:@tasks)["task-boom"] = failing
+    failing_kill = ->(_pid) { raise Errno::EPERM, "boom" }
+
+    Rubik::Platform.stub(:kill_tree, failing_kill) do
+      assert_raises(Errno::EPERM) { manager.dispose }
+    end
+
     refute_includes Rubik::Runtime::TaskRegistry.to_a, manager
   end
 end

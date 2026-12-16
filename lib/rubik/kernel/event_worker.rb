@@ -5,12 +5,13 @@ module Rubik
     # Worker loop for Dispatcher, extracted under the #1010 module cap.
     # Keeps accepted events FIFO and isolates subscriber failures.
     class EventWorker
-      def initialize(queue:, listeners:, drains:, logger:, dispatcher:)
+      def initialize(queue:, listeners:, drains:, logger:, dmesg:, delivered:)
         @queue = queue
         @listeners = listeners
         @drains = drains
         @logger = logger
-        @dispatcher = dispatcher
+        @dmesg = dmesg
+        @delivered = delivered
       end
 
       def run
@@ -23,7 +24,11 @@ module Rubik
             next
           end
 
-          dispatch_event(item)
+          begin
+            dispatch_event(item)
+          ensure
+            @delivered.call
+          end
         rescue StandardError => e
           @logger&.error("Dispatcher worker error: #{e.class}: #{e.message}")
         end
@@ -34,7 +39,7 @@ module Rubik
       private
 
       def dispatch_event(event)
-        @dispatcher.send(:log_to_dmesg, event)
+        Rubik::Kernel::EventLogging.log_event(@dmesg, event, @logger)
         @listeners.subscribers(event.name).each { |listener| invoke_listener(listener, event) }
       end
 
@@ -43,7 +48,7 @@ module Rubik
       rescue StandardError => e
         safe_msg = Rubik::Security::Redactor.redact(e.message.to_s)
         begin
-          @dispatcher.dmesg&.log(:kernel, :err, "Subscriber error on #{event.name}: #{e.class}: #{safe_msg}")
+          @dmesg&.log(:kernel, :err, "Subscriber error on #{event.name}: #{e.class}: #{safe_msg}")
         rescue StandardError
           nil
         end

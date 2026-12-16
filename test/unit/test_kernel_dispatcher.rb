@@ -294,8 +294,8 @@ class TestKernelDispatcher < Minitest::Test
 
     1000.times { |i| disp.post(:flood, i: i) }
 
-    high_watermark = logged_warnings.select { |msg| msg.include?("high watermark reached: 1000") }
-    assert_equal 1, high_watermark.size
+    assert_equal 1, logged_warnings.size
+    assert_includes logged_warnings.first, "high watermark reached: 1000"
     refute_empty dmesg_logs
     assert_equal :warn, dmesg_logs.first[0][1]
   ensure

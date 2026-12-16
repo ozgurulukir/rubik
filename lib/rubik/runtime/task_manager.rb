@@ -231,9 +231,8 @@ module Rubik
         end
       end
 
-      # Operational kill-all leaves the manager registered: it may still
-      # start new children, which must remain covered by the process-exit
-      # sweep (#1010). Only real disposal unregisters it.
+      # kill_all is operational: the manager stays registered for children it
+      # may still start. Only dispose releases it from the exit sweep (#1010).
       def kill_all
         @monitor.synchronize do
           @tasks.dup.each_key { |id| kill(id) }
@@ -243,6 +242,7 @@ module Rubik
 
       def dispose
         kill_all
+      ensure
         self.class.unregister_instance(self)
       end
 
@@ -309,12 +309,9 @@ module Rubik
 
       def resolve_init(target_ctx)
         return @init if @init
-
         return nil unless target_ctx.respond_to?(:get)
 
         Rubik::Coeffects.get(target_ctx, Rubik::Coeffects::INIT)
-      rescue Rubik::Error
-        nil
       end
 
       # Atomic rollback of a failed start (AGENTS.md §6): stop any process
@@ -330,10 +327,12 @@ module Rubik
         end
       end
 
+      # A disposed context ends the manager: kill its children and leave
+      # the exit sweep instead of being held strongly forever.
       def bind_context(ctx)
         return unless ctx.respond_to?(:on_dispose)
 
-        ctx.on_dispose { kill_all }
+        ctx.on_dispose { dispose }
       end
     end
   end

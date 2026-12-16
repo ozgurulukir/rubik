@@ -4,7 +4,7 @@ require_relative "../config/secret_policy"
 
 module Rubik
   module Kernel
-    # Pure event-to-dmesg projection extracted from Dispatcher (#1010).
+    # Event-to-dmesg projection shared by the dispatcher worker (#1010).
     module EventLogging
       module_function
 
@@ -24,6 +24,17 @@ module Rubik
         rescue StandardError
           nil
         end
+      end
+
+      # Defense in depth (#622): never copy a raw secret into dmesg.
+      def log_event(dmesg, event, logger)
+        return unless dmesg
+
+        data, facility = payload_data(event)
+        dmesg.log(event.subsystem, event.level, "event:#{event.name}",
+                  facility_id: facility, **safe_data(data))
+      rescue StandardError => e
+        logger&.error("Dispatcher dmesg logging error: #{e.class}: #{e.message}")
       end
     end
   end

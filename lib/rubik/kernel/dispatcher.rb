@@ -31,10 +31,11 @@ module Rubik
         @listeners = Rubik::Kernel::EventListenerRegistry.new
         @lock = Monitor.new
         @stopped = false
+        @undelivered = 0
         @drains = Rubik::Kernel::DrainRegistry.new
         worker = Rubik::Kernel::EventWorker.new(
-          queue: @queue, listeners: @listeners, drains: @drains,
-          logger: @logger, dispatcher: self
+          queue: @queue, listeners: @listeners, drains: @drains, logger: @logger,
+          dmesg: @dmesg, delivered: method(:event_delivered)
         )
         @worker_thread = Thread.new { worker.run }
         @worker_thread.name = "rubik-kworker" if @worker_thread.respond_to?(:name=)
@@ -43,9 +44,8 @@ module Rubik
       def post(event_name, payload = {}, subsystem: :kernel, level: :info, facility_id: nil, **kwargs)
         eff_payload = Rubik::Kernel::EventPayload.normalize(payload, kwargs)
 
-        # Closing the queue under the same lock as the stopped flag prevents
-        # an event from being accepted after shutdown has sealed the queue;
-        # such a caller gets false (the documented refusal contract).
+        # Sealing under the stopped flag's lock: a refused post returns
+        # false instead of landing behind an already-sealed queue.
         @lock.synchronize do
           return false if @stopped
 
@@ -55,6 +55,7 @@ module Rubik
               subsystem: subsystem.to_sym, level: level, facility_id: facility_id
             )
           )
+          @undelivered += 1
         end
 
         q_size = @queue.size
@@ -105,24 +106,36 @@ module Rubik
         result
       end
 
+      # Returns false when accepted events could not be delivered (#1010).
       def stop(timeout = 2.0)
         barrier = nil
         @lock.synchronize do
           return true if @stopped
 
           @stopped = true
-          if @worker_thread && Thread.current != @worker_thread
-            # Register the completion barrier BEFORE sealing the queue: the
-            # worker honours it in FIFO order, so a clean stop drains every
-            # accepted event and gets a true acknowledgment (#1010).
+          # The barrier is queued before the seal: FIFO order makes a clean
+          # stop flush every accepted event. A dead worker gets no barrier,
+          # so it cannot cost a full timeout wait.
+          if worker_alive? && Thread.current != @worker_thread
             barrier = Barrier.new(Thread::Queue.new)
             @drains.register(barrier)
             @queue.push(barrier)
           end
           @queue.push(CLOSED)
         end
-        shutdown_worker(timeout, barrier) if barrier
-        true
+
+        flushed = barrier ? flush_before_seal(barrier, timeout) : worker_alive?
+        abandoned = !flushed && @lock.synchronize { @undelivered.positive? }
+        abandon_undelivered(timeout) if abandoned
+
+        if @worker_thread && Thread.current != @worker_thread
+          @queue.push(STOP_MARKER)
+          @worker_thread.join(timeout)
+          @worker_thread.kill if @worker_thread.alive?
+          @worker_thread = nil
+          @queue.close
+        end
+        !abandoned
       end
       alias dispose stop
 
@@ -135,32 +148,22 @@ module Rubik
 
       private
 
-      def shutdown_worker(timeout, barrier)
-        result = barrier.queue.pop(timeout: timeout)
-        @drains.unregister(barrier)
-        unless result
-          # A wedged subscriber means accepted events can no longer be
-          # honoured; fail every registered drain instead of silently
-          # discarding them with a true return.
-          @drains.fail_all
-          @logger&.warn("Dispatcher shutdown abandoned accepted events after #{timeout}s")
-        end
-        @queue.push(STOP_MARKER)
-        @worker_thread.join(timeout)
-        @worker_thread.kill if @worker_thread.alive?
-        @worker_thread = nil
-        @queue.close
+      def event_delivered
+        @lock.synchronize { @undelivered -= 1 }
       end
 
-      def log_to_dmesg(event)
-        return unless @dmesg
+      def flush_before_seal(barrier, timeout)
+        result = barrier.queue.pop(timeout: timeout)
+        @drains.unregister(barrier)
+        result
+      end
 
-        # Defense in depth (#622): never copy a raw secret into dmesg.
-        data, facility = Rubik::Kernel::EventLogging.payload_data(event)
-        @dmesg.log(event.subsystem, event.level, "event:#{event.name}",
-                   facility_id: facility, **Rubik::Kernel::EventLogging.safe_data(data))
-      rescue StandardError => e
-        @logger&.error("Dispatcher dmesg logging error: #{e.class}: #{e.message}")
+      # Accepted events that can no longer be delivered: fail every waiter
+      # and say how many were lost.
+      def abandon_undelivered(timeout)
+        count = @lock.synchronize { @undelivered }
+        @drains.fail_all
+        @logger&.warn("Dispatcher shutdown abandoned #{count} accepted event(s) after #{timeout}s")
       end
     end
   end

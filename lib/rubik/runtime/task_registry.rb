@@ -4,12 +4,8 @@ require "monitor"
 
 module Rubik
   module Runtime
-    # Process-wide strong registry of live TaskManagers (issue #1010).
-    # A WeakMap let a manager be collected before the at_exit sweep, leaving
-    # its child processes orphaned. Managers are held strongly until they
-    # are explicitly disposed, at which point they deregister and release
-    # the reference; the at_exit hook therefore reaches every manager that
-    # still owns children.
+    # Holds live TaskManagers strongly until they are disposed, so the exit
+    # sweep still reaches the children of a manager nobody references (#1010).
     class TaskRegistry
       @instances = []
       @monitor = Monitor.new

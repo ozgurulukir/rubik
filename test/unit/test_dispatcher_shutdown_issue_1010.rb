@@ -2,9 +2,8 @@
 
 require_relative "../test_helper"
 
-# Issue #1010, finding 2: every event accepted by post(true) must be
-# delivered before shutdown completes, including events posted by many
-# threads in the window between the drain barrier and the stop marker.
+# Issue #1010: every event accepted by post(true) is delivered before
+# shutdown completes, or the loss is reported to the caller.
 class TestDispatcherShutdownIssue1010 < Minitest::Test
   def teardown
     @shutdown_dispatcher&.stop(0.2)
@@ -16,9 +15,8 @@ class TestDispatcherShutdownIssue1010 < Minitest::Test
     mutex = Mutex.new
     @shutdown_dispatcher.subscribe(:shutdown) { |payload| mutex.synchronize { received << payload[:id] } }
 
-    # Hold the worker inside one event so the whole accepted batch is
-    # observable in the queue; release it and stop immediately, exercising
-    # the drain path with 1600 queued accepted events.
+    # Hold the worker inside one event so the accepted batch is observable
+    # in the queue before the stop drains it.
     entered = Thread::Queue.new
     release = Thread::Queue.new
     @shutdown_dispatcher.subscribe(:gate) do
@@ -48,7 +46,7 @@ class TestDispatcherShutdownIssue1010 < Minitest::Test
     refute @shutdown_dispatcher.post(:after_stop), "a post after stop must return false, never silently queue"
   end
 
-  class WedgedLogger
+  class RecordingLogger
     attr_reader :warnings
 
     def initialize
@@ -59,43 +57,67 @@ class TestDispatcherShutdownIssue1010 < Minitest::Test
     def error(*) = nil
   end
 
-  def test_clean_stop_has_no_abandoned_warning_and_succeeding_drains
-    logger = WedgedLogger.new
-    @shutdown_dispatcher = Rubik::Kernel::Dispatcher.new(logger: logger)
-    assert @shutdown_dispatcher.post(:shutdown, id: 1)
-    drain = Thread.new { @shutdown_dispatcher.sync_drain(1.0) }
-
-    assert @shutdown_dispatcher.stop(1.0)
-    assert_equal true, drain.value, "a drain queued before CLOSED must succeed on a clean stop"
-    assert_empty logger.warnings, "a clean stop must not report abandoned events"
-  end
-
-  def test_wedged_shutdown_fails_waiting_drains_instead_of_silently_dropping
-    logger = WedgedLogger.new
+  def wedged_dispatcher(logger)
     @shutdown_dispatcher = Rubik::Kernel::Dispatcher.new(logger: logger)
     entered = Thread::Queue.new
     release = Thread::Queue.new
-    @shutdown_dispatcher.subscribe(:wedged) do
+    @shutdown_dispatcher.subscribe(:gate) do
       entered.push(true)
       release.pop
     end
-    assert @shutdown_dispatcher.post(:wedged)
-    entered.pop # the worker is now blocked inside the subscriber
-    20.times { assert @shutdown_dispatcher.post(:wedged, queued: true) }
+    assert @shutdown_dispatcher.post(:gate)
+    entered.pop
+    [entered, release]
+  end
 
-    drain_results = Array.new(3) { Thread.new { @shutdown_dispatcher.sync_drain(5.0) } }
-    # Wait until all three barriers are queued behind the accepted events,
-    # then shut down deterministically without a fixed sleep.
-    assert(wait_until(5.0, step: 0.01) do
-      @shutdown_dispatcher.instance_variable_get(:@queue).size >= 3
-    end)
-    assert @shutdown_dispatcher.stop(0.1)
-    results = drain_results.map(&:value)
+  def test_clean_stop_has_no_abandoned_warning_and_succeeding_drains
+    logger = RecordingLogger.new
+    _entered, release = wedged_dispatcher(logger)
+    assert @shutdown_dispatcher.post(:shutdown, id: 1)
+    drain = Thread.new { @shutdown_dispatcher.sync_drain(1.0) }
+    # shutdown event + drain barrier, queued while the worker is held.
+    assert(wait_until(5.0) { @shutdown_dispatcher.queue_size >= 2 })
+    stopper = Thread.new { @shutdown_dispatcher.stop(1.0) }
+    # + stop barrier + seal: the drain is now queued strictly ahead of it.
+    assert(wait_until(5.0) { @shutdown_dispatcher.queue_size >= 4 })
     release.push(true)
 
-    assert results.all? { |result| result == false },
+    assert stopper.value
+    assert_equal true, drain.value, "a drain queued before the seal must succeed on a clean stop"
+    assert_empty logger.warnings, "a clean stop must not report abandoned events"
+  end
+
+  def test_wedged_shutdown_fails_waiting_drains_and_reports_the_loss
+    logger = RecordingLogger.new
+    _entered, release = wedged_dispatcher(logger)
+    20.times { assert @shutdown_dispatcher.post(:queued) }
+
+    drains = Array.new(3) { Thread.new { @shutdown_dispatcher.sync_drain(5.0) } }
+    # 20 events + the three drain barriers, all behind the wedged event.
+    assert(wait_until(5.0) { @shutdown_dispatcher.queue_size >= 23 })
+
+    refute @shutdown_dispatcher.stop(0.1), "abandoned accepted events must not report a clean stop"
+    release.push(true)
+
+    assert drains.map(&:value).all? { |result| result == false },
            "drains abandoned by shutdown must return false, not true"
-    assert(logger.warnings.any? { |message| message.include?("abandoned") },
-           "abandoned events must be reported through the logger")
+    assert(logger.warnings.any? { |message| message.include?("abandoned 21 accepted event(s)") },
+           "the wedged event and its 20 successors must be reported as lost")
+  end
+
+  def test_stop_with_a_dead_worker_reports_the_loss_without_waiting
+    logger = RecordingLogger.new
+    @shutdown_dispatcher = Rubik::Kernel::Dispatcher.new(logger: logger)
+    @shutdown_dispatcher.worker_thread.kill
+    @shutdown_dispatcher.worker_thread.join
+    5.times { assert @shutdown_dispatcher.post(:orphaned) }
+
+    started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    refute @shutdown_dispatcher.stop(5.0), "undelivered accepted events must not report a clean stop"
+    elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started_at
+
+    assert_operator elapsed, :<, 1.0, "a dead worker must not cost a full timeout wait"
+    assert(logger.warnings.any? { |message| message.include?("abandoned 5 accepted event(s)") },
+           "the lost event count must be reported")
   end
 end
