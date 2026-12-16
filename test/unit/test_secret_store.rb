@@ -67,7 +67,7 @@ class TestSecretStore < Minitest::Test
     backend.write("providers.openai.api_key", FAKE)
     original = File.binread(path)
 
-    File.stub(:rename, ->(*, **) { raise Errno::EACCES, "simulated rename failure" }) do
+    with_failing_rename(path) do
       assert_raises(Rubik::Security::SecretStore::Error) do
         backend.write("providers.anthropic.api_key", "sk-test-second-value")
       end
