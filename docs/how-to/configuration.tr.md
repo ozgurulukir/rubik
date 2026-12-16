@@ -547,7 +547,7 @@ sandbox:
   allow_network: false
   shell: auto                   # 'auto', 'bash', 'pwsh', 'cmd' veya 'sh'
 
-> 📝 **Sandbox bağlama politikası:** sandbox etkinken komutlar çalışma ağacını, işletim sistemi geçici dizinini (etkinse), oturum scratch dizinini ve `workspace.rw_allowed_dirs` girdilerini okuma-yazma olarak bağlar. Diğer izinli kökler (`workspace.additional_roots`, `workspace.allowed_external_dirs`) salt okunur bağlanır. `workspace.allow_external_writes` yalnızca dosya düzenleme araçlarını etkiler; sandbox bağlamalarını genişletmez.
+> 📝 **Sandbox bağlama politikası:** sandbox etkinken komutlar çalışma ağacını, işletim sistemi geçici dizinini (etkinse), oturum scratch dizinini ve `workspace.rw_allowed_dirs` girdilerini okuma-yazma olarak bağlar. Diğer izinli kökler (`workspace.additional_roots`, `workspace.allowed_external_dirs`) salt okunur bağlanır. `workspace.allow_external_writes` yalnızca dosya düzenleme araçlarını etkiler; sandbox bağlamalarını genişletmez, kabuk yazma iznini `workspace.rw_allowed_dirs` veya `!allow-dir <path> --rw` ile verin.
 
 security:
   # Engellenen dosya yazma, kök ekleme ve tehlikeli komut girişimlerinin kaydedildiği denetim günlüğü.

@@ -74,6 +74,8 @@ module Rubik
 
       # Split an entry into argv tokens; returns [tokens, reason, raw_text].
       # Shared by runtime normalization and operator add-time validation.
+      # An argument that keeps a backslash is refused because no parsed
+      # command can be verified against it (see #allowlist_match_argv?).
       def self.parse_entry(entry)
         raw = entry.to_s.strip
         return [nil, nil, raw] if raw.empty?
@@ -85,11 +87,17 @@ module Rubik
                      raw.split(/\s+/).reject(&:empty?)
                    end
           return [nil, nil, raw] if tokens.empty? || tokens.any?(&:empty?)
+          return [nil, "arguments with backslash escapes cannot be matched (remove the escapes)", raw] if escaped_argument?(tokens)
 
           [tokens, nil, raw]
         rescue ArgumentError => e
-          [nil, e.message, raw]
+          [nil, "#{e.message} (check quoting)", raw]
         end
+      end
+
+      # Only the command itself may carry backslashes, as a Windows path does.
+      def self.escaped_argument?(tokens)
+        tokens.drop(1).any? { |token| token.to_s.include?("\\") }
       end
 
       def self.malformed_entry_reason(entry)
@@ -99,7 +107,7 @@ module Rubik
 
       def self.warn_malformed(snippet, reason)
         Rubik::Log.warn_once("allowlist-malformed:#{snippet}", :security,
-                             "[Allowlist] ignoring malformed command allowlist entry #{snippet.inspect}: #{reason} (check quoting)")
+                             "[Allowlist] ignoring malformed command allowlist entry #{snippet.inspect}: #{reason}")
       end
 
       private
@@ -107,7 +115,6 @@ module Rubik
       # Entries are shell-argv grammars; quoted and unquoted spellings share
       # one tokenization so the AST and raw gates agree. Invalid quoting fails closed.
       def normalize_allowlist(entries)
-        @escaped_allowlist = []
         Array(entries).filter_map do |entry|
           tokens, error, raw = self.class.parse_entry(entry)
           if error
@@ -115,21 +122,7 @@ module Rubik
             self.class.warn_malformed(snippet, error)
             next
           end
-          next unless tokens
-
-          if raw.include?("\\")
-            spellings = escaped_spellings(tokens)
-            @escaped_allowlist << spellings unless spellings == tokens
-          end
           tokens
-        end
-      end
-
-      # AST node text retains backslash escapes that Shellwords removes. Keep
-      # that spelling as an extra comparison only for entries carrying escapes.
-      def escaped_spellings(tokens)
-        tokens.each_with_index.map do |token, index|
-          index.zero? ? token : token.gsub(/["']/) { |char| "\\#{char}" }
         end
       end
 
@@ -201,8 +194,14 @@ module Rubik
       # (#command_allowlisted_raw?) — two callers, one contract: an entry
       # matches when its tokens are a prefix of argv (position 0 through the
       # binary canonical-path probe, the rest by equality).
+      #
+      # A backslash in an argument makes its meaning depend on the quote
+      # context the parsed command no longer carries, so it is never
+      # verifiable; the raw gate refuses the same commands.
       def allowlist_match_argv?(argv)
-        (@command_allowlist + @escaped_allowlist).any? do |entry|
+        return false if Rubik::Security::Allowlist.escaped_argument?(argv)
+
+        @command_allowlist.any? do |entry|
           next false if entry.length > argv.length
 
           entry.each_with_index.all? do |token, i|

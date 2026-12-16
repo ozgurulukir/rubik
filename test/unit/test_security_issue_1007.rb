@@ -74,15 +74,42 @@ class TestSecurityIssue1007 < Minitest::Test
     assert_match(/quote/i, out.string, "operator gets an actionable rejection")
   end
 
-  def test_escaped_quote_entry_matches_ast_without_widening_simple_quoting
-    escaped = %q(ruby -e "say \"hi\"")
-    allowlist = Rubik::Security::Allowlist.new([escaped])
-    assert allowlist.command_allowlisted?(Rubik::Security::Classifier.classify(escaped)),
-           "the identical escaped command must pass"
+  # The parsed command keeps raw escape text without its quote context: the
+  # benign double-quoted spelling and its single-quoted twin, where the `;`
+  # is live on the remote host, arrive with an identical argv. Neither can be
+  # verified, so both stay blocked.
+  def test_backslash_argument_is_never_allowlisted_on_the_ast_path
+    benign = 'ssh host "echo \\"a; rm -rf x\\""'
+    twin = %(ssh host 'echo \\"a; rm -rf x\\"')
+    refute_equal benign, twin
 
-    plain = Rubik::Security::Allowlist.new(['ruby -e "a b"'])
-    refute plain.command_allowlisted?(Rubik::Security::Classifier.classify(escaped)),
-           "simple quoting must not gain a backslash spelling"
+    [benign, twin, %(ruby -e 'say \\"hi\\"')].each do |entry|
+      allowlist = Rubik::Security::Allowlist.new([entry])
+      [benign, twin].each do |command|
+        refute allowlist.command_allowlisted?(Rubik::Security::Classifier.classify(command)),
+               "#{command.inspect} must not be rescued by #{entry.inspect}"
+      end
+    end
+  end
+
+  def test_entry_with_backslash_argument_is_diagnosed_as_unusable
+    entry = %(ruby -e 'say \\"hi\\"')
+    assert_match(/backslash/, Rubik::Security::Allowlist.malformed_entry_reason(entry))
+
+    out = StringIO.new
+    cfg = Rubik::Config.new(root_dir: @tmp, home_dir: File.join(@tmp, "home"))
+    approval = Rubik::REPL::Commands::CommandPrefixApproval.new(config: cfg, out: out, guard: nil)
+    approval.add([entry], :session)
+
+    refute_includes cfg.fetch("security.command_allowlist", []), entry
+    assert_match(/backslash/, out.string, "operator gets an actionable rejection")
+  end
+
+  def test_backslash_in_the_command_path_is_still_a_usable_entry
+    entry = '"C:\\Tools\\rubik.exe" --version'
+
+    assert_equal [["C:\\Tools\\rubik.exe", "--version"]], Rubik::Security::Allowlist.new([entry]).command_allowlist
+    assert_nil Rubik::Security::Allowlist.malformed_entry_reason(entry)
   end
 
   def test_credential_env_pattern_covers_suffix_variants

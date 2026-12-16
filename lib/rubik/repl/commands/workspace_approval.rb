@@ -167,8 +167,8 @@ module Rubik
             return
           end
 
-          if (quoting_reason = Rubik::Security::Allowlist.malformed_entry_reason(entry))
-            @out.puts "Blocked: '#{entry}' has malformed quoting (#{quoting_reason}); use balanced quotes."
+          if (reason = Rubik::Security::Allowlist.malformed_entry_reason(entry))
+            @out.puts "Blocked: '#{entry}' is not a usable allowlist entry: #{reason}."
             return
           end
 
