@@ -17,12 +17,14 @@ module Rubik
     # Durum Shell'de yaşar (@output, @recorder, @conversation_history,
     # @active_loop, ...); bu modül yalnızca yürütme politikasını kodlar.
     module InputExecution
-      # Foreground ^C cancellation grace period (issue #1012): a config of 0,
-      # negative, non-finite or non-numeric must never turn the cancellation
-      # into an immediate return that leaves owned work alive.
+      # Bounded grace period for foreground cancellation; invalid config falls
+      # back to the default so owned work never gets a zero deadline (issue #1012).
       CANCEL_TIMEOUT_DEFAULT = 2.0
       CANCEL_TIMEOUT_MIN = 0.05
       CANCEL_TIMEOUT_MAX = 30.0
+
+      # Distinct from "nothing to cancel": a failed request may leave work alive.
+      CANCELLATION_FAILED = Object.new.freeze
 
       def with_output(new_io)
         orig = @output
@@ -649,16 +651,19 @@ module Rubik
       # Foreground task cancellation (issue #125): cancel the turn's token and
       # stop its owned descendants within the configured grace period. Returns
       # the supervisor's fact report (nil when no supervisor is wired).
-      # Issue #1012: coerce and bound the configured grace period. Float
-      # accepts numeric strings ("1.5") but rejects garbage, while NaN/Infinity
-      # are finite-guarded; a bad value falls back to the default instead of
-      # racing cancellation with a zero deadline or raising inside the ^C path.
+      # Config values are coerced and bounded; bad values fall back to the
+      # default instead of racing cancellation with a zero deadline (issue #1012).
       def normalize_cancel_timeout(value)
         seconds = Float(value)
-        return CANCEL_TIMEOUT_DEFAULT unless seconds.finite?
+        return seconds.clamp(CANCEL_TIMEOUT_MIN, CANCEL_TIMEOUT_MAX) if seconds.finite?
 
-        seconds.clamp(CANCEL_TIMEOUT_MIN, CANCEL_TIMEOUT_MAX)
+        default_cancel_timeout(value)
       rescue ArgumentError, TypeError
+        default_cancel_timeout(value)
+      end
+
+      def default_cancel_timeout(value)
+        Rubik::Log.warn_once(value.inspect, :repl, "[rubik] invalid subagents.cancel_timeout #{value.inspect}; using #{CANCEL_TIMEOUT_DEFAULT}s")
         CANCEL_TIMEOUT_DEFAULT
       end
 
@@ -670,13 +675,14 @@ module Rubik
         supervisor.cancel_owned(task, timeout: normalize_cancel_timeout(configured))
       rescue StandardError => e
         Rubik::Log.warn(:repl, "[rubik] task cancellation failed: #{e.class}: #{e.message}")
-        nil
+        CANCELLATION_FAILED
       end
 
       # The UI's two truths (issue #125): an interrupt with nothing owned is an
       # interrupted WAIT; one with owned work is a cancelled TASK TREE — and
       # remaining work is named, so an incomplete cleanup is never silent.
       def task_cancellation_lines(outcome)
+        return ["⚠️ [Rubik] Task cancellation failed — owned tasks may still be running."] if outcome.equal?(CANCELLATION_FAILED)
         return ["⏸️  [Rubik] Wait interrupted (^C) — no linked subagents to cancel."] unless outcome&.any?
 
         line = "🛑 [Rubik] Task tree cancelled (^C): #{outcome.stopped.size} linked subagents stopped"

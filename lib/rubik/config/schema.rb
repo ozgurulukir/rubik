@@ -138,6 +138,7 @@ module Rubik
         "subagents.max_depth" => { type: :integer, min: 1 },
         "subagents.default_max_steps" => { type: :integer, min: 1 },
         "subagents.max_total_steps" => { type: :integer, min: 1 },
+        "subagents.cancel_timeout" => { type: :float, min: 0.05, max: 30.0 },
         # Feature toggles read through config.fetch. Without a spec the
         # universal env loader leaves "false" as a truthy String, so disabling
         # a subsystem via RUBIK_<NAME>_ENABLED silently fails to take effect.

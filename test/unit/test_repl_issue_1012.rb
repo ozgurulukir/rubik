@@ -32,10 +32,19 @@ class TestReplIssue1012 < Minitest::Test
     remove_temp_dir(@home)
   end
 
+  # A Hash config bypasses the validated setter, like a hand-edited file value.
+  def with_config_value(value)
+    @shell.instance_variable_set(:@config, { "subagents.cancel_timeout" => value })
+    yield
+  ensure
+    @shell.instance_variable_set(:@config, @config)
+  end
+
   def cancel_with(value)
-    @config.set("subagents.cancel_timeout", value)
-    @shell.cancel_foreground_task!(Rubik::Orchestrator::TaskCancellation.new)
-    @timeouts.last
+    with_config_value(value) do
+      @shell.cancel_foreground_task!(Rubik::Orchestrator::TaskCancellation.new)
+      @timeouts.last
+    end
   end
 
   def test_cancel_timeout_is_clamped_and_numeric_strings_accepted
@@ -48,18 +57,64 @@ class TestReplIssue1012 < Minitest::Test
 
   def test_cancel_timeout_falls_back_on_non_numeric_and_non_finite_values
     mod = Rubik::REPL::InputExecution
-    ["not-a-number", Float::NAN, Float::INFINITY, Object.new].each do |value|
-      assert_equal mod::CANCEL_TIMEOUT_DEFAULT, cancel_with(value), "value #{value.inspect} must use the default grace period"
+    capture_io do
+      ["not-a-number", Float::NAN, Float::INFINITY, Object.new].each do |value|
+        assert_equal mod::CANCEL_TIMEOUT_DEFAULT, cancel_with(value), "value #{value.inspect} must use the default grace period"
+      end
     end
   end
 
-  def test_cancel_foreground_task_still_stops_owned_work_with_junk_timeout
-    @config.set("subagents.cancel_timeout", "oops")
-    outcome = @shell.cancel_foreground_task!(Rubik::Orchestrator::TaskCancellation.new)
+  def test_invalid_cancel_timeout_logs_the_substitution
+    mod = Rubik::REPL::InputExecution
+    value = "not-a-number"
+    warnings = []
+    Rubik::Log.stub(:warn_once, ->(key, subsystem, message) { warnings << [key, subsystem, message] }) do
+      assert_equal mod::CANCEL_TIMEOUT_DEFAULT, cancel_with(value)
+    end
 
-    assert outcome.cancelled
-    assert_equal ["s1"], outcome.stopped
+    assert_equal 1, warnings.size
+    assert_equal value.inspect, warnings.first[0]
+    assert_equal :repl, warnings.first[1]
+    assert_includes warnings.first[2], mod::CANCEL_TIMEOUT_DEFAULT.to_s
+  end
+
+  def test_cancel_foreground_task_still_stops_owned_work_with_junk_timeout
+    capture_io do
+      with_config_value("oops") do
+        outcome = @shell.cancel_foreground_task!(Rubik::Orchestrator::TaskCancellation.new)
+        assert outcome.cancelled
+        assert_equal ["s1"], outcome.stopped
+      end
+    end
+
     assert_equal Rubik::REPL::InputExecution::CANCEL_TIMEOUT_DEFAULT, @timeouts.last
+  end
+
+  def test_failed_cancellation_is_not_reported_as_nothing_to_cancel
+    failing = Object.new
+    failing.define_singleton_method(:cancel_owned) { |_task, **_opts| raise "cancellation failed" }
+    @context.provide(Rubik::Coeffects::SUBAGENT_SUPERVISOR, failing)
+
+    outcome = nil
+    capture_io { outcome = @shell.cancel_foreground_task!(Rubik::Orchestrator::TaskCancellation.new) }
+
+    assert_same Rubik::REPL::InputExecution::CANCELLATION_FAILED, outcome
+    lines = @shell.task_cancellation_lines(outcome)
+    assert_equal 1, lines.size
+    assert_match(/cancellation failed/i, lines.first)
+    refute_includes lines.first, "no linked subagents"
+  end
+
+  def test_config_default_and_schema_bounds_match_normalization_constants
+    mod = Rubik::REPL::InputExecution
+    spec = Rubik::Config::Schema::DEFINITIONS["subagents.cancel_timeout"]
+    refute_nil spec, "cancel_timeout must be typed at the config boundary"
+    assert_equal :float, spec[:type]
+    assert_equal mod::CANCEL_TIMEOUT_MIN, spec[:min]
+    assert_equal mod::CANCEL_TIMEOUT_MAX, spec[:max]
+    assert_equal mod::CANCEL_TIMEOUT_DEFAULT, Rubik::Config::Defaults::DEFAULT_CONFIG.dig("subagents", "cancel_timeout")
+    assert Rubik::Config::Schema.validate_value!("subagents.cancel_timeout", 2), "the Integer default must still validate"
+    refute Rubik::Config::Schema.validate_value!("subagents.cancel_timeout", "junk")
   end
 
   def real_catalog_ctx(default_provider: "openai")
