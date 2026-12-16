@@ -617,6 +617,20 @@ module Rubik
         result
       end
 
+      # Ordered providers listing this exact normalized name. Catalog entries
+      # carry provider/name, so keys never have to be re-derived.
+      def catalog_providers_for(model_name)
+        name = Profiles.normalize_model_name(model_name)
+        return [] if name.nil?
+
+        @models_catalog.filter_map do |_key, entry|
+          next unless entry.is_a?(Hash) && entry[:name] == name
+
+          provider = ProviderKey.normalize(entry[:provider])
+          provider unless provider.empty?
+        end.uniq
+      end
+
       private
 
       # Per-attempt breaker key: "provider/model" when the model is

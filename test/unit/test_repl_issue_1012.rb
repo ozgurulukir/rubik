@@ -3,9 +3,8 @@
 require_relative "../test_helper"
 require "stringio"
 
-# Issue #1012: ^C cancellation must keep a bounded grace period even when
-# subagents.cancel_timeout is junk, and model targets containing both ":"
-# and "/" must resolve against the configured provider registry first.
+# Bounded cancellation grace and deterministic model-target resolution
+# under configured defaults (issue #1012).
 class TestReplIssue1012 < Minitest::Test
   def setup
     @root = Dir.mktmpdir("rubik_issue_1012_root")
@@ -63,22 +62,60 @@ class TestReplIssue1012 < Minitest::Test
     assert_equal Rubik::REPL::InputExecution::CANCEL_TIMEOUT_DEFAULT, @timeouts.last
   end
 
-  def test_slash_and_colon_model_name_resolves_through_catalog
-    registry = Object.new
-    registry.define_singleton_method(:list) { ["ollama"] }
-    # A real registry stores names under "provider/model" keys with no :name;
-    # the old parser skipped that catalog unless a :name field was present.
-    registry.define_singleton_method(:models_catalog) do
-      { "ollama/llama3.1:8b-instruct/q4" => { context_limit: 4096 } }
-    end
+  def real_catalog_ctx(default_provider: "openai")
+    registry = Rubik::LLM::Registry.new(nil)
+    registry.register("lmstudio", Object.new)
+    ollama_models = [
+      { "name" => "llama3" },
+      { "name" => "llama3.1:8b-instruct/q4" },
+      { "name" => "meta-llama/llama-3.1-70b-instruct" }
+    ]
+    lmstudio_models = [
+      { "name" => "llama3" },
+      { "name" => "llama3.1:8b-instruct/q4" }
+    ]
+    registry.send(:register_models_catalog, "ollama", ollama_models, "http://localhost:11434")
+    registry.send(:register_models_catalog, "lmstudio", lmstudio_models, "http://localhost:1234")
+
+    config = Object.new
+    config.define_singleton_method(:model_spec) { |_role| { "provider" => default_provider, "name" => "test-model" } }
     ctx = Object.new
     ctx.define_singleton_method(:llm_registry) { registry }
-    config = Object.new
-    config.define_singleton_method(:model_spec) { |_role| { "provider" => "custom-default" } }
     ctx.define_singleton_method(:config) { config }
+    ctx
+  end
 
-    target = "llama3.1:8b-instruct/q4"
-    assert_equal ["ollama", target], Rubik::REPL::Commands::AgentModels.parse_model_target(target, ctx)
-    assert_equal ["ollama", target], Rubik::REPL::Commands::AgentModels.parse_model_args([target], ctx)
+  def test_catalog_disambiguates_only_ambiguous_targets
+    ctx = real_catalog_ctx
+    mod = Rubik::REPL::Commands::AgentModels
+
+    assert_equal ["openai", "llama3"], mod.parse_model_target("llama3", ctx),
+                 "a bare name keeps the configured default provider"
+    assert_equal ["ollama", "llama3"], mod.parse_model_target("ollama/llama3", ctx)
+    assert_equal ["ollama", "llama3.1:8b-instruct/q4"], mod.parse_model_target("llama3.1:8b-instruct/q4", ctx)
+    assert_equal ["ollama", "meta-llama/llama-3.1-70b-instruct"], mod.parse_model_target("meta-llama/llama-3.1-70b-instruct", ctx)
+    assert_equal ["ollama", "llama3.1:8b-instruct/q4"], mod.parse_model_args(["llama3.1:8b-instruct/q4"], ctx)
+  end
+
+  def test_registered_provider_prefix_is_never_overridden_by_catalog
+    registry = Object.new
+    registry.define_singleton_method(:list) { ["ollama", "openai"] }
+    registry.define_singleton_method(:catalog_providers_for) { |_name| ["lmstudio"] }
+    config = Object.new
+    config.define_singleton_method(:model_spec) { |_role| { "provider" => "openai", "name" => "test-model" } }
+    ctx = Object.new
+    ctx.define_singleton_method(:llm_registry) { registry }
+    ctx.define_singleton_method(:config) { config }
+    mod = Rubik::REPL::Commands::AgentModels
+
+    assert_equal ["ollama", "llama3"], mod.parse_model_target("ollama/llama3", ctx)
+    assert_equal ["openai", "some:model"], mod.parse_model_target("openai:some:model", ctx)
+  end
+
+  def test_catalog_prefers_default_provider_when_several_match
+    ctx = real_catalog_ctx(default_provider: "lmstudio")
+    mod = Rubik::REPL::Commands::AgentModels
+
+    assert_equal ["lmstudio", "llama3.1:8b-instruct/q4"], mod.parse_model_target("llama3.1:8b-instruct/q4", ctx)
   end
 end
