@@ -103,6 +103,9 @@ module Rubik
       def perform_warm_ast_graph
         warmup_token = Thread.current[:rubik_ast_warmup_token]
         warmup_token ||= @ast_graph.begin_warmup if @ast_graph.respond_to?(:begin_warmup)
+        # One bounded parser retry per indexing batch (issue #1005): a
+        # transient grammar failure must not poison subsequent batches.
+        Rubik::AST::TreeSitterExtractor.retry_failed_parsers! if defined?(Rubik::AST::TreeSitterExtractor)
         warmup_state = :ready
         root_d = @buffer_manager&.root_dir || Dir.pwd
         delta = @context_index.incremental_scan

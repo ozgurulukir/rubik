@@ -66,7 +66,7 @@ module Rubik
           i += 1
         end
 
-        symbols
+        share_body_source(symbols)
         # rubocop:enable Lint/DuplicateBranch
       end
 

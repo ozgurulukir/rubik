@@ -25,6 +25,21 @@ module Rubik
         LOADER_FACTORY.build(extract_lines(start_line, end_line))
       end
 
+      # Share one already-materialized line array across all symbols of a
+      # single extraction (issue #1005): building a separate loader per symbol
+      # made body access O(file length) per symbol on the fallback path.
+      def share_body_source(symbols)
+        return symbols if symbols.empty?
+
+        shared = respond_to?(:lines, true) ? lines : @lines
+        symbols.each do |sym|
+          next unless sym.respond_to?(:shared_body_source=)
+
+          sym.shared_body_source = shared
+        end
+        symbols
+      end
+
       def extract_lines(start_line, end_line)
         src_lines = respond_to?(:lines, true) ? lines : @lines
         return "" if src_lines.nil? || src_lines.empty?

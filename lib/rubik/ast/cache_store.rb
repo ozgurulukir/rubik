@@ -242,14 +242,16 @@ module Rubik
       # A rel_path read back from cache JSON is untrusted: confine it under
       # @root_dir so a tampered ".." or absolute entry cannot make the loader
       # stat/hash (and key symbols by) a file outside the project root.
+      # Symlink policy (issue #1005): a symlink inside the root that resolves
+      # outside it is rejected too. Both sides are resolved so a symlinked
+      # ROOT containing a real entry stays loadable; resolution failure fails
+      # closed (unprovable containment).
       def confined_path(rel_path)
         full = File.expand_path(rel_path, @root_dir)
         prefix = @root_dir.end_with?(File::SEPARATOR) ? @root_dir : "#{@root_dir}#{File::SEPARATOR}"
         return nil unless full == @root_dir || full.start_with?(prefix)
+        return nil unless Rubik::Platform.resolved_path_under?(full, @root_dir)
 
-        # Symlink-based escapes are deliberately out of scope here: resolving
-        # every entry with realpath makes warm cache loads slower than a cold
-        # scan and breaks the runtime capacity gate. Tracked as a follow-up.
         full
       rescue ArgumentError, TypeError
         nil

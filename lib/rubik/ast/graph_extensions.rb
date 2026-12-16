@@ -260,7 +260,8 @@ module Rubik
       def _merge_extraction_result_unlocked(file_path, result)
         # The canonical key keeps a file's identity stable when it is later
         # re-indexed through a relative, absolute, or symlinked spelling.
-        stored_key = @lookup_index.canonical_or_self(file_path)
+        stored_key = _file_key_unlocked(file_path)
+        @empty_outlines.delete(stored_key) unless result.status == :ok && result.symbols.empty?
         @extraction_status[stored_key] = result.status
         @extraction_source[stored_key] = result.source
 
