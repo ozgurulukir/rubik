@@ -214,6 +214,25 @@ class TestLLMFailover < Minitest::Test
     end
   end
 
+  # Both spellings may arrive from different middleware layers; neither may
+  # survive into the fallback's wire options (#1008).
+  def test_fallback_drops_both_spellings_of_primary_limit
+    breaker = Rubik::LLM::CircuitBreaker.new(threshold: 3)
+    fallback = FakeProvider.new(:ok)
+    decorator = Rubik::LLM::FailoverProvider.new(
+      primary: FakeProvider.new(:transient), primary_key: "primary",
+      fallbacks: [["fallback", fallback]], circuit_breaker: breaker
+    )
+
+    decorator.complete([{ role: "user", content: "hi" }],
+                       { max_completion_tokens: 1_234, "max_completion_tokens" => 5_678 })
+
+    opts = fallback.received_opts.fetch(0)
+    assert_equal 1_234, opts[:max_tokens], "symbol spelling wins when both are present"
+    refute opts.key?(:max_completion_tokens)
+    refute opts.key?("max_completion_tokens"), "string spelling must be deleted even after a symbol hit"
+  end
+
   def test_transient_standard_error_fails_over
     decorator, _primary, fallback, breaker = build(:transient_stdlib)
     res = decorator.complete([{ role: "user", content: "hi" }])

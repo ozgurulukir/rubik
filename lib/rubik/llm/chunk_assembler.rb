@@ -147,15 +147,30 @@ module Rubik
             # Issue #1008: `||=` pins a partial/empty wholesale value, so
             # later streamed argument deltas (or a fuller raw payload) are
             # discarded and the tool executes with truncated arguments.
-            # Keep wholesale args authoritative only when present and
-            # non-empty; otherwise accumulate the deltas in args_json.
+            # String arguments may be a complete JSON payload or an OpenAI
+            # style streaming fragment: accumulate them in args_json so
+            # later deltas append to the same buffer. Structured payloads
+            # remain authoritative through `args`.
             raw_args = fn["arguments"]
-            if raw_args.is_a?(String) ? !raw_args.empty? : !raw_args.nil?
+            if raw_args.is_a?(String)
+              if complete_json_object?(raw_args)
+                @tool_calls_map[key]["args"] = raw_args
+              else
+                fragment = args_delta_for(raw_args)
+                @tool_calls_map[key]["args_json"] += fragment unless fragment.empty?
+              end
+            elsif !raw_args.nil?
               @tool_calls_map[key]["args"] = raw_args
-            elsif !args_delta_for(raw_args).empty?
-              @tool_calls_map[key]["args_json"] += args_delta_for(raw_args)
             end
           end
+        end
+
+        # A complete JSON object from the raw channel is authoritative; a
+        # partial string is one more fragment of args_json (#1008).
+        def complete_json_object?(value)
+          JSON.parse(value).is_a?(Hash)
+        rescue JSON::ParserError
+          false
         end
 
         # Wholesale raw arguments may be a String fragment (OpenAI-style

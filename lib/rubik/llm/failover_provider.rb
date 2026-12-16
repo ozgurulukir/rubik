@@ -186,7 +186,11 @@ module Rubik
         copy = (opts || {}).dup
         return copy if primary
 
-        explicit_limit = NORMALIZED_OUTPUT_LIMIT_KEYS.filter_map { |key| copy.delete(key) || copy.delete(key.to_s) }.first
+        explicit_limit = NORMALIZED_OUTPUT_LIMIT_KEYS.filter_map do |key|
+          symbol_value = copy.delete(key)
+          string_value = copy.delete(key.to_s)
+          symbol_value || string_value
+        end.first
         FALLBACK_OPTS_TO_DROP.each do |key|
           copy.delete(key)
           copy.delete(key.to_s)

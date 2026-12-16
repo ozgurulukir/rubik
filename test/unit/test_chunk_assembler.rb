@@ -280,6 +280,21 @@ class TestChunkAssembler < Minitest::Test
                  "fragmented deltas must accumulate under the argument pin logic")
   end
 
+  # Issue #1008: a raw String argument may be only the first fragment of a
+  # streamed payload; it must not pin the slot before later deltas arrive.
+  def test_fragmented_raw_arguments_accumulate_with_deltas
+    raw = { "message" => { "tool_calls" => [{ "id" => "t3", "function" => { "name" => "read_file", "arguments" => '{"path":' } }] } }
+    chunks = [
+      Rubik::LLM::Chunk.new(raw: raw),
+      Rubik::LLM::Chunk.new(tool_use_delta: { "index" => 0, "arguments_delta" => '"a.rb"}' })
+    ]
+
+    res = Rubik::LLM::ChunkAssembler.build(chunks)
+
+    assert_equal 1, res.tool_calls.size
+    assert_equal({ "path" => "a.rb" }, res.tool_calls[0]["args"])
+  end
+
   # Red-team B1: tool name'siz ama arguments üretilmiş yarım call, sessizce silinmek
   # yerine args içeriği metne bağlanır — böylece text boş kalmaz (empty response'tan
   # kaçınılır) ve bilgi kaybolmaz.
