@@ -83,6 +83,39 @@ class TestASTIssue1005 < Minitest::Test
     assert_equal full, @store.send(:confined_path, "normal.rb")
   end
 
+  # The startup load is synchronous: the root is resolved once per load,
+  # never once per entry.
+  def test_load_resolves_the_root_once
+    files = Array.new(3) { |i| File.join(@temp_root, "file_#{i}.rb") }
+    files.each { |path| File.binwrite(path, "def a; end\n") }
+    symbol = ->(path) { Rubik::AST::Symbol.new(name: "a", kind: :function, file: path, line_start: 1, line_end: 1) }
+    @store.save(files.to_h { |path| [path, [symbol.call(path)]] })
+
+    resolved = Rubik::Platform.method(:resolved_path)
+    root_resolutions = 0
+    counting = lambda { |path, **options|
+      root_resolutions += 1 if path.to_s == File.expand_path(@temp_root)
+      resolved.call(path, **options)
+    }
+    loaded = Rubik::Platform.stub(:resolved_path, counting) { @store.load_with_statuses.first }
+
+    assert_equal files.length, loaded.length
+    assert_equal 1, root_resolutions
+  end
+
+  def test_unresolvable_root_rejects_every_entry
+    files = [File.join(@temp_root, "kept.rb")]
+    files.each { |path| File.binwrite(path, "def a; end\n") }
+    symbol = Rubik::AST::Symbol.new(name: "a", kind: :function, file: files.first, line_start: 1, line_end: 1)
+    @store.save({ files.first => [symbol] })
+
+    loaded = Rubik::Platform.stub(:resolved_path, ->(path, **_options) { path.to_s == File.expand_path(@temp_root) ? nil : path }) do
+      @store.load_with_statuses.first
+    end
+
+    assert_empty loaded, "an unresolvable root cannot prove containment, so no entry may load"
+  end
+
   def test_parser_acquisition_retries_after_transient_failure
     skip "tree-sitter unavailable" unless Rubik::AST::TreeSitterExtractor.available?
 
