@@ -10,7 +10,7 @@ require_relative "../storage/layout"
 module Rubik
   module Sandbox
     class Runner
-      attr_reader :root_dir, :driver, :allowed_external_dirs, :config, :guard, :context, :scratch_dir
+      attr_reader :root_dir, :driver, :host_driver, :allowed_external_dirs, :config, :guard, :context, :scratch_dir
 
       # Honest description of what sandboxing actually guarantees. The drivers
       # restrict writes/network and strip credential-shaped env vars, but they
@@ -115,6 +115,10 @@ module Rubik
           image: @config&.fetch("sandbox.image", "rubik-sandbox:latest"),
           shell: Rubik::Storage::Layout.config_get(@config, "sandbox.shell", "auto"),
           allowed_dirs: allowed_paths,
+          # #1007: mounts are rw only for the working tree and explicitly
+          # sanctioned writable roots; other allowed roots stay read-only.
+          chdir: @root_dir,
+          writable_dirs: writable_allowed_paths,
           guard: @guard
         }
 
@@ -146,6 +150,24 @@ module Rubik
         end
         roots.concat(@allowed_external_dirs)
         roots.uniq
+      end
+
+      # #1007 mount policy: writable mount roots are the primary working
+      # tree plus roots the operator/Buffer::Manager marks rw. Config's
+      # workspace.allow_external_writes (historically defaulting to true in
+      # Buffer::Manager) must NOT silently widen sandbox mounts, so it is
+      # deliberately ignored here — an explicit workspace.rw_allowed_dirs
+      # list is the sanctioned grant. A scratch dir registered via
+      # register_scratch_dir is operator-sanctioned for scratch writes, so it
+      # is included as well.
+      def writable_allowed_paths
+        writable = [@root_dir]
+        if @config
+          explicit = Rubik::Storage::Layout.config_get(@config, "workspace.rw_allowed_dirs", nil)
+          Array(explicit).each { |d| writable << File.expand_path(d.to_s, @root_dir) }
+        end
+        writable << @scratch_dir if @scratch_dir
+        writable.uniq
       end
 
       def add_allowed_dir(path)

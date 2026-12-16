@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "shellwords"
+require_relative "../log"
 require_relative "../platform"
 require_relative "classifier"
 
@@ -73,10 +74,29 @@ module Rubik
 
       private
 
+      # Issue #1007: entries are shell-argv grammars, not whitespace lists.
+      # `ruby -e "a b"` and `ruby -e 'a b'` must normalize to the SAME
+      # ["ruby", "-e", "a b"] as the AST/raw argv paths, so a quoted
+      # multi-word argument is one prefix token instead of two. Invalid
+      # quoting fails closed (empty entry) rather than silently granting a
+      # different command shape. Unquoted entries keep the legacy lexical
+      # split — token-prefix semantics and existing entries are untouched.
       def normalize_allowlist(entries)
         Array(entries).filter_map do |e|
-          tokens = e.to_s.strip.split(/\s+/).reject(&:empty?)
-          tokens unless tokens.empty?
+          raw = e.to_s.strip
+          next if raw.empty?
+
+          begin
+            tokens = if raw.match?(/["']/)
+                       Shellwords.split(raw)
+                     else
+                       raw.split(/\s+/).reject(&:empty?)
+                     end
+          rescue ArgumentError
+            Rubik::Log.warn(:security, "[Allowlist] ignoring malformed quoted command allowlist entry")
+            next
+          end
+          tokens unless tokens.empty? || tokens.any?(&:empty?)
         end
       end
 

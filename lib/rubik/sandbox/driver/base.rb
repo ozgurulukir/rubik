@@ -86,16 +86,40 @@ module Rubik
           }
         end
 
-        # Issue #591: bind-mount every configured allowed dir read-write,
-        # mirroring BubblewrapDriver's loop, so commands legitimately touching
-        # an allowed external dir work identically across drivers.
+        # Issue #591/#1007: bind-mount configured allowed dirs. Only the
+        # intended working tree (options[:chdir] — the Runner's root_dir) is
+        # writable; other allowed roots are read-only unless the caller has
+        # explicitly granted write access (options[:writable_dirs], e.g. the
+        # operator-sanctioned scratch area). Mirrors BubblewrapDriver's
+        # --bind/--ro-bind split. A legacy caller that supplies allowed_dirs
+        # without chdir keeps the historical rw behaviour (no silent
+        # tightening of a standalone driver contract).
+        #
+        # ProcessDriver runs on the host without container mounts, so this
+        # helper is consumed only by the container drivers.
         def allowed_dir_mounts
+          writable = writable_dirs
+          legacy = @options[:chdir].nil?
+
           Array(@options[:allowed_dirs]).filter_map do |dir|
             expanded = File.expand_path(dir.to_s)
             next unless File.directory?(expanded)
 
-            ["-v", "#{expanded}:#{expanded}:rw"]
+            writable_here = legacy || writable.any? do |w|
+              expanded == w || expanded.start_with?("#{w}/", "#{w}\\")
+            end
+            mode = writable_here ? "rw" : "ro"
+            ["-v", "#{expanded}:#{expanded}:#{mode}"]
           end.flatten
+        end
+
+        def writable_dirs
+          explicit = Array(@options[:writable_dirs]).map { |dir| File.expand_path(dir.to_s) }
+          # The chdir root is the intended writable working tree. Expand it
+          # from the process cwd only when the caller supplied it.
+          root = @options[:chdir]
+          explicit << File.expand_path(root.to_s) unless root.nil?
+          explicit.uniq
         end
       end
     end
