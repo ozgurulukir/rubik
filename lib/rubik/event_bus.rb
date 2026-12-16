@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "monitor"
 require_relative "log"
 require_relative "kernel/dispatcher"
 
@@ -13,10 +14,12 @@ module Rubik
     def initialize(dispatcher: nil, logger: Rubik::Log.forwarder(:event_bus))
       @logger = logger
       @dispatcher = dispatcher || Rubik::Kernel::Dispatcher.new(logger: @logger)
-      # Listener -> owning contexts. Dispatcher#all_subscribers exposes only
-      # blocks, so the facade keeps the context side of the registration to
-      # preserve context-scoped unsubscribe across dispatcher swaps (#1010).
+      # [event_name, listener] -> owning contexts. Dispatcher#all_subscribers
+      # exposes only blocks, so the facade keeps the per-registration context
+      # side: one proc reused across events must not cross-contaminate
+      # subscriptions when the dispatcher is hot-swapped (#1010).
       @registration_contexts = {}
+      @contexts_lock = Monitor.new
     end
 
     def dispatcher=(new_dispatcher)
@@ -30,7 +33,8 @@ module Rubik
         # (issue #1010). Context-less listeners keep their original token.
         old_dispatcher.all_subscribers.each do |event_name, procs|
           procs.each do |pr|
-            @registration_contexts.fetch(pr, [nil]).each do |context|
+            contexts = @contexts_lock.synchronize { @registration_contexts.fetch([event_name.to_sym, pr], [nil]) }
+            contexts.each do |context|
               new_dispatcher.subscribe(event_name, context: context, &pr)
             end
           end
@@ -42,12 +46,16 @@ module Rubik
 
     def subscribe(event_name, context: nil, &)
       listener = @dispatcher.subscribe(event_name, context: context, &)
-      (@registration_contexts[listener] ||= []) << context if context.respond_to?(:on_dispose)
+      if context.respond_to?(:on_dispose)
+        @contexts_lock.synchronize do
+          (@registration_contexts[[event_name.to_sym, listener]] ||= []) << context
+        end
+      end
       listener
     end
 
     def unsubscribe(event_name, listener)
-      @registration_contexts.delete(listener)
+      @contexts_lock.synchronize { @registration_contexts.delete([event_name.to_sym, listener]) }
       @dispatcher.unsubscribe(event_name, listener)
     end
 

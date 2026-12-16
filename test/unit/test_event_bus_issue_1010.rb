@@ -28,6 +28,33 @@ class TestEventBusIssue1010 < Minitest::Test
     bus&.stop
   end
 
+  def test_shared_listener_block_keeps_per_event_contexts_across_swap
+    bus = Rubik::EventBus.new
+    context_a = Rubik::Runtime::Context.new
+    context_b = Rubik::Runtime::Context.new
+    received_a = []
+    received_b = []
+    listener = lambda do |payload|
+      (payload[:event] == :a ? received_a : received_b) << payload[:seq]
+    end
+    bus.subscribe(:a, context: context_a, &listener)
+    bus.subscribe(:b, context: context_b, &listener)
+
+    second = Rubik::Kernel::Dispatcher.new
+    bus.dispatcher = second
+    assert_equal 1, second.subscribers(:a).size, "one block means one subscription per event"
+    assert_equal 1, second.subscribers(:b).size
+
+    context_a.dispose
+    bus.emit(:a, seq: 1, event: :a)
+    bus.emit(:b, seq: 2, event: :b)
+    assert_empty received_a, "disposing ctx_a must not remove the live :b subscription"
+    assert_equal [2], received_b
+  ensure
+    second&.stop
+    bus&.stop
+  end
+
   def test_unsubscribing_migrated_listener_does_not_reintroduce_on_next_swap
     bus = Rubik::EventBus.new
     received = []

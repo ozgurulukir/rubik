@@ -59,6 +59,17 @@ class TestDispatcherShutdownIssue1010 < Minitest::Test
     def error(*) = nil
   end
 
+  def test_clean_stop_has_no_abandoned_warning_and_succeeding_drains
+    logger = WedgedLogger.new
+    @shutdown_dispatcher = Rubik::Kernel::Dispatcher.new(logger: logger)
+    assert @shutdown_dispatcher.post(:shutdown, id: 1)
+    drain = Thread.new { @shutdown_dispatcher.sync_drain(1.0) }
+
+    assert @shutdown_dispatcher.stop(1.0)
+    assert_equal true, drain.value, "a drain queued before CLOSED must succeed on a clean stop"
+    assert_empty logger.warnings, "a clean stop must not report abandoned events"
+  end
+
   def test_wedged_shutdown_fails_waiting_drains_instead_of_silently_dropping
     logger = WedgedLogger.new
     @shutdown_dispatcher = Rubik::Kernel::Dispatcher.new(logger: logger)

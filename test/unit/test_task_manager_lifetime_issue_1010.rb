@@ -31,6 +31,19 @@ class TestTaskManagerLifetimeIssue1010 < Minitest::Test
     assert wait_for_exit(pid), "at_exit sweep must kill a child whose manager was dropped"
   end
 
+  def test_kill_all_keeps_manager_registered_for_later_children
+    guard = Rubik::Security::Guard.new(command_allowlist: ["ruby"])
+    manager = Rubik::Runtime::TaskManager.new(guard: guard)
+    manager.kill_all
+    assert_includes Rubik::Runtime::TaskRegistry.to_a, manager, "kill_all is operational, not disposal"
+
+    task = manager.start('ruby -e "sleep 30"')
+    assert child_alive?(task.pid)
+    assert_includes Rubik::Runtime::TaskRegistry.to_a, manager, "later children must still be swept"
+  ensure
+    manager&.dispose
+  end
+
   def test_dispose_kills_child_and_releases_registry_reference
     guard = Rubik::Security::Guard.new(command_allowlist: ["ruby"])
     manager = Rubik::Runtime::TaskManager.new(guard: guard)

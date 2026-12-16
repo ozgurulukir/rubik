@@ -94,21 +94,34 @@ module Rubik
         barrier = Barrier.new(Thread::Queue.new)
         return false unless @drains.register(barrier)
 
-        @queue.push(barrier)
+        begin
+          @queue.push(barrier)
+        rescue ClosedQueueError
+          @drains.unregister(barrier)
+          return false
+        end
         result = barrier.queue.pop(timeout: timeout)
         @drains.unregister(barrier)
         result
       end
 
       def stop(timeout = 2.0)
+        barrier = nil
         @lock.synchronize do
           return true if @stopped
 
           @stopped = true
-          # Seal the queue so no event can be accepted after shutdown.
+          if @worker_thread && Thread.current != @worker_thread
+            # Register the completion barrier BEFORE sealing the queue: the
+            # worker honours it in FIFO order, so a clean stop drains every
+            # accepted event and gets a true acknowledgment (#1010).
+            barrier = Barrier.new(Thread::Queue.new)
+            @drains.register(barrier)
+            @queue.push(barrier)
+          end
           @queue.push(CLOSED)
         end
-        shutdown_worker(timeout) if @worker_thread && Thread.current != @worker_thread
+        shutdown_worker(timeout, barrier) if barrier
         true
       end
       alias dispose stop
@@ -122,10 +135,7 @@ module Rubik
 
       private
 
-      def shutdown_worker(timeout)
-        barrier = Barrier.new(Thread::Queue.new)
-        @drains.register(barrier)
-        @queue.push(barrier)
+      def shutdown_worker(timeout, barrier)
         result = barrier.queue.pop(timeout: timeout)
         @drains.unregister(barrier)
         unless result

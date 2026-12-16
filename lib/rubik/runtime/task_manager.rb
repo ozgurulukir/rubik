@@ -231,13 +231,20 @@ module Rubik
         end
       end
 
+      # Operational kill-all leaves the manager registered: it may still
+      # start new children, which must remain covered by the process-exit
+      # sweep (#1010). Only real disposal unregisters it.
       def kill_all
         @monitor.synchronize do
           @tasks.dup.each_key { |id| kill(id) }
         end
+        self
+      end
+
+      def dispose
+        kill_all
         self.class.unregister_instance(self)
       end
-      alias dispose kill_all
 
       private
 
