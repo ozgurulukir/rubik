@@ -198,25 +198,47 @@ class TestLspDocumentSync1006 < Minitest::Test
     assert logged.any? { |subsystem, message| subsystem == :lsp && message.include?(normalized) }, "a failed write must be logged with its path"
   end
 
-  def test_feedback_reports_skipped_diagnostics_when_sync_fails
-    path = File.join(@tmp, "sync_failed.rb")
-    writer = Struct.new(:name).new("write_file")
-    result = Rubik::Tools::Result.new(tool_name: "write_file", output: "done")
-    lsp = Object.new
-    lsp.define_singleton_method(:enabled?) { true }
-    lsp.define_singleton_method(:sync_buffer_file) { |*_args| false }
-    buffers = Object.new
-    buffers.define_singleton_method(:read) { |*_args| "puts :x" }
-    deps = Struct.new(:lsp_manager, :buffer_manager).new(lsp, buffers)
-
-    refreshed = Rubik::Orchestrator::LspFeedback.refresh(
-      deps: deps, tool_instance: writer, tool_args: { "path" => path }, tool_result: result
-    )
+  def test_feedback_reports_skipped_diagnostics_when_a_tracking_server_fails_to_sync
+    refreshed = refresh_feedback(tracked: true)
 
     assert_includes refreshed.output, "document sync failed"
   end
 
+  # Files without a server are not LSP documents: no sync, nothing to report.
+  def test_feedback_stays_silent_when_no_server_tracks_the_file
+    refreshed = refresh_feedback(tracked: false)
+
+    refute_includes refreshed.output, "document sync failed"
+    assert_equal "done", refreshed.output
+  end
+
+  def test_feedback_respects_the_auto_diagnostics_opt_out
+    refreshed = refresh_feedback(tracked: true, auto_diagnostics: false)
+
+    refute_includes refreshed.output, "document sync failed"
+    assert_equal "done", refreshed.output
+  end
+
   private
+
+  def refresh_feedback(tracked:, auto_diagnostics: true)
+    path = File.join(@tmp, "sync_failed.rb")
+    writer = Struct.new(:name).new("write_file")
+    result = Rubik::Tools::Result.new(tool_name: "write_file", output: "done")
+    server = Struct.new(:running).new(true)
+    lsp = Object.new
+    lsp.define_singleton_method(:enabled?) { true }
+    lsp.define_singleton_method(:auto_diagnostics?) { auto_diagnostics }
+    lsp.define_singleton_method(:sync_buffer_file) { |*_args| false }
+    lsp.define_singleton_method(:client_for) { |*_args| tracked ? server : nil }
+    buffers = Object.new
+    buffers.define_singleton_method(:read) { |*_args| "puts :x" }
+    deps = Struct.new(:lsp_manager, :buffer_manager).new(lsp, buffers)
+
+    Rubik::Orchestrator::LspFeedback.refresh(
+      deps: deps, tool_instance: writer, tool_args: { "path" => path }, tool_result: result
+    )
+  end
 
   # Re-arm the transport after a simulated write failure with a fresh stdin.
   def rearm_fake_transport!
