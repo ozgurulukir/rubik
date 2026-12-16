@@ -321,6 +321,27 @@ class TestLlmCapabilitiesProfiles < Minitest::Test
     end
   end
 
+  # A limit re-keyed to the target's token_param reaches the wire (#1008).
+  def test_max_output_tokens_target_sends_rekeyed_limit_on_the_wire
+    provider = Rubik::LLM::OpenAICompatibleProvider.new(
+      name: "responses", endpoint: "https://api.openai.com/v1/responses", model: "gpt-5",
+      dialect: "openai_responses", api_key: "sk-test"
+    )
+    captured = nil
+    stub = lambda do |_url, **kwargs|
+      captured = kwargs[:payload]
+      { "choices" => [{ "message" => { "content" => "ok" } }], "usage" => {} }
+    end
+
+    Rubik::LLM::HTTPClient.stub :post_json, stub do
+      provider.complete([{ role: "user", content: "hi" }], { max_output_tokens: 100 })
+    end
+
+    assert_equal 100, captured[:max_output_tokens]
+    refute captured.key?(:max_completion_tokens)
+    refute captured.key?(:max_tokens)
+  end
+
   def test_gpt5_reasoning_effort_passes_through
     provider = Rubik::LLM::OpenAIProvider.new(model: "gpt-5")
     payload = payload_for(provider, "gpt-5", { max_tokens: 100, reasoning_effort: "high" })

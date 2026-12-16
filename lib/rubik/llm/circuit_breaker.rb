@@ -18,14 +18,8 @@ module Rubik
     # trial slot; concurrent callers still see open? == true. A trial
     # success closes the circuit (stat deleted), a trial failure
     # re-opens it immediately for a full cooldown instead of needing a
-    # fresh threshold of failures. A permanent error from a trial is
-    # recorded as a failure too (#1008): leaving the trial unrecorded
-    # wedges the breaker for the full cooldown even though the probe
-    # already produced a definitive (non-transient) result. Interrupt
-    # and other non-StandardErrors still propagate without a record.
-    # A trial abandoned without any recorded outcome wedges only until
-    # another cooldown elapses from the trial start, when a new probe
-    # is granted.
+    # fresh threshold of failures. A non-transient error is a definitive trial
+    # outcome and reopens immediately; an unrecorded trial wedges until timeout (#1008).
     class CircuitBreaker
       DEFAULT_THRESHOLD = 3
       DEFAULT_COOLDOWN_SECONDS = 300
@@ -58,11 +52,8 @@ module Rubik
         end
       end
 
-      # #1008: a definitive non-transient failure is still a trial
-      # outcome. Without it, a permanent error during a half-open trial
-      # leaves trial_in_flight set and the breaker wedged for the full
-      # cooldown. Routes through the same reopen path as transient
-      # failures, which is why threshold/cooldown behavior stays intact.
+      # Non-transient failures are definitive trial outcomes and use the same
+      # reopen path as transient failures (#1008).
       def record_permanent_failure(key)
         k = ProviderKey.normalize(key)
         @monitor.synchronize do

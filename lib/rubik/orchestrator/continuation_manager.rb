@@ -24,10 +24,8 @@ module Rubik
       # partial row; they anchor absorb_partial_rows! to the genuine partial
       # positions (issue #595-1 follow-up). Keep in sync with the nudge
       # strings inside handle_truncation.
-      # Issue #1008: a nudge-anchored row with equal content is not
-      # automatically a partial — a model can legitimately repeat its own
-      # text verbatim after a nudge. Only rows actually recorded as partials
-      # (and consumed once, left-to-right) are absorbed.
+      # Equal content alone does not mark a nudge-anchored row as a partial;
+      # only recorded partials are absorbed (#1008).
       NUDGE_PREFIXES = [
         "Your thinking process reached the output token limit",
         "Your previous response was cut off",
@@ -169,10 +167,8 @@ module Rubik
       # delete an unrelated earlier assistant row that coincidentally
       # repeats a partial verbatim.
       def absorb_partial_rows!(history)
-        # Each recorded partial is consumed at most once, left-to-right: the
-        # stitched/failure row represents each generated partial exactly once.
-        # A second nudge-anchored row with identical content is a legitimate
-        # model repeat and must survive (#1008).
+        # Each recorded partial is consumed once, left-to-right; an
+        # equal-content repeat is a legitimate model turn (#1008).
         remaining = @partial_texts.dup
         history.each_index do |i|
           row = history[i]

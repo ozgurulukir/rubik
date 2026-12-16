@@ -387,4 +387,35 @@ class TestLLMFailover < Minitest::Test
     refute_same first, registry.circuit_breaker
     assert_equal 7, registry.circuit_breaker.threshold
   end
+
+  # Breaker doubles that hide the capability must still get the failure signal (#1008).
+  class CapabilityHiddenBreaker
+    attr_reader :events
+
+    def initialize
+      @events = []
+    end
+
+    def open?(_key) = false
+    def record_success(key) = @events << [:success, key]
+    def record_failure(key) = @events << [:failure, key]
+    def record_permanent_failure(key) = @events << [:permanent, key]
+
+    def respond_to?(name, ...)
+      return false if name == :record_permanent_failure
+
+      super
+    end
+  end
+
+  def test_permanent_failure_is_recorded_without_capability_probe
+    breaker = CapabilityHiddenBreaker.new
+    decorator = Rubik::LLM::FailoverProvider.new(
+      primary: FakeProvider.new(:transient), primary_key: "primary",
+      fallbacks: [["fallback", FakeProvider.new(:nontransient_stdlib)]], circuit_breaker: breaker
+    )
+
+    assert_raises(ArgumentError) { decorator.complete([{ role: "user", content: "hi" }]) }
+    assert_includes breaker.events, [:permanent, "fallback"]
+  end
 end
