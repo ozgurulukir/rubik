@@ -77,7 +77,7 @@ module Rubik
         else
           extract_via_fallback(symbols)
         end
-        symbols
+        share_body_source(symbols)
       end
 
       private

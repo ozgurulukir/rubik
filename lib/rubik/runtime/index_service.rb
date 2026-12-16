@@ -29,6 +29,9 @@ module Rubik
         if ast_graph
           root_d = index.root_dir
 
+          # Retry failed parsers at each new indexing batch (issue #1005).
+          Rubik::AST::TreeSitterExtractor.retry_failed_parsers! if defined?(Rubik::AST::TreeSitterExtractor)
+
           # Re-index all supported files known to the context index.
           # Rely on File.exist?(full_path) as the sole guard: a file
           # already in the graph simply re-indexes harmlessly.

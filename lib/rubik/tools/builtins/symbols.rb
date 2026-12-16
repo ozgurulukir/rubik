@@ -117,6 +117,7 @@ module Rubik
         status = graph.extraction_status(path) if graph.respond_to?(:extraction_status)
         return ToolOutput.error("Outline extraction failed for '#{path}'.") if status == :failed
         return "#{outline}\n[Partial extraction: some symbols may be missing.]" if status == :partial
+        return "#{outline}\n[Unavailable parser: symbols come from best-effort fallback and may be missing.]" if status == :unavailable
 
         outline
       end

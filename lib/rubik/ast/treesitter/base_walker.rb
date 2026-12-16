@@ -26,7 +26,7 @@ module Rubik
           return symbols unless root_node
 
           walk_children(root_node, symbols)
-          symbols
+          share_body_source(symbols)
         end
 
         def text_for(node)

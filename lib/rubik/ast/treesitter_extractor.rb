@@ -40,15 +40,10 @@ module Rubik
         ".zig" => { parser: "zig", walker: TreeSitter::ZigWalker }
       }.freeze
 
-      # `.h` is ambiguous (C and C++ share it): sniff C++-only constructs so a
-      # C++ header uses the cpp grammar instead of producing ERROR nodes.
+      # `.h` is ambiguous (C and C++ share it): sniff C++-only constructs.
       CPP_HEADER_MARKERS = [
-        /\bnamespace\s+[A-Za-z_]/,
-        /\btemplate\s*</,
-        /\bclass\s+[A-Za-z_]\w*\s*:/,
-        /\b(?:public|private|protected)\s*:/,
-        /\busing\s+namespace\b/,
-        /\bstd::/
+        /\bnamespace\s+[A-Za-z_]/, /\btemplate\s*</, /\bclass\s+[A-Za-z_]\w*\s*:/,
+        /\b(?:public|private|protected)\s*:/, /\busing\s+namespace\b/, /\bstd::/
       ].freeze
 
       class << self
@@ -64,10 +59,7 @@ module Rubik
           LANGUAGE_MAP.keys
         end
 
-        # Shared resolver for every grammar-pack call site (AST extraction and
-        # the security classifier parsers). Per-language memoization stays in
-        # the callers' thread-locals; a failed acquisition is memoized so
-        # repeated lookups fail closed without re-raising.
+        # Grammar-pack resolver with negative memoization per batch.
         def parser_for(lang_name)
           generation, failed = @generation_mutex.synchronize { [@parser_generation, @failed_parsers.key?(lang_name)] }
           return nil if failed
@@ -83,6 +75,12 @@ module Rubik
             Rubik::Log.warn(:ast, "tree-sitter parser unavailable for #{lang_name}: #{e.class}: #{e.message}")
             nil
           end
+        end
+
+        def retry_failed_parsers!
+          failed = @generation_mutex.synchronize { !@failed_parsers.empty? }
+          @generation_mutex.synchronize { @failed_parsers.clear } if failed
+          failed
         end
 
         def clear_parsers!
