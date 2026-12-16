@@ -86,6 +86,32 @@ class TestLLMCircuitBreaker < Minitest::Test
     refute breaker.open?("openai"), "any positive elapsed time exceeds a zero cooldown"
   end
 
+  # Issue #1008: a permanent error during a half-open trial is a definitive
+  # outcome — reopen from that instant, not from the abandoned trial start.
+  def test_permanent_error_during_half_open_reopens_with_reset_cooldown
+    now = 1_000.0
+    breaker = Rubik::LLM::CircuitBreaker.new(threshold: 1, cooldown_seconds: 60, clock: -> { now })
+    breaker.record_failure("openai")
+    assert breaker.open?("openai")
+
+    now += 61
+    refute breaker.open?("openai"), "cooldown elapsed: one trial is granted"
+    assert_equal :half_open, breaker.stats["openai"][:state]
+
+    now += 5
+    breaker.record_permanent_failure("openai")
+    stat = breaker.stats["openai"]
+    assert_equal :open, stat[:state]
+    refute stat[:trial_in_flight]
+    assert_equal now, stat[:last_failure_at], "cooldown restarts from the permanent error"
+    assert breaker.open?("openai"), "the breaker is open immediately again"
+
+    now += 60
+    assert breaker.open?("openai"), "the abandoned trial must not shorten the fresh cooldown"
+    now += 1
+    refute breaker.open?("openai"), "a new trial is granted after the reset cooldown"
+  end
+
   def test_failed_trial_reopens_immediately_without_full_threshold
     now = 1_000.0
     breaker = Rubik::LLM::CircuitBreaker.new(threshold: 3, cooldown_seconds: 60, clock: -> { now })
