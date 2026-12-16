@@ -2,6 +2,7 @@
 
 require_relative "../llm/tool_call_id"
 require_relative "key_path"
+require_relative "numeric_scalar"
 
 module Rubik
   class Config
@@ -236,7 +237,7 @@ module Rubik
           end
         when :float
           val_f = val.is_a?(Numeric) ? val.to_f : nil
-          unless val_f && (!spec[:min] || val_f >= spec[:min]) && (!spec[:max] || val_f <= spec[:max])
+          unless val_f&.finite? && (!spec[:min] || val_f >= spec[:min]) && (!spec[:max] || val_f <= spec[:max])
             msg = "#{key} must be a float between #{spec[:min]} and #{spec[:max]}, got #{val.inspect}"
             raise ArgumentError, msg if strict
 
@@ -345,11 +346,13 @@ module Rubik
           else val
           end
         when :integer
-          trimmed =~ /^-?\d+$/ ? trimmed.to_i : val
+          # One grammar for every spelling; only an Integer result is accepted.
+          parsed = NumericScalar.parse_numeric(trimmed)
+          parsed.is_a?(Integer) ? parsed : val
         when :float
           # Accept leading-dot (.2), trailing-dot (2.) and exponent (1e-3,
           # -2.5E+2) forms that Ruby's Float() understands.
-          trimmed =~ /\A[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\z/ ? trimmed.to_f : val
+          NUMERIC_SCALAR_RE.match?(trimmed) ? trimmed.to_f : val
         when :array
           # Comma-separated env values (e.g. "ls,cat") become a typed list;
           # blank entries are dropped so trailing commas stay harmless.

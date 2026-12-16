@@ -197,6 +197,33 @@ class TestConfigSchemaValidation < Minitest::Test
     assert_equal "abc", Rubik::Config::Schema.coerce("llm.backoff_base", "abc")
   end
 
+  def test_numeric_scalar_coercion_uses_one_grammar
+    { "123" => 123, "+7" => 7, "007" => 7, "1e3" => 1000, "2.5e2" => 250 }.each do |raw, expected|
+      parsed = Rubik::Config::Schema.coerce("agent.max_steps", raw)
+      assert_equal expected, parsed, "#{raw.inspect} must coerce to #{expected.inspect}"
+      assert_instance_of Integer, parsed
+    end
+
+    ["2.5", "2.", ".5", "1e", "1e+", "0x1F", "1_000", "1e999", "abc"].each do |raw|
+      assert_same raw, Rubik::Config::Schema.coerce("agent.max_steps", raw), "#{raw.inspect} must stay a String"
+    end
+
+    { ".5" => 0.5, "2." => 2.0, "2.5" => 2.5, "1e-3" => 0.001, "1e3" => 1000.0 }.each do |raw, expected|
+      parsed = Rubik::Config::Schema.coerce("llm.backoff_base", raw)
+      assert_in_delta expected, parsed
+      assert_instance_of Float, parsed
+    end
+  end
+
+  def test_non_finite_float_fails_validation_even_when_coerced
+    refute Rubik::Config::Schema.validate_value!("llm.backoff_base", Float::INFINITY, strict: false)
+
+    err = assert_raises(ArgumentError) do
+      Rubik::Config::Schema.validate_value!("llm.backoff_base", Float::INFINITY, strict: true)
+    end
+    assert_includes err.message, "llm.backoff_base must be a float"
+  end
+
   def test_enum_coercion_and_validation
     assert_equal "on_finish", Rubik::Config::Schema.coerce("buffer.auto_apply", "ON_FINISH")
 

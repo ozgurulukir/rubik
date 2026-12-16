@@ -168,6 +168,57 @@ class TestConfigUniversalEnv < Minitest::Test
     restore_env(snapshot)
   end
 
+  # Numeric ENV spellings reach typed keys as numbers, not strings.
+  def test_numeric_env_spellings_reach_config_as_numeric_values
+    keys = ["RUBIK_LLM_BACKOFF_BASE", "RUBIK_AGENT_MAX_STEPS", "RUBIK_SUBAGENTS_AUTO_RESUME_AFTER"]
+    snapshot = snapshot_env(*keys)
+    ENV["RUBIK_LLM_BACKOFF_BASE"] = "1e-1"
+    ENV["RUBIK_AGENT_MAX_STEPS"] = "+55"
+    ENV["RUBIK_SUBAGENTS_AUTO_RESUME_AFTER"] = "1e2"
+
+    loaded = Rubik::Config::EnvLoader.load_env(ENV, Rubik::Config::DEFAULT_CONFIG, [])
+
+    assert_equal 0.1, loaded.dig("llm", "backoff_base")
+    assert_equal 55, loaded.dig("agent", "max_steps")
+    assert_equal 100.0, loaded.dig("subagents", "auto_resume_after")
+
+    config = Rubik::Config.new(root_dir: @temp_root, home_dir: @temp_home)
+    assert_in_delta 0.1, config.fetch("llm.backoff_base")
+    assert_equal 0, config.warnings.count { |warn| warn.include?("Ignoring invalid environment value") }.to_i
+  ensure
+    restore_env(snapshot)
+  end
+
+  # A non-finite ENV float is dropped with the usual invalid-value warning.
+  def test_non_finite_float_env_is_ignored_at_boot
+    key = "RUBIK_LLM_BACKOFF_BASE"
+    snapshot = snapshot_env(key)
+    ENV[key] = "1e999"
+
+    config = Rubik::Config.new(root_dir: @temp_root, home_dir: @temp_home)
+
+    assert_equal 0.2, config.fetch("llm.backoff_base")
+    refute config.fetch("llm.backoff_base").infinite?
+    assert(config.warnings.any? { |w| w.include?("Ignoring invalid environment value") && w.include?("llm.backoff_base") })
+  ensure
+    restore_env(snapshot)
+  end
+
+  # An integral exponent spelling must reach an integer-typed key as Integer.
+  def test_integer_exponent_env_reaches_config_as_integer
+    key = "RUBIK_AGENT_MAX_STEPS"
+    snapshot = snapshot_env(key)
+    ENV[key] = "1e3"
+
+    config = Rubik::Config.new(root_dir: @temp_root, home_dir: @temp_home)
+
+    assert_equal 1000, config.fetch("agent.max_steps")
+    assert_instance_of Integer, config.fetch("agent.max_steps")
+    refute(config.warnings.any? { |w| w.include?("agent.max_steps") && w.include?("Ignoring invalid environment") })
+  ensure
+    restore_env(snapshot)
+  end
+
   def test_string_typed_env_keys_stay_strings
     simulated_env = {
       "RUBIK_PROJECT_TEST_COMMAND" => "0.5",

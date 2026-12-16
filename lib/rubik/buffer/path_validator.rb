@@ -16,6 +16,13 @@ module Rubik
       INVALID_PATH_CHARS = [",", "?", "*", '"', "<", ">", "|", "\0"].freeze
 
       class << self
+        # SECURITY CONTRACT: +valid?+ is a lexical shape gate only. It accepts
+        # ".."-bearing, drive-prefixed and absolute paths, so it is NOT an
+        # authorization or containment check and MUST NOT gate reads or writes.
+        # Use +contained_relative?+ for the workspace-relative gate, or
+        # +contained_under_roots?+ / Buffer::Manager (symlink-resolving) for
+        # write authorization.
+        #
         # Narrow garbage-path filter, NOT a containment check: it rejects LLM
         # code-fragment leakage, but deliberately accepts absolute paths so
         # configured external dirs can be written. Containment lives in

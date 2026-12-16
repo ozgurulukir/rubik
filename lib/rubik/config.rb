@@ -5,6 +5,7 @@ require_relative "log"
 require_relative "llm/provider_key"
 require_relative "security/workspace_trust_store"
 require_relative "config/coercion"
+require_relative "config/numeric_scalar"
 require_relative "config/defaults"
 require_relative "config/deep_ops"
 require_relative "config/key_path"
@@ -194,17 +195,10 @@ module Rubik
       when "false" then false
       when "nil", "null" then nil
       else
-        if (trimmed.start_with?("[") && trimmed.end_with?("]")) || (trimmed.start_with?("{") && trimmed.end_with?("}"))
-          parsed = YamlScalar.parse_collection(trimmed)
-          return parsed if parsed
-        end
-        if trimmed =~ /^-?\d+$/
-          trimmed.to_i
-        elsif trimmed =~ /^-?\d+\.\d+$/
-          trimmed.to_f
-        else
-          val
-        end
+        parsed = NumericScalar.parse_collection(trimmed)
+        return parsed if parsed
+
+        NumericScalar.parse_numeric(trimmed) || val
       end
     end
 

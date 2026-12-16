@@ -89,6 +89,67 @@ class TestConfigIssueFixes985 < Minitest::Test
     assert_equal 0.5, @config.fetch("agent.warn_at_ratio")
   end
 
+  # Numeric spellings parse by type; anything else keeps the original String.
+  def test_parse_scalar_numeric_spellings_table
+    cases = {
+      "123" => [123, Integer],
+      "-42" => [-42, Integer],
+      "+7" => [7, Integer],
+      "007" => [7, Integer],
+      "1.5" => [1.5, Float],
+      "-.5" => [-0.5, Float],
+      "2." => [2.0, Float],
+      "2.5" => [2.5, Float],
+      "1e3" => [1000, Integer],
+      "1E3" => [1000, Integer],
+      "2.5e2" => [250, Integer],
+      "+1.25e+2" => [125, Integer],
+      "-2.5E-4" => [-0.00025, Float],
+      "2.e3" => [2000, Integer],
+      "0.1e1" => [1, Integer],
+      "-2.5e2" => [-250, Integer],
+      "\u00A0+7\u00A0" => [7, Integer]
+    }
+    cases.each do |raw, (expected, klass)|
+      parsed = @config.parse_scalar_value(raw)
+      assert_instance_of klass, parsed, "#{raw.inspect} must parse as #{klass}"
+      assert_equal expected, parsed, "#{raw.inspect} must parse to #{expected.inspect}"
+    end
+
+    ["abc", "1e", "1e+", "1.2.3", "0x10", "0x1F", "1_000", "true-ish", "", "1e999"].each do |raw|
+      assert_same raw, @config.parse_scalar_value(raw), "#{raw.inspect} must stay a String"
+    end
+  end
+
+  # A plain integer is exact at any size; an exponent spelling becomes an
+  # Integer only when no precision is lost.
+  def test_integer_spellings_never_change_value
+    huge = "9" * 400
+    assert_equal huge.to_i, @config.parse_scalar_value(huge)
+    assert_instance_of Integer, @config.parse_scalar_value(huge)
+
+    ["9007199254740993e0", "1e30", "1e-3"].each do |raw|
+      parsed = Rubik::Config::NumericScalar.parse_numeric(raw)
+      assert_instance_of Float, parsed, "#{raw} is not exactly an Integer"
+      assert_equal raw.to_f, parsed
+    end
+  end
+
+  def test_non_finite_float_spelling_cannot_be_stored
+    assert_same "1e999", @config.parse_scalar_value("1e999")
+
+    err = assert_raises(ArgumentError) { @config.set("llm.backoff_base", "1e999") }
+    assert_includes err.message, "llm.backoff_base must be a float"
+    assert_equal 0.2, @config.fetch("llm.backoff_base")
+  end
+
+  def test_integer_typed_key_accepts_integral_exponent_spelling
+    @config.set("agent.max_steps", "1e3")
+
+    assert_equal 1000, @config.fetch("agent.max_steps")
+    assert_instance_of Integer, @config.fetch("agent.max_steps")
+  end
+
   def test_parse_scalar_collection_preserves_case
     assert_equal ["AbC"], @config.parse_scalar_value("\u00A0[AbC]\u00A0")
     assert_equal({ "AbC" => 1 }, @config.parse_scalar_value("\u00A0{AbC: 1}\u00A0"))
