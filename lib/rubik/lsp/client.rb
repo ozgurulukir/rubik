@@ -102,11 +102,10 @@ module Rubik
         # pulled via textDocument/diagnostic instead of (or in addition to)
         # push publishDiagnostics.
         @pull_diagnostics = false
-        # In-flight pull registry: path -> document version the outstanding
-        # textDocument/diagnostic request was issued for. Doubles as a
-        # dedupe guard (one pull per path+version) so polling loops cannot
-        # spawn unbounded threads.
+        # Per-path dedupe guard for in-flight pulls. A generation token
+        # invalidates results from a previous incarnation (issue #1006).
         @pull_in_flight = {}
+        @pull_generation = 0
         @pull_mutex = Mutex.new
       end
 
@@ -130,7 +129,10 @@ module Rubik
           @document_store.reset
         end
         @transport.reset_correlation
-        @pull_mutex.synchronize { @pull_in_flight.clear }
+        @pull_mutex.synchronize do
+          @pull_generation += 1
+          @pull_in_flight.clear
+        end
 
         cmd_parts = @server_argv.dup
         bin = cmd_parts.first
@@ -224,7 +226,10 @@ module Rubik
           # unwinds the graceful shutdown: kill_tree is the only thing that can
           # unblock a writer parked on a full stdin pipe.
           @transport.shutdown
-          @pull_mutex.synchronize { @pull_in_flight.clear }
+          @pull_mutex.synchronize do
+            @pull_generation += 1
+            @pull_in_flight.clear
+          end
         end
       end
       alias dispose stop
@@ -255,20 +260,7 @@ module Rubik
             return send_document_change_unlocked(abs_path, content)
           end
 
-          @document_store.commit(abs_path) do
-            version = @document_store.next_version
-            @document_store.stage_version(abs_path, content, version)
-            sent = send_notification("textDocument/didOpen", {
-                                       textDocument: {
-                                         uri: document_uri(abs_path),
-                                         languageId: language_id.to_s,
-                                         version: version,
-                                         text: content
-                                       }
-                                     })
-            send_pull_diagnostics_unlocked(abs_path, version) if sent && pull_diagnostics?
-            sent
-          end
+          send_document_open_unlocked(abs_path, content, language_id)
         end
       rescue StandardError => e
         Rubik::Log.warn(:lsp, "did_open failed for #{file_path}: #{e.class}: #{e.message}")
@@ -279,7 +271,12 @@ module Rubik
         return false unless alive?
 
         abs_path = normalized_document_path(file_path)
-        @document_mutex.synchronize { send_document_change_unlocked(abs_path, content) }
+        @document_mutex.synchronize do
+          # An unknown document needs a didOpen, not a delta (issue #1006).
+          return send_document_open_unlocked(abs_path, content) unless @document_store.open?(abs_path)
+
+          send_document_change_unlocked(abs_path, content)
+        end
       rescue StandardError => e
         Rubik::Log.warn(:lsp, "did_change failed for #{file_path}: #{e.class}: #{e.message}")
         false
@@ -405,7 +402,10 @@ module Rubik
         return false unless alive?
         return false if @pull_mutex.synchronize { @pull_in_flight[abs_path] == version }
 
-        @pull_mutex.synchronize { @pull_in_flight[abs_path] = version }
+        generation = @pull_mutex.synchronize do
+          @pull_in_flight[abs_path] = version
+          @pull_generation
+        end
         uri = document_uri(abs_path)
         Thread.new do
           result = @transport.send_request(
@@ -413,7 +413,7 @@ module Rubik
             { textDocument: { uri: uri } },
             timeout: DIAGNOSTIC_PULL_TIMEOUT
           )
-          apply_pull_diagnostics_result(abs_path, version, result)
+          apply_pull_diagnostics_result(abs_path, version, result, generation: generation)
         rescue StandardError => e
           # Timeout / transport failure: the snapshot simply stays :pending
           # and waiters fall through their bounded timeout. Never raise
@@ -421,7 +421,7 @@ module Rubik
           Rubik::Log.warn(:lsp, "diagnostic pull failed for #{abs_path}: #{e.class}: #{e.message}")
         ensure
           @pull_mutex.synchronize do
-            @pull_in_flight.delete(abs_path) if @pull_in_flight[abs_path] == version
+            @pull_in_flight.delete(abs_path) if generation == @pull_generation && @pull_in_flight[abs_path] == version
           end
         end
         true
@@ -451,10 +451,17 @@ module Rubik
       # entries (cross-file diagnostics for OTHER documents, issue #585) are
       # recorded through the same version-guarded path; entries for documents
       # rubik never opened are skipped without erroring.
-      def apply_pull_diagnostics_result(abs_path, pulled_version, result)
+      def apply_pull_diagnostics_result(abs_path, pulled_version, result, generation: nil)
         return unless result.is_a?(Hash)
 
         @document_mutex.synchronize do
+          # Check the incarnation while holding the document lock so a
+          # restart cannot interleave before the write (issue #1006).
+          if generation && @pull_mutex.synchronize { generation != @pull_generation }
+            Rubik::Log.debug(:lsp, "discarded stale diagnostic pull for #{abs_path}")
+            return
+          end
+
           current = @document_store.version_for(abs_path)
           return unless current == pulled_version
 
@@ -642,6 +649,28 @@ module Rubik
         end
 
         Rubik::Platform.which(bin)
+      end
+
+      # Shared didOpen transition; callers hold @document_mutex. A failed
+      # send restores the pre-transition snapshot (issue #1006).
+      def send_document_open_unlocked(abs_path, content, language_id = @language)
+        return false unless alive? && @sync_capabilities[:open_close]
+
+        @document_store.commit(abs_path) do
+          version = @document_store.next_version
+          @document_store.stage_version(abs_path, content, version)
+          sent = send_notification("textDocument/didOpen", {
+                                     textDocument: {
+                                       uri: document_uri(abs_path),
+                                       languageId: language_id.to_s,
+                                       version: version,
+                                       text: content
+                                     }
+                                   })
+          send_pull_diagnostics_unlocked(abs_path, version) if sent && pull_diagnostics?
+          Rubik::Log.warn(:lsp, "didOpen write failed for #{abs_path}; document not synced") unless sent
+          sent
+        end
       end
 
       def send_document_change_unlocked(abs_path, content)

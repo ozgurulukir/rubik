@@ -74,22 +74,34 @@ module Rubik
         res = ProcessRunner.run(cmd, timeout: eff_timeout, chdir: work_dir)
 
         if missing_runner_failure?(res)
-          fallback = next_test_runner_candidate(root_dir, exclude: [cmd, resolve_test_cmd(root_dir)])
-          if fallback
-            fallback_cmd = targeted_test_cmd(fallback, path.to_s.strip) unless path.nil? || path.to_s.strip.empty?
-            fallback_cmd ||= fallback
+          tried = [cmd, resolve_test_cmd(root_dir)].compact
+          attempts = []
+          loop do
+            fallback = next_test_runner_candidate(root_dir, exclude: tried)
+            break unless fallback
+
+            tried << fallback
+            fallback_cmd = if !path.nil? && !path.to_s.strip.empty?
+                             targeted_test_cmd(fallback, path.to_s.strip)
+                           else
+                             fallback
+                           end
+            tried << fallback_cmd unless tried.include?(fallback_cmd)
             retry_res = ProcessRunner.run(fallback_cmd, timeout: eff_timeout, chdir: work_dir)
-            if missing_runner_failure?(retry_res)
-              # The ladder is exhausted: keep the ORIGINAL failure, but record
-              # the attempt so the dead end is never silent.
-              res[:output] = "[Test runner fallback] '#{fallback_cmd}' also reported a missing runner — " \
-                             "no candidate left. Original failure follows.\n#{res[:output]}"
-            else
-              retry_res[:output] = "[Test runner fallback] '#{cmd}' could not run (runner missing) — " \
-                                   "retried with '#{fallback_cmd}'.\n#{retry_res[:output]}"
-              res = retry_res
-              cmd = fallback_cmd
-            end
+            attempts << fallback_cmd
+            next if missing_runner_failure?(retry_res)
+
+            retry_res[:output] = "[Test runner fallback] '#{cmd}' could not run (runner missing) — " \
+                                 "retried with #{attempts.join(', ')}.\n#{retry_res[:output]}"
+            res = retry_res
+            cmd = fallback_cmd
+            break
+          end
+          if attempts.any? && !res[:output].to_s.include?("[Test runner fallback]")
+            # The ladder is exhausted: keep the ORIGINAL failure, but record
+            # every attempt so the dead end is never silent.
+            res[:output] = "[Test runner fallback] #{attempts.join(', ')} also reported a missing runner — " \
+                           "no candidate left. Original failure follows.\n#{res[:output]}"
           end
         end
 

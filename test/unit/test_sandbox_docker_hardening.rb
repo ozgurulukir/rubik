@@ -159,9 +159,8 @@ class TestSandboxDockerHardening < Minitest::Test
     assert_equal "/tmp:rw,noexec,nosuid", captured_args[tmpfs_idx + 1]
   end
 
-  # Issue #591: container drivers must mount options[:allowed_dirs] read-write,
-  # mirroring BubblewrapDriver, so allowed external dirs behave identically
-  # across drivers.
+  # Issue #591: container drivers mount options[:allowed_dirs]; #1007 tightens
+  # the mode to read-only for allowed roots other than the working tree.
   def run_capturing_args(driver, cmd)
     captured_args = nil
     mock_thr = Struct.new(:value, :pid).new(Struct.new(:exitstatus, :signaled?).new(0, false), 777)
@@ -174,7 +173,7 @@ class TestSandboxDockerHardening < Minitest::Test
     captured_args
   end
 
-  def test_docker_mounts_allowed_dirs_read_write
+  def test_docker_mounts_allowed_dirs_read_write_in_legacy_mode
     allowed = Dir.mktmpdir
     driver = Rubik::Sandbox::Driver::DockerDriver.new(allowed_dirs: [allowed])
 
@@ -186,7 +185,7 @@ class TestSandboxDockerHardening < Minitest::Test
     FileUtils.remove_entry(allowed) if allowed && File.directory?(allowed)
   end
 
-  def test_podman_mounts_allowed_dirs_read_write
+  def test_podman_mounts_allowed_dirs_read_write_in_legacy_mode
     allowed = Dir.mktmpdir
     driver = Rubik::Sandbox::Driver::PodmanDriver.new(allowed_dirs: [allowed])
 

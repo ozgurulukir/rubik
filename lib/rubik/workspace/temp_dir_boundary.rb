@@ -86,7 +86,7 @@ module Rubik
 
           existing_runner = runner.respond_to?(:allowed_external_dirs) ? runner.allowed_external_dirs : []
           if runner.respond_to?(:add_allowed_dir) && !already_allowed?(existing_runner, dir)
-            runner.add_allowed_dir(dir)
+            runner.add_allowed_dir(dir, rw: true)
             added_runner << dir
           end
         end
@@ -114,7 +114,7 @@ module Rubik
         if active
           dirs.each do |dir|
             buffer.add_allowed_dir(dir, rw: true) if buffer.respond_to?(:add_allowed_dir)
-            runner.add_allowed_dir(dir) if runner.respond_to?(:add_allowed_dir)
+            runner.add_allowed_dir(dir, rw: true) if runner.respond_to?(:add_allowed_dir)
           end
           runner.reconfigure! if runner.respond_to?(:reconfigure!)
           dirs
