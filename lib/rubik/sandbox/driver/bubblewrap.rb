@@ -74,8 +74,7 @@ module Rubik
           bwrap_cmd.push("--tmpfs", tmpfs_dest)
           bwrap_cmd.push("--bind", workspace, workspace)
 
-          # Issue #1007: only the chosen working tree is writable; other
-          # allowed roots are read-only unless explicitly granted rw.
+          # Only the working tree and granted roots are writable.
           writable = Array(@options[:writable_dirs]).map { |d| File.expand_path(d.to_s) }
           writable << workspace
           writable << @options[:chdir] if @options[:chdir] && @options[:chdir] != Dir.pwd
@@ -85,7 +84,7 @@ module Rubik
               expanded = File.expand_path(dir.to_s)
               next unless File.directory?(expanded)
 
-              flag = writable.include?(expanded) ? "--bind" : "--ro-bind"
+              flag = writable_mount?(expanded, writable) ? "--bind" : "--ro-bind"
               bwrap_cmd.push(flag, expanded, expanded)
             end
           end

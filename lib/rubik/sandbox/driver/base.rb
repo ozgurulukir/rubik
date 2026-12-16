@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../../security/guard" unless defined?(Rubik::Security::Guard)
+require_relative "../../platform"
 
 module Rubik
   module Sandbox
@@ -86,17 +87,8 @@ module Rubik
           }
         end
 
-        # Issue #591/#1007: bind-mount configured allowed dirs. Only the
-        # intended working tree (options[:chdir] — the Runner's root_dir) is
-        # writable; other allowed roots are read-only unless the caller has
-        # explicitly granted write access (options[:writable_dirs], e.g. the
-        # operator-sanctioned scratch area). Mirrors BubblewrapDriver's
-        # --bind/--ro-bind split. A legacy caller that supplies allowed_dirs
-        # without chdir keeps the historical rw behaviour (no silent
-        # tightening of a standalone driver contract).
-        #
-        # ProcessDriver runs on the host without container mounts, so this
-        # helper is consumed only by the container drivers.
+        # Bind allowed dirs; only the working tree and granted roots are writable.
+        # Legacy callers without chdir keep rw mounts by contract.
         def allowed_dir_mounts
           writable = writable_dirs
           legacy = @options[:chdir].nil?
@@ -105,21 +97,23 @@ module Rubik
             expanded = File.expand_path(dir.to_s)
             next unless File.directory?(expanded)
 
-            writable_here = legacy || writable.any? do |w|
-              expanded == w || expanded.start_with?("#{w}/", "#{w}\\")
-            end
-            mode = writable_here ? "rw" : "ro"
+            mode = legacy || writable_mount?(expanded, writable) ? "rw" : "ro"
             ["-v", "#{expanded}:#{expanded}:#{mode}"]
           end.flatten
         end
 
         def writable_dirs
           explicit = Array(@options[:writable_dirs]).map { |dir| File.expand_path(dir.to_s) }
-          # The chdir root is the intended writable working tree. Expand it
-          # from the process cwd only when the caller supplied it.
           root = @options[:chdir]
           explicit << File.expand_path(root.to_s) unless root.nil?
           explicit.uniq
+        end
+
+        # One mount-mode decision for every driver, case- and separator-aware.
+        def writable_mount?(dir, writable_dirs)
+          writable_dirs.any? do |root|
+            Rubik::Platform.path_equal?(dir, root) || Rubik::Platform.path_under?(dir, root)
+          end
         end
       end
     end

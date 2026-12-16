@@ -68,7 +68,8 @@ module Rubik
         # sync) and persist.
         def allow_dir!
           expanded = @buffer_manager.add_allowed_dir(@path, rw: @rw)
-          @sandbox_runner&.add_allowed_dir(@path)
+          @sandbox_runner&.add_allowed_dir(@path, rw: @rw)
+          @sandbox_runner&.reconfigure!
 
           current_dirs = Array(Rubik::Storage::Layout.config_get(@config, "workspace.allowed_external_dirs", [])).dup
           current_dirs << expanded unless current_dirs.include?(expanded)
@@ -121,7 +122,7 @@ module Rubik
           end
 
           expanded = @buffer_manager&.remove_allowed_dir(@path)
-          @sandbox_runner&.remove_allowed_dir(@path)
+          @sandbox_runner&.remove_allowed_dir(@path, rw: @rw)
 
           current_dirs.reject! { |d| File.expand_path(d.to_s, @effective_root) == expanded || d == @path }
           res = @config.set("workspace.allowed_external_dirs", current_dirs, persist: @scope)

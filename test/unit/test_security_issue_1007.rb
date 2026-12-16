@@ -2,9 +2,7 @@
 
 require_relative "../test_helper"
 
-# Issue #1007: three residual security gaps — quoted allowlist entries,
-# suffix credential names in child environments, and writable sandbox
-# mount policy. Table-driven where the matrix is the point.
+# Security invariants pinned for the allowlist, credential scrubbing and sandbox mounts (issue #1007).
 class TestSecurityIssue1007 < Minitest::Test
   def setup
     @tmp = Dir.mktmpdir("rubik_1007")
@@ -15,7 +13,6 @@ class TestSecurityIssue1007 < Minitest::Test
     remove_temp_dir(@tmp)
   end
 
-  # 1. Quoted multi-word argv: entry grammar must mirror AST/raw argv grammar.
   def test_quoted_multi_word_allowlist_entries_match_ast_and_raw_argv
     ['ruby -e "a b"', "ruby -e 'a b'"].each do |entry|
       allowlist = Rubik::Security::Allowlist.new([entry])
@@ -30,11 +27,11 @@ class TestSecurityIssue1007 < Minitest::Test
   def test_quoted_allowlist_keeps_token_prefix_and_fail_closed_semantics
     allowlist = Rubik::Security::Allowlist.new(['ruby -e "a b"'])
     assert allowlist.command_allowlisted_raw?("ruby -e 'a b' extra"),
-           "token-prefix semantics are preserved: a longer invocation still matches"
-    refute allowlist.command_allowlisted_raw?("ruby -e \"a c\""),
+           "token-prefix semantics are preserved"
+    refute allowlist.command_allowlisted_raw?('ruby -e "a c"'),
            "a different quoted argument must not match"
     refute allowlist.command_allowlisted_raw?("ruby -e 'a b' ; rm -rf /"),
-           "catastrophic shell chains remain vetoed"
+           "shell chains remain vetoed"
 
     malformed = Rubik::Security::Allowlist.new(['ruby -e "unclosed'])
     assert_equal [], malformed.command_allowlist, "invalid quoting fails closed"
@@ -49,7 +46,6 @@ class TestSecurityIssue1007 < Minitest::Test
     assert_includes cfg.fetch("security.command_allowlist"), "ruby -e 'a b'"
   end
 
-  # 2. Credential scrub: suffix variants MYTOKEN/APIKEY, table-driven.
   def test_credential_env_pattern_covers_suffix_variants
     {
       "MYTOKEN" => true, "APIKEY" => true, "GITHUB_TOKEN" => true,
@@ -63,7 +59,7 @@ class TestSecurityIssue1007 < Minitest::Test
 
   def test_suffix_credential_vars_are_unset_in_child_process_env
     names = ["MYTOKEN", "APIKEY", "RUBIK_1007_SAFE"]
-    originals = names.to_h { |name| [name, ENV.fetch(name, nil)] }
+    snapshot = snapshot_env(*names)
     names.each { |name| ENV[name] = "value-#{name}" }
 
     env = Rubik::Platform.credential_free_env
@@ -76,10 +72,9 @@ class TestSecurityIssue1007 < Minitest::Test
     assert res[:ok]
     assert_equal "|", res[:stdout].strip, "child must not inherit suffix credentials"
   ensure
-    originals&.each { |name, value| value.nil? ? ENV.delete(name) : ENV[name] = value }
+    restore_env(snapshot)
   end
 
-  # 3. Mount policy: working tree rw, other allowed roots ro.
   def test_container_drivers_mount_only_working_tree_writable
     root = Dir.mktmpdir("rubik_1007_root")
     external = Dir.mktmpdir("rubik_1007_external")
@@ -98,6 +93,49 @@ class TestSecurityIssue1007 < Minitest::Test
   ensure
     remove_temp_dir(root)
     remove_temp_dir(external)
+  end
+
+  def test_nested_working_tree_dir_is_writable_on_all_drivers
+    root = Dir.mktmpdir("rubik_1007_nested")
+    nested = File.join(root, "sub", "deep")
+    FileUtils.mkdir_p(nested)
+    external = Dir.mktmpdir("rubik_1007_nested_external")
+
+    [Rubik::Sandbox::Driver::Base, Rubik::Sandbox::Driver::DockerDriver,
+     Rubik::Sandbox::Driver::PodmanDriver].each do |klass|
+      driver = klass.new(allowed_dirs: [root, nested, external], chdir: root, writable_dirs: [])
+      mounts = driver.send(:allowed_dir_mounts)
+      assert_includes mounts, "#{nested}:#{nested}:rw", "#{klass} mounts a nested tree rw"
+      assert_includes mounts, "#{external}:#{external}:ro", "#{klass} keeps external roots ro"
+    end
+
+    bwrap = Rubik::Sandbox::Driver::BubblewrapDriver.new(allowed_dirs: [nested, external])
+    args = nil
+    capture = lambda do |*argv, **_opts|
+      args ||= argv
+      { ok: true, exit_code: 0, stdout: "", stderr: "", duration: 0 }
+    end
+    Rubik::Platform.stub :popen_capture, capture do
+      bwrap.run("echo hi", chdir: root)
+    end
+    assert_includes args, "--bind"
+    bind_idx = args.each_index.find { |i| args[i] == "--bind" && args[i + 1] == nested }
+    refute_nil bind_idx, "bwrap must bind a nested writable dir rw"
+    assert_equal nested, args[bind_idx + 2]
+    ro_idx = args.each_index.find { |i| args[i] == "--ro-bind" && args[i + 1] == external }
+    refute_nil ro_idx, "bwrap must keep external roots ro"
+  ensure
+    remove_temp_dir(root)
+    remove_temp_dir(external)
+  end
+
+  def test_writable_mount_decision_is_case_insensitive_on_windows
+    base = Rubik::Sandbox::Driver::Base.new
+    Rubik::Platform.stub :windows?, true do
+      assert base.send(:writable_mount?, "C:/Work/Sub", ["c:/work"])
+      assert base.send(:writable_mount?, "C:\\Work\\Sub", ["C:/WORK"])
+      refute base.send(:writable_mount?, "C:/Other", ["C:/work"])
+    end
   end
 
   def test_bubblewrap_mounts_allowed_roots_read_only_except_workspace
@@ -122,13 +160,82 @@ class TestSecurityIssue1007 < Minitest::Test
     remove_temp_dir(external)
   end
 
+  def test_runner_tracks_explicit_rw_grants_in_writable_dirs
+    cfg = Rubik::Config.new(root_dir: @tmp, home_dir: File.join(@tmp, "home"))
+    runner = Rubik::Sandbox::Runner.new(root_dir: @tmp, config: cfg)
+    plain = File.join(@tmp, "plain")
+    granted = File.join(@tmp, "granted")
+    FileUtils.mkdir_p(plain)
+    FileUtils.mkdir_p(granted)
+
+    runner.add_allowed_dir(plain)
+    runner.add_allowed_dir(granted, rw: true)
+    refute_includes runner.writable_allowed_paths, plain
+    assert_includes runner.writable_allowed_paths, granted
+
+    runner.reconfigure!
+    refute_includes runner.host_driver.options[:writable_dirs], plain
+    assert_includes runner.host_driver.options[:writable_dirs], granted
+
+    runner.remove_allowed_dir(granted)
+    refute_includes runner.writable_allowed_paths, granted
+  end
+
+  def test_temp_dir_boundary_seeds_runner_writable_dir_and_revokes_it
+    cfg = Rubik::Config.new(root_dir: @tmp, home_dir: File.join(@tmp, "home"))
+    runner = Rubik::Sandbox::Runner.new(root_dir: @tmp, config: cfg)
+    buffer = Rubik::Buffer::Manager.new(root_dir: @tmp)
+    dirs = Rubik::Workspace::TempDirBoundary.paths
+    refute_empty dirs
+
+    Rubik::Workspace::TempDirBoundary.attach(config: cfg, buffer: buffer, runner: runner, force: true)
+    dirs.each do |dir|
+      assert_includes runner.allowed_paths, dir
+      assert_includes runner.writable_allowed_paths, dir
+      assert_includes runner.host_driver.options[:writable_dirs], dir
+    end
+
+    Rubik::Workspace::TempDirBoundary.sync!(enabled: false, config: cfg, buffer: buffer, runner: runner)
+    dirs.each { |dir| refute_includes runner.writable_allowed_paths, dir }
+  end
+
   def test_runner_passes_writable_root_and_scratch_dir_to_drivers
     cfg = Rubik::Config.new(root_dir: @tmp, home_dir: File.join(@tmp, "home"))
     runner = Rubik::Sandbox::Runner.new(root_dir: @tmp, config: cfg)
+    scratch = File.join(@tmp, "scratch")
+    FileUtils.mkdir_p(scratch)
+    runner.register_scratch_dir(scratch)
     opts = runner.host_driver.options
 
     assert_equal @tmp, opts[:chdir]
     assert_includes opts[:writable_dirs], @tmp
     assert_includes opts[:allowed_dirs], @tmp
+    assert_includes opts[:allowed_dirs], scratch
+    assert_includes opts[:writable_dirs], scratch
+  end
+
+  def test_external_writes_setting_warns_toward_rw_allowed_dirs
+    cfg = Rubik::Config.new(root_dir: @tmp, home_dir: File.join(@tmp, "home"))
+    cfg.set("sandbox.enabled", true)
+    cfg.set("workspace.allow_external_writes", true)
+    captured = []
+    stubber = ->(key, subsystem, message) { captured << [key, subsystem, message] }
+
+    Rubik::Log.stub :warn_once, stubber do
+      Rubik::Sandbox::Runner.new(root_dir: @tmp, config: cfg)
+    end
+
+    warning = captured.find { |_key, subsystem, _message| subsystem == :security }
+    refute_nil warning
+    assert_includes warning[2], "workspace.rw_allowed_dirs"
+  end
+
+  def test_isolation_note_states_other_allowed_roots_are_read_only
+    cfg = Rubik::Config.new(root_dir: @tmp, home_dir: File.join(@tmp, "home"))
+    driver = Object.new
+    def driver.name = "bwrap"
+    runner = Rubik::Sandbox::Runner.new(root_dir: @tmp, config: cfg, driver: driver)
+
+    assert_includes runner.isolation_disclosure, "Other allowed roots are mounted read-only"
   end
 end

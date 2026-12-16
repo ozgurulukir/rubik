@@ -59,12 +59,16 @@ class TestWorkspaceApproval < Minitest::Test
       @calls = []
     end
 
-    def add_allowed_dir(path)
-      @calls << [:add, path]
+    def add_allowed_dir(path, rw: false) # rubocop:disable Naming/MethodParameterName
+      @calls << [:add, path, rw]
     end
 
-    def remove_allowed_dir(path)
-      @calls << [:remove, path]
+    def remove_allowed_dir(path, rw: nil) # rubocop:disable Naming/MethodParameterName
+      @calls << [:remove, path, rw]
+    end
+
+    def reconfigure!
+      @calls << [:reconfigure]
     end
   end
 
@@ -185,11 +189,19 @@ class TestWorkspaceApproval < Minitest::Test
     approval.allow_dir!
 
     assert_includes buffer_manager.calls, [:add_allowed_dir, extra_path, false]
-    assert_includes sandbox.calls, [:add, extra_path]
+    assert_includes sandbox.calls, [:add, extra_path, false]
     refute synced # Zero-AST: allowed dirs never trigger index sync
     value, = config.stored["workspace.allowed_external_dirs"]
     assert_equal [extra_path], value
     assert_includes @out.string, "[Rubik::Allow] Added allowed external directory: #{extra_path} (Mode: Read-Only)"
+  end
+
+  def test_allow_dir_passes_explicit_write_grant_to_sandbox
+    approval, _config, _buffer_manager, sandbox = build_approval(read_write: true)
+    approval.allow_dir!
+
+    assert_includes sandbox.calls, [:add, extra_path, true]
+    assert_includes sandbox.calls, [:reconfigure]
   end
 
   def test_remove_root_prunes_persisted_entries_by_expansion
@@ -209,7 +221,7 @@ class TestWorkspaceApproval < Minitest::Test
     approval.remove_allowed_dir!
 
     assert_includes buffer_manager.calls, [:remove_allowed_dir, extra_path]
-    assert_includes sandbox.calls, [:remove, extra_path]
+    assert_includes sandbox.calls, [:remove, extra_path, true]
     remaining, = config2.stored["workspace.allowed_external_dirs"]
     assert_empty remaining
     assert_includes @out.string, "[Rubik::Allow] Removed allowed external directory: #{extra_path}"
