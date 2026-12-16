@@ -20,18 +20,8 @@ module Rubik
       "echo", "dir", "cd", "cls", "set", "type", "copy", "move", "del", "md", "rd", "exit", "rem", "ver", "vol"
     ].freeze
 
-    # Credential-shaped variable names stripped from child-process
-    # environments (issue #586, suffix variants #1007). Matching is by
-    # underscore-delimited segment (case-insensitive) so OPENAI_API_KEY,
-    # MY_SECRET, AWS_ACCESS_KEY_ID, MYTOKEN and APIKEY are covered without
-    # matching words like "tokenizer" (an unanchored `TOKEN` substring would
-    # scrub benign names and break child processes). NOTE: integrity
-    # hygiene, NOT a confinement boundary. Defined at module level (not
-    # inside class << self) so every spawn path can reference
-    # Rubik::Platform::CREDENTIAL_ENV_PATTERN directly.
-    # Helper Regexp interpolated into CREDENTIAL_ENV_PATTERN below. As a
-    # real Regexp (not a source string) its own flags do not inherit the
-    # outer pattern's /x whitespace mode — each joined segment stays literal.
+    # Credential-shaped names are unset for child processes (issue #1007).
+    # Joined segments keep their own flags; benign names are not scrubbed.
     CREDENTIAL_SUFFIX_PATTERN = Regexp.union(
       /\A(?:[A-Z][A-Z0-9]*_)*(?:MY|API|ACCESS|AUTH|BEARER|SESSION|REFRESH|PRIVATE|PUBLIC|CLIENT|OAUTH|JWT|GITHUB)(?:[A-Z0-9_]*_)?(?:TOKEN|KEY)\z/i,
       /\A(?:[A-Z][A-Z0-9]*_)*(?:AWS|AZURE|GOOGLE|SLACK|STRIPE|ADMIN|USER|TEST|DEV|PROD)(?:[A-Z0-9_]*_)?(?:TOKEN|KEY)\z/i,
@@ -42,11 +32,7 @@ module Rubik
 
     CREDENTIAL_ENV_PATTERN = /
       (?:_|\A)(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PAT|CREDENTIALS?)(?:_|\z)
-      # Appended suffix variants (#1007): MYTOKEN, APIKEY, OPENAI_APIKEY.
-      # A known credential qualifier is required — a bare `TOKEN|KEY` suffix
-      # would also scrub benign words like MONKEY or KEYBOARD_LAYOUT.
-      # The helper Regexp carries its own flags, so the outer extended
-      # mode cannot turn its joined segments into alternations.
+      # A qualifier is required so benign words keep their environment values.
       |#{CREDENTIAL_SUFFIX_PATTERN}
     /ix
 

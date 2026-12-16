@@ -46,6 +46,45 @@ class TestSecurityIssue1007 < Minitest::Test
     assert_includes cfg.fetch("security.command_allowlist"), "ruby -e 'a b'"
   end
 
+  def test_malformed_allowlist_entry_is_diagnosed_by_entry_and_reason
+    entry = 'ruby -e "unclosed'
+    captured = []
+    stubber = ->(key, subsystem, message) { captured << [key, subsystem, message] }
+
+    Rubik::Log.stub :warn_once, stubber do
+      allowlist = Rubik::Security::Allowlist.new([entry])
+      allowlist.set_allowed_commands([entry])
+    end
+
+    assert_equal 2, captured.length
+    assert_equal captured[0][0], captured[1][0], "reloads reuse the same warning key"
+    assert_equal :security, captured[0][1]
+    assert_includes captured[0][2], "ruby -e", "warning names the offending entry"
+    assert_match(/quote/i, captured[0][2], "warning names the parser reason")
+  end
+
+  def test_repl_allow_cmd_rejects_malformed_quoting_at_add_time
+    out = StringIO.new
+    cfg = Rubik::Config.new(root_dir: @tmp, home_dir: File.join(@tmp, "home"))
+    approval = Rubik::REPL::Commands::CommandPrefixApproval.new(config: cfg, out: out, guard: nil)
+
+    approval.add(['ruby -e "unclosed'], :session)
+
+    refute_includes cfg.fetch("security.command_allowlist", []), 'ruby -e "unclosed'
+    assert_match(/quote/i, out.string, "operator gets an actionable rejection")
+  end
+
+  def test_escaped_quote_entry_matches_ast_without_widening_simple_quoting
+    escaped = %q(ruby -e "say \"hi\"")
+    allowlist = Rubik::Security::Allowlist.new([escaped])
+    assert allowlist.command_allowlisted?(Rubik::Security::Classifier.classify(escaped)),
+           "the identical escaped command must pass"
+
+    plain = Rubik::Security::Allowlist.new(['ruby -e "a b"'])
+    refute plain.command_allowlisted?(Rubik::Security::Classifier.classify(escaped)),
+           "simple quoting must not gain a backslash spelling"
+  end
+
   def test_credential_env_pattern_covers_suffix_variants
     {
       "MYTOKEN" => true, "APIKEY" => true, "GITHUB_TOKEN" => true,

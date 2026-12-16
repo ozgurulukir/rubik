@@ -3,6 +3,7 @@
 require_relative "../../storage/layout"
 require_relative "../../llm/tool_call_id"
 require_relative "../../security/approval_broker"
+require_relative "../../security/allowlist"
 require_relative "../../security/catastrophic_veto"
 
 module Rubik
@@ -163,6 +164,11 @@ module Rubik
           entry = Rubik::LLM::ToolCallId.trim_unicode_whitespace(entry_tokens.join(" ")).to_s
           if entry.empty?
             @out.puts 'Usage: !allow-cmd add "<command prefix>" [--project|--global] [--force]'
+            return
+          end
+
+          if (quoting_reason = Rubik::Security::Allowlist.malformed_entry_reason(entry))
+            @out.puts "Blocked: '#{entry}' has malformed quoting (#{quoting_reason}); use balanced quotes."
             return
           end
 
