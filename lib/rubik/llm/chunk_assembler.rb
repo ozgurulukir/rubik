@@ -144,8 +144,25 @@ module Rubik
             @second_call.notify(key, @tool_calls_map[key], tc_id, fn["name"], args_delta: fn["arguments"].to_s, wholesale: nil)
             @tool_calls_map[key]["id"] ||= tc_id
             @tool_calls_map[key]["tool"] ||= fn["name"]
-            @tool_calls_map[key]["args"] ||= fn["arguments"]
+            # Issue #1008: `||=` pins a partial/empty wholesale value, so
+            # later streamed argument deltas (or a fuller raw payload) are
+            # discarded and the tool executes with truncated arguments.
+            # Keep wholesale args authoritative only when present and
+            # non-empty; otherwise accumulate the deltas in args_json.
+            raw_args = fn["arguments"]
+            if raw_args.is_a?(String) ? !raw_args.empty? : !raw_args.nil?
+              @tool_calls_map[key]["args"] = raw_args
+            elsif !args_delta_for(raw_args).empty?
+              @tool_calls_map[key]["args_json"] += args_delta_for(raw_args)
+            end
           end
+        end
+
+        # Wholesale raw arguments may be a String fragment (OpenAI-style
+        # streaming deltas) or a structured Hash. Non-String scalars and
+        # nil carry no delta.
+        def args_delta_for(value)
+          value.is_a?(String) ? value : ""
         end
 
         # Red-team B2: üç montaj yolu (tool_use_delta, content_block_start, raw

@@ -24,6 +24,10 @@ module Rubik
       # partial row; they anchor absorb_partial_rows! to the genuine partial
       # positions (issue #595-1 follow-up). Keep in sync with the nudge
       # strings inside handle_truncation.
+      # Issue #1008: a nudge-anchored row with equal content is not
+      # automatically a partial — a model can legitimately repeat its own
+      # text verbatim after a nudge. Only rows actually recorded as partials
+      # (and consumed once, left-to-right) are absorbed.
       NUDGE_PREFIXES = [
         "Your thinking process reached the output token limit",
         "Your previous response was cut off",
@@ -165,28 +169,35 @@ module Rubik
       # delete an unrelated earlier assistant row that coincidentally
       # repeats a partial verbatim.
       def absorb_partial_rows!(history)
-        @partial_texts.each do |partial|
-          history.each_index do |i|
-            row = history[i]
-            next unless row.is_a?(Hash)
+        # Each recorded partial is consumed at most once, left-to-right: the
+        # stitched/failure row represents each generated partial exactly once.
+        # A second nudge-anchored row with identical content is a legitimate
+        # model repeat and must survive (#1008).
+        remaining = @partial_texts.dup
+        history.each_index do |i|
+          row = history[i]
+          next unless row.is_a?(Hash)
 
-            nudge = history[i + 1]
-            next unless continuation_nudge_row?(nudge)
+          nudge = history[i + 1]
+          next unless continuation_nudge_row?(nudge)
 
-            role = row[:role] || row["role"]
-            tool_calls = row[:tool_calls] || row["tool_calls"]
-            content = Rubik::LLM::ContentBlocks.text_of(row[:content] || row["content"])
-            # Issue #959: junk-only tool_calls ([42], 42) carry no calls,
-            # so the partial row still absorbs instead of duplicating.
-            next unless role == "assistant" && Rubik::LLM::MessageShapes.history_tool_calls(tool_calls).empty? && content == partial
+          role = row[:role] || row["role"]
+          tool_calls = row[:tool_calls] || row["tool_calls"]
+          content = Rubik::LLM::ContentBlocks.text_of(row[:content] || row["content"])
+          # Issue #959: junk-only tool_calls ([42], 42) carry no calls,
+          # so the partial row still absorbs instead of duplicating.
+          next unless role == "assistant" && Rubik::LLM::MessageShapes.history_tool_calls(tool_calls).empty?
 
-            # The nudge is the anchor that identifies this row as a partial;
-            # it has no value once the stitched answer replaces it (issue #678).
-            history[i] = nil
-            history[i + 1] = nil
-          end
-          history.compact!
+          match_index = remaining.index { |partial| content == partial }
+          next unless match_index
+
+          remaining.delete_at(match_index)
+          # The nudge is the anchor that identifies this row as a partial;
+          # it has no value once the stitched answer replaces it (issue #678).
+          history[i] = nil
+          history[i + 1] = nil
         end
+        history.compact!
       end
 
       # The continuation nudges appended right after each partial row are

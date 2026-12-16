@@ -31,8 +31,22 @@ module Rubik
     # routed model/limits (:model, :context_limit, :max_tokens,
     # :max_output_tokens, :num_ctx) so the fallback instance's own
     # model and defaults apply instead of the primary's.
+    #
+    # Issue #1008: :max_completion_tokens is a per-target wire parameter
+    # name (OpenAI reasoning models), not a routed model knob. A fallback
+    # that speaks plain max_tokens must not receive the primary's spelling
+    # verbatim; normalize the output-limit name to the target provider's
+    # declared Capabilities#token_param (default max_tokens). :max_tokens
+    # and :max_output_tokens are dropped as before so the fallback's own
+    # defaults apply; only :max_completion_tokens carries an explicit
+    # per-call limit across the boundary, under the target's name.
     class FailoverProvider
       FALLBACK_OPTS_TO_DROP = [:model, :context_limit, :max_tokens, :max_output_tokens, :num_ctx].freeze
+      # Only :max_completion_tokens is an explicit per-call limit that must
+      # cross the provider boundary under the target's wire name (#1008).
+      # Plain :max_tokens/:max_output_tokens stay in FALLBACK_OPTS_TO_DROP:
+      # they are the primary instance's routed defaults, not call limits.
+      NORMALIZED_OUTPUT_LIMIT_KEYS = [:max_completion_tokens].freeze
 
       attr_reader :primary_key, :fallback_keys, :circuit_breaker
 
@@ -56,7 +70,7 @@ module Rubik
 
           delivered = false
           begin
-            result = provider.stream_chat(messages, attempt_opts(opts, primary: idx.zero?)) do |chunk|
+            result = provider.stream_chat(messages, attempt_opts(opts, primary: idx.zero?, provider: provider)) do |chunk|
               delivered = true
               block.call(chunk)
             end
@@ -73,6 +87,10 @@ module Rubik
             @circuit_breaker.record_failure(key) if transient
             last_error = e
             log_request_id(key, e)
+            # #1008: a permanent error is still a definitive outcome for a
+            # half-open trial — record it so the breaker reopens now rather
+            # than staying wedged for the full cooldown.
+            @circuit_breaker.record_permanent_failure(key) if !transient && @circuit_breaker.respond_to?(:record_permanent_failure)
             raise if delivered
 
             next_key = attempts[idx + 1]&.first
@@ -100,7 +118,7 @@ module Rubik
           end
 
           begin
-            result = provider.complete(messages, attempt_opts(opts, primary: idx.zero?))
+            result = provider.complete(messages, attempt_opts(opts, primary: idx.zero?, provider: provider))
             @circuit_breaker.record_success(key)
             return result
           rescue StandardError => e
@@ -108,6 +126,8 @@ module Rubik
             @circuit_breaker.record_failure(key) if transient
             last_error = e
             log_request_id(key, e)
+            # #1008: same half-open bookkeeping as the streaming path.
+            @circuit_breaker.record_permanent_failure(key) if !transient && @circuit_breaker.respond_to?(:record_permanent_failure)
             next_key = attempts[idx + 1]&.first
             # See #stream_chat: a permanent fallback error tries the next
             # fallback; a permanent primary error propagates.
@@ -160,16 +180,30 @@ module Rubik
 
       # Fresh hash per attempt; fallbacks shed the primary's routed
       # model/limit keys (symbol and string spellings) so their own
-      # instance model/defaults apply.
-      def attempt_opts(opts, primary:)
+      # instance model/defaults apply, then re-express an explicit
+      # output limit in the target's token_param spelling (#1008).
+      def attempt_opts(opts, primary:, provider: nil)
         copy = (opts || {}).dup
         return copy if primary
 
+        explicit_limit = NORMALIZED_OUTPUT_LIMIT_KEYS.filter_map { |key| copy.delete(key) || copy.delete(key.to_s) }.first
         FALLBACK_OPTS_TO_DROP.each do |key|
           copy.delete(key)
           copy.delete(key.to_s)
         end
+        return copy if explicit_limit.nil?
+
+        param = provider_token_param(provider)
+        copy[param.to_sym] = explicit_limit
         copy
+      end
+
+      # Capabilities are the single source of truth for the wire name.
+      # A duck-typed fallback without capabilities uses max_tokens.
+      def provider_token_param(provider)
+        capabilities = provider.respond_to?(:capabilities) ? provider.capabilities : nil
+        param = capabilities.respond_to?(:token_param) ? capabilities.token_param : nil
+        param.to_s.empty? ? "max_tokens" : param.to_s
       end
 
       def transient_failure?(error)

@@ -258,6 +258,28 @@ class TestChunkAssembler < Minitest::Test
     assert_equal({ "x" => 1 }, res.tool_calls.first["args"])
   end
 
+  # Issue #1008: an empty wholesale arguments string must not pin the slot
+  # and discard later streamed argument deltas.
+  def test_empty_raw_arguments_do_not_pin_streamed_argument_deltas
+    chunks = [
+      Rubik::LLM::Chunk.new(
+        raw: { "message" => { "tool_calls" => [{ "id" => "t1", "function" => { "name" => "read_file", "arguments" => "" } }] } }
+      ),
+      Rubik::LLM::Chunk.new(
+        tool_use_delta: [{ "index" => 0, "arguments_delta" => '{"path":' }]
+      ),
+      Rubik::LLM::Chunk.new(
+        tool_use_delta: [{ "index" => 0, "arguments_delta" => '"a.rb"}' }]
+      )
+    ]
+
+    res = Rubik::LLM::ChunkAssembler.build(chunks)
+
+    assert_equal 1, res.tool_calls.size
+    assert_equal({ "path" => "a.rb" }, res.tool_calls.first["args"],
+                 "fragmented deltas must accumulate under the argument pin logic")
+  end
+
   # Red-team B1: tool name'siz ama arguments üretilmiş yarım call, sessizce silinmek
   # yerine args içeriği metne bağlanır — böylece text boş kalmaz (empty response'tan
   # kaçınılır) ve bilgi kaybolmaz.

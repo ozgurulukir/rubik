@@ -12,20 +12,40 @@ module Rubik
       # Plan 61 D-12: single source of truth for the live conversation
       # window cap (TurnRecorder and Session::Manager both use it).
       DEFAULT_MAX_CONVERSATION_ENTRIES = 40
+      # Issue #1008: budget ceiling precedence (hard context limit wins,
+      # explicit config values > per-call values > defaults; floor at
+      # MIN_INPUT_CEILING) is owned by .effective_input_ceiling and
+      # .resolve_budget_value below.
 
       module_function
 
+      # Issue #1008: explicit ceiling precedence — the model's hard
+      # context_limit always wins. Configured values override per-call
+      # values, which override defaults. The result is clamped to a
+      # 1,024-token floor so a max_output_tokens/safety_margin larger
+      # than the window cannot produce a negative or zero input budget.
+      # A configured budget never raises the ceiling above the hard limit.
       def effective_input_ceiling(context_limit:, max_output_tokens: 4096, safety_margin: 1024, reserved_tokens: 0)
-        [1024, context_limit.to_i - max_output_tokens.to_i - safety_margin.to_i - reserved_tokens.to_i].max
+        [MIN_INPUT_CEILING, context_limit.to_i - max_output_tokens.to_i - safety_margin.to_i - reserved_tokens.to_i].max
       end
+
+      MIN_INPUT_CEILING = 1_024
+
+      # #1008 precedence: explicit config value > per-call keyword > default.
+      # Config exists to override call-site defaults (e.g. context.max_output_tokens);
+      # the hard context_limit passed by the provider/loop is never configurable.
+      def resolve_budget_value(config, key, explicit, default)
+        config[key] || config[key.to_sym] || explicit || default
+      end
+      private_class_method :resolve_budget_value
 
       def needs_compaction?(history, context_limit:, max_output_tokens: 4096, safety_margin: 1024, max_tokens_ratio: 0.85, config: {}, reserved_tokens: 0)
         return false if history.nil? || history.empty?
 
-        ratio = (config["max_tokens_ratio"] || config[:max_tokens_ratio] || max_tokens_ratio || 0.85).to_f
-        margin = (config["safety_margin_tokens"] || config[:safety_margin_tokens] || safety_margin || 1024).to_i
-        max_out = (config["max_output_tokens"] || config[:max_output_tokens] || max_output_tokens || 4096).to_i
-        reserved = (config["reserved_tokens"] || config[:reserved_tokens] || reserved_tokens || 0).to_i
+        ratio = resolve_budget_value(config, "max_tokens_ratio", max_tokens_ratio, 0.85).to_f
+        margin = resolve_budget_value(config, "safety_margin_tokens", safety_margin, 1024).to_i
+        max_out = resolve_budget_value(config, "max_output_tokens", max_output_tokens, 4096).to_i
+        reserved = resolve_budget_value(config, "reserved_tokens", reserved_tokens, 0).to_i
 
         ceiling = effective_input_ceiling(
           context_limit: context_limit,
@@ -48,13 +68,13 @@ module Rubik
         strategy = (config["compaction_strategy"] || config[:compaction_strategy] || "hybrid").to_s
         return history.map { |m| ConversationRows.row?(m) ? m.dup : m } if strategy == "off"
 
-        max_tokens_ratio = (config["max_tokens_ratio"] || config[:max_tokens_ratio] || 0.85).to_f
+        max_tokens_ratio = resolve_budget_value(config, "max_tokens_ratio", 0.85, 0.85).to_f
         tool_result_prune_chars = (config["tool_result_prune_chars"] || config[:tool_result_prune_chars] || 1500).to_i
         preserve_first_n = (config["preserve_first_n"] || config[:preserve_first_n] || 2).to_i
         preserve_last_n = (config["preserve_last_n"] || config[:preserve_last_n] || 6).to_i
-        safety_margin = (config["safety_margin_tokens"] || config[:safety_margin_tokens] || safety_margin || 1024).to_i
-        max_out = (config["max_output_tokens"] || config[:max_output_tokens] || max_output_tokens || 4096).to_i
-        reserved = (config["reserved_tokens"] || config[:reserved_tokens] || reserved_tokens || 0).to_i
+        safety_margin = resolve_budget_value(config, "safety_margin_tokens", safety_margin, 1024).to_i
+        max_out = resolve_budget_value(config, "max_output_tokens", max_output_tokens, 4096).to_i
+        reserved = resolve_budget_value(config, "reserved_tokens", reserved_tokens, 0).to_i
 
         ceiling = effective_input_ceiling(
           context_limit: context_limit,

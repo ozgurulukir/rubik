@@ -93,6 +93,24 @@ class TestOrchestratorContinuationManager < Minitest::Test
     assert_equal "an unrelated later user row", history[1][:content], "history keeps its shape"
   end
 
+  # Issue #1008: two nudge-anchored rows with identical content — the
+  # second is a legitimate model repeat, not the recorded partial.
+  def test_absorb_partial_rows_keeps_legitimate_content_equal_repeat
+    @manager.handle_truncation(finish_reason: "length", text_resp: "same text", tool_calls: [], max_tokens: 4096)
+
+    nudge = "Your previous response was cut off because it reached the output token limit. Continue."
+    history = [
+      { role: "assistant", content: "same text" },
+      { role: "user", content: nudge },
+      { role: "assistant", content: "same text" },
+      { role: "user", content: nudge }
+    ]
+    @manager.absorb_partial_rows!(history)
+
+    assert_equal [{ role: "assistant", content: "same text" }, { role: "user", content: nudge }], history,
+                 "only one of two content-equal partial+nudge pairs may be absorbed"
+  end
+
   def test_tool_truncation_buffers_text_written_before_the_cut_off_call
     action = @manager.handle_truncation(
       finish_reason: "length",

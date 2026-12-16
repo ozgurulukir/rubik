@@ -106,6 +106,23 @@ class TestContextCompactorAndTruncation < Minitest::Test
     assert_equal 1_024, low_ceiling
   end
 
+  # Issue #1008: explicit ceiling precedence is config > per-call > default,
+  # while the hard context_limit is never overridden by configuration.
+  def test_budget_ceiling_precedence_config_over_call_over_default
+    assert_equal 9_000, Rubik::Prompt::ContextCompactor.effective_input_ceiling(
+      context_limit: 20_000, max_output_tokens: 9_000, safety_margin: 2_000
+    )
+
+    history = [{ role: "user", content: "x" * 10_000 }]
+    # A huge configured output budget lowers the effective input ceiling,
+    # so compaction is required even with a generous per-call keyword.
+    cfg = { "max_output_tokens" => 18_000 }
+    assert Rubik::Prompt::ContextCompactor.needs_compaction?(
+      history, context_limit: 20_000, max_output_tokens: 1_000, config: cfg
+    )
+    refute Rubik::Prompt::ContextCompactor.needs_compaction?(history, context_limit: 100_000, config: cfg)
+  end
+
   def test_needs_compaction
     short_history = [
       { role: "system", content: "Short system prompt" },

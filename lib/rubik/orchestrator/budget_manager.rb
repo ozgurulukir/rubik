@@ -38,6 +38,10 @@ module Rubik
         true
       end
 
+      # Issue #1008: the hard ceiling precedence lives in
+      # ContextCompactor.effective_input_ceiling: context_limit always wins,
+      # config overrides per-call sub-terms, reserved tool-schema tokens are
+      # subtracted before the MIN_INPUT_CEILING floor is applied.
       def evaluate_context_compaction!
         project_goal_ledger_observations! if @deps.respond_to?(:goal_mode?) && @deps.goal_mode?
 
