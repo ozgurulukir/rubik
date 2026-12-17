@@ -3,36 +3,25 @@
 module Rubik
   module Storage
     module Vakanuvis
-      # Düzlem 2'nin durumlu yarısı: digest iş kuyruğu, doğum sicili ve
-      # kirli işaret — DistillGate kurallarının (doğrulayıcı, brif,
-      # makbuz) biriktirici Ω'su. ctx servisi DEĞİLDİR, kendi thread'i
-      # YOKTUR (worker Harness'te kalır); ömrü sahibi Harness'in ömrüdür
-      # (kompozisyon) — o yüzden ctx.on_dispose tersi gerekmez.
-      #
-      # Tek kilit (@lock) kuyruk + sicil + kirli işareti SAHİPLENİR ve
-      # kilit sıralaması kendiliğinden tekyönlüdür: @lock altında yalnız
-      # store/supervisor çağrılır (store monitoru asla geri çağırmadığı
-      # için @lock → store TEK yuvalanmadır); Harness'in @monitor'u @lock
-      # altında ASLA alınmaz. Eski with_gate → @monitor dansı silindi,
-      # taşınmadı — gate durumu ile harness durumu artık aynı kod yolunu
-      # paylaşmaz.
+      # Düzlem 2'nin durumlu yarısı: digest kuyruğu, doğum sicili, kirli işaret.
+      # ctx servisi DEĞİLDİR, kendi thread'i YOKTUR; ömrü sahibi Harness'indir.
+      # Tek kilit (@lock) kuyruk + sicil + kirli işareti sahiplenir; sıra tekyönlüdür
+      # (@lock altında yalnız store/supervisor; Harness @monitor'u ASLA alınmaz).
       module DistillGate
-        # Doğum kapısı + iş defteri. Kurucu enjeksiyonuyla çalışır: store,
-        # supervisor, event_bus ve sözlü girdiler dışarıdan verilir —
-        # Harness'e ASLA geri dokunmaz.
+        # Kurucu enjeksiyonuyla çalışır: store/supervisor/event_bus dışarıdan verilir — Harness'e geri dokunmaz.
         class Gate
           DEFAULT_MAX_DIGEST_JOBS = 100
-          # A targeted digest that can never compile must not spawn a fresh
-          # LLM subagent on every flush forever (issue #694).
-          MAX_DISTILLER_ATTEMPTS = 3
+          MAX_DISTILLER_ATTEMPTS = 3 # uncompilable targets must not respawn forever (#694)
+          DEFAULT_LEASE_TTL = 300 # lost completion must not pin a capacity slot (#1033)
           attr_reader :store, :supervisor, :dmesg, :session_slug, :max_steps, :model
 
           def initialize(store:, max_steps:, session_slug:, supervisor: nil, dmesg: nil,
-                         event_bus: nil, enabled: true, model: nil, max_digest_jobs: DEFAULT_MAX_DIGEST_JOBS)
+                         event_bus: nil, enabled: true, model: nil, max_digest_jobs: DEFAULT_MAX_DIGEST_JOBS,
+                         clock: nil, lease_ttl: nil)
             raise ArgumentError, "max_digest_jobs must be a positive integer" unless max_digest_jobs.is_a?(Integer) && max_digest_jobs.positive?
 
             @max_digest_jobs = max_digest_jobs
-            @digest_targets = {} # accepted targets retain their slot through harvest/retry
+            @digest_targets = {}
             @store = store
             @supervisor = supervisor
             @dmesg = dmesg
@@ -43,35 +32,29 @@ module Rubik
             @session_slug = session_slug
             @pending_digests = []
             @distillers = {}
+            @lease_deadlines = {}
+            @dropped = 0 # jobs retired after the attempt cap / lease expiry
+            @dropped_events = 0 # harness-side event losses reported for metrics
+            @clock = clock || -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) }
+            @lease_ttl = (lease_ttl || DEFAULT_LEASE_TTL).to_f
             @lock = Mutex.new
-            # v2 §4-V5: kirli işareti — son başarılı derlemeden bu yana KALICI
-            # içerik (memory+wiki+note içerik ayak izi) değişmediyse toplu
-            # damıtıcı doğmaz. Turn satırları ayak izini değiştirmez: saf
-            # turn akışında derleme boşa yakılmaz.
+            # v2 §4-V5: kalıcı içerik değişmediyse toplu damıtıcı doğmaz; turn satırları ayak izini değiştirmez.
             @compile_footprint = nil
             @retry_pending = false # a requeued digest awaits a tick even when clean (#767)
           end
 
           # ---- Seam 1: maestro tool thread'i (Harness#digest delege eder) --
 
-          # Hedef için dedupe denetimi + itme TEK @lock kritik bölümünde;
-          # hemen ardından doğum denemesi AYRI bir @lock penceresinde
-          # (iki fazlı — tek büyük kritik bölüm İÇİNE ALMA). Doğum
-          # başarısızsa iş kuyrukta kalır: yarım durum birikmez.
-          # Dönen makbuz dizgesi bayt-bayt eski Harness#digest çıktısıdır;
-          # submit_with_status aynı kabulü [makbuz, durum] ikilisi olarak
-          # verir (:accepted|:duplicate|:full) — otomatik damıtım red'i
-          # makbuz dizgesinden ayırt edebilsin diye (review #346).
-          # goal_ordinal: goal-end auto-digest'in kanıt hedefi (tarama kartı 1,
-          # 2026-11-01) — işe işlenir, brief goal kaydını kaynak gösterir.
+          # Dedupe + itme TEK @lock bölümünde, doğum AYRI pencerede (iki fazlı —
+          # tek büyük kritik bölüm İÇİNE ALMA); doğum başarısızsa iş kuyrukta kalır.
+          # Makbuz bayt-bayt eski Harness#digest çıktısıdır; status ikilisi otomatik
+          # damıtım red'ini makbuzdan ayırt eder (review #346). goal_ordinal brif'e goal kaydını ekler.
           def submit_with_status(query, spawn: true, goal_ordinal: nil)
             target = Vocabulary.wiki_ref(query)
-            # wiki.home is rebuilt from the compiled pages; a targeted digest
-            # promises a page that would be overwritten immediately (issue #694).
+            # wiki.home rebuilt from compiled pages; a targeted digest promises an overwritten page (#694).
             return [DistillGate.reserved_receipt(target), :reserved] if target == Vocabulary::HOME_REF
 
-            # v2 §4-V5: aynı hedefli iş zaten kuyrukta ya da uçuştaysa makbuz
-            # 'already queued' varyantına düşer — çift doğum yok.
+            # In-flight/queued target dedupes to 'already queued' — no double spawn.
             admission = @lock.synchronize do
               next :duplicate if @digest_targets.key?(target)
               next :full if @digest_targets.size >= @max_digest_jobs
@@ -85,8 +68,7 @@ module Rubik
             return [DistillGate.full_receipt(target, @max_digest_jobs), admission] if admission == :full
 
             spawned = spawn ? spawn_job!(batch: false) : nil
-            # REVIEW: patlak doğum "disabled" makbuzuyla yalanlanmasın (F2).
-            failed_spawn = spawn && spawned.nil? && spawn_allowed?
+            failed_spawn = spawn && spawned.nil? && spawn_allowed? # patlak doğum "disabled" alibi'sine yalanlanmasın (F2)
             [DistillGate.receipt(query: query, target: target, spawned: !spawned.nil?, spawn_failed: failed_spawn), admission]
           end
 
@@ -94,15 +76,15 @@ module Rubik
 
           # ---- Seam 2: worker thread'i (Harness#handle_subagent çağırır) ---
 
-          # Ham subagent tamamlanma olayı. İş sicilden @lock altında
-          # silinir, KİLİT BIRAKILIR, sonra supervisor.get + hasat TEK
-          # kurtarma bölgesinde koşar: get/inst.result (hedeflenmemiş
-          # double, kayıp kayıt) ve DistillGate.harvest (disk hatası, bozuk
-          # satır) raise ederse iş kaybolmaz — hedefli iş kuyruğa geri
-          # konur (review: sessiz-yutma sınıfı), toplu iş dürüstçe düşer.
-          # Dönen değer: :compiled | :incomplete | :crashed | :rejected | nil.
+          # Sicilden @lock altında silinir, KİLİT BIRAKILIR, sonra supervisor.get +
+          # hasat TEK kurtarma bölgesinde koşar: get/harvest raise ederse iş kaybolmaz —
+          # hedefli iş geri kuyruğa, toplu iş dürüstçe düşer. Dönen: :compiled|:incomplete|:crashed|:rejected|nil.
           def completion_event(payload)
-            job = @lock.synchronize { @distillers.delete(payload[:id].to_s) }
+            job = @lock.synchronize do
+              id = payload[:id].to_s
+              @lease_deadlines.delete(id)
+              @distillers.delete(id)
+            end
             return unless job
 
             crash_detail = nil
@@ -132,8 +114,7 @@ module Rubik
               end
             when :rejected then nil # kendi dalında detay loglandı (B6 ret sebebi + trim)
             else
-              # Beklenmedik outcome — yanlış "schema ret" etiketi yerine
-              # gerçek değeri yaz (future harvest sembolleri sessiz kalmasın).
+              # Beklenmedik outcome — yanlış "schema ret" etiketi yerine gerçek değeri yaz.
               Vakanuvis.log_via(@dmesg, :warn, "distiller ended with unexpected outcome=#{outcome.inspect} — dropped, store untouched")
             end
             @lock.synchronize { @digest_targets.delete(job[:target]) } unless [:incomplete, :crashed].include?(outcome)
@@ -142,42 +123,44 @@ module Rubik
 
           # ---- Seam 3: worker thread'inin flush noktası (Harness#maintain) --
 
-          # Toplu doğum kararı kirli işarete bağlıdır (v2 §4-V5): kalıcı içerik
-          # değişmediyse yakılmaz; requeue'lu hedefli işler temizken bile yeniden doğar (#767).
+          # Toplu doğum kirli işarete bağlıdır (v2 §4-V5); requeue'lu hedefli işler temizken de doğar (#767).
           def flush_tick
+            expire_stale_leases!
             retry_pending = @lock.synchronize { @retry_pending }
             spawned = spawn_job!(batch: true) if dirty? || retry_pending
             @lock.synchronize { @retry_pending = @pending_digests.any?(&:target) } if retry_pending
             spawned
           end
 
-          # Salt-okunuma peeki (test/kurcalama yüzeyi): kuyruğun başını
-          # gösterir — tüketmez. Üretim görünürlüğü aşağıdaki job_targets'tır.
+          # Salt-okunur test/kurcalama peek'i — tüketmez; üretim görünürlüğü job_targets'tır.
           def peek_job(batch: false)
             @lock.synchronize { @pending_digests.first || (batch ? Job.new(batch: true) : nil) }
           end
 
-          # İş defteri görünümü (issue #100 P2b): kuyruktaki + uçuştaki
-          # hedefler. @lock altında YALNIZ kuyruk/sicil okunur — store'a
-          # dokunulmaz (kilit sırası tekyönlü kalır).
+          # İş defteri: kuyruktaki + uçuştaki hedefler. @lock altında YALNIZ kuyruk/sicil okunur — store'a dokunulmaz.
           def job_targets
             @lock.synchronize do
-              { queued: @pending_digests.map { |j| j[:target] || "batch compile" },
-                in_flight: @distillers.values.map { |j| j[:target] || "batch compile" } }
+              result = { queued: @pending_digests.map { |j| j[:target] || "batch compile" },
+                         in_flight: @distillers.values.map { |j| j[:target] || "batch compile" } }
+              # Opsiyonel anahtarlar sessiz (kayıpsız) şekli bayt-stabil tutar; sayaçlar yalnız kayıp varsa görünür.
+              result[:dropped] = @dropped if @dropped.positive?
+              result[:dropped_events] = @dropped_events if @dropped_events.positive?
+              result
             end
           end
 
-          # Başarılı derlemenin hemen ardından DistillGate çağırır — ayak izi
-          # o anki hale snapshot'lanır; sonraki flush ancak YENİ kalıcı
-          # içerikte doğum kararı verir. Snapshot'ın kendisi patlarsa sayfa
-          # zaten başarılı yazılmıştır: gate kirli kalır (bir sonraki
-          # flush'ta yeniden snapshot denenir) — ekonomi kaybı, doğruluk değil.
+          # Harness-side event losses may have swallowed a completion — feed the count for metrics; lease is the recovery.
+          def note_dropped_events(count = 1)
+            @lock.synchronize { @dropped_events += count.to_i }
+          end
+
+          # Başarılı derlemede ayak izi snapshot'lanır; sonraki flush ancak YENİ kalıcı içerikte doğar.
+          # Snapshot patlarsa sayfa yazılmıştır: gate kirli kalır (ekonomi kaybı, doğruluk değil).
           def mark_compiled!
             @lock.synchronize { @compile_footprint = footprint }
           end
 
-          # Oturum annal'ının rubik:// URI'si (DistillGate.brief kaynak
-          # listesi için okur). Annal yoksa nil — brif o kaynağı listelemez.
+          # Oturum annal URI'si (brif kaynak listesi); annal yoksa nil.
           def session_annal_uri
             rec = @store.get(type: "note", id: Vocabulary.session_ref(@session_slug))
             rec && @store.uri_for("note", rec["id"])
@@ -185,11 +168,8 @@ module Rubik
 
           private
 
-          # Doğum kararı: digest kuyruğu önceliklidir. İş claim→spawn→confirm
-          # dizisiyle TEK kapıdan (@lock) alınır: maestro thread'i (submit)
-          # ile worker'ın flush'u aynı iş için çift doğum yarışamaz; doğum
-          # başarısızsa iş kuyruğa geri konur, sonraki flush'ta yeniden
-          # denenir.
+          # Claim→spawn→confirm TEK @lock kapısından: maestro submit ile worker flush çift doğum yarışamaz;
+          # doğum başarısızsa iş kuyruğa geri konur, sonraki flush'ta yeniden denenir.
           def spawn_job!(batch:)
             return unless spawn_allowed?
 
@@ -200,8 +180,7 @@ module Rubik
               begin
                 inst = @supervisor.spawn(
                   role: DISTILLER_ROLE, prompt: DistillGate.brief(self, job), type_name: TYPE_NAME,
-                  # parent_id omitted — the root plane is spawn's default
-                  # (ConversationId::ROOT_ID); storage stays plane-blind.
+                  # parent_id omitted — root plane is spawn's default; storage stays plane-blind.
                   max_steps: @max_steps, model: @model || "inherit"
                 )
                 confirm(inst.id, job)
@@ -216,8 +195,7 @@ module Rubik
             end
           end
 
-          # Requeue while attempts remain; after the cap release the slot and
-          # leave a durable trace (an uncompilable target must not respawn forever, #694).
+          # Requeue while attempts remain; after the cap release the slot and leave a durable trace (#694).
           def retry_or_drop(job, detail)
             attempts = job[:attempts].to_i + 1
             if attempts < MAX_DISTILLER_ATTEMPTS
@@ -229,7 +207,11 @@ module Rubik
               Vakanuvis.log_via(@dmesg, :warn,
                                 "#{detail} — digest requeued (attempt #{attempts}/#{MAX_DISTILLER_ATTEMPTS})")
             else
-              @lock.synchronize { @digest_targets.delete(job[:target]) }
+              # Retired job's key reconciled with the capacity ledger; drop counted for job_targets.
+              @lock.synchronize do
+                @digest_targets.delete(job[:target])
+                @dropped += 1
+              end
               persist_digest_failure(job, attempts)
               Vakanuvis.log_via(@dmesg, :warn,
                                 "#{detail} — digest dropped after #{attempts} failed attempts; see the persisted failure note")
@@ -251,20 +233,16 @@ module Rubik
                               "could not persist digest failure note for #{job[:target]} (#{e.class}: #{e.message})")
           end
 
-          # Bus yoksa hasat da olamaz (damıtıcının tamamlanma olayı gelmez):
-          # doğum kapısı kapalı kalır, makbuz dürüst kalır.
+          # Bus yoksa hasat da olamaz: doğum kapısı kapalı, makbuz dürüst.
           def spawn_allowed?
             @enabled && @event_bus.respond_to?(:subscribe) &&
               @supervisor.respond_to?(:spawn) &&
               @supervisor.respond_to?(:type_registry) && @supervisor.type_registry.get(TYPE_NAME)
           end
-          # Genel durum sorgusu (inceleme turu 2): Harness, kabul edilen
-          # digest topic'lerinin hiç derlenemeyeceğini dürüstçe
-          # bildirmek için doğum kapısını sorabilir olmalı.
+          # Harness, hiç derlenemeyen topic'leri dürüstçe bildirmek için doğum kapısını sorar.
           public :spawn_allowed?
 
-          # Aşağısı YALNIZ @lock altından çağrılır (çağıran: submit /
-          # spawn_job! / completion_event) — kendi kilidi almaz.
+          # YALNIZ @lock altından çağrılır (submit / spawn_job! / completion_event) — kendi kilidi almaz.
           def claim_job(batch: false)
             @pending_digests.shift || (batch ? Job.new(batch: true, transcript_uris: source_transcript_uris) : nil)
           end
@@ -274,16 +252,40 @@ module Rubik
           end
 
           def confirm(inst_id, job)
-            @distillers[inst_id.to_s] = job
+            key = inst_id.to_s
+            @distillers[key] = job
+            @lease_deadlines[key] = @clock.call + @lease_ttl
+          end
+
+          # Lost-completion watchdog (#1033): expire confirmed leases on a later flush.
+          # Gather under @lock, then retry_or_drop outside it (no re-entrancy); batch has no target to reclaim.
+          def expire_stale_leases!
+            now = @clock.call
+            expired = @lock.synchronize do
+              @distillers.keys.filter_map do |id|
+                next if (@lease_deadlines[id] || Float::INFINITY) > now
+
+                job = @distillers.delete(id)
+                @lease_deadlines.delete(id)
+                job
+              end
+            end
+            return if expired.empty?
+
+            expired.each do |job|
+              if job[:target]
+                retry_or_drop(job, "digest lease expired before completion")
+              else
+                Vakanuvis.log_via(@dmesg, :warn, "batch digest lease expired before completion — compile dropped")
+              end
+            end
           end
 
           def dirty?
             @lock.synchronize { @compile_footprint.nil? || @compile_footprint != footprint }
           end
 
-          # Kalıcı içerik ayak izi: sabit id + içerik hash'i + durum.
-          # Annal'ın turn satırları ve tavan kesme işareti ayıklanır; diğer
-          # not değişiklikleri ve kart/sayfa güncellemeleri kirletir.
+          # Kalıcı içerik ayak izi: sabit id + hash + durum; annal turn satırları ve kesme işareti ayıklanır.
           def footprint
             ["memory", "wiki", "note"].flat_map do |type|
               @store.list(type: type).sort_by(&:id).map do |summary|
@@ -300,10 +302,8 @@ module Rubik
             end
           end
 
-          # Kaynak disiplini (v2 §4-V4): yalnız status=completed transcript
-          # satırları; kronikçinin kendi etiketlileri hariç — özyinelemeli
-          # kaynak kirliliği. En yeni N satır (updated_at, sonra row) —
-          # deterministik sıra.
+          # Kaynak disiplini (v2 §4-V4): yalnız status=completed transcript'ler, kronikçi etiketlileri hariç.
+          # En yeni N satır (updated_at, row) — deterministik sıra.
           def source_transcript_uris
             summaries = @store.list(type: "transcript").reject do |s|
               s.status != Vocabulary::TRANSCRIPT_COMPLETED || Array(s.tags).include?(Vocabulary::BASE_TAG)

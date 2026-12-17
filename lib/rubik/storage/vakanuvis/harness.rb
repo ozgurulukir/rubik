@@ -8,33 +8,21 @@ require_relative "../layout"
 module Rubik
   module Storage
     module Vakanuvis
-      # Düzlem 1 — Deterministik Çekirdek: tek worker thread + sınırlı FIFO
-      # kuyruk (Concurrency::Worker iskeleti: atomik kabul, idempotent
-      # kapanış, busy sayımı ve son-çare ağı iskelettedir). Olay kapıları
-      # mevcut bus abonelikleridir (subagent tamamlanma + goal bitişi — K3);
-      # NE ZAMAN, NEREYE, NASIL yazılacağı burada kural tabanlıdır.
-      # Sessizlik sözleşmesi (§4.3): WAKE_KINDS dışında kalır, notice yaymaz —
-      # sadece dmesg/stderr. Ömür: ctx dispose'u LIFO ile kapatır (worker kill + abonelik geri alımı).
+      # Düzlem 1 — Deterministik Çekirdek: tek worker thread + sınırlı FIFO kuyruk;
+      # NE ZAMAN, NEREYE, NASIL yazılacağı burada kural tabanlıdır. Sessizlik (§4.3):
+      # WAKE_KINDS dışında kalır, notice yaymaz — sadece dmesg/stderr. Ömür: ctx dispose'u LIFO ile kapatır.
       class Harness
         include Concurrency::Worker
 
-        # STOP işareti iskeletin tek ev sahibinde; sabit adı kuyruk gözetimi
-        # ve test ikizleri için yaşar.
-        STOP = Concurrency::Worker::STOP
+        STOP = Concurrency::Worker::STOP # iskeletin tek ev sahibinde; sabit ad kuyruk gözetimi/test ikizleri için
         MAX_QUEUE = 200
-        # v2 §4-V4: damıtıcı kaynak disiplini — yalnız TAMAMLANMIŞ transcript'ler,
-        # damıtıcının kendisi Hariç (özyineleme kirliliği: canlı depoda transcript satırları 'vakanuvis' etiketi taşır).
+        # v2 §4-V4: yalnız TAMAMLANMIŞ transcript'ler, damıtıcının kendisi Hariç (özyineleme kirliliği).
         SOURCE_TRANSCRIPT_LIMIT = 8
-        # Olay adları Rubik::Events yaprağından okunur: yaprak sıfır
-        # require'lıdır (uris.rb gramer yaprağı öncülü) — depolama
-        # katmanı orchestrator mantığına bağımlı olmadan tek söz
-        # dağarcığına bağlanır; izolasyon doktrininin harfi bozulmaz.
+        # Olay adları Rubik::Events yaprağından — depolama katmanı orchestrator mantığına bağımlı değil.
         SUBAGENT_EVENT = Rubik::Events::SUBAGENT_COMPLETED
         GOAL_EVENT = Rubik::Events::GOAL_FINISHED
         TURN_EVENT = Rubik::Events::TURN_FINISHED
-        # Askı kroniği: abonelik :goal akışına yazar; worker
-        # status=="suspended" ile ayırt eder.
-        SUSPEND_EVENT = Rubik::Events::GOAL_SUSPENDED
+        SUSPEND_EVENT = Rubik::Events::GOAL_SUSPENDED # askı kroniği :goal akışında, status=="suspended" ile ayırt edilir
 
         attr_reader :store, :config, :supervisor, :dmesg, :session_slug, :gate
 
@@ -59,10 +47,11 @@ module Rubik
           @monitor = Monitor.new
           @seq = @goal_ordinal = @turn_ordinal = @events_since_distill = @dropped = @busy = 0
           @stopped = false
+          @started = false
           @worker = nil
+          @subscriptions = []
           @touched_topics = Set.new
-          # Damıtıcı doğum kapısı: kuyruk + sicil + kirli işaret Gate'de
-          # (kurucu enjeksiyonu — gate Harness'e geri dokunmaz).
+          # Damıtıcı doğum kapısı: kuyruk + sicil + kirli işaret Gate'de (kurucu enjeksiyonu — geri dokunmaz).
           @gate = DistillGate::Gate.new(
             store: @store, supervisor: @supervisor, dmesg: @dmesg, event_bus: @event_bus, enabled: @distiller_enabled, max_steps: @max_steps,
             model: @model, session_slug: @session_slug,
@@ -70,24 +59,39 @@ module Rubik
           )
         end
 
-        # Oturum slug'ı: tek süreçte deterministik, süreçler arasında
-        # ayrışır. Replay testleri sabit slug enjekte eder.
+        # Tek süreçte deterministik, süreçler arasında ayrışır; replay testleri sabit slug enjekte eder.
         def self.mint_session_slug = "#{Time.now.utc.strftime('%Y%m%d-%H%M%S')}-#{Process.pid}"
 
         # ---- yaşam döngüsü -------------------------------------------------
 
         def start!
-          subscribe_events
-          @worker = Thread.new { run_worker }
-          @worker.name = "rubik-vakanuvis" if @worker.respond_to?(:name=)
+          @monitor.synchronize do
+            return self if @started
+
+            if @stopped
+              # Clean restart: drop a stale STOP marker and orphaned busy increments.
+              @queue = Thread::Queue.new
+              @busy = 0
+              @stopped = false
+            end
+            @subscriptions = subscribe_events
+            @worker = Thread.new { run_worker }
+            @worker.name = "rubik-vakanuvis" if @worker.respond_to?(:name=)
+            @started = true
+          end
           self
+        end
+
+        # Idempotent shutdown: the skeleton owns STOP and the worker handle; the host clears its start flag for restart.
+        def shutdown
+          super
+        ensure
+          @monitor.synchronize { @started = false }
         end
 
         # ---- olay giriş kapıları (kworker thread'inde çağrılır) -----------
 
-        # Atomik kabul (stopped-kontrol + push tek kritik bölümde) iskelette:
-        # kapanış yarışındaki olay ya STOP'tan önce düşer ve işlenir ya da
-        # reddedilir — arada kalan işleyeneksiz olay kalamaz.
+        # Atomik kabul iskelette: kapanışla yarışan olay ya STOP'tan önce işlenir ya da reddedilir.
         def enqueue_event(kind, payload)
           unless payload.is_a?(Hash)
             Vakanuvis.log_via(@dmesg, :warn, "discarded non-hash #{kind} event (#{payload.class})")
@@ -98,19 +102,15 @@ module Rubik
 
         # ---- talep düzlemi (maestro aracı buraya delege eder; K7) ---------
 
-        # Deterministik geri çağırma Recall düzleminde (recall.rb); burada
-        # yalnız delege — araç yüzeyi (K7) ve test ikizleri bu imzaya pinli.
+        # Deterministik geri çağırma Recall düzleminde; burada yalnız delege (K7/test ikizleri bu imzaya pinli).
         def recall(query, types: Recall::RECALL_TYPES)
           Recall.recall(@store, query, types: types)
         end
 
         def touched_topics = @monitor.synchronize { @touched_topics.to_a }
 
-        # record tool thread'inden, sweep worker'dan koşar — get-then-put
-        # dansını tek kilide alınca çift satır açma yarışı kapanır (store
-        # monitoru asla geri çağırmadığı için kilit sırası tekyönlü). Kayıt
-        # + touched-topic izi TEK kritik bölümde: aradaki pencere, koşan
-        # bir drain'in konuyu kaçırmasın (review #346).
+        # Kayıt + touched-topic izi TEK kritik bölümde: get-then-put çift satır yarışı kapanır
+        # ve koşan bir drain konuyu kaçıramaz (review #346).
         def record(topic:, body:, links: {}, tags: [])
           clean_topic = topic.to_s.strip
           @monitor.synchronize do
@@ -126,10 +126,8 @@ module Rubik
           MemorySteward.forget(@store, ref: ref, retention: @retention)
         end
 
-        # Asenkron (K9): istek kuyruğa yazılır, maestro'ya deterministik
-        # makbuz döner — turn'ü asla LLM bekletilmez. Sınır nöbetçisi:
-        # boş sorgu burada patlar (tool katmanı yakalar), gerisi Gate'e
-        # delege (dedupe + doğum + makbuz orada).
+        # Asenkron (K9): istek kuyruğa, deterministik makbuz maestro'ya — turn LLM bekletilmez.
+        # Boş sorgu burada patlar; dedupe/doğum/makbuz Gate'de.
         def digest(query)
           q = query.to_s.strip
           raise ArgumentError, "digest: 'query' is required" if q.empty?
@@ -137,9 +135,7 @@ module Rubik
           @gate.submit(q)
         end
 
-        # İş kuyruğu görünürlüğü (issue #100 P2b): "yavaş kuyruk mu, düşen
-        # iş mi" ayırt edilemezdi — makbuzdan sonra recall, derleme inene
-        # dek hiçbir şey göstermiyordu. Deterministik dizgi.
+        # İş kuyruğu görünürlüğü (issue #100 P2b): yavaş kuyruk mu, düşen iş mi — deterministik dizgi.
         def digest_status
           targets = @gate.job_targets
           if targets[:queued].empty? && targets[:in_flight].empty?
@@ -150,9 +146,7 @@ module Rubik
             "#{targets[:in_flight].size} in flight (#{digest_target_summary(targets[:in_flight])})."
         end
 
-        # Soğuk-başlangıç yönelimi (issue #99 P2): ilk sorgu sözcük dağı
-        # tahmin etmek zorunda kalmadan hangi konular var? Aktif ve mem.*
-        # bağlı kartlar [ref, row] sırasıyla — deterministik.
+        # Soğuk-başlangıç yönelimi (issue #99 P2): aktif + mem.* kartlar [ref, row] sırasıyla — deterministik.
         def topics(limit: nil)
           lines, total = Orientation.topic_lines(@store, limit: limit)
           return "No memory topics recorded yet — teach the chronicler with vakanuvis(action: 'record', topic: ..., body: ...)." if lines.empty?
@@ -169,15 +163,37 @@ module Rubik
           shown.join(", ")
         end
 
-        # Abonelik geri alımı dispatcher'a aittir (§1A: subscribe'a verilen context'e
-        # unregister inverse'i kendisi bağlar); TURN aboneliği R7 knob'unun arkasındadır.
+        # Abonelik geri alımı dispatcher'a aittir (§1A: context'e inverse bağlar); TURN R7 knob'u arkasında.
         def subscribe_events
-          return unless @event_bus.respond_to?(:subscribe)
+          return [] unless @event_bus.respond_to?(:subscribe)
 
-          @event_bus.subscribe(SUBAGENT_EVENT, context: @context) { |p| enqueue_event(:subagent, p) }
-          @event_bus.subscribe(GOAL_EVENT, context: @context) { |p| enqueue_event(:goal, p) }
-          @event_bus.subscribe(SUSPEND_EVENT, context: @context) { |p| enqueue_event(:goal, p) }
-          @event_bus.subscribe(TURN_EVENT, context: @context) { |p| enqueue_event(:turn, p) } if @root_turns
+          handles = []
+          wire = lambda do |name, kind|
+            listener = @event_bus.subscribe(name, context: @context) { |payload| enqueue_event(kind, payload) }
+            handles << [name, listener] if @event_bus.respond_to?(:unsubscribe)
+          end
+          wire.call(SUBAGENT_EVENT, :subagent)
+          wire.call(GOAL_EVENT, :goal)
+          wire.call(SUSPEND_EVENT, :goal)
+          wire.call(TURN_EVENT, :turn) if @root_turns
+          handles
+        end
+
+        # Bus @context'e inverse bağlar; explicit shutdown inverse'i child ctx'den uzun yaşayan/restart edilen
+        # Harness'te stale listener bırakmaz.
+        def unsubscribe_events
+          handles = @monitor.synchronize do
+            subs = @subscriptions || []
+            @subscriptions = []
+            subs
+          end
+          return unless @event_bus.respond_to?(:unsubscribe)
+
+          handles.each do |name, listener|
+            @event_bus.unsubscribe(name, listener)
+          rescue StandardError => e
+            Vakanuvis.log_via(@dmesg, :warn, "event unsubscribe failed for #{name} (#{e.class}: #{e.message})")
+          end
         end
 
         # ---- Concurrency::Worker iskelet kancaları --------------------------
@@ -186,16 +202,34 @@ module Rubik
 
         def worker_warn(message) = Vakanuvis.log_via(@dmesg, :warn, message)
 
-        # Kapanış yolundaki son damıtım fırsatı (spawn yok — zombi doğum
-        # engeli); hata yalıtılmış: worker sökümü devam eder.
+        # Kapanışta son damıtım fırsatı (spawn yok — zombi doğum engeli); hata yalıtılmış, söküm devam eder.
         def worker_before_join
-          auto_digest_touched!(spawn: false)
+          unsubscribe_events
+          begin
+            auto_digest_touched!(spawn: false)
+          rescue StandardError => e
+            Vakanuvis.log_via(@dmesg, :warn, "shutdown auto-digest failed (#{e.class}: #{e.message}) — worker teardown continues")
+          end
+          flush_terminal_drops!
         rescue StandardError => e
-          Vakanuvis.log_via(@dmesg, :warn, "shutdown auto-digest failed (#{e.class}: #{e.message}) — worker teardown continues")
+          Vakanuvis.log_via(@dmesg, :warn, "shutdown teardown failed (#{e.class}: #{e.message}) — worker teardown continues")
+        end
+
+        # A drop with no later successful event would otherwise live only in
+        # stderr: materialize the pending ledger as a terminal dropped.N line
+        # before join. append_session resets @dropped, so a later successful
+        # event (or a second shutdown) never duplicates the line (#1039).
+        def flush_terminal_drops!
+          return unless @monitor.synchronize { @dropped.positive? }
+
+          append_session([])
+        rescue StandardError => e
+          Vakanuvis.log_via(@dmesg, :warn, "terminal drop ledger flush failed (#{e.class}: #{e.message})")
         end
 
         def worker_drop_accounted(_item)
           @monitor.synchronize { @dropped += 1 }
+          @gate.note_dropped_events(1)
           Vakanuvis.log_via(@dmesg, :warn, "event queue overflow — dropped oldest (total: #{@dropped})")
         end
 
@@ -204,6 +238,7 @@ module Rubik
           # ledger as overflow drops, so the session annal cannot look
           # complete when it is not.
           @monitor.synchronize { @dropped += 1 }
+          @gate.note_dropped_events(1)
           Vakanuvis.log_via(@dmesg, :warn, "chronicler worker event dispatch failed (#{error.class}: #{error.message}) — #{kind} event lost, worker continues")
         end
 

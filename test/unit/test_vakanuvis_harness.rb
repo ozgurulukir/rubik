@@ -329,6 +329,28 @@ class TestVakanuvisHarness < Minitest::Test
     end
   end
 
+  # Tracks subscribe/unsubscribe pairs so the lifecycle tests can assert the
+  # shutdown inverse actually removes the listeners it registered.
+  class TrackingBus
+    attr_reader :subscriptions, :unsubscriptions
+
+    def initialize
+      @subscriptions = []
+      @unsubscriptions = []
+    end
+
+    def subscribe(name, **, &block)
+      listener = [name, block]
+      @subscriptions << listener
+      listener
+    end
+
+    def unsubscribe(name, listener)
+      @subscriptions.delete(listener)
+      @unsubscriptions << [name, listener]
+    end
+  end
+
   def test_chronicler_never_posts_to_the_bus_and_wakes_nobody
     spy = SpyBus.new
     h = harness(store, event_bus: spy)
@@ -774,5 +796,70 @@ class TestVakanuvisHarness < Minitest::Test
     assert entry, "accepted-but-disabled topics must not queue in silence for the whole session"
     assert_includes entry[1], "Orphan Topic"
     assert_empty h.touched_topics, "the job is queued gate-side — not re-armed"
+  end
+
+  # ---- yaşam döngüsü: idempotent start!, restart, abonelik geri alımı --------
+
+  def test_start_is_idempotent_and_shutdown_unsubscribes
+    bus = TrackingBus.new
+    h = harness(store, event_bus: bus)
+    h.start!
+    worker = h.instance_variable_get(:@worker)
+    count = bus.subscriptions.size
+    assert_equal 4, count, "four event doors are wired on first start"
+
+    h.start!
+    assert_same worker, h.instance_variable_get(:@worker), "a second start! must not spawn a second worker"
+    assert_equal count, bus.subscriptions.size, "a second start! must not re-subscribe"
+
+    h.shutdown
+    assert_empty bus.subscriptions, "shutdown must remove every subscription it registered"
+    assert_equal count, bus.unsubscriptions.size
+  ensure
+    h&.shutdown unless h&.stopped?
+  end
+
+  def test_start_after_shutdown_processes_events_again
+    h = harness
+    h.start!
+    h.enqueue_event(:subagent, subagent_event(storage_id: "before-restart-s"))
+    assert h.wait_idle
+    h.shutdown
+    assert h.stopped?
+
+    h.start!
+    refute h.stopped?, "restart must clear the stopped flag"
+    assert h.enqueue_event(:subagent, subagent_event(storage_id: "after-restart-s")),
+           "post-restart admission must be accepted — no stale STOP marker"
+    assert h.wait_idle, "the restarted worker must drain, not exit on a stale STOP"
+    assert_includes session_annal(h.store)["body"], "after-restart-s"
+  ensure
+    h&.shutdown unless h&.stopped?
+  end
+
+  # ---- terminal drop ledger (issue #1039) -----------------------------------
+
+  def test_terminal_drop_is_flushed_to_the_annal_at_shutdown
+    h = harness(max_queue: 2)
+    5.times { |i| h.enqueue_event(:subagent, subagent_event(storage_id: "subagent-#{i}-s")) }
+    # No worker started: the three overflow drops have no later successful
+    # event to materialize them — shutdown is the only flush point left.
+    assert_equal 3, h.instance_variable_get(:@dropped)
+    h.shutdown
+
+    body = session_annal(h.store)["body"]
+    assert_includes body, "3 event(s) dropped — queue overflow or dispatch failure"
+  end
+
+  def test_terminal_drop_flush_does_not_duplicate_an_already_flushed_ledger
+    h = harness(max_queue: 2)
+    4.times { |i| h.enqueue_event(:subagent, subagent_event(storage_id: "subagent-#{i}-s")) }
+    h.start!
+    assert h.wait_idle, "a processed event flushes the pending drop line"
+    h.shutdown
+
+    body = session_annal(h.store)["body"]
+    assert_equal 1, body.scan("event(s) dropped").size,
+                 "a later successful event already flushed the ledger — shutdown must not duplicate it"
   end
 end
