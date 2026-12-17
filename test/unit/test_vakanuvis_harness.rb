@@ -498,6 +498,31 @@ class TestVakanuvisHarness < Minitest::Test
     root_ctx.dispose
   end
 
+  def test_service_bind_disposes_child_when_reconcile_fails
+    root_ctx = Rubik::Runtime::Context.new
+    root_ctx.provide(Rubik::Coeffects::STORAGE_STORE, store)
+    manager = Object.new
+    manager.define_singleton_method(:context) { root_ctx }
+    manager.define_singleton_method(:reconcile_all) { raise "reconcile boom" }
+
+    started = false
+    shut_down = false
+    fake = Object.new
+    fake.define_singleton_method(:start!) { started = true }
+    fake.define_singleton_method(:shutdown) { shut_down = true }
+    cfg = Rubik::Config.new(root_dir: @root, home_dir: @root)
+
+    Rubik::Storage::Vakanuvis::Harness.stub(:new, fake) do
+      assert_raises(RuntimeError) do
+        Rubik::Storage::Vakanuvis::Service.bind(manager, config: cfg, event_bus: SpyBus.new)
+      end
+    end
+    assert started, "harness must have been started before the reconcile failure"
+    assert shut_down, "a failed bind must dispose the child ctx and shut the harness down"
+    assert_nil root_ctx.get(Rubik::Coeffects::VAKANUIS), "failed bind must not leave the coeffect provided"
+    root_ctx.dispose
+  end
+
   # Test zırhı: RUBIK_TEST ortamında kronikçi varsayılan bağlanmaz (gerçek
   # shell testlerinde arka plan doğumları yarış açmasın); FORCE env'i
   # kronikçinin kendi testleri için zırhı kaldırır.
