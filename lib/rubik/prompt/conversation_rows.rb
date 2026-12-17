@@ -17,6 +17,10 @@ module Rubik
       # genuine orientation row is passed through untouched.
       ORIENTATION_OPEN_TAG = "<vakanuvis_orientation>"
       ORIENTATION_DEPTH_HINT = "Ask `vakanuvis(action: 'recall', query: '<2-3 terms>')` for depth."
+      # Issue #1034: only the full generated shape (open tag + topic header +
+      # close tag) is exempt from escaping; a forged marker pair is not.
+      ORIENTATION_TOPIC_HEADER = "Recorded topics ("
+      ORIENTATION_CLOSE_TAG = "</vakanuvis_orientation>"
 
       # Row guard: nils and non-hash junk rows appear from restored sessions and test doubles.
       def row?(row) = row.is_a?(Hash)
@@ -66,7 +70,8 @@ module Rubik
         if role == "user"
           # Restored user rows may carry ANY structural tag; escape all (#698).
           probe = content.is_a?(Array) ? (content.grep(Hash).filter_map { |b| b["text"] || b[:text] } + content.grep(String)).join("\n") : content
-          content = escape_user_content(content) unless probe.include?(ORIENTATION_OPEN_TAG) && probe.include?(ORIENTATION_DEPTH_HINT)
+          genuine_orientation = probe.include?(ORIENTATION_OPEN_TAG) && probe.include?(ORIENTATION_TOPIC_HEADER) && probe.include?(ORIENTATION_CLOSE_TAG)
+          content = escape_user_content(content) unless genuine_orientation
         end
 
         sanitized = { role: role, content: content }

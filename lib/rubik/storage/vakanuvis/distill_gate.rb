@@ -138,7 +138,7 @@ module Rubik
                          "index and transcripts below and say so on the page)"
                      else
                        shown = cards.last(CARD_SOURCE_CAP) # en yeni kartlar görünür — en eski 40'e kilitlenme (review bulgusu 3)
-                       extra = cards.size > shown.size ? "\n  (+ #{cards.size - shown.size} earlier cards — find them with the storage tool)" : ""
+                       extra = cards.size > shown.size ? "\n  (+ #{cards.size - shown.size} earlier cards — find them with read_file over rubik://storage/index)" : ""
                        card_lines = shown.map do |s|
                          "  - \"#{AnnalWriter.one_line(s.title, 120)}\": read_file(path: '#{store.uri_for('memory', s.id)}')"
                        end

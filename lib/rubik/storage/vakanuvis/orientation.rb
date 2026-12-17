@@ -18,6 +18,7 @@ module Rubik
         HOOK_KEY = :vakanuvis_orientation_hook
         TAG_OPEN = "<vakanuvis_orientation>"
         TAG_CLOSE = "</vakanuvis_orientation>"
+        TOPIC_HEADER = "Recorded topics ("
         DEPTH_HINT = "Ask `vakanuvis(action: 'recall', query: '<2-3 terms>')` for depth."
 
         # Oturum-içi durum ve terslenebilir kanca taşıyıcısı.
@@ -214,7 +215,7 @@ module Rubik
           return nil if lines.empty?
 
           count_label = total > lines.size ? "#{lines.size} of #{total}" : lines.size.to_s
-          "#{TAG_OPEN}\nRecorded topics (#{count_label}):\n#{lines.join("\n")}\n#{DEPTH_HINT}\n#{TAG_CLOSE}"
+          "#{TAG_OPEN}\n#{TOPIC_HEADER}#{count_label}):\n#{lines.join("\n")}\n#{DEPTH_HINT}\n#{TAG_CLOSE}"
         end
 
         def orientation_message?(msg)
@@ -224,7 +225,9 @@ module Rubik
           return false unless role == "user"
 
           content = Rubik::LLM::ContentBlocks.text_of(msg[:content] || msg["content"])
-          content.include?(TAG_OPEN) && content.include?(DEPTH_HINT)
+          # Issue #1034: the open tag + depth hint pair is forgeable. Only the
+          # exact generated shape (topic header and close tag included) counts.
+          content.include?(TAG_OPEN) && content.include?(TOPIC_HEADER) && content.include?(TAG_CLOSE)
         end
 
         def strip_orientation_messages!(history)

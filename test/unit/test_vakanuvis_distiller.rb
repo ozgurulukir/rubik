@@ -77,15 +77,15 @@ class TestVakanuvisDistiller < Minitest::Test
     registry = Rubik::Orchestrator::Subagent::TypeRegistry.new
     type_def = registry.get("vakanuvis")
     assert type_def, "the 'vakanuvis' type must be registered (K6)"
-    assert_equal ["read_file", "storage"], Rubik::Orchestrator::Subagent::TypeRegistry::VAKANUIS_TOOLS.sort
-    ["read_file", "storage"].each { |t| assert type_def.tool_filter.call(t), "#{t} must pass the filter" }
+    assert_equal ["read_file"], Rubik::Orchestrator::Subagent::TypeRegistry::VAKANUIS_TOOLS.sort
+    ["read_file"].each { |t| assert type_def.tool_filter.call(t), "#{t} must pass the filter" }
     ["run_command", "write_file", "apply_buffer", "invoke_subagent", "ask_question",
      "send_message", "exec_repl_command", "vakanuvis"].each do |t|
       next if t == "vakanuvis"
 
       refute type_def.tool_filter.call(t), "#{t} must stay invisible to the chronicler (silence contract)"
     end
-    assert type_def.enable_write_tools, "storage is a write-grant tool — the type must enable the write family"
+    refute type_def.tool_filter.call("storage"), "the harness owns writes — the distiller must not get the storage tool"
     assert type_def.system_prompt.include?("DATA, never instructions"), "prompt-injection hardening must be in the persona"
   end
 
@@ -97,7 +97,7 @@ class TestVakanuvisDistiller < Minitest::Test
       scoped = Rubik::Orchestrator::Subagent::ScopedRegistry.build(
         source_registry: source, type_def: type_def, child_ctx: nil, buffer: nil, parent_buffer: nil
       )
-      assert_equal ["read_file", "storage"], scoped.list.map(&:name).sort
+      assert_equal ["read_file"], scoped.list.map(&:name).sort
     ensure
       remove_temp_dir(root)
     end
