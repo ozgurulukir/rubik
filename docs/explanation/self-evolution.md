@@ -29,12 +29,13 @@ flowchart TD
 
 1. **Needs Analysis:** The LLM identifies a problem that cannot be solved, or is solved inefficiently, with the existing built-in tools.
 2. **Synthesis (`synthesize_tool` / `synthesize_command` / `define_subagent`):** The model dynamically produces the function code, the REPL command, or the subagent archetype.
-3. **Preflight Validation in an Isolated Process (`PreflightRunner`):** Runtime preflight validation is mandatory for `synthesize_tool` calls;
-   if `test_args` is not specified, the tool is tested with the default `{}` arguments. The generated code is validated by executing it in a
-   short-lived child `ruby` process; runaway code that outlives its 5-second envelope is cleaned up by hard-killing the process — even if
-   it is a C extension or is blocked on a syscall (`Timeout.timeout` cannot do this). If the child process cannot be spawned, validation
-   continues in-process with `Timeout` — inside an isolated sub-context (`ctx.extend()`) when the runtime context is reachable, or directly
-   otherwise. Tools that fail preflight are never added to the toolbelt.
+3. **Preflight Validation in an Isolated Process (`PreflightRunner`):** Runtime preflight validation is mandatory for `synthesize_tool` calls
+   whose parameter schema declares no required properties; those tools are tested with the default `{}` arguments when `test_args` is omitted.
+   Tools with genuinely required parameters keep preflight opt-in (`test_args` supplied). The generated code is validated by executing it in a
+   short-lived child `ruby` process; runaway code that outlives its deadline (`security.synthesis_preflight_timeout`, default 5 seconds) is
+   cleaned up by hard-killing the process — even if it is a C extension or is blocked on a syscall (`Timeout.timeout` cannot do this). If the
+   child process cannot be spawned, validation continues in-process with `Timeout` under the same deadline — inside an isolated sub-context
+   (`ctx.extend()`) when the runtime context is reachable, or directly otherwise. Tools that fail preflight are never added to the toolbelt.
 4. **Toolbelt Injection:** The validated tool is added live onto `@tool_registry` (`register`).
 5. **Persistence (.rubik/tools/):** The code is written to the `.rubik/tools/<name>.rb` file and its SHA-256 digest is recorded in `.manifest.json`.
 6. **LIFO Rollback Guarantee:** If an error occurs during synthesis (`SyntaxError`, a security violation), the partial side effects are reverted immediately ($\Omega$).

@@ -673,6 +673,11 @@ security:
   # runs and one leading "./" symmetrically.
   auto_approve: []
 
+  # Hard deadline (seconds, min 1) for synthesize_tool / synthesize_command
+  # pre-flight verification — both the isolated child process and the
+  # in-process fallback. Operator-only via the "security." prefix.
+  synthesis_preflight_timeout: 5
+
 # `sandbox.shell` — which shell run_command commands run under.
 # `auto` (default) selects per command through a syntax gate:
 #   - cmd.exe builtins with no binary (dir, where, cls, ...) [Windows]      -> cmd

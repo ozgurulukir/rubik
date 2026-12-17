@@ -31,7 +31,7 @@ module Rubik
           required: ["name", "code"]
         }
       )
-      def initialize(shell = nil, overlay_storage = nil, guard = nil, legacy_runtime_manager = nil, runtime_manager: nil)
+      def initialize(shell = nil, overlay_storage = nil, guard = nil, legacy_runtime_manager = nil, runtime_manager: nil, config: nil)
         super(DECLARATION)
         @shell = shell
         # guard, fallback overlay storage'a da geçilir: bootstrap kabul taraması
@@ -39,6 +39,7 @@ module Rubik
         @guard = guard || Rubik::Security::Guard.new
         @overlay_storage = overlay_storage || Rubik::Runtime::OverlayStorage.new(guard: @guard)
         @runtime_manager = runtime_manager || legacy_runtime_manager
+        @config = config
       end
 
       def execute(args = {})
@@ -66,7 +67,7 @@ module Rubik
         begin
           Rubik::Security::Guard.run_synthesis_gate(@guard, code)
         rescue Rubik::Security::BlockedWriteError => e
-          return ToolOutput.error("Security blocked: #{e.message}")
+          return ToolOutput.error("Security blocked by capability '#{e.capability}': #{e.message}")
         rescue StandardError => e
           return ToolOutput.error("Security blocked: Synthesized command code contains dangerous operations (#{e.message})")
         end
@@ -85,13 +86,14 @@ module Rubik
         # 1b. Optional pre-flight in an isolated child process (§3.4): verifies
         # the handler before persistence, with a hard deadline and no terminal I/O.
         if test_args
-          preflight = PreflightRunner.run(code, test_args, mode: :command, guard: @guard)
+          timeout = PreflightRunner.timeout_from(@config)
+          preflight = PreflightRunner.run(code, test_args, mode: :command, guard: @guard, timeout: timeout)
           return ToolOutput.error("Pre-flight verification failed for command '!#{name}': #{preflight}") if preflight.is_a?(String)
 
           if preflight == :spawn_failed
             sub_ctx = @runtime_manager&.context.is_a?(Rubik::Runtime::Context) ? @runtime_manager.context.extend : nil
             begin
-              failure = PreflightRunner.verify_in_process { PreflightRunner.call_handler(proc_handler, test_args, mode: :command, shell: @shell) }
+              failure = PreflightRunner.verify_in_process(timeout: timeout) { PreflightRunner.call_handler(proc_handler, test_args, mode: :command, shell: @shell) }
               return ToolOutput.error("Pre-flight verification failed for command '!#{name}': #{failure}") if failure
             ensure
               sub_ctx&.dispose
@@ -183,7 +185,7 @@ module Rubik
           required: ["name", "description", "code"]
         }
       )
-      def initialize(tool_registry = nil, overlay_storage = nil, guard = nil, legacy_runtime_manager = nil, runtime_manager: nil, runtime_context: nil)
+      def initialize(tool_registry = nil, overlay_storage = nil, guard = nil, legacy_runtime_manager = nil, runtime_manager: nil, runtime_context: nil, config: nil)
         super(DECLARATION)
         @tool_registry = tool_registry
         # guard, fallback overlay storage'a da geçilir: bootstrap kabul taraması
@@ -192,6 +194,7 @@ module Rubik
         @overlay_storage = overlay_storage || Rubik::Runtime::OverlayStorage.new(guard: @guard)
         @runtime_manager = runtime_manager || legacy_runtime_manager
         @runtime_context = runtime_context
+        @config = config
       end
 
       def rebind_to(ctx)
@@ -221,7 +224,8 @@ module Rubik
           @overlay_storage,
           @guard,
           runtime_manager: new_runtime_manager,
-          runtime_context: new_runtime_ctx
+          runtime_context: new_runtime_ctx,
+          config: @config
         )
       end
 
@@ -239,6 +243,9 @@ module Rubik
         schema = schema_or_error
         code = (args["code"] || args[:code]).to_s.strip
         test_args = args["test_args"] || args[:test_args]
+        # No required params => {} is a valid invocation, so pre-flight runs (issue #1031).
+        test_args_defaulted = test_args.nil? && !PreflightRunner.required_params?(schema)
+        test_args = {} if test_args_defaulted
 
         return ToolOutput.error("Tool name cannot be empty") if name.empty?
         return ToolOutput.error("Invalid scope '#{scope}' — must be session, project or global.") unless [:session, :project, :global].include?(scope)
@@ -259,7 +266,7 @@ module Rubik
         begin
           Rubik::Security::Guard.run_synthesis_gate(@guard, code)
         rescue Rubik::Security::BlockedWriteError => e
-          return ToolOutput.error("Security blocked: #{e.message}")
+          return ToolOutput.error("Security blocked by capability '#{e.capability}': #{e.message}")
         rescue StandardError => e
           return ToolOutput.error("Security blocked: Synthesized tool code contains dangerous operations (#{e.message})")
         end
@@ -296,19 +303,20 @@ module Rubik
 
           if test_args
             ctx_for_preflight = active_context
+            timeout = PreflightRunner.timeout_from(@config)
             needs_in_process = Rubik::Runtime::SynthesizedToolContext.accepts_context?(evaluated) || evaluated.is_a?(Class)
-            preflight = needs_in_process ? :in_process : PreflightRunner.run(code, test_args, mode: :tool, guard: @guard)
+            preflight = needs_in_process ? :in_process : PreflightRunner.run(code, test_args, mode: :tool, guard: @guard, timeout: timeout, context: ctx_for_preflight)
             return ToolOutput.error("Pre-flight verification failed for tool '#{name}': #{preflight}") if preflight.is_a?(String)
 
             if [:spawn_failed, :in_process].include?(preflight)
               sub_ctx = ctx_for_preflight.respond_to?(:extend) ? ctx_for_preflight.extend : nil
               begin
                 failure = if evaluated.respond_to?(:call)
-                            PreflightRunner.verify_in_process do
+                            PreflightRunner.verify_in_process(timeout: timeout) do
                               PreflightRunner.call_handler(evaluated, test_args, mode: :tool, context: sub_ctx || ctx_for_preflight)
                             end
                           else
-                            PreflightRunner.verify_in_process { tool_instance.execute(test_args) }
+                            PreflightRunner.verify_in_process(timeout: timeout) { tool_instance.execute(test_args) }
                           end
                 return ToolOutput.error("Pre-flight verification failed for tool '#{name}': #{failure}") if failure
               ensure
@@ -348,7 +356,7 @@ module Rubik
           end
         end
 
-        verification_note = test_args ? "Pre-flight verified with provided test_args in an isolated sub-context." : "Pre-flight verification skipped (no test_args provided)."
+        verification_note = PreflightRunner.verification_note(test_args, test_args_defaulted)
         "🎉 Successfully synthesized and registered native tool '#{name}' [scope: #{scope}]. " \
           "#{verification_note} It is now immediately available in your active toolbelt for function calling."
       end

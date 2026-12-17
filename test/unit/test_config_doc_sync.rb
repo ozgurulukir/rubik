@@ -39,6 +39,10 @@ class TestConfigDocSync < Minitest::Test
                  "document each next to its siblings; semantics live in lib/rubik/config/defaults.rb comments"
   end
 
+  def test_config_md_documents_synthesis_preflight_timeout
+    assert_includes documented_paths, "security.synthesis_preflight_timeout"
+  end
+
   def test_config_md_documents_no_phantom_keys
     phantom = documented_paths.reject do |path|
       schema_resolves?(path) || ALLOWED_DOC_ONLY.include?(path)
