@@ -31,7 +31,8 @@ class TestREPL < Minitest::Test
   def test_unknown_command_shows_error
     @shell.execute_input("!unknown_cmd")
     assert_includes @output.string, "Unknown command: !unknown_cmd"
-    assert_includes @output.string, "Available commands:"
+    assert_includes @output.string, "(see !help)."
+    refute_includes @output.string, "Available commands:"
   end
 
   def test_hooks_execution_order_and_resilience

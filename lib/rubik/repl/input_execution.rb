@@ -3,8 +3,12 @@
 require "stringio"
 require_relative "../log"
 require_relative "../llm/provider_key"
+require_relative "../tools/fuzzy_matcher"
 require_relative "tee_io"
 require_relative "../storage/layout"
+require_relative "turn_cancellation"
+require_relative "turn_error_handler"
+require_relative "turn_resume"
 
 module Rubik
   module REPL
@@ -17,14 +21,13 @@ module Rubik
     # Durum Shell'de yaşar (@output, @recorder, @conversation_history,
     # @active_loop, ...); bu modül yalnızca yürütme politikasını kodlar.
     module InputExecution
-      # Bounded grace period for foreground cancellation; invalid config falls
-      # back to the default so owned work never gets a zero deadline (issue #1012).
-      CANCEL_TIMEOUT_DEFAULT = 2.0
-      CANCEL_TIMEOUT_MIN = 0.05
-      CANCEL_TIMEOUT_MAX = 30.0
-
-      # Distinct from "nothing to cancel": a failed request may leave work alive.
-      CANCELLATION_FAILED = Object.new.freeze
+      # Issue #1026: cohesive collaborators are mixed in, not delegated to —
+      # `self` stays the Shell and every method below still reads shell state.
+      # Include order is irrelevant here (no name collisions); each collaborator
+      # calls only Shell methods supplied by a sibling module.
+      include TurnCancellation
+      include TurnErrorHandler
+      include TurnResume
 
       def with_output(new_io)
         orig = @output
@@ -53,7 +56,7 @@ module Rubik
         # idle-injected notices in @conversation_history — a surviving
         # pending wake would turn the next stray Enter into a redundant
         # notice turn.
-        clear_pending_wake_notices! if respond_to?(:clear_pending_wake_notices!)
+        clear_pending_wake_notices!
         # Issue #985: normalize once before lookup in both branches — NBSP-
         # padded names reach their handler/alias, invalid counts as ""
         # and falls to the unknown-command path below.
@@ -120,10 +123,19 @@ module Rubik
           end
 
           @hooks.trigger(:after_command, parsed.command_name, parsed.args)
-          reap_dead_kernel_units! if respond_to?(:reap_dead_kernel_units!)
+          reap_dead_kernel_units!
         else
-          available = @commands.keys.sort.map { |c| "!#{c}" }.join(", ")
-          @output.puts "Unknown command: !#{parsed.command_name}. Available commands: #{available} (see !help)."
+          # Issue #1022: a bounded did-you-mean hint replaces the full 24+
+          # command dump. `normalized` (not the raw parsed name) keeps the
+          # #985 NBSP/UTF-8 normalization contract.
+          near = Rubik::Tools::FuzzyMatcher.best_matches(normalized, @commands.keys, limit: 3)
+          hint = if near.empty?
+                   ""
+                 else
+                   names = near.map { |c| "!#{c}" }.join(" or ")
+                   " Did you mean #{names}?"
+                 end
+          @output.puts "Unknown command: !#{parsed.command_name}.#{hint} (see !help)."
         end
       end
 
@@ -239,7 +251,7 @@ module Rubik
         # Plan 109 staleness rule (see execute_command): a real turn's
         # context already includes the idle-injected notices. The notice
         # turn itself drains first, so this clear is a no-op for it.
-        clear_pending_wake_notices! if respond_to?(:clear_pending_wake_notices!)
+        clear_pending_wake_notices!
         @recorder&.record_user_turn(text) unless @replaying
         @event_bus.emit(:prompt_received, prompt: text)
         task
@@ -363,16 +375,6 @@ module Rubik
         end
       end
 
-      # Resume koşusu: ölü turn'in Loop örneği @active_loop olarak
-      # yayınlanır (reentrancy guard, run_free_text_loop ile aynı sözleşme)
-      # ve taze display kanalı Loop#resume_turn! devam sözleşmesine
-      # geçirilir. Sayaçlar ve @history bilinçli korunur.
-      def resume_free_text_loop(orchestrator, renderer, md_stream)
-        @active_loop = orchestrator
-        res = orchestrator.resume_turn!(reason: RESUME_REASON, on_step: turn_step_handler(renderer, md_stream))
-        drive_budget_continuations!(orchestrator, res)
-      end
-
       # Budget-continue döngüsü (run_free_text_loop'tan çıkarıldı): taze
       # turn ile resume koşusu aynı devam-sorusu kalıbını paylaşır.
       def drive_budget_continuations!(orchestrator, res)
@@ -462,253 +464,6 @@ module Rubik
           unseen,
           max_entries: Rubik::Storage::Layout.config_get(@config, "context.merge_turn_tool_max_entries", 20).to_i
         )
-      end
-
-      # ── Hata-sonrası turn resume (2026-11-16) ──────────────────────────
-      # LLM hatasıyla ölen serbest-metin turn'i, taze Loop kurulMADAN aynı
-      # Loop örneği üzerinden sürdürülebilir: Loop örneği @resumable_turn'te
-      # saklanır, kullanıcı resume-niyetinde bir satır yazdığında
-      # Loop#resume_turn! devam sözleşmesi (continue_loop/resume! ile aynı
-      # execute_steps yolu) işletilir — aynı @history, aynı adım bütçesi
-      # (kullanıcının !steps extend'i dahil). Amaç-eşleşmesi BİREBİRDİR:
-      # substring eşleşmesi yeni bir görevi yanlışlıkla resume sanabilir.
-      RESUME_INTENTS = ["devam et", "devam", "continue", "sürdür", "resume"].freeze
-      RESUME_PROMPT = "continue"
-      RESUME_REASON = "llm_error_recovery"
-
-      def resumable_turn? = !!@resumable_turn
-
-      # Trailing punctuation allowed after a resume phrase ("devam!…"). Kept as
-      # a plain string used with #include? — a /[…]+\z/ regex strip on
-      # uncontrolled input is a polynomial-ReDoS hazard (CodeQL rb/polynomial-redos).
-      RESUME_TRAILING_PUNCT = ".!?…"
-
-      def resume_intent?(raw)
-        return false unless @resumable_turn
-
-        # Issue #985: Unicode trim + downcase — NBSP-padded intents match,
-        # invalid UTF-8 counts as "" (no match) instead of raising.
-        s = Rubik::LLM::ProviderKey.normalize(raw)
-        idx = s.length - 1
-        idx -= 1 while idx >= 0 && RESUME_TRAILING_PUNCT.include?(s[idx])
-        # s[0, idx + 1] — NOT s[0..idx]: with idx == -1 a range slice returns
-        # the WHOLE string ("!!!"[0..-1] == "!!!"); length-form never does.
-        RESUME_INTENTS.include?(s[0, idx + 1])
-      end
-
-      # Most-recent-wins: yeni bir turn hatayla ölürse önceki resumable'ın
-      # yerine geçer. execute_free_text, otonom notice turn'leri hariç,
-      # stash'i temizler (kullanıcı yeni görev seçtiyse resume teklifi
-      # bayatlaşır); bir turn başarısız olduktan sonra tekrar dolar.
-      def stash_resumable_turn!(orchestrator)
-        return false unless orchestrator.respond_to?(:resume_turn!) && orchestrator.respond_to?(:history)
-
-        @resumable_turn = { loop: orchestrator }
-        true
-      end
-
-      def stash_and_announce_resume!(orchestrator)
-        return unless stash_resumable_turn!(orchestrator)
-
-        @output.puts "[Rubik] Turn paused (step #{orchestrator.step_count}/#{orchestrator.max_steps}). " \
-                     "Type 'continue' to resume with the same context and step budget; type anything else to run as a new task."
-      end
-
-      # Duraklatılmış turn'in yeniden koşusu: taze turn yaşam döngüsünü
-      # (arming → display → settle → rescue merdiveni → ensure teardown)
-      # resume sözleşmesiyle birleştirir. Kullanıcının yazdığı satır
-      # recorder'a ve konuşma hafızasına "continue" olarak düşer — dürüst
-      # provenance; orijinal görev metni Loop'un kendi @history'sinde
-      # yaşamaya devam eder ve modele tekrar gönderilmez.
-      def execute_resumed_turn!
-        rt = @resumable_turn
-        @resumable_turn = nil
-        return false unless rt
-
-        interrupted = false
-        orchestrator = rt[:loop]
-        task = start_free_text_turn!(RESUME_PROMPT)
-        renderer = md_stream = nil
-        begin
-          theme = self.theme
-          renderer, md_stream, md_enabled = build_turn_display(theme, orchestrator.max_steps)
-          # Issue #827 item 2: the resumed turn runs through the same bounded
-          # auto-continue wrapper as a fresh turn (resume_first: — the first
-          # attempt is already a Loop#resume_turn!), so a transient provider
-          # error on an operator-resumed turn no longer ends the turn.
-          res = run_free_text_loop_with_auto_continue!(orchestrator, RESUME_PROMPT, renderer, md_stream, resume_first: true)
-          settle_free_text_result!(RESUME_PROMPT, res, orchestrator: orchestrator, theme: theme, md_enabled: md_enabled)
-        rescue Interrupt
-          interrupted = true
-          handle_interrupted_free_text!(RESUME_PROMPT, task, orchestrator)
-        rescue Rubik::LLM::ClientError => e
-          handle_llm_client_error!(RESUME_PROMPT, e, orchestrator)
-        rescue StandardError => e
-          handle_unexpected_error!(RESUME_PROMPT, e, orchestrator)
-        ensure
-          teardown_free_text_turn!(interrupted, orchestrator, renderer, md_stream)
-        end
-        true
-      end
-
-      # Interrupt rescue body: the user cancelled — queued wake debts settle
-      # here. Each queued notice already lives in @conversation_history (idle
-      # path injects at route time), so draining loses nothing the model
-      # needed. `interrupted = true` stays in the orchestrator so the ensure
-      # reads the flag before this runs.
-      def handle_interrupted_free_text!(text, task, orchestrator)
-        clear_pending_wake_notices! if respond_to?(:clear_pending_wake_notices!)
-        Rubik::REPL::InterruptHandler.restore_console_after_interrupt
-        # Propagate the cancellation to owned work (issue #125) and report the
-        # fact: with nothing owned running this reads as an interrupted wait,
-        # with owned descendants it reads as a cancelled task tree.
-        task_cancellation_lines(cancel_foreground_task!(task)).each { |line| @output.puts line }
-        # Dedicated event type: restore_session must NOT hydrate this as a
-        # dialogue turn (the user_turn recorded at method entry already
-        # carries the question; a repl_command-style pair would duplicate it).
-        @recorder&.record("cancelled_turn",
-                          "question" => text.to_s.strip[0, 80],
-                          "reason" => "Interrupted by user (^C)")
-        @output.puts "\n⚠️ [Rubik::Agent] Task cancelled by user (^C)."
-        record_failed_turn_unless_outcome!(text, "cancelled", "Interrupted by user (^C)", orchestrator)
-        merge_failed_turn_tool_history!(orchestrator)
-      end
-
-      # LLM::ClientError rescue body. e.message may carry binary bytes (raw
-      # HTTP error bodies). Printing or recording those would raise INSIDE the
-      # rescue clause, bypassing every sibling handler and surfacing as a bare
-      # Encoding::CompatibilityError at the REPL prompt instead of the real
-      # LLM error. Sanitize before use.
-      def handle_llm_client_error!(text, error, orchestrator)
-        message = Rubik::Platform.safe_utf8(error.message)
-        @output.puts "[Rubik::LLM Error] #{message}"
-        record_failed_turn_unless_outcome!(text, "failed", message, orchestrator)
-        merge_failed_turn_tool_history!(orchestrator)
-        stash_and_announce_resume!(orchestrator) unless @autonomous_turn
-      end
-
-      # StandardError rescue body: same binary-byte sanitization as the LLM
-      # error path above.
-      def handle_unexpected_error!(text, error, orchestrator)
-        message = Rubik::Platform.safe_utf8(error.message)
-        @output.puts "[Error] #{error.class}: #{message}"
-        record_failed_turn_unless_outcome!(text, "failed", "#{error.class}: #{message}", orchestrator)
-        merge_failed_turn_tool_history!(orchestrator)
-      end
-
-      # #686: a successful outcome is already in history. A later error in the
-      # settle tail is logged instead of posting a second turn_finished event
-      # and a contradictory "[Turn failed: …]" row.
-      def record_failed_turn_unless_outcome!(text, kind, reason, orchestrator)
-        if @turn_outcome_recorded
-          Rubik::Log.warn(:repl, "[rubik] late turn error after the outcome was recorded: #{reason}")
-          return
-        end
-        record_failed_turn!(text, kind, reason, orchestrator)
-      end
-
-      # Ensure-phase teardown. Cleanup must never mask the in-flight exception
-      # (Interrupt, LLM error): each step reports its own failure to stderr
-      # instead of raising. `interrupted` is the orchestrator's local, passed
-      # explicitly (Wakeloop fix 2026-10-09: an interrupted turn must not
-      # re-arm the wake cycle).
-      def teardown_free_text_turn!(interrupted, orchestrator, renderer, md_stream)
-        @active_loop = nil
-        @active_task = nil
-        # Flush a half-streamed markdown tail so an interrupt never eats the last
-        # line.
-        begin
-          md_stream&.finish { |seg| @output.print seg }
-        rescue StandardError => e
-          Rubik::Log.warn(:repl, "[rubik] markdown tail flush failed: #{e.class}: #{e.message}")
-        end
-        kill_spinner!(renderer&.spinner)
-        flush_subagent_notices! if respond_to?(:flush_subagent_notices!)
-        # #686: quiet notices buffered during the turn have no interactive
-        # prompt to drain them in stream/agent-only sessions. A failing
-        # output must not mask the in-flight exception from this ensure.
-        begin
-          @terminal_guard&.flush_notices!
-        rescue StandardError => e
-          Rubik::Log.warn(:repl, "[rubik] turn notice flush failed: #{e.class}: #{e.message}")
-        end
-        # Session review B3: notices stranded in the ended loop's inbox never
-        # reached the model channel and owed no wake — an idle maestro learned
-        # about a budget pause only at the next manual prompt (11 min in the
-        # reported session). Deliver them into history and arm the wake.
-        # Wakeloop fix 2026-10-09: NOT after an interrupt (the user cancelled;
-        # the cycle must not resume) and NOT from an autonomous notice turn
-        # (a synthetic turn must never spawn another — the prompt comes back).
-        if respond_to?(:deliver_stranded_loop_notices!)
-          deliver_stranded_loop_notices!(
-            orchestrator,
-            arm_wake: !interrupted && !@autonomous_turn
-          )
-        end
-        reap_dead_kernel_units! if respond_to?(:reap_dead_kernel_units!)
-      end
-
-      # Foreground task cancellation (issue #125): cancel the turn's token and
-      # stop its owned descendants within the configured grace period. Returns
-      # the supervisor's fact report (nil when no supervisor is wired).
-      # Config values are coerced and bounded; bad values fall back to the
-      # default instead of racing cancellation with a zero deadline (issue #1012).
-      def normalize_cancel_timeout(value)
-        seconds = Float(value)
-        return seconds.clamp(CANCEL_TIMEOUT_MIN, CANCEL_TIMEOUT_MAX) if seconds.finite?
-
-        default_cancel_timeout(value)
-      rescue ArgumentError, TypeError
-        default_cancel_timeout(value)
-      end
-
-      def default_cancel_timeout(value)
-        Rubik::Log.warn_once(value.inspect, :repl, "[rubik] invalid subagents.cancel_timeout #{value.inspect}; using #{CANCEL_TIMEOUT_DEFAULT}s")
-        CANCEL_TIMEOUT_DEFAULT
-      end
-
-      def cancel_foreground_task!(task)
-        supervisor = Rubik::Coeffects.get(@runtime_manager&.context, Rubik::Coeffects::SUBAGENT_SUPERVISOR)
-        return nil unless task && supervisor.respond_to?(:cancel_owned)
-
-        configured = Rubik::Storage::Layout.config_get(@config, "subagents.cancel_timeout", CANCEL_TIMEOUT_DEFAULT)
-        supervisor.cancel_owned(task, timeout: normalize_cancel_timeout(configured))
-      rescue StandardError => e
-        Rubik::Log.warn(:repl, "[rubik] task cancellation failed: #{e.class}: #{e.message}")
-        CANCELLATION_FAILED
-      end
-
-      # The UI's two truths (issue #125): an interrupt with nothing owned is an
-      # interrupted WAIT; one with owned work is a cancelled TASK TREE — and
-      # remaining work is named, so an incomplete cleanup is never silent.
-      def task_cancellation_lines(outcome)
-        return ["⚠️ [Rubik] Task cancellation failed — owned tasks may still be running."] if outcome.equal?(CANCELLATION_FAILED)
-        return ["⏸️  [Rubik] Wait interrupted (^C) — no linked subagents to cancel."] unless outcome&.any?
-
-        line = "🛑 [Rubik] Task tree cancelled (^C): #{outcome.stopped.size} linked subagents stopped"
-        line << ", #{outcome.queued_cancelled.size} queued jobs cancelled" unless outcome.queued_cancelled.empty?
-        if outcome.complete?
-          line << "; cleanup completed."
-        else
-          remaining = outcome.remaining.map { |r| "#{r[:id]}:#{r[:state]}" }.join(", ")
-          line << "; cleanup INCOMPLETE — remaining: #{remaining}."
-        end
-        [line]
-      end
-
-      # Shared spinner teardown. Cleanup must never mask the in-flight
-      # exception (AGENTS.md §5): a spinner whose tick thread died holding
-      # the mutex raises ThreadError from synchronize — report it to stderr
-      # and continue so the real failure surfaces.
-      def kill_spinner!(spinner)
-        spinner&.kill
-      rescue StandardError => e
-        Rubik::Log.warn(:repl, "[rubik] spinner cleanup failed: #{e.class}: #{e.message}")
-      end
-
-      # Command-dispatch spinner cleanup (both branches).
-      def kill_command_spinner!
-        kill_spinner!(@ui_renderer&.spinner)
       end
     end
   end

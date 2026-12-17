@@ -220,11 +220,21 @@ class TestInputExecutionPhases < Minitest::Test
                  "replay must hydrate history without re-recording into the live session"
   end
 
-  def test_unknown_command_prints_available_list_without_dispatch
+  def test_unknown_command_suggests_near_match_without_dispatch
+    @shell.execute_command(fake_parsed("stauts"))
+
+    assert_includes @output.string, "Unknown command: !stauts"
+    assert_includes @output.string, "Did you mean !status"
+    refute_includes @output.string, "Available commands:"
+    assert_empty @shell.conversation_history
+  end
+
+  def test_unknown_command_without_near_match_keeps_help_pointer
     @shell.execute_command(fake_parsed("nosuchcmd"))
 
-    assert_includes @output.string, "Unknown command: !nosuchcmd"
-    assert_includes @output.string, "!help"
+    assert_includes @output.string, "Unknown command: !nosuchcmd. (see !help)."
+    refute_includes @output.string, "Did you mean"
+    refute_includes @output.string, "Available commands:"
     assert_empty @shell.conversation_history
   end
 
