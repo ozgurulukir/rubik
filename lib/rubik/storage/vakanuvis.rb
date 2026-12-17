@@ -39,7 +39,8 @@ module Rubik
         # new record to a deterministic sibling ref derived from its title;
         # replaying the same events lands on the same sibling (same title ⇒
         # same hash), and a same-title rewrite still updates in place.
-        ref, existing = collision_sibling(store, type, ref, title) if type.to_s == "memory" && existing && existing["title"].to_s != title.to_s
+        collidable = ["memory", "wiki"].include?(type.to_s) && ref.to_s != Vocabulary::HOME_REF
+        ref, existing = collision_sibling(store, type, ref, title) if collidable && existing && existing["title"].to_s != title.to_s
         return existing.merge("skipped" => true) if existing && content_unchanged?(existing, title, body, tags, links, status)
 
         store.put(type: type, title: title, body: body, tags: tags, links: links,

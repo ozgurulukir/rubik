@@ -402,6 +402,18 @@ class TestVakanuvisTool < Minitest::Test
     expected.flatten.each { |id| refute_nil @store.get(type: "memory", id: id) }
   end
 
+  def test_colliding_wiki_topics_keep_two_distinct_records
+    v = Rubik::Storage::Vakanuvis
+    wiki_ref = ->(topic) { v::Vocabulary.wiki_ref(topic) }
+    first = v.upsert(@store, type: "wiki", ref: wiki_ref.call("alpha beta"), title: "alpha beta", body: "one")
+    second = v.upsert(@store, type: "wiki", ref: wiki_ref.call("alpha-beta"), title: "alpha-beta", body: "two")
+    refute_equal first["id"], second["id"], "wiki refs must not collapse distinct topics"
+
+    replay = v.upsert(@store, type: "wiki", ref: wiki_ref.call("alpha-beta"), title: "alpha-beta", body: "two")
+    assert_equal second["id"], replay["id"], "replay must land on the same sibling ref"
+    assert replay["skipped"]
+  end
+
   # Issue #1038: unknown recall scopes are a caller error, not a reason to
   # tell the caller to record the knowledge. Empty/nil still default.
   def test_recall_rejects_unknown_types_and_names_searchable_types
