@@ -7,7 +7,10 @@ require_relative "../test_helper"
 # repeated futile calls once enabled.
 class TestToolCircuitBreaker < Minitest::Test
   def setup
-    @breaker = Rubik::Orchestrator::ToolCircuitBreaker.new(threshold: 3, cooldown_seconds: 0.05)
+    # A 1s cooldown keeps the 10-thread race below well inside one window;
+    # 0.05s let late-scheduled threads legitimately hit the wedged-probe
+    # recovery branch and return more than one true (release-gate flake).
+    @breaker = Rubik::Orchestrator::ToolCircuitBreaker.new(threshold: 3, cooldown_seconds: 1.0)
   end
 
   def test_starts_closed_and_opens_after_consecutive_failures
@@ -86,7 +89,7 @@ class TestToolCircuitBreaker < Minitest::Test
     # that the concurrent race below is about. The canary's opened_at is
     # never earlier than web's, so canary-ready implies web-ready.
     3.times { @breaker.record_failure("probe-canary") }
-    assert wait_until(2.0) { @breaker.allow?("probe-canary") },
+    assert wait_until(5.0) { @breaker.allow?("probe-canary") },
            "canary cooldown elapsed -> web's cooldown is likewise elapsed"
 
     results = []
