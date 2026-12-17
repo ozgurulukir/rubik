@@ -1,5 +1,8 @@
 # frozen_string_literal: true
 
+require_relative "approval_broker"
+require_relative "errors"
+
 module Rubik
   module Security
     # Situation-specific prose for a blocked command. The evidence and the
@@ -10,8 +13,9 @@ module Rubik
     #
     # Contract for every variant: the FIRST line starts with the literal
     # "Security blocked:" and stays single-line (StepExecutor::ERROR_PREFIXES
-    # classifies by start_with?; the REPL/UI formatters collapse to the first
-    # line plus the first "!allow-cmd|!allow-dir" line they can regex out).
+    # classifies by start_with?). The REPL/UI formatters collapse to that
+    # first line and append the structured hint from #hint — carried on
+    # Tools::Result.metadata, never regex-scraped out of the prose.
     module BlockedGuidance
       # Render caps for the multi-segment variant: how many dangerous
       # segments and passed siblings to list, and how long the collapsed
@@ -19,6 +23,26 @@ module Rubik
       SEGMENT_HINT_LIMIT = 5
       SAFE_SEGMENT_LIMIT = 8
       BLOCKED_PREVIEW_CAP = 80
+
+      # Structured, copy-pasteable remediation hint for the denial. Derived
+      # ONLY from the error's capability/broker_eligible fields (issue #1001)
+      # — no message regex, no guessing which valve the prose happens to
+      # mention. Unknown-class blocks are broker-reachable; dangerous blocks
+      # are not, EXCEPT via a ward-checked exact envelope entry (the same
+      # criteria ApprovalBroker#dangerous_exact_match applies). nil when the
+      # payload has no capability, i.e. no honest operator valve to name.
+      def self.hint(err)
+        capability = err.respond_to?(:capability) ? err.capability : nil
+        return nil if capability.nil? || capability.to_s.empty?
+
+        cap = Rubik::Security.display_command(capability)
+        return nil if cap.empty?
+
+        eligible = err.respond_to?(:broker_eligible) ? err.broker_eligible : nil
+        broker_valve = eligible == true ||
+                       (eligible == false && Rubik::Security::ApprovalBroker.dangerous_exact_ward?(cap))
+        broker_valve ? %( !broker allow "#{cap}").strip : %( !allow-cmd add "#{cap}").strip
+      end
 
       # The operator-facing allowlist syntax is always a copy-pasteable
       # one-liner: `!allow-cmd add "<command>"`.

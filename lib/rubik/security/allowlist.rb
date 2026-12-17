@@ -110,6 +110,12 @@ module Rubik
                              "[Allowlist] ignoring malformed command allowlist entry #{snippet.inspect}: #{reason}")
       end
 
+      # Stored entries are argv token arrays; render one as the space-joined
+      # prefix humans and audit records expect (issue #1003).
+      def self.entry_text(entry)
+        entry.is_a?(Array) ? entry.join(" ") : entry.to_s
+      end
+
       private
 
       # Entries are shell-argv grammars; quoted and unquoted spellings share
@@ -189,6 +195,8 @@ module Rubik
         allowlist_match_argv?(argv)
       end
 
+      public
+
       # The single token-prefix matching home shared by the AST path
       # (#command_matches_allowlist?) and the raw Shellwords path
       # (#command_allowlisted_raw?) — two callers, one contract: an entry
@@ -199,9 +207,17 @@ module Rubik
       # context the parsed command no longer carries, so it is never
       # verifiable; the raw gate refuses the same commands.
       def allowlist_match_argv?(argv)
-        return false if Rubik::Security::Allowlist.escaped_argument?(argv)
+        !allowlist_match_entry(argv).nil?
+      end
 
-        @command_allowlist.any? do |entry|
+      # The matching entry (as authored) or nil. Split out of
+      # #allowlist_match_argv? (issue #1003) so the audit trail can name the
+      # exact prefix that opened the gate and the editor can warn about
+      # cross-valve redundancy — without changing the boolean verdict.
+      def allowlist_match_entry(argv)
+        return nil if Rubik::Security::Allowlist.escaped_argument?(argv)
+
+        @command_allowlist.find do |entry|
           next false if entry.length > argv.length
 
           entry.each_with_index.all? do |token, i|

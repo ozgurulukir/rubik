@@ -35,6 +35,21 @@ class TestBrokerReplCommand < Minitest::Test
     assert_equal [], @shell.config.fetch("security.auto_approve")
   end
 
+  # Issue #1002: deny mode saves the entry but the envelope has no effect
+  # until the operator switches to auto/allow — the editor must say so.
+  def test_add_in_deny_mode_notes_that_entry_has_no_effect
+    assert_equal "deny", @cfg.fetch("security.approval_mode")
+    @shell.execute_input('!broker allow "rubik_unlisted_probe --dry-run"')
+    assert_includes @out.string, "entry saved; approval_mode=deny → no effect until mode=auto/allow"
+    assert_equal ["rubik_unlisted_probe --dry-run"], @shell.config.fetch("security.auto_approve")
+  end
+
+  def test_add_in_auto_mode_has_no_deny_warning
+    @cfg.set("security.approval_mode", "auto")
+    @shell.execute_input('!broker allow "rubik_unlisted_probe --dry-run"')
+    refute_includes @out.string, "no effect until mode=auto/allow"
+  end
+
   def test_added_entry_takes_effect_on_guard_immediately_in_auto_mode
     @cfg.set("security.approval_mode", "auto")
     @shell.execute_input('!broker allow "rubik_unlisted_probe --dry-run"')
@@ -141,20 +156,18 @@ class TestBrokerReplCommand < Minitest::Test
     assert @shell.guard.verify_command_safety!("rubik_unlisted_probe --dry-run")
   end
 
-  def test_recalled_dangerous_capability_fires_the_typed_form_shape_warnings
+  # Issue #1002: an inline-code dangerous denial is broker-ineligible too —
+  # the bare shortcut must not retype it into the envelope editor.
+  def test_dangerous_inline_code_denial_is_not_recalled
     assert_raises(Rubik::Security::BlockedWriteError) do
       @shell.guard.verify_command_safety!("ruby -e 'puts 1'")
     end
 
     @shell.execute_input("!broker allow")
-    assert_includes @out.string, "Reusing last blocked capability: ruby -e 'puts 1'"
-    # Same advisory warnings as the typed add (see
-    # test_dangerous_inline_code_entry_warns_but_is_not_blocked) — recall is
-    # never a fast-path insert.
-    assert_includes @out.string, "matches only the exact capability string"
-    assert_includes @out.string, "this capability classifies dangerous"
-    assert_includes @out.string, "Added envelope entry: ruby -e 'puts 1'"
-    assert_equal ["ruby -e 'puts 1'"], @shell.config.fetch("security.auto_approve")
+    refute_includes @out.string, "Reusing last blocked capability"
+    assert_includes @out.string, "phase=dangerous"
+    assert_includes @out.string, "broker-ineligible"
+    assert_equal [], @shell.config.fetch("security.auto_approve")
   end
 
   def test_second_bare_broker_allow_after_recall_prints_usage_again
@@ -172,14 +185,19 @@ class TestBrokerReplCommand < Minitest::Test
     assert_equal ["rubik_unlisted_probe --dry-run"], @shell.config.fetch("security.auto_approve")
   end
 
-  def test_recalled_catastrophic_capability_is_vetoed
+  # Issue #1002: a dangerous denial is broker-ineligible — a bare
+  # `!broker allow` must not retype it into the envelope editor.
+  def test_dangerous_denial_is_not_recalled_by_bare_broker_allow
     assert_raises(Rubik::Security::BlockedWriteError) do
       @shell.guard.verify_command_safety!("rm -rf /")
     end
+    assert_equal :dangerous, @shell.guard.last_blocked_phase
+    assert_equal false, @shell.guard.last_blocked_broker_eligible
 
     @shell.execute_input("!broker allow")
-    assert_includes @out.string, "Reusing last blocked capability: rm -rf /"
-    assert_includes @out.string, "catastrophic destructive pattern"
+    refute_includes @out.string, "Reusing last blocked capability"
+    assert_includes @out.string, "phase=dangerous"
+    assert_includes @out.string, "broker-ineligible"
     assert_equal [], @shell.config.fetch("security.auto_approve")
   end
 
@@ -220,6 +238,7 @@ class TestBrokerReplCommand < Minitest::Test
   def test_broker_command_defaults_to_human_audience
     assert_equal :human, @shell.commands["broker"][:audience]
     assert_equal Rubik::REPL::Commands::Workspace::USAGE_BROKER, @shell.commands["broker"][:usage]
+    assert_includes Rubik::REPL::Commands::Workspace::USAGE_BROKER, 'explain "<command>"'
   end
 
   def test_show_prints_mode_and_both_keys
@@ -236,6 +255,14 @@ class TestBrokerReplCommand < Minitest::Test
     assert_includes @out.string, "Hint: unknown→envelope/allowlist; dangerous→allowlist or exact script envelope entry"
   end
 
+  def test_show_in_deny_mode_notes_that_envelope_has_no_effect
+    @cfg.set("security.approval_mode", "deny")
+    @cfg.set("security.auto_approve", ["rubik_unlisted_probe --dry-run"])
+
+    @shell.execute_input("!broker show")
+    assert_includes @out.string, "approval_mode=deny → no effect until mode=auto/allow"
+  end
+
   def test_show_aliases_list_and_status
     @cfg.set("security.auto_approve", ["rubik_unlisted_probe --dry-run"])
 
@@ -250,8 +277,18 @@ class TestBrokerReplCommand < Minitest::Test
   def test_unknown_subcommand_prints_usage_without_mutating
     @shell.execute_input('!broker bogus "rubik_unlisted_probe --dry-run"')
     assert_includes @out.string, "Unknown !broker subcommand 'bogus'"
-    assert_includes @out.string, "Usage: !broker"
+    assert_includes @out.string, Rubik::REPL::Commands::Workspace::USAGE_BROKER
     assert_equal [], @shell.config.fetch("security.auto_approve")
+  end
+
+  # Issue #1003: authoring in one valve warns (without blocking) when the
+  # other valve already admits the same capability.
+  def test_broker_allow_warns_when_allowlist_already_admits_entry
+    @cfg.set("security.command_allowlist", ["rubik_unlisted_probe"])
+    @shell.execute_input('!broker allow "rubik_unlisted_probe --dry-run"')
+
+    assert_includes @out.string, "already admitted by allowlist entry 'rubik_unlisted_probe'"
+    assert_equal ["rubik_unlisted_probe --dry-run"], @shell.config.fetch("security.auto_approve")
   end
 
   def test_remove_absent_entry_reports_not_in_envelope

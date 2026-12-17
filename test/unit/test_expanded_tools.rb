@@ -74,6 +74,23 @@ class TestExpandedTools < Minitest::Test
     assert_includes res, '!allow-cmd add "rm -rf /"'
   end
 
+  # Issue #1001: the copy-pasteable example rides as structured metadata
+  # (no regex scraping of the rendered text). A dangerous block whose
+  # capability passes the envelope ward criteria may name the broker valve;
+  # one that fails them must steer to !allow-cmd instead.
+  def test_run_command_denial_metadata_carries_structured_hint
+    tool = Rubik::Tools::RunCommandTool.new(guard: @guard, runner: @runner, root_dir: @temp_dir)
+
+    dangerous = tool.execute("command" => "rm -rf /")
+    assert_equal "authorization", dangerous.metadata["denied"]
+    assert_includes dangerous.metadata["remediation_hint"], '!broker allow "rm -rf /"'
+
+    wrapper = tool.execute("command" => 'bash -c "rm -rf /"')
+    hint = wrapper.metadata["remediation_hint"]
+    assert_includes hint, "!allow-cmd add"
+    refute_includes hint, "!broker allow", "a non-ward-checked dangerous capability must not steer to the envelope valve"
+  end
+
   # Safe-probe exemption: version/help-only probes of blocklisted binaries
   # pass the classifier and are audit-logged as `safe_probe` (Plan: safe-probe).
   def test_run_command_tool_passes_safe_probes

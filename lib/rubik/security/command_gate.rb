@@ -81,10 +81,14 @@ module Rubik
       # store cannot drift from the denial payload. Never persisted, never
       # surfaced to the agent — the bare `!broker allow` operator shortcut
       # reads it purely as a typing shortcut through the Guard facade.
-      attr_reader :last_blocked_capability
+      # Issue #1002: the originating phase and broker_eligible flag ride
+      # alongside so the shortcut can refuse a broker-ineligible denial.
+      attr_reader :last_blocked_capability, :last_blocked_phase, :last_blocked_broker_eligible
 
       def clear_last_blocked_capability!
         @last_blocked_capability = nil
+        @last_blocked_phase = nil
+        @last_blocked_broker_eligible = nil
       end
 
       def initialize(allowlist:, audit:, path_policy:, allow_safe_probes: true,
@@ -215,8 +219,15 @@ module Rubik
         verify_command_fallback_regex!(cmd_str)
       end
 
+      # Pure predicate shared with the `!broker explain` dry-run (issue
+      # #1004): same patterns, no audit and no raise. The live gate below
+      # remains the only place that records a catastrophic block.
+      def self.fallback_regex_match?(cmd_str)
+        DANGEROUS_COMMAND_PATTERNS.any? { |p| cmd_str.to_s.match?(p) }
+      end
+
       def verify_command_fallback_regex!(cmd_str)
-        return true unless DANGEROUS_COMMAND_PATTERNS.any? { |p| cmd_str.match?(p) }
+        return true unless self.class.fallback_regex_match?(cmd_str)
 
         @audit.log_audit("blocked_command", command: cmd_str, reason: "dangerous_pattern")
         raise BlockedWriteError.new(
@@ -392,9 +403,25 @@ module Rubik
       def operator_allowlist_pass?(ast, cmd_str)
         return false unless allowlisted_fail_closed(ast, cmd_str)
 
-        @audit.log_audit("allowed_command", command: cmd_str, reason: "operator_allowlist")
+        # Issue #1003: additive audit field naming the exact operator prefix
+        # that opened the gate — the broker admission path already records
+        # envelope_prefix; the allowlist path was silent about its entry.
+        # Fail-soft: enrichment must never turn an allow into a block.
+        prefix = allowlist_prefix_for(ast)
+        @audit.log_audit("allowed_command", command: cmd_str, reason: "operator_allowlist",
+                                            allowlist_prefix: Rubik::Security::Allowlist.entry_text(prefix))
         verify_command_fallback_regex!(cmd_str)
         true
+      end
+
+      def allowlist_prefix_for(ast)
+        argv = ast.respond_to?(:commands) ? ast.commands.to_a.first&.argv : nil
+        return nil if argv.nil? || argv.empty?
+
+        @allowlist.allowlist_match_entry(argv)
+      rescue StandardError => e
+        Rubik::Log.warn(:security, "[Guard] allowlist prefix audit lookup failed: #{e.class}: #{e.message}")
+        nil
       end
 
       # Report assembly delegates to Security::SegmentReport (#500), fail-soft
@@ -412,26 +439,42 @@ module Rubik
       # immediately beside each block raise site that carries capability:
       # (dangerous, unknown, approval-unavailable) so the store cannot drift
       # from the denial payload — it normalizes exactly like the field.
-      def record_last_blocked_capability!(cmd_str)
+      # Issue #1002: phase + eligibility travel with the capability so a
+      # bare `!broker allow` can tell a broker-reachable denial from one the
+      # envelope valve cannot reopen.
+      def record_last_blocked_capability!(cmd_str, phase:, broker_eligible:)
         @last_blocked_capability = ApprovalBroker.normalize_capability(cmd_str)
+        @last_blocked_phase = phase
+        @last_blocked_broker_eligible = broker_eligible
       end
 
       # Dangerous-classification block path: audit the block, then raise with
       # the blocked-segment guidance report attached.
       def block_dangerous_command!(ast, cmd_str, reason:, expression_reason:)
         report = dangerous_segment_report_or_nil(ast.commands)
-        record_last_blocked_capability!(cmd_str)
+        record_last_blocked_capability!(cmd_str, phase: :dangerous, broker_eligible: false)
         @audit.log_audit("blocked_command", command: cmd_str, reason: reason,
                                             dangerous_segments: segment_count(report))
         # probe_shape? (not safe_probe?): probes only reach this raise when
         # the exemption is disabled, so safe_probe? would be constantly
         # false and the variant-(a) probe guidance would be dead code.
+        capability = ApprovalBroker.normalize_capability(cmd_str)
+        example = display_command(capability)
+        # Only name the exact-envelope valve when the capability could pass
+        # its ward criteria — otherwise that suggestion would be a wrong
+        # valve, not a remedy (#1001).
+        envelope_clause = if ApprovalBroker.dangerous_exact_ward?(capability)
+                            ", or an exact auto_approve envelope entry naming this command: " \
+                              "'!broker allow \"#{example}\"' (auto/allow mode only)"
+                          else
+                            ""
+                          end
         raise BlockedWriteError.new(
           "Dangerous command execution blocked: #{display_command(cmd_str)} (reason: #{reason}) " \
           "This phase is not broker-reachable for envelope continuation: no auto_approve envelope entry can unblock it " \
           "unless it exactly names this command (with a script path). Only the operator can admit this, if it is " \
-          "allowlistable: '!allow-cmd add \"<script> <args>\"' (a narrow, multi-token prefix — bare interpreter " \
-          "tokens are refused), or an exact auto_approve envelope entry naming this command. Report the command " \
+          "allowlistable: '!allow-cmd add \"#{example}\"' (a narrow, multi-token prefix — bare interpreter " \
+          "tokens are refused)#{envelope_clause}. Report the command " \
           "in your response and stop retrying; the agent itself cannot run these commands.",
           kind: :dangerous_command,
           blocked_command: display_command(cmd_str),
@@ -443,7 +486,7 @@ module Rubik
           # script admission is a separate narrow path, not broker
           # eligibility); capability carries the exact string an operator
           # would author (#853b).
-          capability: ApprovalBroker.normalize_capability(cmd_str),
+          capability: capability,
           broker_eligible: false
         )
       end
@@ -538,7 +581,7 @@ module Rubik
       end
 
       def block_unknown_command!(cmd_str)
-        record_last_blocked_capability!(cmd_str)
+        record_last_blocked_capability!(cmd_str, phase: :unknown, broker_eligible: true)
         @audit.log_audit("blocked_command", command: cmd_str, reason: "unknown_command")
         raise BlockedWriteError.new(
           "Unknown command execution blocked (fail-closed): #{display_command(cmd_str)}. The binary is not in the " \
@@ -561,7 +604,7 @@ module Rubik
       # Guidance names only operator-side remedies (the agent must surface the
       # request, never run them) and the audit keeps the block on record.
       def block_approval_unavailable!(cmd_str)
-        record_last_blocked_capability!(cmd_str)
+        record_last_blocked_capability!(cmd_str, phase: :approval_unavailable, broker_eligible: true)
         @audit.log_audit("blocked_command", command: cmd_str, reason: "approval_unavailable")
         raise BlockedWriteError.new(
           "Unknown command execution blocked (fail-closed): #{display_command(cmd_str)}. The binary is not in the " \
