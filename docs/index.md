@@ -31,7 +31,7 @@ Information-oriented technical descriptions, syntax catalogs, and specifications
 - [Ruby API](reference/api.md) — embed Rubik in a Ruby application.
 - [REPL commands](reference/commands.md) — command syntax and behavior.
 - [Environment variables](reference/environment.md) — variables read by Rubik.
-- [Built-in tools](../TOOLS.md) — generated tool catalog (currently written in Turkish).
+- [Built-in tools](../TOOLS.md) — generated tool catalog (currently written in Turkish), including the `vakanuvis` chronicler (recall / record / forget / digest / topics / digest_status).
 
 ## Explanations
 

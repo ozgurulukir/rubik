@@ -181,6 +181,17 @@ module Rubik
         "subagents.vakanuvis.auto_digest" => { type: :boolean },
         "subagents.vakanuvis.root_turns" => { type: :boolean },
         "subagents.vakanuvis.orientation" => { type: :boolean },
+        # Issue #1040: the non-boolean vakanuvis knobs were untyped, so a typo
+        # like retention "purg" silently degraded to supersede at the consumer
+        # and a zero queue/budget survived the write boundary. Typed bounds
+        # keep the write boundary honest; the harness reads them once at boot.
+        "subagents.vakanuvis.max_steps" => { type: :integer, min: 1, max: 1000 },
+        "subagents.vakanuvis.flush_events" => { type: :integer, min: 1, max: 1_000_000 },
+        "subagents.vakanuvis.max_digest_jobs" => { type: :integer, min: 1, max: 100_000 },
+        "subagents.vakanuvis.orientation_max_topics" => { type: :integer, min: 1, max: 1000 },
+        "subagents.vakanuvis.max_queue" => { type: :integer, min: 1, max: 100_000 },
+        "subagents.vakanuvis.retention" => { type: :enum, allowed: ["supersede", "purge"] },
+        "subagents.vakanuvis.model" => { type: :string, nullable: true },
         "subagents.pruner.enabled" => { type: :boolean },
         "goal.ledger.enabled" => { type: :boolean },
         "goal.ledger.verify" => { type: :boolean },

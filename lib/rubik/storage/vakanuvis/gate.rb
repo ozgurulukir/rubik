@@ -35,6 +35,8 @@ module Rubik
             @lease_deadlines = {}
             @dropped = 0 # jobs retired after the attempt cap / lease expiry
             @dropped_events = 0 # harness-side event losses reported for metrics
+            @outcomes = Hash.new(0) # spawned/compiled/rejected counters (issue #1041)
+            @footprint = Footprint.new # incremental compile-footprint cache (issue #1044)
             @clock = clock || -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) }
             @lease_ttl = (lease_ttl || DEFAULT_LEASE_TTL).to_f
             @lock = Mutex.new
@@ -117,7 +119,10 @@ module Rubik
               # Beklenmedik outcome — yanlış "schema ret" etiketi yerine gerçek değeri yaz.
               Vakanuvis.log_via(@dmesg, :warn, "distiller ended with unexpected outcome=#{outcome.inspect} — dropped, store untouched")
             end
-            @lock.synchronize { @digest_targets.delete(job[:target]) } unless [:incomplete, :crashed].include?(outcome)
+            @lock.synchronize do
+              @digest_targets.delete(job[:target]) unless [:incomplete, :crashed].include?(outcome)
+              @outcomes[outcome] += 1
+            end
             outcome
           end
 
@@ -154,6 +159,15 @@ module Rubik
             @lock.synchronize { @dropped_events += count.to_i }
           end
 
+          # Structured observability snapshot (issue #1041); receipts stay byte-stable.
+          def metrics
+            targets = job_targets
+            @lock.synchronize do
+              { queued: targets[:queued].size, in_flight: targets[:in_flight].size, dropped: @dropped, dropped_events: @dropped_events,
+                spawned: @outcomes[:spawned], compiled: @outcomes[:compiled], rejected: @outcomes[:rejected] }
+            end
+          end
+
           # Başarılı derlemede ayak izi snapshot'lanır; sonraki flush ancak YENİ kalıcı içerikte doğar.
           # Snapshot patlarsa sayfa yazılmıştır: gate kirli kalır (ekonomi kaybı, doğruluk değil).
           def mark_compiled!
@@ -184,6 +198,7 @@ module Rubik
                   max_steps: @max_steps, model: @model || "inherit"
                 )
                 confirm(inst.id, job)
+                @outcomes[:spawned] += 1
                 Vakanuvis.log_via(@dmesg, :info, "distiller spawned for #{DistillGate.job_description(job)}")
                 inst
               rescue StandardError => e
@@ -285,22 +300,7 @@ module Rubik
             @lock.synchronize { @compile_footprint.nil? || @compile_footprint != footprint }
           end
 
-          # Kalıcı içerik ayak izi: sabit id + hash + durum; annal turn satırları ve kesme işareti ayıklanır.
-          def footprint
-            ["memory", "wiki", "note"].flat_map do |type|
-              @store.list(type: type).sort_by(&:id).map do |summary|
-                record = @store.get(type: type, id: summary.id)
-                next [type, summary.id, nil] unless record
-
-                hash = record["hash"]
-                if type == "note" && (Vocabulary::ANNAL_TAGS - Array(record["tags"])).empty?
-                  body = record["body"].to_s.lines.grep_v(/\A- \[\d+\] turn .*\(event=turn\.\d+\.[^)]*\)\s*\z/).reject { |l| l.strip == AnnalWriter::TRIM_MARKER }.join.rstrip
-                  hash = Digest::SHA256.hexdigest([record["title"], body, record["tags"], record["links"]].to_json)
-                end
-                [type, summary.id, hash, record["status"]]
-              end
-            end
-          end
+          def footprint = @footprint.compute(@store)
 
           # Kaynak disiplini (v2 §4-V4): yalnız status=completed transcript'ler, kronikçi etiketlileri hariç.
           # En yeni N satır (updated_at, row) — deterministik sıra.

@@ -125,13 +125,29 @@ module Rubik
         def append(store, ref:, title:, tags: Vocabulary::ANNAL_TAGS, links: {}, lines: [])
           existing = store.get(type: "note", id: ref)
           body = existing ? existing["body"].to_s : ""
-          settled = body.lines.map(&:rstrip)
-          fresh = lines.reject { |key, _line| settled.any? { |l| l.end_with?("(event=#{key})") } }
+          settled_keys = dedup_keys(body)
+          fresh = lines.reject { |key, _line| settled_keys.include?(key.to_s) }
           return existing if existing && fresh.empty?
 
           merged = ([body] + fresh.map { |_key, line| line }).reject { |l| l.to_s.strip.empty? }.join("\n")
           Vakanuvis.upsert(store, type: "note", ref: ref, title: title, body: capped_body(merged),
                                   tags: tags, links: links, status: Vocabulary::STATUS_ACTIVE)
+        end
+
+        # One O(n) pass over the loaded body yields an O(1)-membership key set.
+        # Rebuilt from the freshly read body on every append, so an external
+        # edit or a cap trim invalidates it naturally — no stale cache. The
+        # suffix scan mirrors end_with?("(event=KEY)") exactly: free-text
+        # fields may carry the marker earlier, only the trailing one counts.
+        def dedup_keys(body)
+          marker = "(event="
+          body.lines.each_with_object(Set.new) do |line, keys|
+            stripped = line.rstrip
+            next unless stripped.end_with?(")")
+
+            start = stripped.rindex(marker)
+            keys << stripped[(start + marker.length)...-1] if start
+          end
         end
 
         # Keep the LAST lines under MAX_BODY_LINES; the marker heads the note.

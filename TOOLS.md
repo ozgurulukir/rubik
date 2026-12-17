@@ -334,7 +334,43 @@ Her araç açık bir risk seviyesine (`:read`, `:write`, `:execute`) ve Elm-tarz
 
 ---
 
-### 9. Depo Okuma / Ekrana-Bas Aracı (`show_file`)
+### 9. Kronikçi Masası (`vakanuvis`)
+
+#### `vakanuvis`
+- **Diğer Adları:** `chronicler`
+- **Açıklama:** Arka plan kronikçisinin talep düzlemi — altı eylemin hepsi `Vakanuvis::Harness`'e delege olur. Yalnız kök/maestro düzleminde görünür (subagent kayıtlarına kopyalanmaz); `REQUIRES` koeksekti karşılanmadığında (kapalı config, store yok veya test zırhı: `RUBIK_TEST=1` ve `RUBIK_VAKANUIS_FORCE` yok) şemalardan gizlenir. Notlar (`annal.*`) kanıt katmanı, memory kartları (`mem.*`) varsayılan olarak recall edilen kalıcı sonuçlardır.
+- **Risk Seviyesi:** `:write` (root_only, `write_grant: false`, maestro tarafından doğrudan çalıştırılabilir)
+- **Parametreler:**
+  - `action` *(string, optional)*: İşlem — `recall` (varsayılan), `record`, `forget`, `digest`, `topics`, `digest_status`.
+  - `query` *(string)*: `recall` / `digest` için bilgi sorgusu. Recall kelime-AND'dir: 2-3 çekirdek terim kullanın (her boşlukla ayrılan terim gövdede birebir geçmeli); boş sonuçta diğer dilden eşanlamlılarla deneyin.
+  - `types` *(array of `memory` | `wiki` | `note`, optional)*: `recall` arama kapsamları (varsayılan `memory` + `wiki`).
+  - `topic` *(string)*: `record` için kart konusu — `mem.<topic-slug>` ref'i mint eder (konuya göre upsert).
+  - `body` *(string)*: `record` için kart gövdesi (markdown; mümkünse `Keywords:` satırıyla bitirin — 5-10 TR+EN eşanlamlı; yoksa yazım anında gövdeden otomatik çıkarılır).
+  - `tags` *(array veya virgüllü string, optional)*: `record` için recall etiketleri (gövde gibi aranır; kronikçi sözlüğüyle birleşir).
+  - `links` *(object, optional)*: `record` için çapraz referanslar, örn. `{"goal": "goal.1.<hash16>"}`.
+  - `ref` *(string)*: `forget` için emekli edilecek `mem.*` kartı veya not (`annal.*`) ref'i — ya da id.
+- **Eylemler:**
+  - **`recall`** — Deterministik (LLM'siz) özet: memory + wiki üzerinde kelime-AND arama, `rubik://` kaynak linkleriyle döner. Görev başında ve compaction sonrası sorulmalı.
+  - **`record`** — Kalıcı bilgiyi `mem.<slug>` kartına yazar; memory yazımının TEK yoludur (ref minting, upsert, supersede ücretsiz). Çıktı `Recorded '<ref>': stored (version N)` + URI + geri çağırma ipucu taşır; `Keywords:` satırı yoksa uyarı düşer.
+  - **`forget`** — Kartı ya da notu emekli eder: `retention: supersede` (varsayılan — status + iz linki kalır) veya `retention: purge` (sert silme). Bulunamazsa dürüst "Nothing to forget" döner.
+  - **`digest`** — Hedefli wiki derlemesini asenkron kuyruklar, deterministik makbuz döner (LLM bekletmez). Aynı hedef tekrar gönderilirse "already queued", kapasite (`max_digest_jobs`) dolarsa "not accepted", `wiki.home` korunmalı hedef ise "reserved" makbuzu döner.
+  - **`topics`** — Kayıtlı memory konularını `[ref, row]` sırasıyla listeler (soğuk başlangıç / yönelim için).
+  - **`digest_status`** — İş kuyruğu görünürlüğü: kuyrukta/uçuşta kaç iş olduğunu ve en fazla 10 hedefi (+N fazlası) gösterir; düşen olay/ iş sayaçları yalnızca kayıp varsa görünür.
+- **Örnek Çağrılar:**
+  ```json
+  { "action": "record", "topic": "gateway retry", "body": "429/503 -> 2s, 4s, 8s (max 5).\nKeywords: gateway retry backoff 429" }
+  ```
+  ```json
+  { "action": "recall", "query": "gateway retry backoff", "types": ["memory", "wiki"] }
+  ```
+  ```json
+  { "action": "digest", "query": "gateway retry policy" }
+  ```
+- **Yapılandırma:** `subagents.vakanuvis.*` (bkz. [configuration guide](docs/how-to/configuration.md)) — `enabled`, `distiller`, `auto_digest`, `max_steps`, `flush_events`, `max_digest_jobs`, `model`, `retention`, `root_turns`, `orientation`, `orientation_max_topics`. Harness çoğunu kurulumda bir kez okur (boot-time); `orientation_max_topics` her enjeksiyonda canlı okunur.
+
+---
+
+### 10. Depo Okuma / Ekrana-Bas Aracı (`show_file`)
 
 #### `show_file`
 - **Diğer Adları:** `show`
