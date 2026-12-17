@@ -361,6 +361,49 @@ class TestConnectWizard < Minitest::Test
     assert_empty ui.printed
   end
 
+  # Issue #1025: a Ctrl-C raised inside a spinner bypasses PromptUI's
+  # sentinel funnel (the spinner only guarantees spin.stop). Wizard#run must
+  # still finish_abort so the cancellation notice and notes survive.
+  def test_interrupt_inside_catalog_spinner_is_reported_as_cancelled
+    ui = ScriptedConnectPrompt.new([])
+    ui.define_singleton_method(:spinner) { |_message, &_block| raise Interrupt }
+
+    res = wizard(ui).run
+
+    refute res[:ok]
+    assert_equal :cancelled, res[:reason]
+    assert_empty res[:notes]
+    assert_nil @config.provider_spec("openai")
+    assert(ui.printed.any? { |l| l.include?("nothing was written") })
+  end
+
+  def test_interrupt_inside_validation_spinner_keeps_earlier_notes
+    ui = ScriptedConnectPrompt.new([
+                                     pick("OpenAI"),
+                                     accept_default,
+                                     pick("No"),
+                                     pick("API key"),
+                                     literal("some-key") # secret before the validation spinner
+                                   ])
+    spinner_calls = 0
+    ui.define_singleton_method(:spinner) do |_message, &block|
+      spinner_calls += 1
+      raise Interrupt if spinner_calls == 2 # first spinner fetched the catalog
+
+      block.call
+    end
+    wiz = Rubik::Connect::Wizard.new(config: @config, ui: ui, io: @out_io, scope: :global,
+                                     catalog_loader: -> { { catalog: {}, source: :none } }, probe: @probe)
+
+    res = wiz.run
+
+    refute res[:ok]
+    assert_equal :cancelled, res[:reason]
+    assert_includes res[:notes], "catalog unavailable — manual mode"
+    assert_nil @config.provider_spec("openai")
+    assert(ui.printed.any? { |l| l.include?("nothing was written") })
+  end
+
   # ── scope + write failure ────────────────────────────────────────────
 
   def test_project_scope_write_refused_by_secret_policy

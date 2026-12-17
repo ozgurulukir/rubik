@@ -64,6 +64,17 @@ module Rubik
       def run
         return { ok: false, reason: :non_interactive, error: nil, provider: nil, notes: [] } unless @ui.interactive?
 
+        run_flow
+      rescue Interrupt
+        # Ctrl-C inside a spinner bypasses PromptUI's sentinel funnel (the
+        # spinner only guarantees spin.stop). Route both prompt-path and
+        # spinner-path interrupts through the same honest cleanup.
+        finish_abort(:cancelled)
+      end
+
+      private
+
+      def run_flow
         render_header
         load_catalog
         plan = select_provider
@@ -79,8 +90,6 @@ module Rubik
 
         commit(plan)
       end
-
-      private
 
       def finish_abort(reason)
         @ui.puts @ui.paint("Wizard cancelled — nothing was written.", :dim)

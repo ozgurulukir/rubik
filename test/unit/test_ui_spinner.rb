@@ -4,11 +4,20 @@ require_relative "../test_helper"
 require_relative "test_ui_capability"
 
 class TestUISpinner < Minitest::Test
+  # A TTY with a deliberately narrow window so message truncation is visible.
+  class NarrowTTYIO < FakeTTYIO
+    def winsize
+      [30, 12]
+    end
+  end
+
   def setup
     @tmp_dirs = []
+    @env_snapshot = snapshot_env("REDUCE_MOTION")
   end
 
   def teardown
+    restore_env(@env_snapshot)
     @tmp_dirs.each { |d| FileUtils.rm_rf(d) }
   end
 
@@ -147,5 +156,45 @@ class TestUISpinner < Minitest::Test
                  "refresh_ui! must swap services without growing Omega"
   ensure
     shell&.stop
+  end
+
+  # Issue #1023: one tty-spinner frame clears one line, so an over-wide
+  # message must be fitted to the terminal before it reaches the renderer.
+  def test_updated_message_is_truncated_to_terminal_width
+    io = NarrowTTYIO.new
+    spinner = Rubik::UI::Spinner.new(io, Rubik::UI::Theme.new(enabled: false))
+    message = spinner.send(:fitted_message, "Thinking [1/40] · 5s (ctrl+c: interrupt)")
+
+    assert_operator Rubik::UI::Frame.display_width(message), :<=, Rubik::UI::Frame.width(io) - 2
+    assert_includes message, Rubik::UI::Theme.new(enabled: false).glyph(:ellipsis)
+  end
+
+  # Issue #1023: REDUCE_MOTION opts into a static single line — no thread,
+  # no animation, no ctrl+c suffix that belongs to the animated tick.
+  def test_reduce_motion_prints_one_static_line_without_a_thread
+    ENV["REDUCE_MOTION"] = "1"
+    io = FakeTTYIO.new
+    spinner = Rubik::UI::Spinner.new(io, Rubik::UI::Theme.new(enabled: false))
+
+    spinner.start(step: 1, max_steps: 10)
+
+    refute spinner.spinning?, "static mode must not start a spin thread"
+    assert_equal 1, io.string.lines.size
+    assert_includes io.string, "Thinking"
+    refute_includes io.string, "ctrl+c"
+  ensure
+    spinner&.stop
+  end
+
+  def test_reduce_motion_falsey_value_keeps_animated_mode
+    ENV["REDUCE_MOTION"] = "0"
+    io = FakeTTYIO.new
+    spinner = Rubik::UI::Spinner.new(io, Rubik::UI::Theme.new(enabled: false))
+
+    refute spinner.send(:reduced_motion?)
+    spinner.start(step: 1, max_steps: 10)
+    assert spinner.spinning?
+  ensure
+    spinner&.stop
   end
 end

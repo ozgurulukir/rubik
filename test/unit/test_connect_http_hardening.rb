@@ -98,6 +98,53 @@ class TestConnectHttpHardening < Minitest::Test
     end
   end
 
+  # A response whose read_body yields chunks without sleeping; the injected
+  # clock advances per call so the total-deadline path is deterministic.
+  class ChunkedResponse
+    attr_reader :code, :body
+
+    def initialize(code, chunks, headers = {})
+      @code = code
+      @body = nil # read_body is the source; #body only satisfies the transport guard
+      @chunks = chunks
+      @headers = headers
+    end
+
+    def read_body(&)
+      @chunks.each(&)
+    end
+
+    def [](name)
+      @headers[name]
+    end
+
+    def to_hash
+      @headers.transform_values { |value| Array(value) }
+    end
+  end
+
+  class RecordingHttp
+    attr_reader :read_timeouts
+
+    def initialize(responses)
+      @responses = responses
+      @read_timeouts = []
+    end
+
+    def use_ssl=(_value); end
+    def open_timeout=(_value); end
+
+    def read_timeout=(value)
+      @read_timeouts << value
+    end
+
+    def request(_req)
+      response = @responses.shift
+      yield response if block_given?
+      response
+    end
+  end
+
   def test_get_json_reads_body_with_real_net_http_block_semantics
     response = BlockStyleResponse.new("200", ['{"ok":true}'])
     Net::HTTP.stub(:new, ->(_host, _port) { BlockStyleHttp.new([response]) }) do
@@ -189,5 +236,63 @@ class TestConnectHttpHardening < Minitest::Test
 
     refute result[:ok]
     assert_equal 1, calls
+  end
+
+  # Issue #1024: a slow-drip body (read_timeout resets per chunk) used to
+  # hold the wizard open indefinitely. One shared monotonic budget stops it.
+  def test_slow_drip_body_is_bounded_by_the_total_deadline
+    ticks = 0
+    clock = lambda do
+      ticks += 1
+      ticks * 0.1
+    end
+    chunks = Array.new(20) { "x" }
+
+    result = Rubik::Connect::Http.get_json(
+      "https://gw.example.com/v1/models",
+      fetcher: ->(_uri) { ChunkedResponse.new("200", chunks) },
+      total_timeout: 0.15,
+      clock: clock
+    )
+
+    refute result[:ok]
+    assert_equal :unreachable, result[:reason]
+    assert_equal "timeout", result[:error]
+    assert_operator ticks, :<, 20, "must stop reading before consuming all chunks"
+  end
+
+  def test_redirect_chain_shares_one_total_deadline
+    calls = 0
+    ticks = 0
+    clock = lambda do
+      ticks += 1
+      ticks * 0.1
+    end
+    fetcher = lambda do |_uri|
+      calls += 1
+      ChunkedResponse.new("302", [], { "location" => "https://gw.example.com/next" })
+    end
+
+    result = Rubik::Connect::Http.get_json(
+      "https://gw.example.com/v1/models",
+      fetcher: fetcher, total_timeout: 0.25, clock: clock
+    )
+
+    refute result[:ok]
+    assert_equal :unreachable, result[:reason]
+    assert_equal "timeout", result[:error]
+    assert_operator calls, :<, 4, "deadline must stop the chain before the redirect cap"
+  end
+
+  def test_real_net_http_read_timeout_is_clamped_to_remaining_budget
+    fake = RecordingHttp.new([FakeResponse.new("200", '{"ok":true}', {})])
+    Net::HTTP.stub(:new, ->(_host, _port) { fake }) do
+      result = Rubik::Connect::Http.get_json(
+        "https://gw.example.com/v1/models", timeout: 10, deadline: 3.0, clock: -> { 1.0 }
+      )
+
+      assert result[:ok]
+      assert_equal 2.0, fake.read_timeouts.first
+    end
   end
 end
