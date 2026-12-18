@@ -25,14 +25,23 @@ module Rubik
       SAFE_SEGMENT_LIMIT = 8
       BLOCKED_PREVIEW_CAP = 80
 
+      # The gate's catastrophic verdict on the RAW command, carried on the
+      # error by every command-gate raise site (#1059). Guidance must read
+      # this instead of re-running the predicate on capability (whitespace
+      # collapsed) or blocked_command (control chars escaped): both are
+      # lossy and can miss a newline-anchored catastrophic pattern.
+      def self.catastrophic?(err)
+        err.respond_to?(:catastrophic) ? err.catastrophic == true : false
+      end
+
       # Structured, copy-pasteable remediation hint for the denial. Derived
       # ONLY from the error's capability/broker_eligible fields (issue #1001)
       # — no message regex, no guessing which valve the prose happens to
       # mention. Unknown-class blocks are broker-reachable; dangerous blocks
       # are not, EXCEPT via a ward-checked exact envelope entry (the same
       # criteria ApprovalBroker#dangerous_exact_match applies). nil when the
-      # payload has no capability, or when the catastrophic fallback regex
-      # matches — no honest operator valve exists for either case.
+      # payload has no capability, or when the gate's raw-command catastrophic
+      # verdict is set — no honest operator valve exists for either case.
       def self.hint(err)
         capability = err.respond_to?(:capability) ? err.capability : nil
         return nil if capability.nil? || capability.to_s.empty?
@@ -42,9 +51,16 @@ module Rubik
 
         # A catastrophic fallback-regex hit has NO admitting valve: the regex
         # re-runs after every allowlist/envelope admission, so neither
-        # !broker allow nor !allow-cmd add could ever open the gate. Naming a
-        # valve here would promise a remedy that cannot work (#1047).
-        return nil if Rubik::Security::CommandGate.fallback_regex_match?(capability)
+        # !broker allow nor !allow-cmd add could ever open the gate. Read the
+        # verdict carried from the raw command, not a re-check on the lossy
+        # capability (#1047, #1059). The capability re-check stays as a
+        # belt-and-suspenders guard for hand-built errors whose verdict was
+        # never carried (catastrophic=nil) and for the normalized-capability
+        # case (./shutdown now -> "shutdown now"): CatastrophicVeto refuses
+        # an entry naming the capability, so a hint copied from it could
+        # never be admitted. cap is already display-scrubbed above, so this
+        # cannot raise on invalid encodings the raw capability might carry.
+        return nil if catastrophic?(err) || Rubik::Security::CommandGate.fallback_regex_match?(cap)
 
         eligible = err.respond_to?(:broker_eligible) ? err.broker_eligible : nil
         broker_valve = eligible == true ||
@@ -66,6 +82,15 @@ module Rubik
         ]
       end
 
+      # Operator-side tail shared by the two unknown-class branches. A
+      # catastrophic verdict has no admitting valve, so it gets the no-valve
+      # steer instead of the prompt line and `!allow-cmd` entry (#1059).
+      def self.unknown_class_tail(quoted, catastrophic, prompt)
+        return catastrophic_steer_lines if catastrophic
+
+        [prompt, "  !allow-cmd add #{quoted}"]
+      end
+
       # The operator-facing allowlist syntax is always a copy-pasteable
       # one-liner: `!allow-cmd add "<command>"`.
       def self.render(err)
@@ -79,6 +104,7 @@ module Rubik
         # escape control chars even if a raise site forgets to.
         message = Rubik::Security.display_command(err.message)
         structural = cmd || rule
+        catastrophic = catastrophic?(err)
 
         lines = if kind == :chdir_outside_root
                   # Sandbox path fence: the working gate is !allow-dir, not
@@ -104,19 +130,18 @@ module Rubik
                   [
                     "Security blocked: #{message}",
                     "The binary is not in the command database, so its effects could not be classified.",
-                    "If genuinely required and safe, the operator can allowlist it once:",
-                    "  !allow-cmd add #{quoted}"
+                    *unknown_class_tail(quoted, catastrophic, "If genuinely required and safe, the operator can allowlist it once:")
                   ]
                 elsif kind == :approval_unavailable
                   # Issue #805: same fail-closed unknown verdict, but this
                   # session has no interactive approval channel — nobody could
                   # be asked. Guidance stays operator-side; the requester can
-                  # only surface the request.
+                  # only surface the request. A catastrophic hit here (e.g. a
+                  # fork bomb in deny mode) has no admitting valve (#1059).
                   [
                     "Security blocked: #{message}",
                     "No interactive operator approval is available in this session, so nobody could be asked.",
-                    "If genuinely required and safe, ask the operator to allowlist it once:",
-                    "  !allow-cmd add #{quoted}"
+                    *unknown_class_tail(quoted, catastrophic, "If genuinely required and safe, ask the operator to allowlist it once:")
                   ]
                 elsif kind == :classifier_error
                   # AST walk crashed (fail-closed): the command was never
@@ -130,22 +155,26 @@ module Rubik
                   ]
                 elsif kind == :parse_ambiguous
                   # Tree-sitter reported syntax errors: a partial verdict is
-                  # not a verdict — the command was blocked unparsed.
+                  # not a verdict — the command was blocked unparsed. A
+                  # catastrophic verdict has no admitting valve, so it gets
+                  # the no-valve steer instead of the !allow-cmd entry (#1059).
                   [
                     "Security blocked: #{message}",
                     "The command AST could not be fully parsed (tree-sitter syntax error), so the command was not classified.",
-                    "If genuinely required and safe, the operator can allowlist it once:",
-                    "  !allow-cmd add #{quoted}"
+                    *unknown_class_tail(quoted, catastrophic, "If genuinely required and safe, the operator can allowlist it once:")
                   ]
                 elsif cmd && err.respond_to?(:probe_like) && err.probe_like
                   # Probe branch first: `python3 --version` is probe-shaped and
                   # must not be hijacked by the text-munging variant below.
+                  # Reachable with a catastrophic verdict when the safe-probe
+                  # exemption is disabled (e.g. `halt -h`): no valve can admit
+                  # it, so it gets the no-valve steer instead (#1059).
                   [
                     "Security blocked: `#{cmd}` is blocklisted by the base rule for shell interpreters, even for version checks.",
-                    "This looks like a safe read-only probe. If intended, the operator can allowlist it once:",
-                    "  !allow-cmd add #{quoted}"
+                    *unknown_class_tail(quoted, catastrophic,
+                                        "This looks like a safe read-only probe. If intended, the operator can allowlist it once:")
                   ]
-                elsif (segment_lines = dangerous_segment_lines(err, cmd))
+                elsif (segment_lines = dangerous_segment_lines(err, cmd, catastrophic))
                   segment_lines
                 elsif (expression_lines = expression_elevation_lines(err, cmd))
                   expression_lines
@@ -172,8 +201,8 @@ module Rubik
                   exact_cmd = capability || cmd
                   # A catastrophic fallback-regex hit has no admitting valve:
                   # the regex re-runs after every allowlist/envelope admission
-                  # (#1047). Name no valve here — steer to restructuring.
-                  catastrophic = Rubik::Security::CommandGate.fallback_regex_match?(exact_cmd)
+                  # (#1047). Read the verdict carried from the raw command
+                  # instead of re-checking the lossy capability (#1059).
                   steer_lines = if catastrophic
                                   catastrophic_steer_lines
                                 else
@@ -204,12 +233,16 @@ module Rubik
                     "Report the command to the operator and stop retrying; the agent itself cannot run it."
                   ]
                 elsif text_munging?(cmd)
+                  # Reached for catastrophic text-munging commands because the
+                  # dangerous branch above guards `!text_munging?(cmd)`. The
+                  # native-tools steer still applies, but a catastrophic
+                  # verdict has no admitting valve, so it gets the no-valve
+                  # steer instead of the !allow-cmd entry (#1059).
                   [
                     "Security blocked: shell text-munging is not allowed for file edits.",
                     "Use the native tools instead: read_file → replace_file_content / write_file,",
                     "then verify with lsp_diagnostics or run_tests.",
-                    "If genuinely required, the operator can allowlist the exact command:",
-                    "  !allow-cmd add #{quoted}"
+                    *unknown_class_tail(quoted, catastrophic, "If genuinely required, the operator can allowlist the exact command:")
                   ]
                 else
                   [
@@ -234,7 +267,7 @@ module Rubik
       # would suggest the un-allowlistable compound string). A lone dangerous
       # top-level command keeps the concise one-rule message. Returns nil so
       # the caller falls through.
-      def self.dangerous_segment_lines(err, cmd)
+      def self.dangerous_segment_lines(err, cmd, catastrophic = catastrophic?(err))
         report = err.respond_to?(:segment_report) ? err.segment_report : nil
         return nil unless report.is_a?(Hash)
 
@@ -262,11 +295,18 @@ module Rubik
           lines << "Everything else in the #{wrapper ? 'script' : 'command'} passed classification (#{shown})."
         end
 
-        entries = Array(report[:allowlist_entries]).map(&:to_s).reject(&:empty?)
-        lines << "Options: drop the blocked segment#{plural} and rerun each safe command directly, " \
-                 "or the operator can allowlist #{wrapper ? 'once' : 'each one'}:"
-        entries.first(SEGMENT_HINT_LIMIT).each { |e| lines << %(  !allow-cmd add "#{e}") }
-        lines << "(segment-level entries only cover top-level commands, not wrapped scripts)" if wrapper
+        # A catastrophic segment cannot be admitted by any entry — the
+        # fallback regex re-runs after admission — so print the shared
+        # no-valve steer instead of a valve that cannot open the gate (#1059).
+        if catastrophic
+          lines.concat(catastrophic_steer_lines)
+        else
+          entries = Array(report[:allowlist_entries]).map(&:to_s).reject(&:empty?)
+          lines << "Options: drop the blocked segment#{plural} and rerun each safe command directly, " \
+                   "or the operator can allowlist #{wrapper ? 'once' : 'each one'}:"
+          entries.first(SEGMENT_HINT_LIMIT).each { |e| lines << %(  !allow-cmd add "#{e}") }
+          lines << "(segment-level entries only cover top-level commands, not wrapped scripts)" if wrapper
+        end
         lines << "This phase is not broker-reachable by continuation or prompt; report the command and stop retrying."
         lines
       end

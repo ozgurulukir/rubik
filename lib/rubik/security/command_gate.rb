@@ -237,7 +237,8 @@ module Rubik
           rule_name: "dangerous_pattern",
           # Catastrophic: never brokerable, no continuation/prompt valve.
           capability: ApprovalBroker.normalize_capability(cmd_str),
-          broker_eligible: false
+          broker_eligible: false,
+          catastrophic: true
         )
       end
 
@@ -464,19 +465,28 @@ module Rubik
         # its ward criteria — otherwise that suggestion would be a wrong
         # valve, not a remedy (#1001). A catastrophic fallback-regex hit has
         # no valve at all: the regex re-runs before envelope admission, so
-        # even a ward-checked entry could never open the gate (#1047).
-        envelope_clause = if !CommandGate.fallback_regex_match?(cmd_str) && ApprovalBroker.dangerous_exact_ward?(capability)
+        # even a ward-checked entry could never open the gate (#1047). Carry
+        # the verdict from the RAW command: the normalized capability can hide
+        # a newline-anchored pattern, so guidance must not re-derive it (#1059).
+        catastrophic = CommandGate.fallback_regex_match?(cmd_str)
+        envelope_clause = if !catastrophic && ApprovalBroker.dangerous_exact_ward?(capability)
                             ", or an exact auto_approve envelope entry naming this command: " \
                               "'!broker allow \"#{example}\"' (auto/allow mode only)"
                           else
                             ""
                           end
+        # A catastrophic hit admits no valve at all, so steer instead of
+        # naming the allowlist entry the veto re-runs after (#1059).
+        admission_clause = if catastrophic
+                             "No operator valve can admit this command: the catastrophic-pattern veto runs after every admission"
+                           else
+                             "Only the operator can admit this, if it is allowlistable: '!allow-cmd add \"#{example}\"' " \
+                               "(a narrow, multi-token prefix — bare interpreter tokens are refused)#{envelope_clause}"
+                           end
         raise BlockedWriteError.new(
           "Dangerous command execution blocked: #{display_command(cmd_str)} (reason: #{reason}) " \
           "This phase is not broker-reachable for envelope continuation: no auto_approve envelope entry can unblock it " \
-          "unless it exactly names this command (with a script path). Only the operator can admit this, if it is " \
-          "allowlistable: '!allow-cmd add \"#{example}\"' (a narrow, multi-token prefix — bare interpreter " \
-          "tokens are refused)#{envelope_clause}. Report the command " \
+          "unless it exactly names this command (with a script path). #{admission_clause}. Report the command " \
           "in your response and stop retrying; the agent itself cannot run these commands.",
           kind: :dangerous_command,
           blocked_command: display_command(cmd_str),
@@ -489,7 +499,8 @@ module Rubik
           # eligibility); capability carries the exact string an operator
           # would author (#853b).
           capability: capability,
-          broker_eligible: false
+          broker_eligible: false,
+          catastrophic: catastrophic
         )
       end
 
@@ -595,7 +606,8 @@ module Rubik
           probe_like: probe_shape?(cmd_str),
           segment_report: nil,
           capability: ApprovalBroker.normalize_capability(cmd_str),
-          broker_eligible: true
+          broker_eligible: true,
+          catastrophic: CommandGate.fallback_regex_match?(cmd_str)
         )
       end
 
@@ -606,14 +618,24 @@ module Rubik
       # Guidance names only operator-side remedies (the agent must surface the
       # request, never run them) and the audit keeps the block on record.
       def block_approval_unavailable!(cmd_str)
+        # deny mode with no interactive input returns before the broker's
+        # defense-in-depth regex, so compute the verdict here (#1059).
+        catastrophic = CommandGate.fallback_regex_match?(cmd_str)
         record_last_blocked_capability!(cmd_str, phase: :approval_unavailable, broker_eligible: true)
         @audit.log_audit("blocked_command", command: cmd_str, reason: "approval_unavailable")
+        # A catastrophic command admits no valve, so do not name the operator
+        # remedies that could never open the gate (#1059).
+        remedies = if catastrophic
+                     "No operator valve can admit this command: the catastrophic-pattern veto runs after every admission."
+                   else
+                     "Only the operator can unblock it: '!allow-cmd add " \
+                       "\"<binary> [args]\"' allowlists the exact command prefix, '!allow-dir <path> --rw' or " \
+                       "'!workspace add <path> --rw' grant directory access."
+                   end
         raise BlockedWriteError.new(
           "Unknown command execution blocked (fail-closed): #{display_command(cmd_str)}. The binary is not in the " \
           "command database, so its effects cannot be classified, and this session has no interactive approval " \
-          "channel — nobody can be asked in-band. Only the operator can unblock it: '!allow-cmd add " \
-          "\"<binary> [args]\"' allowlists the exact command prefix, '!allow-dir <path> --rw' or " \
-          "'!workspace add <path> --rw' grant directory access. Surface the request to the operator " \
+          "channel — nobody can be asked in-band. #{remedies} Surface the request to the operator " \
           "(report the command in your response and stop retrying); the agent itself cannot run these commands.",
           kind: :approval_unavailable,
           blocked_command: display_command(cmd_str),
@@ -621,7 +643,8 @@ module Rubik
           probe_like: probe_shape?(cmd_str),
           segment_report: nil,
           capability: ApprovalBroker.normalize_capability(cmd_str),
-          broker_eligible: true
+          broker_eligible: true,
+          catastrophic: catastrophic
         )
       end
 
@@ -636,7 +659,8 @@ module Rubik
           probe_like: probe_shape?(cmd_str),
           segment_report: nil,
           capability: ApprovalBroker.normalize_capability(cmd_str),
-          broker_eligible: false
+          broker_eligible: false,
+          catastrophic: CommandGate.fallback_regex_match?(cmd_str)
         )
       end
 
@@ -710,7 +734,8 @@ module Rubik
           probe_like: probe_shape?(cmd_str),
           segment_report: nil,
           capability: ApprovalBroker.normalize_capability(cmd_str),
-          broker_eligible: false
+          broker_eligible: false,
+          catastrophic: CommandGate.fallback_regex_match?(cmd_str)
         )
       end
     end

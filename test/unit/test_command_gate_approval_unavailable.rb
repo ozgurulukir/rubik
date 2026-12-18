@@ -101,6 +101,27 @@ class TestCommandGateApprovalUnavailable < Minitest::Test
     assert_includes rendered, %(!allow-cmd add "#{UNKNOWN_CMD}")
   end
 
+  # Issue #1059: a catastrophic command classified UNKNOWN in a non-interactive
+  # deny session reaches this block before the broker's defense-in-depth regex.
+  # Neither its message nor its guidance may name a valve that cannot open the
+  # gate; non-catastrophic unknown commands keep the operator remedies above.
+  def test_catastrophic_approval_unavailable_names_no_valve
+    error = assert_raises(Rubik::Security::BlockedWriteError) do
+      @guard.verify_command_safety!(":(){ :|:& };:")
+    end
+
+    assert_equal :approval_unavailable, error.kind
+    assert_equal true, error.catastrophic
+    refute_includes error.message, "!allow-cmd"
+    refute_includes error.message, "!allow-dir"
+    assert_nil Rubik::Security::BlockedGuidance.hint(error)
+
+    rendered = Rubik::Security::BlockedGuidance.render(error)
+    refute_includes rendered, "!allow-cmd add"
+    assert_includes rendered, "No operator valve can admit this command"
+    assert_includes rendered, "Restructure the command"
+  end
+
   # Issue #1001: the hint is derived from structured fields, not scraped
   # from the rendered message. :approval_unavailable is broker-reachable,
   # so its hint names the envelope valve with the exact capability.

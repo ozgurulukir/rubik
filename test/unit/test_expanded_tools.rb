@@ -87,7 +87,7 @@ class TestExpandedTools < Minitest::Test
   def test_run_command_catastrophic_denial_carries_no_valve_hint
     tool = Rubik::Tools::RunCommandTool.new(guard: @guard, runner: @runner, root_dir: @temp_dir)
 
-    ["rm -rf /", 'bash -c "rm -rf /"'].each do |cmd|
+    ["rm -rf /", 'bash -c "rm -rf /"', "echo ok\nshutdown now"].each do |cmd|
       result = tool.execute("command" => cmd)
       assert_equal "authorization", result.metadata["denied"]
       assert_nil result.metadata["remediation_hint"], "no valve can reopen a catastrophic denial: #{cmd}"
@@ -192,8 +192,12 @@ class TestExpandedTools < Minitest::Test
     # "bash -c" entry can open the gate — not the whole script).
     assert_includes res, "1 dangerous segment in `bash -c '...'"
     assert_includes res, "rm -rf /   (rule: rm — elevated to DANGEROUS: system path /)"
-    assert_includes res, '!allow-cmd add "bash -c"'
-    assert_includes res, "only cover top-level commands"
+    # The inner rm is catastrophic, so no wrapper entry can open the gate:
+    # the segment variant must steer to restructuring, not name a valve
+    # (#1059).
+    refute_includes res, '!allow-cmd add "bash -c"'
+    refute_includes res, "only cover top-level commands"
+    assert_includes res, "No operator valve can admit this command"
     refute_includes res, "was denied"
   end
 

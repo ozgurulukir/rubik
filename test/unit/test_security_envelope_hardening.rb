@@ -374,8 +374,23 @@ class TestSecurityEnvelopeHardening < Minitest::Test
     assert_equal "bash bin/watch.sh", error.capability
     assert_includes error.message, "(reason:", "the historical reason clause must survive"
     assert_includes error.message, "not broker-reachable"
+    assert_includes error.message, "!allow-cmd add", "a non-catastrophic dangerous block keeps its allowlist valve"
     assert_includes error.message, "stop retrying"
     assert_includes error.message, "the agent itself cannot run these commands"
+  end
+
+  # Residual catastrophic path (#1059): the dangerous-block message used to
+  # suppress only the envelope clause for a catastrophic hit while still
+  # naming the !allow-cmd valve the fallback regex re-runs after.
+  def test_catastrophic_dangerous_message_names_no_valve
+    error = assert_blocked(guard(mode: "auto", envelope: []), 'bash -c "rm -rf /"')
+
+    assert_equal :dangerous_command, error.kind
+    assert_equal true, error.catastrophic
+    refute_includes error.message, "!allow-cmd add"
+    refute_includes error.message, "!broker allow"
+    assert_includes error.message, "No operator valve can admit this command"
+    assert_includes error.message, "stop retrying"
   end
 
   def test_dangerous_guidance_renders_stop_retrying_and_exact_entry
@@ -404,6 +419,53 @@ class TestSecurityEnvelopeHardening < Minitest::Test
     refute_includes rendered, "security.auto_approve"
     assert_includes rendered, "No operator valve can admit this command"
     assert_includes rendered, "Restructure the command"
+  end
+
+  # Issue #1059: normalize_capability collapses newlines, so a
+  # newline-anchored catastrophic pattern (mkfs/shutdown/reboot at a command
+  # position) disappears from both capability and display_command. Guidance
+  # must read the verdict carried from the RAW command, not re-run the
+  # predicate on the lossy copy.
+  def test_lossy_capability_cannot_hide_catastrophic_verdict
+    error = assert_blocked(guard(mode: "auto", envelope: []), "echo ok\nshutdown now")
+
+    assert_equal true, error.catastrophic
+    refute Rubik::Security::CommandGate.fallback_regex_match?(error.capability)
+    refute Rubik::Security::CommandGate.fallback_regex_match?(Rubik::Security.display_command(error.blocked_command))
+    assert_nil Rubik::Security::BlockedGuidance.hint(error)
+
+    rendered = Rubik::Security::BlockedGuidance.render(error)
+    assert_includes rendered, "No operator valve can admit this command"
+    assert_includes rendered, "Restructure the command"
+    refute_includes rendered, "!allow-cmd add"
+    refute_includes rendered, "security.auto_approve"
+  end
+
+  # Hint regression (#1059): a hand-built error carries no verdict
+  # (catastrophic=nil), and ./shutdown now carries raw verdict=false while
+  # its normalized capability matches the fallback regex — CatastrophicVeto
+  # refuses an entry naming that capability, so the hint must stay nil
+  # (main returned nil via the capability re-check).
+  def test_hint_names_no_valve_when_capability_matches_fallback_without_carried_verdict
+    hand_built = Rubik::Security::BlockedWriteError.new(
+      "x", kind: :dangerous_command, capability: "shutdown now", broker_eligible: false
+    )
+    assert_nil hand_built.catastrophic
+    assert Rubik::Security::CommandGate.fallback_regex_match?("shutdown now")
+    assert_nil Rubik::Security::BlockedGuidance.hint(hand_built)
+
+    gate_error = assert_blocked(guard(mode: "auto", envelope: []), "./shutdown now")
+    assert_equal false, gate_error.catastrophic
+    assert_equal "shutdown now", gate_error.capability
+    assert_nil Rubik::Security::BlockedGuidance.hint(gate_error)
+  end
+
+  def test_hint_keeps_valve_for_non_catastrophic_capability
+    error = assert_blocked(guard(mode: "auto", envelope: []), "bash bin/watch.sh")
+
+    assert_equal false, error.catastrophic
+    refute Rubik::Security::CommandGate.fallback_regex_match?(error.capability)
+    refute_nil Rubik::Security::BlockedGuidance.hint(error)
   end
 
   # Issue #1055: the fallback-regex raise site sets kind: :dangerous_pattern.
