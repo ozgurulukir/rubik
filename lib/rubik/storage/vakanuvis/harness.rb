@@ -4,6 +4,7 @@ require "monitor"
 require_relative "../../concurrency"
 require_relative "../../events"
 require_relative "../layout"
+require_relative "lease_watchdog"
 
 module Rubik
   module Storage
@@ -13,6 +14,7 @@ module Rubik
       # WAKE_KINDS dışında kalır, notice yaymaz — sadece dmesg/stderr. Ömür: ctx dispose'u LIFO ile kapatır.
       class Harness
         include Concurrency::Worker
+        include LeaseWatchdog::HarnessSupport
 
         STOP = Concurrency::Worker::STOP # iskeletin tek ev sahibinde; sabit ad kuyruk gözetimi/test ikizleri için
         MAX_QUEUE = 200
@@ -27,7 +29,7 @@ module Rubik
         attr_reader :store, :config, :supervisor, :dmesg, :session_slug, :gate
 
         def initialize(store:, config: nil, event_bus: nil, supervisor: nil, dmesg: nil,
-                       context: nil, session_slug: nil, max_queue: MAX_QUEUE)
+                       context: nil, session_slug: nil, max_queue: MAX_QUEUE, clock: nil, lease_ticker: nil)
           @store = store
           @config = config
           @event_bus = event_bus
@@ -54,9 +56,10 @@ module Rubik
           # Damıtıcı doğum kapısı: kuyruk + sicil + kirli işaret Gate'de (kurucu enjeksiyonu — geri dokunmaz).
           @gate = DistillGate::Gate.new(
             store: @store, supervisor: @supervisor, dmesg: @dmesg, event_bus: @event_bus, enabled: @distiller_enabled, max_steps: @max_steps,
-            model: @model, session_slug: @session_slug,
+            model: @model, session_slug: @session_slug, clock: clock,
             max_digest_jobs: fetch_cfg("subagents.vakanuvis.max_digest_jobs", DistillGate::Gate::DEFAULT_MAX_DIGEST_JOBS)
           )
+          @lease_ticker = lease_ticker || LeaseWatchdog::Ticker.new(interval: DistillGate::Gate::DEFAULT_LEASE_TTL)
         end
 
         # Tek süreçte deterministik, süreçler arasında ayrışır; replay testleri sabit slug enjekte eder.
@@ -78,15 +81,9 @@ module Rubik
             @worker = Thread.new { run_worker }
             @worker.name = "rubik-vakanuvis" if @worker.respond_to?(:name=)
             @started = true
+            start_lease_watchdog!
           end
           self
-        end
-
-        # Idempotent shutdown: the skeleton owns STOP and the worker handle; the host clears its start flag for restart.
-        def shutdown
-          super
-        ensure
-          @monitor.synchronize { @started = false }
         end
 
         # ---- olay giriş kapıları (kworker thread'inde çağrılır) -----------
@@ -215,6 +212,7 @@ module Rubik
 
         # Kapanışta son damıtım fırsatı (spawn yok — zombi doğum engeli); hata yalıtılmış, söküm devam eder.
         def worker_before_join
+          stop_lease_watchdog!
           unsubscribe_events
           begin
             auto_digest_touched!(spawn: false)
@@ -226,10 +224,7 @@ module Rubik
           Vakanuvis.log_via(@dmesg, :warn, "shutdown teardown failed (#{e.class}: #{e.message}) — worker teardown continues")
         end
 
-        # A drop with no later successful event would otherwise live only in
-        # stderr: materialize the pending ledger as a terminal dropped.N line
-        # before join. append_session resets @dropped, so a later successful
-        # event (or a second shutdown) never duplicates the line (#1039).
+        # Terminal dropped.N line before join (#1039); reservation prevents a duplicate.
         def flush_terminal_drops!
           return unless @monitor.synchronize { @dropped.positive? }
 
@@ -326,11 +321,9 @@ module Rubik
           end
         end
 
-        # Flush bakımı (yalnızca flush noktalarında — flush_events eşiği
-        # aşımı veya goal bitişi): kaçak memory süpürme (K9) + wiki home
-        # yeniden hesap + dokunulan hafıza konularının otomatik damıtımı +
-        # damıtıcı doğum kararı. v2 §4-V5: toplu doğum yalnızca kirli işaretle;
-        # hedefli damıtım TÜM konuları kuyrukladıysa toplu doğum atlanır — kayıp/red varsa batch telafi eder.
+        # Flush bakımı (yalnızca flush noktalarında): kaçak memory süpürme (K9),
+        # wiki home yeniden hesap, dokunulan konuların damıtımı ve doğum kararı.
+        # v2 §4-V5: toplu doğum kirli işaretle; kayıp/red varsa batch telafi eder.
         def maintain(goal_end: false, goal_ordinal: nil)
           # Sweep record() ile aynı kilide koşar (tek-yazar disiplini):
           # get-then-put dansı çift satır açamaz.
@@ -384,16 +377,22 @@ module Rubik
           stranded.empty?
         end
 
+        # Reserve the drop ledger atomically; a failed write re-arms it (#1053).
         def append_session(lines)
-          overflow = nil
-          @monitor.synchronize do
-            if @dropped.positive?
-              seq = @seq += 1
-              overflow = [["dropped.#{seq}", "- [#{seq}] #{@dropped} event(s) dropped — queue overflow or dispatch failure (event=dropped.#{seq})"]]
-              @dropped = 0
-            end
+          dropped, overflow = @monitor.synchronize do
+            count = @dropped
+            next [count, nil] unless count.positive?
+
+            @dropped = 0 # reserve: a concurrent append sees no pending drops
+            seq = @seq += 1
+            [count, [["dropped.#{seq}", "- [#{seq}] #{count} event(s) dropped — queue overflow or dispatch failure (event=dropped.#{seq})"]]]
           end
-          AnnalWriter.append(@store, ref: Vocabulary.session_ref(@session_slug), title: AnnalWriter.session_title(@session_slug), lines: lines + overflow.to_a)
+          begin
+            AnnalWriter.append(@store, ref: Vocabulary.session_ref(@session_slug), title: AnnalWriter.session_title(@session_slug), lines: lines + overflow.to_a)
+          rescue StandardError
+            @monitor.synchronize { @dropped += dropped } if overflow
+            raise
+          end
         end
 
         def next_seq = @monitor.synchronize { @seq += 1 }
