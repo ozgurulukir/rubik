@@ -27,6 +27,16 @@ class TestVakanuvisVocabulary < Minitest::Test
     assert_equal "test-session-42", V.session_ref("test-session-42").split("annal.session.", 2)[1]
   end
 
+  # Issue #1037: the slug grammar itself stays byte-stable so stored refs and
+  # digest receipts keep resolving; collision disambiguation lives in upsert.
+  def test_folded_slugs_stay_stable_for_replay_compatibility
+    assert_equal "mem.alpha-beta", V.memory_ref("alpha beta")
+    assert_equal "mem.alpha-beta", V.memory_ref("alpha-beta")
+    assert_equal "mem.foo-bar", V.memory_ref("foo_bar")
+    assert_equal "mem.foo-bar", V.memory_ref("foo-bar")
+    assert_equal "wiki.release-pipeline", V.wiki_ref("release pipeline")
+  end
+
   def test_digit_only_topics_never_mint_a_type_row_shaped_ref
     assert_equal "n42", V.slug("42")
     assert_equal "n007", V.slug("007")

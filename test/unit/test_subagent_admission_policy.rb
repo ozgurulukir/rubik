@@ -164,14 +164,14 @@ class TestSubagentAdmissionPolicy < Minitest::Test
     assert_includes xml, '<subagent name="research" tools="read_only" default_workspace="inherit">'
     assert_includes xml, '<subagent name="coder" tools="read_write_test" default_workspace="inherit">'
     assert_includes xml, '<subagent name="self" tools="full_clone" default_workspace="inherit">'
-    assert_includes xml, '<subagent name="vakanuvis" tools="read_write_test" default_workspace="inherit">'
+    assert_includes xml, '<subagent name="vakanuvis" tools="read_only" default_workspace="inherit">'
     assert_includes xml, '<subagent name="pruner" tools="read_only" default_workspace="inherit">'
   end
 
   def test_capability_label_agrees_with_the_xml_per_builtin
     {
       "research" => "read_only", "coder" => "read_write_test", "self" => "full_clone",
-      "vakanuvis" => "read_write_test", "pruner" => "read_only"
+      "vakanuvis" => "read_only", "pruner" => "read_only"
     }.each do |name, expected|
       assert_equal expected, Rubik::Orchestrator::Subagent::AdmissionPolicy.capability_label(@type_registry.get(name)), name
     end

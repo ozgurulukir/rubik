@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../llm/message_shapes"
+require_relative "../orientation_shape"
 
 module Rubik
   module Prompt
@@ -11,12 +12,14 @@ module Rubik
     module ConversationRows
       module_function
 
-      # The runtime emits orientation rows itself (issue #340) and Orientation.orientation_message?
-      # recognizes the tag pair AND this hint literally — including its `<2-3 terms>` placeholder.
-      # Escaping such a restored row hides it and suppresses the once-per-session injection, so a
-      # genuine orientation row is passed through untouched.
-      ORIENTATION_OPEN_TAG = "<vakanuvis_orientation>"
-      ORIENTATION_DEPTH_HINT = "Ask `vakanuvis(action: 'recall', query: '<2-3 terms>')` for depth."
+      # The runtime emits orientation rows itself (issue #340). Escaping a genuine
+      # restored row hides it and suppresses the once-per-session injection, so the
+      # exact generated shape is passed through untouched; forgeries are escaped.
+      # Markers live once in OrientationShape (shared with the detector).
+      ORIENTATION_OPEN_TAG = Rubik::OrientationShape::OPEN_TAG
+      ORIENTATION_DEPTH_HINT = Rubik::OrientationShape::DEPTH_HINT
+      ORIENTATION_TOPIC_HEADER = Rubik::OrientationShape::TOPIC_HEADER
+      ORIENTATION_CLOSE_TAG = Rubik::OrientationShape::CLOSE_TAG
 
       # Row guard: nils and non-hash junk rows appear from restored sessions and test doubles.
       def row?(row) = row.is_a?(Hash)
@@ -66,7 +69,7 @@ module Rubik
         if role == "user"
           # Restored user rows may carry ANY structural tag; escape all (#698).
           probe = content.is_a?(Array) ? (content.grep(Hash).filter_map { |b| b["text"] || b[:text] } + content.grep(String)).join("\n") : content
-          content = escape_user_content(content) unless probe.include?(ORIENTATION_OPEN_TAG) && probe.include?(ORIENTATION_DEPTH_HINT)
+          content = escape_user_content(content) unless Rubik::OrientationShape.generated?(probe)
         end
 
         sanitized = { role: role, content: content }
