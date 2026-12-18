@@ -362,8 +362,8 @@ class TestModuleHygiene < Minitest::Test
     # notice/reap guards to explicit calls. NON-INCREASING: lower it as more
     # mandatory verbs become explicit; never raise it.
     ceiling = 84
-    guarded_lines = Dir.glob(File.join(lib_root, "repl", "*.rb")).count do |file|
-      File.readlines(file).any? { |line| line.include?("respond_to?(:") }
+    guarded_lines = Dir.glob(File.join(lib_root, "repl", "*.rb")).sum do |file|
+      File.readlines(file).count { |line| line.include?("respond_to?(:") && !line.strip.start_with?("#") }
     end
     assert_operator guarded_lines, :<=, ceiling,
                     "repl respond_to?(: guarded lines must not exceed #{ceiling} (got #{guarded_lines})"
