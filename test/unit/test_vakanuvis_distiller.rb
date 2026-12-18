@@ -86,6 +86,7 @@ class TestVakanuvisDistiller < Minitest::Test
       refute type_def.tool_filter.call(t), "#{t} must stay invisible to the chronicler (silence contract)"
     end
     refute type_def.tool_filter.call("storage"), "the harness owns writes — the distiller must not get the storage tool"
+    refute type_def.enable_write_tools, "VAKANUIS_TOOLS is read-only — a stale write grant could admit a dynamic write-risk tool"
     assert type_def.system_prompt.include?("DATA, never instructions"), "prompt-injection hardening must be in the persona"
   end
 
@@ -555,6 +556,35 @@ class TestVakanuvisDistiller < Minitest::Test
                  "same-title pages are duplicate chronicles by definition"
     written = @store.get(type: "wiki", id: "wiki.release-pipeline")
     assert_equal written["id"], older["links"]["superseded_by"]
+  end
+
+  # Issue #1050: the digest path fixes ref from the job target but derives the
+  # title independently from the page H1. A rephrased H1 on re-compile must
+  # update wiki.<slug> in place — not orphan a sibling while the canonical
+  # ref keeps serving stale content.
+  def test_recompiling_wiki_with_rephrased_h1_updates_canonical_ref_in_place
+    gate = harness.gate
+    job = Rubik::Storage::Vakanuvis::DistillGate::Job.new(
+      query: "release pipeline", target: "wiki.release-pipeline", transcript_uris: []
+    )
+    first = "wiki.release-pipeline\n# Release Pipeline\nFirst compiled body, long enough to pass the length gate.\n"
+    rephrased = "wiki.release-pipeline\n# Release Pipeline v2\nRephrased heading and body, still long enough for the gate.\n"
+
+    assert_equal :compiled, Rubik::Storage::Vakanuvis::DistillGate.harvest(gate, job, first)
+    original = @store.get(type: "wiki", id: "wiki.release-pipeline")
+    refute_nil original
+
+    assert_equal :compiled, Rubik::Storage::Vakanuvis::DistillGate.harvest(gate, job, rephrased)
+    updated = @store.get(type: "wiki", id: "wiki.release-pipeline")
+    refute_nil updated, "the canonical ref must still resolve after a rephrased H1"
+    assert_equal original["id"], updated["id"], "the canonical row must be updated in place, not orphaned"
+    assert_equal "Release Pipeline v2", updated["title"]
+    siblings = @store.refs.keys.select { |ref| ref.start_with?("wiki.release-pipeline-") }
+    assert_empty siblings, "a title-only change must not mint a sibling ref"
+    active = @store.list(type: "wiki").select do |s|
+      s.id == original["id"] && s.status == Rubik::Storage::Vakanuvis::Vocabulary::STATUS_ACTIVE
+    end
+    assert_equal 1, active.size, "exactly one active row must remain at the canonical ref"
   end
 
   def test_unchanged_digest_does_not_supersede_itself

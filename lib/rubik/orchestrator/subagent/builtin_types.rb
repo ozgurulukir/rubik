@@ -94,7 +94,7 @@ module Rubik
                              "Never spawn subagents and never ask questions; if you cannot compile, finish with a " \
                              "brief reason. Your proposal is validated by the harness — it performs the write.",
               tool_filter: ->(name) { VAKANUIS_TOOLS.include?(name) },
-              enable_write_tools: true, enable_subagent_tools: false
+              enable_write_tools: false, enable_subagent_tools: false
             ),
             type_def_class.new(
               name: "pruner",
