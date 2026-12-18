@@ -31,16 +31,25 @@ class TestToolsCatalogSync < Minitest::Test
     end
   end
 
+  def test_docs_report_the_actual_builtin_tool_count
+    count = Rubik::Tools::Catalog.declarations.size
+    architecture = File.read(File.expand_path("../../docs/explanation/architecture.md", __dir__))
+    assert_includes architecture, "#{count} built-in tools", "architecture.md domain table count drifted"
+    assert_includes architecture, "#{count} Built-in +", "architecture.md assembly diagram count drifted"
+    assert_includes tools_md_text, "#{count} yerleşik", "TOOLS.md overview count drifted"
+  end
+
   private
 
-  def rows
-    @rows ||= begin
-      doc = File.binread(File.expand_path("../../TOOLS.md", __dir__)).force_encoding("UTF-8")
-      doc.split("\n").each_with_object({}) do |line, acc|
-        next unless (m = line.match(ROW))
+  def tools_md_text
+    @tools_md_text ||= File.binread(File.expand_path("../../TOOLS.md", __dir__)).force_encoding("UTF-8")
+  end
 
-        acc[m[1]] = [m[2], ":#{m[3]}"]
-      end
+  def rows
+    @rows ||= tools_md_text.split("\n").each_with_object({}) do |line, acc|
+      next unless (m = line.match(ROW))
+
+      acc[m[1]] = [m[2], ":#{m[3]}"]
     end
   end
 

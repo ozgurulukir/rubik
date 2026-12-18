@@ -703,6 +703,51 @@ class TestVakanuvisHarness < Minitest::Test
            "the refusal must be logged with the topic name when it happens"
   end
 
+  def test_auto_digest_reserved_target_is_warned_not_silently_dropped
+    spy = DmesgSpy.new
+    h = harness(store, dmesg: spy)
+    h.record(topic: "home", body: "wiki.home is reserved — it cannot be a digest target.")
+
+    refute h.send(:auto_digest_touched!), "a reserved target must not report full success"
+    assert_equal ["home"], h.touched_topics, "reserved topic must be re-armed, not silently dropped"
+    assert_empty h.gate.job_targets[:queued]
+    assert spy.entries.any? { |level, msg| level == :warn && msg.include?("auto-digest refused for 'home'") && msg.include?("reserved target") },
+           "a :reserved auto-digest refusal must leave a warning, not vanish"
+  end
+
+  def test_digest_receipt_stays_byte_stable_and_result_is_additive
+    h = harness
+    query = "release pipeline"
+    receipt = h.digest(query)
+    # A second harness owns fresh gate state: its legacy submit must produce
+    # exactly the same bytes as the refactored Harness#digest path.
+    assert_equal harness(store).gate.submit(query), receipt,
+                 "the prose receipt must stay byte-identical for existing callers (replay determinism)"
+
+    result = h.digest_result("another topic")
+    assert_equal :accepted, result[:status]
+    assert_includes result[:receipt], "wiki.another-topic"
+    assert_kind_of Hash, result[:metrics]
+  end
+
+  def test_digest_metrics_expose_queue_depth_and_gate_counters
+    h = harness
+    metrics = h.digest_metrics
+    assert_equal 0, metrics[:queue_depth]
+    assert_equal 0, metrics[:event_drops]
+    assert_equal 0, metrics[:queued]
+    assert_equal 0, metrics[:in_flight]
+    assert_equal 0, metrics[:spawned]
+    assert_equal 0, metrics[:compiled]
+    assert_equal 0, metrics[:rejected]
+
+    h.digest("queued topic")
+    h.digest("queued topic") # duplicate — status is additive, receipt unchanged
+    after = h.digest_metrics
+    assert_equal 1, after[:queued], "queued digest must appear in structured metrics"
+    assert_operator after[:dropped_events], :>=, 0
+  end
+
   def test_shutdown_survives_an_auto_digest_crash_and_still_tears_down_the_worker
     spy = DmesgSpy.new
     h = harness(store, dmesg: spy)

@@ -1031,6 +1031,11 @@ subagents:
   #   orientation : inject deterministic memory topics orientation at session start
   #                 and right after compaction without touching system prompt (issue #340)
   #   orientation_max_topics: maximum number of active memory topics to include in orientation (default 10)
+  # Boot-time snapshot (issue #1040): the harness reads max_steps, flush_events,
+  # max_digest_jobs, model and retention once when it is constructed; changing
+  # them at runtime does not reconfigure a live harness — restart the session.
+  # orientation_max_topics is the exception: orientation reads it live on every
+  # injection, so that knob does take effect immediately.
   vakanuvis:
     enabled: true
     distiller: true
