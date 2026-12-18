@@ -391,6 +391,21 @@ class TestSecurityEnvelopeHardening < Minitest::Test
     assert_includes rendered, "was denied (rule:", "the concise lone-segment phrasing is preserved"
   end
 
+  # Issue #1055: a catastrophic fallback-regex hit has no admitting valve —
+  # the regex re-runs after every allowlist/envelope admission — so the prose
+  # must steer to restructuring instead of naming a valve that cannot work.
+  def test_catastrophic_dangerous_guidance_never_suggests_a_valve
+    error = assert_blocked(guard(mode: "auto", envelope: []), "rm -rf /")
+    rendered = Rubik::Security::BlockedGuidance.render(error)
+
+    assert_includes rendered, "was denied (rule:", "the concise lone-segment phrasing is preserved"
+    assert_includes rendered, "stop retrying"
+    refute_includes rendered, "!allow-cmd add"
+    refute_includes rendered, "security.auto_approve"
+    assert_includes rendered, "No operator valve can admit this command"
+    assert_includes rendered, "Restructure the command"
+  end
+
   def test_segment_variant_guidance_also_says_stop_retrying
     git = guard(mode: "deny", envelope: [])
     error = assert_blocked(git, "bash -c 'echo pwned > /etc/shadow'")

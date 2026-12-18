@@ -71,7 +71,13 @@ class TestExpandedTools < Minitest::Test
 
     assert res.start_with?("Security blocked"), "prefix must stay first for StepExecutor::ERROR_PREFIXES"
     assert_includes res, "was denied (rule: rm)"
-    assert_includes res, '!allow-cmd add "rm -rf /"'
+    # Catastrophic denials have no admitting valve (#1055): the fallback
+    # regex re-runs after every allowlist/envelope admission, so neither
+    # suggested valve could ever open the gate.
+    refute_includes res, '!allow-cmd add "rm -rf /"'
+    refute_includes res, "security.auto_approve"
+    assert_includes res, "No operator valve can admit this command"
+    assert_includes res, "Restructure the command"
   end
 
   # Issue #1001: the copy-pasteable example rides as structured metadata

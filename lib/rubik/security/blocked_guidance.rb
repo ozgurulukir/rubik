@@ -156,13 +156,29 @@ module Rubik
                   # message, whose "(reason: …)" tail the gate owns.
                   capability = err.respond_to?(:capability) ? err.capability : nil
                   exact_cmd = capability || cmd
+                  # A catastrophic fallback-regex hit has no admitting valve:
+                  # the regex re-runs after every allowlist/envelope admission
+                  # (#1047). Name no valve here — steer to restructuring.
+                  catastrophic = Rubik::Security::CommandGate.fallback_regex_match?(exact_cmd)
+                  steer_lines = if catastrophic
+                                  [
+                                    "No operator valve can admit this command — not the allowlist, not an auto-approve envelope; " \
+                                    "the catastrophic-pattern veto runs after every admission.",
+                                    "Restructure the command so it no longer matches a catastrophic pattern — there is no admission for it."
+                                  ]
+                                else
+                                  [
+                                    "This dangerous command is not broker-reachable by envelope continuation or prompt — " \
+                                    "only an exact operator admission can open it, if allowlistable.",
+                                    "If genuinely required and safe, the operator can allowlist it once:",
+                                    "  !allow-cmd add #{quoted}",
+                                    "or author the exact string as a security.auto_approve envelope entry (auto/allow mode):",
+                                    "  \"#{exact_cmd}\""
+                                  ]
+                                end
                   [
                     "Security blocked: `#{cmd || 'command'}` was denied (rule: #{rule || 'unknown'}).",
-                    "This dangerous command is not broker-reachable by envelope continuation or prompt — only an exact operator admission can open it, if allowlistable.",
-                    "If genuinely required and safe, the operator can allowlist it once:",
-                    "  !allow-cmd add #{quoted}",
-                    "or author the exact string as a security.auto_approve envelope entry (auto/allow mode):",
-                    "  \"#{exact_cmd}\"",
+                    *steer_lines,
                     "Report the command to the operator and stop retrying; the agent itself cannot run it."
                   ]
                 elsif text_munging?(cmd)
