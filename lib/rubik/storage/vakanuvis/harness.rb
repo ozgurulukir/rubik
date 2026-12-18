@@ -127,12 +127,23 @@ module Rubik
         end
 
         # Asenkron (K9): istek kuyruğa, deterministik makbuz maestro'ya — turn LLM bekletilmez.
-        # Boş sorgu burada patlar; dedupe/doğum/makbuz Gate'de.
+        # Boş sorgu burada patlar; dedupe/doğum/makbuz Gate'de. Makbuz bayt-bayt eski
+        # çıktıdır (replay determinizmi); yapılandırılmış sonuç ek bir yüzey olarak durur.
         def digest(query)
+          digest_result(query)[:receipt]
+        end
+
+        # Additive structured result alongside the byte-stable prose receipt.
+        def digest_result(query)
           q = query.to_s.strip
           raise ArgumentError, "digest: 'query' is required" if q.empty?
 
-          @gate.submit(q)
+          receipt, status = @gate.submit_with_status(q)
+          { receipt: receipt, status: status, metrics: digest_metrics }
+        end
+
+        def digest_metrics
+          @gate.metrics.merge(queue_depth: queue_size, event_drops: @monitor.synchronize { @dropped })
         end
 
         # İş kuyruğu görünürlüğü (issue #100 P2b): yavaş kuyruk mu, düşen iş mi — deterministik dizgi.
@@ -345,9 +356,10 @@ module Rubik
           stranded = topics.reject do |topic|
             _receipt, status = @gate.submit_with_status(topic, spawn: spawn_allowed, goal_ordinal: goal_ordinal)
             next true if status == :duplicate && Vakanuvis.log_duplicate_digest(@dmesg, topic, goal_ordinal) # F9: sessiz başarı değil
-            next true unless status == :full
+            next true unless [:full, :reserved].include?(status)
 
-            Vakanuvis.log_via(@dmesg, :warn, "auto-digest refused for '#{topic}' (gate capacity full) — kept for the next goal end or shutdown")
+            reason = status == :full ? "gate capacity full" : "reserved target"
+            Vakanuvis.log_via(@dmesg, :warn, "auto-digest refused for '#{topic}' (#{reason}) — kept for the next flush")
             false
           rescue StandardError => e
             Vakanuvis.log_via(@dmesg, :warn, "auto-digest submit failed for '#{topic}' (#{e.class}: #{e.message})")
