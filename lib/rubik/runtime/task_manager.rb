@@ -281,7 +281,12 @@ module Rubik
           stdin_io: stdin, wait_thread: wait_thr, collector_threads: []
         )
       rescue StandardError => e
-        begin; Process.kill("KILL", wait_thr.pid); rescue StandardError; nil; end
+        begin
+          Rubik::Platform.kill_tree(wait_thr.pid)
+        rescue StandardError => kill_error
+          Rubik::Log.warn(:runtime, "failed to kill orphaned task child #{wait_thr.pid}: " \
+                                    "#{kill_error.class}: #{kill_error.message}")
+        end
         rollback_failed_start(target_ctx, nil, e)
         raise e
       end

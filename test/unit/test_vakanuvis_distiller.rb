@@ -14,7 +14,7 @@ class TestVakanuvisDistiller < Minitest::Test
   end
 
   def teardown
-    FileUtils.remove_entry(@root) if @root && Dir.exist?(@root)
+    remove_temp_dir(@root) if @root && Dir.exist?(@root)
   end
 
   # Deterministik supervisor ikizi: gerçek LLM/spawn yok — çağrılar ve

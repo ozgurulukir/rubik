@@ -164,33 +164,89 @@ class TestTaskManagerInputFailures < Minitest::Test
   # Window between a successful spawn and task registration (binmode/sync/
   # Task.new): a failure there previously leaked the child — no @tasks
   # entry, no kill inverse, no at_exit coverage. The rollback must kill the
-  # spawned process directly.
+  # spawned process AND its descendants (issue #1028): a raw Process.kill
+  # would leave the grandchild alive as an orphan.
   def test_start_kills_spawned_child_when_task_construction_fails
+    tmp_dir = Dir.mktmpdir("rubik_task_rollback")
+    grandchild_pid_file = File.join(tmp_dir, "grandchild_pid.txt")
+    heartbeat = File.join(tmp_dir, "heartbeat.txt")
+    grandchild_script = File.join(tmp_dir, "grandchild.rb")
+    child_script = File.join(tmp_dir, "child.rb")
+    File.write(grandchild_script, <<~RUBY)
+      loop do
+        File.write(#{heartbeat.inspect}, Process.pid.to_s)
+        sleep 0.05
+      end
+    RUBY
+    File.write(child_script, <<~RUBY)
+      grandchild = Process.spawn(RbConfig.ruby, #{grandchild_script.inspect})
+      File.write(#{grandchild_pid_file.inspect}, grandchild.to_s)
+      sleep 30
+    RUBY
+
     spawned_pid = nil
+    grandchild_pid = nil
+    ready = false
     real_popen3 = Open3.method(:popen3)
     stub_spawn = lambda { |*, **|
-      stdin, stdout, stderr, wait_thr = real_popen3.call('ruby -e "sleep 30"')
+      stdin, stdout, stderr, wait_thr = real_popen3.call("#{RbConfig.ruby} #{child_script}")
       spawned_pid = wait_thr.pid
       [stdin, stdout, stderr, wait_thr]
     }
 
-    Rubik::Runtime::Task.stub(:new, ->(*) { raise "task construction boom" }) do
-      Open3.stub(:popen3, stub_spawn) do
-        assert_raises(RuntimeError) { @task_manager.start('ruby -e "sleep 30"') }
+    begin
+      # Block the construction failure until the spawned tree is confirmed
+      # alive, so the rollback kill is exercised against a live grandchild.
+      construction_boom = lambda { |*|
+        ready = wait_until(15.0, step: 0.01) do
+          grandchild_pid = File.read(grandchild_pid_file).to_i if File.exist?(grandchild_pid_file)
+          grandchild_pid&.positive? && File.exist?(heartbeat) && alive?(spawned_pid) && alive?(grandchild_pid)
+        end
+        raise "task construction boom"
+      }
+      Rubik::Runtime::Task.stub(:new, construction_boom) do
+        Open3.stub(:popen3, stub_spawn) do
+          assert_raises(RuntimeError) { @task_manager.start('ruby -e "sleep 30"') }
+        end
       end
-    end
 
-    refute_nil spawned_pid
-    # The child must be gone: waitpid either reaps it or reports it is not
-    # our child anymore once the rollback kill landed.
-    alive = -> { Process.kill(0, spawned_pid) }
-    assert wait_until(5.0, step: 0.01) {
-      begin
-        alive.call
-        false
-      rescue Errno::ESRCH
-        true
-      end
-    }
+      refute_nil spawned_pid
+      assert ready, "child and grandchild must both be running before rollback"
+
+      # kill_tree rollback must take down the whole tree, not just the direct
+      # child: a raw Process.kill would orphan the grandchild.
+      assert wait_until(15.0, step: 0.01) { !alive?(spawned_pid) && !alive?(grandchild_pid) },
+             "rollback kill_tree must reap both the child and its grandchild"
+    ensure
+      kill_and_reap(grandchild_pid)
+      kill_and_reap(spawned_pid)
+      remove_temp_dir(tmp_dir)
+    end
+  end
+
+  private
+
+  def alive?(pid)
+    return false unless pid&.positive?
+
+    Process.kill(0, pid)
+    true
+  rescue Errno::ESRCH
+    false
+  end
+
+  def kill_and_reap(pid)
+    return unless pid&.positive?
+
+    begin
+      Process.kill("KILL", pid)
+    rescue StandardError
+      nil
+    end
+    begin
+      Process.waitpid(pid)
+    rescue StandardError
+      nil
+    end
   end
 end

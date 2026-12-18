@@ -236,7 +236,9 @@ class TestPlatformProcess < Minitest::Test
     parent_pid = ::Process.spawn(RbConfig.ruby, parent_script)
     begin
       child_pid = nil
-      wait_until(5) do
+      # Two nested ruby boots plus descendant_alive? can exceed 5s under
+      # parallel load; the readiness window is deliberately generous.
+      wait_until(15) do
         child_pid = File.read(File.join(@tmp_dir, "child_pid.txt")) if File.exist?(File.join(@tmp_dir, "child_pid.txt"))
         child_pid && descendant_alive?(child_pid.to_i) && File.exist?(heartbeat)
       end
@@ -248,9 +250,9 @@ class TestPlatformProcess < Minitest::Test
         st
       end
 
-      wait_until(5) { (Time.now - File.mtime(heartbeat)) > 0.5 }
+      wait_until(5) { heartbeat_stale?(heartbeat) }
       sleep 0.3 # grace: one more heartbeat interval must NOT happen
-      stale = (Time.now - File.mtime(heartbeat)) > 0.5
+      stale = heartbeat_stale?(heartbeat)
       assert stale, "the descendant heartbeat must stop: kill_tree must not orphan children"
     ensure
       kill_and_reap(parent_pid)
@@ -417,6 +419,15 @@ class TestPlatformProcess < Minitest::Test
     true
   rescue Errno::ESRCH, Errno::EPERM
     false
+  end
+
+  # A missing heartbeat is itself proof the tree stopped writing it: the
+  # grandchild may be killed before its first write, so File.mtime must not
+  # raise Errno::ENOENT in the staleness assertion (release-gate flake).
+  def heartbeat_stale?(path, age: 0.5)
+    (Time.now - File.mtime(path)) > age
+  rescue Errno::ENOENT
+    true
   end
 
   def with_path(value)

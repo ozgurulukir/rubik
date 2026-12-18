@@ -104,7 +104,12 @@ class TestConcurrencySilentIo < Minitest::Test
     serial_floor = 50 * 0.05
 
     assert_equal 50, ok, "every request must succeed with a correct body"
-    assert_operator wall, :<, serial_floor / 2, "50 delayed GETs (serial floor #{serial_floor.round(2)}s) must interleave, took #{wall.round(2)}s"
+    # issue #384: load-dependent budget — report-only under parallel load; full serial suite keeps the hard budget.
+    if ENV["RUBIK_TEST_PERF_RELAX"]
+      warn "issue #384: 50 interleaved GET budget relaxed under parallel load (measured #{wall.round(2)}s, serial floor #{serial_floor.round(2)}s)"
+    else
+      assert_operator wall, :<, serial_floor / 2, "50 delayed GETs (serial floor #{serial_floor.round(2)}s) must interleave, took #{wall.round(2)}s"
+    end
   ensure
     server&.shutdown
   end
