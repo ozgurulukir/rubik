@@ -188,6 +188,17 @@ module Rubik
         end
       end
 
+      # Structured remediation hint attached by RunCommandTool's denial
+      # rescue (issue #1001). String and symbol keys are both accepted
+      # because metadata crosses the tool-result boundary as plain data.
+      def security_hint(step_info)
+        metadata = step_info[:metadata]
+        return nil unless metadata.is_a?(Hash)
+
+        value = metadata[:remediation_hint] || metadata["remediation_hint"]
+        value.to_s.empty? ? nil : value.to_s
+      end
+
       def format_tool_result(step_info)
         return nil if @level == LEVEL_QUIET
 
@@ -207,7 +218,7 @@ module Rubik
             err = "Command failed" if err.empty?
             if err.start_with?("Security blocked:") || output.start_with?("Security blocked:")
               sec_line = output.lines.first.to_s.strip
-              hint = output[/!(?:allow-cmd|allow-dir)\s+[^\n]+/]&.strip
+              hint = security_hint(step_info)
               msg = hint ? "#{sec_line} [#{hint}]" : sec_line
               " ⚠ [Security] #{msg}"
             else
@@ -225,7 +236,7 @@ module Rubik
             err = "Command failed" if err.empty?
             if err.start_with?("Security blocked:") || output.start_with?("Security blocked:")
               sec_line = output.lines.first.to_s.strip
-              hint = output[/!(?:allow-cmd|allow-dir)\s+[^\n]+/]&.strip
+              hint = security_hint(step_info)
               msg = hint ? "#{sec_line} [#{hint}]" : sec_line
               return " ⚠ [Security] #{msg}"
             end

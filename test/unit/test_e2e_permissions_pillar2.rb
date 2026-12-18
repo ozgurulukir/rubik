@@ -151,7 +151,9 @@ class TestE2EPermissionsPillar2 < Minitest::Test
       '->(args) { self.Pathname("critical_file.txt").delete }',
       '->(args) { Pathname("some_dir").rmtree }',
       "->(args) { args[:dir].rmtree }",
-      '->(args) { ::Pathname("critical_file.txt").delete }',
+      # `::Pathname("...")` is a syntax error, not executable code: the AST
+      # walk deliberately returns true on parse failure (see the
+      # tier2 syntax-error test below), so it is not a security refusal.
       '->(args) { ::Pathname.new("critical_file.txt").delete }',
       '->(args) { Kernel.Pathname("critical_file.txt").delete }',
       '->(args) { ::Kernel.Pathname("critical_file.txt").delete }'

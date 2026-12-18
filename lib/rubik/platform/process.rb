@@ -473,6 +473,11 @@ module Rubik
         []
       end
 
+      # Public so callers that spawn a dedicated process group (e.g. the
+      # repair probe) can signal the whole group through one SSOT helper
+      # instead of duplicating a raw `Process.kill("KILL", -pid)`.
+      public :kill_process_group
+
       extend self
     end
   end

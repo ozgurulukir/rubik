@@ -31,11 +31,12 @@ flowchart TD
 
 1. **İhtiyaç Analizi:** LLM, mevcut yerleşik araçlarla çözülemeyen veya verimsiz çözülen bir problemi tespit eder.
 2. **Sentezleme (`synthesize_tool` / `synthesize_command` / `define_subagent`):** Model, fonksiyon kodunu, REPL komutunu veya alt ajan arketipini dinamik olarak üretir.
-3. **İzole Süreçte Ön-Doğrulama (`PreflightRunner`):** `synthesize_tool` çağrılarında çalışma zamanı ön-doğrulaması zorunludur;
-   `test_args` belirtilmemişse varsayılan `{}` argümanları ile test edilir. Üretilen kod, kısa ömürlü bir alt
-   `ruby` sürecinde çalıştırılarak doğrulanır; 5 saniyelik zarfı dolan kaçan kod, C-uzantısı veya engelleyen
-   syscall olsa bile süreç sertçe öldürülerek temizlenir (`Timeout.timeout` bunu yapamaz). Alt süreç
-   açılamazsa doğrulama in-process `Timeout` ile sürer — runtime bağlamı erişilebilirse izole alt bağlamda
+3. **İzole Süreçte Ön-Doğrulama (`PreflightRunner`):** Parametre şemasında zorunlu özellik bulunmayan `synthesize_tool`
+   çağrılarında çalışma zamanı ön-doğrulaması zorunludur; `test_args` belirtilmemişse varsayılan `{}` argümanları ile test edilir.
+   Zorunlu parametresi olan araçlarda ön-doğrulama isteğe bağlıdır (`test_args` verilmelidir). Üretilen kod, kısa ömürlü bir alt
+   `ruby` sürecinde çalıştırılarak doğrulanır; süre sınırını (`security.synthesis_preflight_timeout`, varsayılan 5 saniye) dolan kaçan kod,
+   C-uzantısı veya engelleyen syscall olsa bile süreç sertçe öldürülerek temizlenir (`Timeout.timeout` bunu yapamaz). Alt süreç
+   açılamazsa doğrulama aynı süre sınırıyla in-process `Timeout` ile sürer — runtime bağlamı erişilebilirse izole alt bağlamda
    (`ctx.extend()`), erişilemezse doğrudan. Pre-flight'tan geçemeyen araçlar kesinlikle toolbelt'e eklenmez.
 4. **Toolbelt Enjeksiyonu:** Doğrulanan araç, `@tool_registry` üzerine canlı olarak eklenir (`register`).
 5. **Kalıcılık (.rubik/tools/):** Kod `.rubik/tools/<name>.rb` dosyasına yazılır ve SHA-256 özeti `.manifest.json` dosyasına kaydedilir.

@@ -332,6 +332,35 @@ class TestArchitecturalBoundaries < Minitest::Test
                  "rubik:// grammar must live only in Rubik::Uris / Tools::UriResolver:\n#{violations.join("\n")}"
   end
 
+  # Issue #1028: raw Process.kill bypasses Platform.kill_tree / kill_process_group
+  # and leaves descendant processes orphaned. All lib code must route process
+  # termination through Rubik::Platform. The only sanctioned exceptions are
+  # the Platform's own kill primitives and the apply-intent-log liveness probe
+  # (kill(0), which signals nothing). Tests/dev live outside lib/rubik.
+  ALLOWED_RAW_PROCESS_KILL_FILES = [
+    File.join("platform", "process.rb"),
+    File.join("buffer", "apply_intent_log.rb")
+  ].freeze
+
+  def test_no_raw_process_kill_outside_platform
+    violations = []
+
+    Dir.glob(File.join(LIB, "**", "*.rb")).each do |file|
+      rel = file.sub("#{LIB}#{File::SEPARATOR}", "")
+      next if ALLOWED_RAW_PROCESS_KILL_FILES.include?(rel)
+
+      File.readlines(file).each_with_index do |line, idx|
+        next if line.strip.start_with?("#")
+
+        violations << "#{rel}:#{idx + 1}: #{line.strip}" if line.match?(/\bProcess\.kill/)
+      end
+    end
+
+    assert_empty violations,
+                 "lib must route process termination through Rubik::Platform, not raw Process.kill:\n" \
+                 "#{violations.join("\n")}"
+  end
+
   private
 
   def under_repl?(path)

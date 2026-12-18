@@ -4,6 +4,42 @@ require_relative "../test_helper"
 require "rubik/connect/prompt_ui"
 
 class TestConnectPromptUI < Minitest::Test
+  # IO double that records the terminal-mode calls made by the Reline-
+  # independent console restore (issue #1025). tty? -> true so the cursor-
+  # show sequence is emitted too.
+  class ConsoleSpyIO < StringIO
+    attr_reader :calls
+
+    def initialize
+      super
+      @calls = []
+    end
+
+    def tty? = true
+
+    def cooked!
+      @calls << :cooked
+    end
+
+    def echo=(value)
+      @calls << [:echo, value]
+    end
+  end
+
+  class ExplodingPrompt
+    def select(*_args, **_kwargs)
+      raise ArgumentError, "prompt exploded"
+    end
+  end
+
+  def setup
+    @env_snapshot = snapshot_env("RUBIK_LOG_LEVEL")
+  end
+
+  def teardown
+    restore_env(@env_snapshot)
+  end
+
   # TTY-shaped spy: #mask exists (so PromptUI#secret routes to it like it
   # does on a real TTY::Prompt) and #select mirrors tty-prompt's own
   # 1-based default validation — a 0 default raises ConfigurationError,
@@ -70,5 +106,41 @@ class TestConnectPromptUI < Minitest::Test
     assert_equal :non_interactive, ui.ask("Q:")
     assert_equal :non_interactive, ui.secret("K:")
     assert_equal :non_interactive, ui.yes?("Y?")
+  end
+
+  # Issue #1025: console restore must not depend on Reline — a shell-less
+  # `rubik connect` still needs cooked mode, echo and a visible cursor.
+  def test_restore_console_resets_io_independently_of_reline
+    input = ConsoleSpyIO.new
+    output = ConsoleSpyIO.new
+    ui = Rubik::Connect::PromptUI.new(input: input, output: output, prompt: Object.new)
+
+    ui.send(:restore_console)
+
+    assert_includes input.calls, :cooked
+    assert_includes input.calls, [:echo, true]
+    assert_includes output.calls, :cooked
+    assert_includes output.calls, [:echo, true]
+    assert_includes output.string, "\e[?25h"
+  end
+
+  # Issue #1025: an unexpected prompt error is a bug, not a user cancel —
+  # it must surface at the normal log level, not only under RUBIK_DEBUG.
+  def test_unexpected_prompt_error_is_logged_not_silently_swallowed
+    ENV["RUBIK_LOG_LEVEL"] = "warn"
+    ui = Rubik::Connect::PromptUI.new(input: StringIO.new, output: StringIO.new, prompt: ExplodingPrompt.new)
+
+    captured = StringIO.new
+    original_stderr = $stderr
+    $stderr = captured
+    begin
+      result = ui.select("Pick:", ["a"])
+    ensure
+      $stderr = original_stderr
+    end
+
+    assert_equal :cancelled, result
+    assert_includes captured.string, "[rubik] warn connect:"
+    assert_includes captured.string, "prompt exploded"
   end
 end

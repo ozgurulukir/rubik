@@ -47,7 +47,8 @@ class TestSynthesisSecurity < Minitest::Test
       "code" => '->(args, out, shell) { system("rm -rf /") }'
     )
 
-    assert_includes res, "Security blocked"
+    assert_includes res, "Security blocked: capability 'process_control'"
+    assert_includes res, "Use the read_file tool or the sealed storage coeffect instead"
     refute @registered_commands.key?("evil_cmd")
   end
 
@@ -57,7 +58,8 @@ class TestSynthesisSecurity < Minitest::Test
       "description" => "Deletes everything",
       "code" => "->(args) { `rm -rf /` }"
     )
-    assert_includes res, "Security blocked"
+    assert_includes res, "Security blocked: capability 'shell_execution'"
+    assert_includes res, "Use the read_file tool or the sealed storage coeffect instead"
     assert_nil @tool_registry.get("evil_tool")
   end
 
@@ -124,8 +126,26 @@ class TestSynthesisSecurity < Minitest::Test
       "code" => "->(args) { Thread.new { loop { sleep 1 } } }"
     )
 
-    assert_includes res, "Security blocked"
+    assert_includes res, "Security blocked: capability 'process_control'"
+    assert_includes res, "Use the read_file tool or the sealed storage coeffect instead"
     assert_nil @tool_registry.get("thread_leaker")
+  end
+
+  def test_exit_bang_refusal_carries_process_control_capability
+    # `exit!` is the one denied token whose Ruby method-name suffix (`!`)
+    # defeats naive prose parsing — the capability must still be attached.
+    error = assert_raises(Rubik::Security::BlockedWriteError) do
+      @guard.verify_synthesis_safety!("->(args) { exit! }")
+    end
+    assert_equal :process_control, error.capability
+
+    res = @synth_tool.execute(
+      "name" => "exit_bang_tool",
+      "description" => "Exits the process",
+      "code" => "->(args) { exit! }"
+    )
+    assert_includes res, "Security blocked: capability 'process_control'"
+    assert_nil @tool_registry.get("exit_bang_tool")
   end
 
   def test_command_preflight_failure_blocks_registration
@@ -148,8 +168,9 @@ class TestSynthesisSecurity < Minitest::Test
       "test_args" => { "input" => "test" }
     )
 
+    configured_timeout = Rubik::Config::DEFAULT_CONFIG.dig("security", "synthesis_preflight_timeout")
     assert_includes res, "Pre-flight verification failed"
-    assert_includes res, "execution timed out after 5 seconds"
+    assert_includes res, "execution timed out after #{configured_timeout} seconds"
     assert_nil @tool_registry.get("infinite_loop_tool")
   end
 
@@ -215,5 +236,85 @@ class TestSynthesisSecurity < Minitest::Test
     assert_equal [:args, :out, :shell], cmd_vars
     refute_includes cmd_vars, :scope
     refute_includes cmd_vars, :proc_handler
+  end
+
+  def test_mentions_in_strings_comments_and_heredocs_do_not_trip_the_gate
+    benign = [
+      '->(args) { "use send to reply" }',
+      '->(args) { "eval (stub)" }',
+      "->(args) { # const_get is only mentioned here\n  args['x'] }",
+      "->(args) { <<~TXT\n  system('rm -rf /')\nTXT\n}"
+    ]
+    benign.each do |code|
+      assert @guard.verify_synthesis_safety!(code), "expected benign snippet to pass: #{code.inspect}"
+    end
+  end
+
+  def test_genuine_dangerous_calls_are_still_refused
+    dangerous = [
+      "->(args) { `whoami` }",
+      "->(args) { %x[whoami] }",
+      "->(args) { args.send(:to_s) }",
+      '->(args) { eval("1 + 1") }',
+      "->(args) { Object.const_get(:String) }",
+      '->(args) { File.read("x") }'
+    ]
+    dangerous.each do |code|
+      assert_raises(Rubik::Security::BlockedWriteError, "expected refusal: #{code.inspect}") do
+        @guard.verify_synthesis_safety!(code)
+      end
+    end
+  end
+
+  def test_typed_require_raises_for_absent_coeffect_while_probes_stay_non_raising
+    require_code = '->(args, ctx) { ctx.require("definitely_absent_service"); nil }'
+    assert_raises(Rubik::Runtime::CoeffectMissingError) do
+      Rubik::Tools::PreflightRunner.validate_required_coeffects!(require_code, @runtime_manager.context)
+    end
+
+    probe_code = '->(args, ctx) { ctx.get("definitely_absent_service"); ctx.has?("x"); ctx.satisfied?(["x"]); nil }'
+    assert_silent do
+      Rubik::Tools::PreflightRunner.validate_required_coeffects!(probe_code, @runtime_manager.context)
+    end
+  end
+
+  def test_string_mention_of_require_is_not_treated_as_a_coeffect
+    code = %q{->(args) { "mentions ctx.require('storage')" }}
+    assert_silent do
+      Rubik::Tools::PreflightRunner.validate_required_coeffects!(code, @runtime_manager.context)
+    end
+  end
+
+  def test_preflight_run_raises_for_absent_required_coeffect_before_spawn
+    code = '->(args, ctx) { ctx.require("definitely_absent_service"); nil }'
+    assert_raises(Rubik::Runtime::CoeffectMissingError) do
+      Rubik::Tools::PreflightRunner.run(code, {}, mode: :tool, guard: @guard, context: @runtime_manager.context)
+    end
+  end
+
+  def test_builtins_forward_configured_preflight_timeout
+    config = Rubik::Config.new
+    config.set("security.synthesis_preflight_timeout", 11)
+    synthesizer = Rubik::Tools::SynthesizeToolTool.new(
+      @tool_registry, @overlay_storage, @guard,
+      runtime_manager: @runtime_manager, config: config
+    )
+    seen = nil
+    recorder = lambda do |*_args, **kwargs|
+      seen = kwargs
+      nil
+    end
+
+    Rubik::Tools::PreflightRunner.stub(:run, recorder) do
+      res = synthesizer.execute(
+        "name" => "timeout_probe",
+        "description" => "Probes timeout forwarding",
+        "code" => "->(args) { args['x'] }",
+        "test_args" => { "x" => 1 }
+      )
+      assert_includes res, "Successfully synthesized"
+    end
+
+    assert_equal 11, seen[:timeout]
   end
 end

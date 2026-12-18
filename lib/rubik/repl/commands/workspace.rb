@@ -21,7 +21,7 @@ module Rubik
         USAGE_WORKSPACE = "Usage: !workspace <list | add <path> [--rw] | remove <path>> [--project|--global]"
         USAGE_ALLOW = "Usage: !%<cmd>s <path> [--rw|--ro] | !%<cmd>s <list|remove <path>> [--project|--global]"
         USAGE_ALLOW_CMD = "Usage: !allow-cmd <add \"<prefix>\" [--force]|list|remove \"<prefix>\"> [--project|--global]"
-        USAGE_BROKER = 'Usage: !broker <show|allow "<capability>"|remove "<capability>"> [--project|--global]'
+        USAGE_BROKER = 'Usage: !broker <show|allow "<capability>"|remove "<capability>"|explain "<command>"> [--project|--global]'
         USAGE_CONFIG = "Usage: !config <get <key> | set <key> <val> | list [filter] | path> [--project|--global]"
         USAGE_REQUEST_DIR = "Usage: !request-dir <path> [--ro|--rw]"
 
@@ -135,7 +135,7 @@ module Rubik
         # allow/remove additionally pass the agent veto below.
         private_class_method def self.register_broker_command(shell)
           shell.register_command("broker",
-                                 description: "Operator-only approval-broker envelope editor: show|allow|remove " \
+                                 description: "Operator-only approval-broker envelope editor: show|allow|remove|explain " \
                                               "security.auto_approve entries (mode: security.approval_mode; dangerous " \
                                               "valve: security.command_allowlist via !allow-cmd)",
                                  usage: USAGE_BROKER) do |args, ctx|
@@ -154,6 +154,8 @@ module Rubik
               next if agent_grant_veto?(ctx, AGENT_BROKER_VETO)
 
               handle_broker_remove(ctx, clean_args, scope)
+            when "explain"
+              handle_broker_explain(ctx, clean_args[1..])
             when "help", "-h", "--help"
               ctx.out.puts USAGE_BROKER
             else
@@ -166,6 +168,21 @@ module Rubik
         private_class_method def self.handle_broker_show(ctx)
           approval = BrokerEnvelopeApproval.new(config: ctx.config, out: ctx.out, guard: ctx.guard)
           approval.show
+        end
+
+        # Thin adapter: the pure dry run lives in BrokerEnvelopeApproval /
+        # AdjudicationTrace. Read-only like `show`, and the whole !broker
+        # command keeps its :human audience so agent calls are denied at
+        # dispatch — no config, audit or execution happens here.
+        private_class_method def self.handle_broker_explain(ctx, tokens)
+          command = Rubik::LLM::ToolCallId.trim_unicode_whitespace(tokens.join(" ")).to_s
+          if command.empty?
+            ctx.out.puts 'Usage: !broker explain "<command>"'
+            return
+          end
+
+          approval = BrokerEnvelopeApproval.new(config: ctx.config, out: ctx.out, guard: ctx.guard)
+          approval.explain(command)
         end
 
         # Thin adapter: warnings/veto/persistence live in BrokerEnvelopeApproval.

@@ -3,12 +3,14 @@
 require "tty-spinner"
 
 require_relative "../log"
+require_relative "capability"
+require_relative "frame"
 require_relative "../storage/layout"
 
 module Rubik
   module UI
     # Live status spinner shown while the orchestrator queries the LLM:
-    # cycling Turkish verbs (Claude-Code-style) plus elapsed seconds, drawn
+    # cycling English verbs (Claude-Code-style) plus elapsed seconds, drawn
     # on a single terminal line. Owns a background thread whose lifecycle is
     # tied to #stop/#kill; the Runtime RenderService registers `kill` as a
     # context inverse so disposed shells never leak spinner threads.
@@ -43,6 +45,14 @@ module Rubik
 
         verb = next_verb
         step_part = step && max_steps ? " [#{step}/#{max_steps}]" : ""
+        if reduced_motion?
+          # Static single-line mode: no spin thread, no animation. One plain
+          # line is enough on a motion-reduced terminal.
+          @io.print("#{fitted_message("#{@theme.paint(verb, :accent)}#{step_part}")}\n")
+          @io.flush if @io.respond_to?(:flush)
+          return
+        end
+
         @started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
         @last_elapsed_shown = -1
 
@@ -52,7 +62,7 @@ module Rubik
           # makes tty-spinner erase its own line on stop (no stray frame).
           @spinner = TTY::Spinner.new(":spinner :msg", output: @io, format: :spin,
                                                        hide_cursor: true, clear: true)
-          @spinner.update(msg: "#{@theme.paint(verb, :accent)}#{step_part}")
+          @spinner.update(msg: fitted_message("#{@theme.paint(verb, :accent)}#{step_part}"))
           @spinner.spin
         end
 
@@ -67,7 +77,7 @@ module Rubik
 
               if elapsed - @last_elapsed_shown >= ELAPSED_STEP
                 @last_elapsed_shown = elapsed
-                @spinner.update(msg: current_message(verb, step_part, elapsed))
+                @spinner.update(msg: fitted_message(current_message(verb, step_part, elapsed)))
               end
               @spinner.spin
             rescue StandardError => e
@@ -112,6 +122,22 @@ module Rubik
         seconds = elapsed.to_i
         suffix = seconds.positive? ? " · #{seconds}s" : ""
         "#{@theme.paint(verb, :accent)}#{step_part}#{suffix} (ctrl+c: interrupt)"
+      end
+
+      # REDUCE_MOTION follows the NO_COLOR convention: presence with a
+      # truthy value opts into a static, animation-free single line.
+      def reduced_motion?
+        value = ENV.fetch("REDUCE_MOTION", nil)
+        return false if value.nil? || value.strip.empty?
+
+        !Rubik::UI::Capability::FALSY_ENV_VALUES.include?(value.strip.downcase)
+      end
+
+      # One tty-spinner frame clears exactly one line, so a wrapped message
+      # would leave residue. Fit it to the terminal width (minus a small
+      # safety margin) before it reaches the renderer.
+      def fitted_message(message)
+        Frame.truncate_plain(@theme, message, [Frame.width(@io) - 2, 1].max)
       end
 
       def next_verb

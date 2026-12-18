@@ -58,6 +58,11 @@ class TestE2EPermissionsPillar3 < Minitest::Test
     res = @tool.execute(
       "name" => "divide_num",
       "description" => "Divides 100 by divisor",
+      "params_schema" => {
+        type: "object",
+        properties: { divisor: { type: "integer" } },
+        required: ["divisor"]
+      },
       "code" => code,
       "scope" => "session"
     )

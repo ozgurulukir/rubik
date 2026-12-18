@@ -100,4 +100,28 @@ class TestCommandGateApprovalUnavailable < Minitest::Test
     assert_includes rendered, "ask the operator"
     assert_includes rendered, %(!allow-cmd add "#{UNKNOWN_CMD}")
   end
+
+  # Issue #1001: the hint is derived from structured fields, not scraped
+  # from the rendered message. :approval_unavailable is broker-reachable,
+  # so its hint names the envelope valve with the exact capability.
+  def test_structured_hint_names_broker_valve_for_broker_eligible_denial
+    error = assert_raises(Rubik::Security::BlockedWriteError) do
+      @guard.verify_command_safety!(UNKNOWN_CMD)
+    end
+
+    assert_equal true, error.broker_eligible
+    assert_equal %(!broker allow "#{UNKNOWN_CMD}"), Rubik::Security::BlockedGuidance.hint(error)
+    refute_includes Rubik::Security::BlockedGuidance.hint(error), "!allow-cmd"
+  end
+
+  def test_exec_result_carries_structured_hint_in_metadata
+    tool = Rubik::Tools::RunCommandTool.new(
+      guard: @guard, runner: Rubik::Sandbox::Runner.new(root_dir: @temp_dir), root_dir: @temp_dir
+    )
+
+    result = tool.execute("command" => UNKNOWN_CMD)
+    assert_equal :error, result.status
+    assert_equal %(!broker allow "#{UNKNOWN_CMD}"), result.metadata["remediation_hint"]
+    assert_equal false, result.metadata["executed"]
+  end
 end

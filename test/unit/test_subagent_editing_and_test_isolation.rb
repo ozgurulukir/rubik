@@ -86,7 +86,9 @@ class TestSubagentEditingAndTestIsolation < Minitest::Test
       max_steps: 5
     )
 
-    assert wait_until(4.0, step: 0.01) { !inst.running? && !inst.instance_variable_get(:@thread)&.alive? }
+    # The real run_tests subprocess boot can exceed 4s under 4-worker load;
+    # the deterministic success direction is preserved by a generous window.
+    assert wait_until(20.0, step: 0.01) { !inst.running? && !inst.instance_variable_get(:@thread)&.alive? }
 
     # File on disk must reflect the new content because auto_apply_buffer applied before run_tests
     assert_includes File.read(target_file), ":new"

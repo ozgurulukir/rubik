@@ -258,13 +258,39 @@ module Rubik
 
         @envelope.find do |entry|
           e = normalize_capability(entry)
-          next false unless cap_n == e
-
-          tokens = e.split(/\s+/)
-          next false if tokens.size < 2
-          next false if interpreter_entry?(e) && !script_path_token?(tokens)
+          next false unless cap_n == e && self.class.dangerous_exact_ward?(e)
 
           true
+        end
+      end
+
+      # The ward criteria of #dangerous_exact_match as a pure predicate over a
+      # single capability (issue #1001): exact-by-normalization is implicit
+      # here, so the test is "≥2 tokens, and a script-path token when
+      # interpreter-led". Remediation hints use it to avoid offering the
+      # envelope valve for a capability no ward-checked entry could admit.
+      def self.dangerous_exact_ward?(capability)
+        cap = normalize_capability(capability)
+        return false if cap.empty?
+
+        tokens = cap.split(/\s+/)
+        return false if tokens.size < 2
+        return false if interpreter_entry?(cap) && !script_path_token?(tokens)
+
+        true
+      end
+
+      # True iff any token (beyond the command word itself) reads as a
+      # repo-relative script path. Surrounding single/double quotes are
+      # stripped first, so "'bin/watch.sh'" (the -c payload token in
+      # "sh -c 'bin/watch.sh'") counts, while a quoted code fragment such
+      # as "\"bin/x.rb\"'" inside an -e payload does not match the pattern
+      # (its leading quote survives the single-quote strip and fails \A).
+      def self.script_path_token?(tokens)
+        tokens.drop(1).any? do |token|
+          stripped = token.delete_prefix("'").delete_suffix("'")
+          stripped = stripped.delete_prefix('"').delete_suffix('"')
+          stripped.match?(SCRIPT_PATH_PATTERN)
         end
       end
 
@@ -309,18 +335,9 @@ module Rubik
 
       private
 
-      # True iff any token (beyond the command word itself) reads as a
-      # repo-relative script path. Surrounding single/double quotes are
-      # stripped first, so "'bin/watch.sh'" (the -c payload token in
-      # "sh -c 'bin/watch.sh'") counts, while a quoted code fragment such
-      # as "\"bin/x.rb\"'" inside an -e payload does not match the pattern
-      # (its leading quote survives the single-quote strip and fails \A).
+      # Instance delegator kept for callers holding a broker instance.
       def script_path_token?(tokens)
-        tokens.drop(1).any? do |token|
-          stripped = token.delete_prefix("'").delete_suffix("'")
-          stripped = stripped.delete_prefix('"').delete_suffix('"')
-          stripped.match?(SCRIPT_PATH_PATTERN)
-        end
+        self.class.script_path_token?(tokens)
       end
 
       def normalize_mode(val)
