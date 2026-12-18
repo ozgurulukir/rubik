@@ -40,6 +40,7 @@ module Rubik
           return if @stopped
 
           @stopped = true
+          worker_on_stop # paired with @stopped under the same monitor (host start-flag reset)
           @busy += 1 # the STOP marker counts as consumed work
           @stop_consumed = false
           @queue.push(STOP)
@@ -88,6 +89,10 @@ module Rubik
       private
 
       def worker_before_join; end
+
+      # Called inside the stop monitor so a host's "started" flag flips atomically
+      # with @stopped — a concurrent start! cannot observe a dying worker as live.
+      def worker_on_stop; end
 
       def run_worker
         loop do

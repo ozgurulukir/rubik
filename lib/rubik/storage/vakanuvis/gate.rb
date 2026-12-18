@@ -129,10 +129,10 @@ module Rubik
           # ---- Seam 3: worker thread'inin flush noktası (Harness#maintain) --
 
           # Toplu doğum kirli işarete bağlıdır (v2 §4-V5); requeue'lu hedefli işler temizken de doğar (#767).
-          def flush_tick
+          def flush_tick(batch: true)
             expire_stale_leases!
             retry_pending = @lock.synchronize { @retry_pending }
-            spawned = spawn_job!(batch: true) if dirty? || retry_pending
+            spawned = spawn_job!(batch: batch) if dirty? || retry_pending
             @lock.synchronize { @retry_pending = @pending_digests.any?(&:target) } if retry_pending
             spawned
           end
