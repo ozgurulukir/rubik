@@ -167,9 +167,9 @@ ui:
   glyphs: unicode
   # Version + model + workspace banner at startup (interactive TTY only)
   banner: true
-  # Live verb spinner while waiting on the LLM (Düşünüyor, Kavuruyor, Damıtıyor...)
+  # Live verb spinner while waiting on the LLM (Thinking, Roasting, Distilling...)
   spinner: true
-  # Custom spinner verbs (if left empty, the built-in Turkish set is used)
+  # Custom spinner verbs (if left empty, the built-in English set is used)
   spinner_verbs: []
   # Markdown processing of the assistant response: live (line-by-line, live) | off
   markdown: live
@@ -198,6 +198,8 @@ ui:
 #   • `rubik --no-color`  : Fully disables ANSI color/banner/spinner (CI-friendly).
 #   • `rubik --color`     : Forces colors even when piped (CLICOLOR_FORCE).
 #   • The NO_COLOR=1 environment variable is also supported (https://no-color.org).
+#   • REDUCE_MOTION=1 switches the spinner to a static single line (no animation);
+#     like NO_COLOR, any non-empty value except 0/false/no/off opts in.
 #   • All ui.* keys such as `!config set ui.color never -g` can be changed while the
 #     REPL is running; the display layer is rebuilt dynamically (refresh_ui!).
 #   • The spinner thread has a Runtime Context LIFO inverse (ctx.on_dispose),

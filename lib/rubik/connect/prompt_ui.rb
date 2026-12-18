@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "tty-prompt"
+require_relative "../log"
 require_relative "../ui/capability"
 require_relative "../ui/theme"
 require_relative "../repl/interrupt_handler"
@@ -91,8 +92,9 @@ module Rubik
       def spinner(message)
         if Rubik::UI::Capability.spinner?(@output)
           spin_out = Rubik::UI::Capability.unwrap_tee(@output) || $stdout
-          spin = TTY::Spinner.new("[:spinner] #{message}", format: :spin, hide_cursor: true, clear: true,
-                                                           output: spin_out)
+          spin = TTY::Spinner.new("[:spinner] #{message} (press Ctrl-C to cancel)", format: :spin,
+                                                                                    hide_cursor: true, clear: true,
+                                                                                    output: spin_out)
           spin.auto_spin
           begin
             yield
@@ -119,6 +121,9 @@ module Rubik
       rescue Interrupt
         CANCELLED
       rescue StandardError => e
+        # A prompt-layer bug is not a user cancellation: surface it at the
+        # normal log level too, not only under RUBIK_DEBUG (AGENTS.md §5).
+        Rubik::Log.warn(:connect, "unexpected prompt error (#{e.class}: #{e.message}) — treated as cancel")
         Rubik::Platform.debug_warn("connect prompt failed (#{e.class}: #{e.message}) — treated as cancel")
         CANCELLED
       ensure
@@ -129,10 +134,38 @@ module Rubik
         TTY::Prompt.new(input: @input, output: Rubik::UI::Capability.unwrap_tee(@output) || $stdout)
       end
 
+      # Reline-only reset leaves the terminal in raw/no-echo mode when the
+      # wizard runs shell-less (`rubik connect`) or Reline is absent. Restore
+      # the IO directly as a Reline-independent best effort, on the same
+      # unwrapped stream the spinner hides the cursor on.
       def restore_console
-        Rubik::REPL::InterruptHandler.restore_console_after_interrupt
+        best_effort { Rubik::REPL::InterruptHandler.restore_console_after_interrupt }
+        best_effort { restore_input_mode(@input) }
+        best_effort { restore_input_mode(@output) }
+        best_effort do
+          out = Rubik::UI::Capability.unwrap_tee(@output) || @output
+          out.print("\e[?25h") if tty?(out)
+        end
+      end
+
+      # Each reset is independent: a failure in one (e.g. cooked! on a pipe)
+      # must not skip the others, and cleanup must never mask the caller's
+      # in-flight exception (AGENTS.md §5).
+      def best_effort
+        yield
       rescue StandardError
         nil
+      end
+
+      def restore_input_mode(io)
+        return unless io
+
+        io.cooked! if io.respond_to?(:cooked!)
+        io.echo = true if io.respond_to?(:echo=)
+      end
+
+      def tty?(io)
+        io.respond_to?(:tty?) && io.tty?
       end
     end
   end
