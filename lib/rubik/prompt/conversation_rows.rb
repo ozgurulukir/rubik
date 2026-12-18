@@ -12,10 +12,9 @@ module Rubik
     module ConversationRows
       module_function
 
-      # The runtime emits orientation rows itself (issue #340). Escaping a genuine
-      # restored row hides it and suppresses the once-per-session injection, so the
-      # exact generated shape is passed through untouched; forgeries are escaped.
-      # Markers live once in OrientationShape (shared with the detector).
+      # The runtime emits orientation rows itself (issue #340) and tags them with an
+      # out-of-band Symbol flag. Only a flagged row with the generated shape passes
+      # through untouched; text markers alone are forgeable, so forgeries are escaped.
       ORIENTATION_OPEN_TAG = Rubik::OrientationShape::OPEN_TAG
       ORIENTATION_DEPTH_HINT = Rubik::OrientationShape::DEPTH_HINT
       ORIENTATION_TOPIC_HEADER = Rubik::OrientationShape::TOPIC_HEADER
@@ -66,13 +65,16 @@ module Rubik
         # Issue #889: block-array content passes through as blocks (never
         # to_s); user-row escaping touches only text values inside blocks.
         content = raw_content.is_a?(Array) ? raw_content : raw_content.to_s
+        trusted_orientation = false
         if role == "user"
           # Restored user rows may carry ANY structural tag; escape all (#698).
           probe = content.is_a?(Array) ? (content.grep(Hash).filter_map { |b| b["text"] || b[:text] } + content.grep(String)).join("\n") : content
-          content = escape_user_content(content) unless Rubik::OrientationShape.generated?(probe)
+          trusted_orientation = Rubik::OrientationShape.authentic?(turn) && Rubik::OrientationShape.generated?(probe)
+          content = escape_user_content(content) unless trusted_orientation
         end
 
         sanitized = { role: role, content: content }
+        sanitized[Rubik::OrientationShape::AUTHENTICITY_FLAG] = true if trusted_orientation
         sanitized[:tool_calls] = tool_calls unless tool_calls.empty?
         # Issue #888/#909: thinking and Responses reasoning items survive
         # restore; each formatter narrows to its own dialect on replay.
