@@ -97,6 +97,18 @@ class TestConfigUniversalEnv < Minitest::Test
     assert_empty warnings
   end
 
+  def test_synthesis_preflight_timeout_env_coerces_to_integer
+    simulated_env = {
+      "RUBIK_SECURITY_SYNTHESIS_PREFLIGHT_TIMEOUT" => "12"
+    }
+
+    warnings = []
+    loaded = Rubik::Config::EnvLoader.load_env(simulated_env, Rubik::Config::DEFAULT_CONFIG, warnings)
+
+    assert_equal 12, loaded.dig("security", "synthesis_preflight_timeout")
+    assert_empty warnings
+  end
+
   def test_universal_boolean_env_flags_coerce_to_typed_values
     simulated_env = {
       "RUBIK_MCP_ENABLED" => "false",
