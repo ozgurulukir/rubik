@@ -475,12 +475,18 @@ module Rubik
                           else
                             ""
                           end
+        # A catastrophic hit admits no valve at all, so steer instead of
+        # naming the allowlist entry the veto re-runs after (#1059).
+        admission_clause = if catastrophic
+                             "No operator valve can admit this command: the catastrophic-pattern veto runs after every admission"
+                           else
+                             "Only the operator can admit this, if it is allowlistable: '!allow-cmd add \"#{example}\"' " \
+                               "(a narrow, multi-token prefix — bare interpreter tokens are refused)#{envelope_clause}"
+                           end
         raise BlockedWriteError.new(
           "Dangerous command execution blocked: #{display_command(cmd_str)} (reason: #{reason}) " \
           "This phase is not broker-reachable for envelope continuation: no auto_approve envelope entry can unblock it " \
-          "unless it exactly names this command (with a script path). Only the operator can admit this, if it is " \
-          "allowlistable: '!allow-cmd add \"#{example}\"' (a narrow, multi-token prefix — bare interpreter " \
-          "tokens are refused)#{envelope_clause}. Report the command " \
+          "unless it exactly names this command (with a script path). #{admission_clause}. Report the command " \
           "in your response and stop retrying; the agent itself cannot run these commands.",
           kind: :dangerous_command,
           blocked_command: display_command(cmd_str),

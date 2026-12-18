@@ -53,8 +53,14 @@ module Rubik
         # re-runs after every allowlist/envelope admission, so neither
         # !broker allow nor !allow-cmd add could ever open the gate. Read the
         # verdict carried from the raw command, not a re-check on the lossy
-        # capability (#1047, #1059).
-        return nil if catastrophic?(err)
+        # capability (#1047, #1059). The capability re-check stays as a
+        # belt-and-suspenders guard for hand-built errors whose verdict was
+        # never carried (catastrophic=nil) and for the normalized-capability
+        # case (./shutdown now -> "shutdown now"): CatastrophicVeto refuses
+        # an entry naming the capability, so a hint copied from it could
+        # never be admitted. cap is already display-scrubbed above, so this
+        # cannot raise on invalid encodings the raw capability might carry.
+        return nil if catastrophic?(err) || Rubik::Security::CommandGate.fallback_regex_match?(cap)
 
         eligible = err.respond_to?(:broker_eligible) ? err.broker_eligible : nil
         broker_valve = eligible == true ||
@@ -149,20 +155,24 @@ module Rubik
                   ]
                 elsif kind == :parse_ambiguous
                   # Tree-sitter reported syntax errors: a partial verdict is
-                  # not a verdict — the command was blocked unparsed.
+                  # not a verdict — the command was blocked unparsed. A
+                  # catastrophic verdict has no admitting valve, so it gets
+                  # the no-valve steer instead of the !allow-cmd entry (#1059).
                   [
                     "Security blocked: #{message}",
                     "The command AST could not be fully parsed (tree-sitter syntax error), so the command was not classified.",
-                    "If genuinely required and safe, the operator can allowlist it once:",
-                    "  !allow-cmd add #{quoted}"
+                    *unknown_class_tail(quoted, catastrophic, "If genuinely required and safe, the operator can allowlist it once:")
                   ]
                 elsif cmd && err.respond_to?(:probe_like) && err.probe_like
                   # Probe branch first: `python3 --version` is probe-shaped and
                   # must not be hijacked by the text-munging variant below.
+                  # Reachable with a catastrophic verdict when the safe-probe
+                  # exemption is disabled (e.g. `halt -h`): no valve can admit
+                  # it, so it gets the no-valve steer instead (#1059).
                   [
                     "Security blocked: `#{cmd}` is blocklisted by the base rule for shell interpreters, even for version checks.",
-                    "This looks like a safe read-only probe. If intended, the operator can allowlist it once:",
-                    "  !allow-cmd add #{quoted}"
+                    *unknown_class_tail(quoted, catastrophic,
+                                        "This looks like a safe read-only probe. If intended, the operator can allowlist it once:")
                   ]
                 elsif (segment_lines = dangerous_segment_lines(err, cmd, catastrophic))
                   segment_lines
@@ -223,12 +233,16 @@ module Rubik
                     "Report the command to the operator and stop retrying; the agent itself cannot run it."
                   ]
                 elsif text_munging?(cmd)
+                  # Reached for catastrophic text-munging commands because the
+                  # dangerous branch above guards `!text_munging?(cmd)`. The
+                  # native-tools steer still applies, but a catastrophic
+                  # verdict has no admitting valve, so it gets the no-valve
+                  # steer instead of the !allow-cmd entry (#1059).
                   [
                     "Security blocked: shell text-munging is not allowed for file edits.",
                     "Use the native tools instead: read_file → replace_file_content / write_file,",
                     "then verify with lsp_diagnostics or run_tests.",
-                    "If genuinely required, the operator can allowlist the exact command:",
-                    "  !allow-cmd add #{quoted}"
+                    *unknown_class_tail(quoted, catastrophic, "If genuinely required, the operator can allowlist the exact command:")
                   ]
                 else
                   [
