@@ -36,8 +36,9 @@ class TestBrokerExplainCommand < Minitest::Test
     assert_includes @out.string, "  matching allowlist entry: (none)"
     assert_includes @out.string, "  matching envelope prefix: rubik_unlisted_probe"
     assert_includes @out.string, "  fallback regex: no match"
-    assert_includes @out.string, "  final decision: allowed — envelope entry"
+    assert_includes @out.string, "  decision by modeled valves: allowed — envelope entry"
     assert_includes @out.string, "  Summary: rubik_unlisted_probe --dry-run → allowed"
+    assert_includes @out.string, "safe-probe and workspace-trust discovery exemptions are not modeled and may allow this command"
     assert_includes @out.string, "Nothing was executed; no config or audit changes."
   end
 
@@ -47,7 +48,7 @@ class TestBrokerExplainCommand < Minitest::Test
     @shell.execute_input('!broker explain "node .gitnexus/run.cjs status"')
 
     assert_includes @out.string, "  matching allowlist entry: node .gitnexus/run.cjs"
-    assert_includes @out.string, "  final decision: allowed — operator allowlist entry"
+    assert_includes @out.string, "  decision by modeled valves: allowed — operator allowlist entry"
   end
 
   def test_explain_dangerous_command_reports_fallback_regex_and_block
@@ -55,7 +56,7 @@ class TestBrokerExplainCommand < Minitest::Test
 
     assert_includes @out.string, "  classification phase: dangerous"
     assert_includes @out.string, "  fallback regex: match"
-    assert_includes @out.string, "  final decision: blocked — catastrophic fallback regex"
+    assert_includes @out.string, "  decision by modeled valves: blocked — catastrophic fallback regex"
   end
 
   def test_explain_dangerous_command_without_envelope_shows_no_valve
@@ -66,7 +67,20 @@ class TestBrokerExplainCommand < Minitest::Test
     assert_includes @out.string, "  classification phase: dangerous"
     assert_includes @out.string, "  matching envelope prefix: (none)"
     assert_includes @out.string, "  fallback regex: no match"
-    assert_includes @out.string, "  final decision: blocked — dangerous classification"
+    assert_includes @out.string, "  decision by modeled valves: blocked — dangerous classification"
+  end
+
+  # The dry run models only the enumerated valves. A safe probe is allowed by
+  # the live gate's exemption but reported as blocked here — label it as a
+  # modeled-valve decision and say plainly that unmodeled exemptions may
+  # allow the command, so it is never mistaken for the live verdict (#1047).
+  def test_explain_safe_probe_is_not_mistaken_for_final_decision
+    @shell.execute_input('!broker explain "bash --version"')
+
+    assert_includes @out.string, "  classification phase: dangerous"
+    assert_includes @out.string, "  decision by modeled valves: blocked — dangerous classification"
+    assert_includes @out.string, "safe-probe and workspace-trust discovery exemptions are not modeled and may allow this command"
+    refute_includes @out.string, "final decision:"
   end
 
   def test_explain_does_not_execute_write_config_or_audit

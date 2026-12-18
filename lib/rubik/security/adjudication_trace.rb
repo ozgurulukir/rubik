@@ -17,6 +17,13 @@ module Rubik
     module AdjudicationTrace
       MODES_WITH_ENVELOPE = ["auto", "allow"].freeze
 
+      # The dry run models only the enumerated valves (allowlist, envelope,
+      # fallback regex, classification phase). The live gate ALSO has a
+      # safe-probe exemption and workspace-trust discovery recognition, which
+      # can allow a command this model reports as blocked. Surface that limit
+      # so an operator never mistakes the output for the live gate's verdict.
+      UNMODELED_EXEMPTIONS_NOTE = "safe-probe and workspace-trust discovery exemptions are not modeled and may allow this command"
+
       def self.call(command, config:, classifier: Classifier)
         cmd = command.to_s
         phase = classification_phase(cmd, classifier)
@@ -33,7 +40,7 @@ module Rubik
           envelope_prefix: envelope_prefix,
           fallback_regex: fallback,
           decision: decision,
-          summary: "#{cmd.empty? ? '<empty>' : cmd} → #{decision}",
+          summary: "#{cmd.empty? ? '<empty>' : cmd} → #{decision}. Note: #{UNMODELED_EXEMPTIONS_NOTE}",
           mode: mode
         }
       end
@@ -78,7 +85,8 @@ module Rubik
       # Gate precedence, mirrored without side effects: catastrophic regex
       # first, then the phase's own valves. An envelope hit only admits in
       # auto/allow mode; deny/ask are reported as blocked (an interactive
-      # prompt is deliberately not simulated by a dry run).
+      # prompt is deliberately not simulated by a dry run). Only the modeled
+      # valves are decided here — see UNMODELED_EXEMPTIONS_NOTE.
       def self.decide(phase:, allowlist_entry:, envelope_prefix:, fallback:, mode:)
         return "blocked — catastrophic fallback regex" if fallback
 
@@ -87,7 +95,7 @@ module Rubik
           return "allowed — operator allowlist entry \"#{allowlist_entry}\"" if allowlist_entry
           return "allowed — exact envelope entry \"#{envelope_prefix}\" (#{mode} mode)" if envelope_prefix && MODES_WITH_ENVELOPE.include?(mode)
 
-          "blocked — dangerous classification (no admitting valve)"
+          "blocked — dangerous classification (no modeled admitting valve)"
         when :unknown
           return "allowed — operator allowlist entry \"#{allowlist_entry}\"" if allowlist_entry
           return "allowed — envelope entry \"#{envelope_prefix}\" (#{mode} mode)" if envelope_prefix && MODES_WITH_ENVELOPE.include?(mode)

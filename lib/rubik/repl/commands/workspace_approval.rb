@@ -321,6 +321,8 @@ module Rubik
 
         # Issue #1004: read-only dry run of the gate's adjudication. The
         # helper is pure — no execution, no config write, no audit record.
+        # Its decision covers modeled valves only; the summary names the
+        # safe-probe / workspace-trust exemptions it does not model.
         def explain(command)
           trace = Rubik::Security::AdjudicationTrace.call(command, config: @config)
           @out.puts "=== !broker explain: #{command.to_s.empty? ? '<empty>' : command} ==="
@@ -328,7 +330,7 @@ module Rubik
           @out.puts "  matching allowlist entry: #{trace[:allowlist_entry] || '(none)'}"
           @out.puts "  matching envelope prefix: #{trace[:envelope_prefix] || '(none)'}"
           @out.puts "  fallback regex: #{trace[:fallback_regex] ? 'match' : 'no match'}"
-          @out.puts "  final decision: #{trace[:decision]}"
+          @out.puts "  decision by modeled valves: #{trace[:decision]}"
           @out.puts "  Summary: #{trace[:summary]}. Nothing was executed; no config or audit changes."
         end
 

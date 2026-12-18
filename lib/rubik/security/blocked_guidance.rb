@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "approval_broker"
+require_relative "command_gate"
 require_relative "errors"
 
 module Rubik
@@ -30,13 +31,20 @@ module Rubik
       # mention. Unknown-class blocks are broker-reachable; dangerous blocks
       # are not, EXCEPT via a ward-checked exact envelope entry (the same
       # criteria ApprovalBroker#dangerous_exact_match applies). nil when the
-      # payload has no capability, i.e. no honest operator valve to name.
+      # payload has no capability, or when the catastrophic fallback regex
+      # matches — no honest operator valve exists for either case.
       def self.hint(err)
         capability = err.respond_to?(:capability) ? err.capability : nil
         return nil if capability.nil? || capability.to_s.empty?
 
         cap = Rubik::Security.display_command(capability)
         return nil if cap.empty?
+
+        # A catastrophic fallback-regex hit has NO admitting valve: the regex
+        # re-runs after every allowlist/envelope admission, so neither
+        # !broker allow nor !allow-cmd add could ever open the gate. Naming a
+        # valve here would promise a remedy that cannot work (#1047).
+        return nil if Rubik::Security::CommandGate.fallback_regex_match?(capability)
 
         eligible = err.respond_to?(:broker_eligible) ? err.broker_eligible : nil
         broker_valve = eligible == true ||

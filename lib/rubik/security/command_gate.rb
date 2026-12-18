@@ -462,8 +462,10 @@ module Rubik
         example = display_command(capability)
         # Only name the exact-envelope valve when the capability could pass
         # its ward criteria — otherwise that suggestion would be a wrong
-        # valve, not a remedy (#1001).
-        envelope_clause = if ApprovalBroker.dangerous_exact_ward?(capability)
+        # valve, not a remedy (#1001). A catastrophic fallback-regex hit has
+        # no valve at all: the regex re-runs before envelope admission, so
+        # even a ward-checked entry could never open the gate (#1047).
+        envelope_clause = if !CommandGate.fallback_regex_match?(cmd_str) && ApprovalBroker.dangerous_exact_ward?(capability)
                             ", or an exact auto_approve envelope entry naming this command: " \
                               "'!broker allow \"#{example}\"' (auto/allow mode only)"
                           else

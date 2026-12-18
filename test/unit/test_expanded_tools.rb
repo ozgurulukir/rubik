@@ -75,18 +75,30 @@ class TestExpandedTools < Minitest::Test
   end
 
   # Issue #1001: the copy-pasteable example rides as structured metadata
-  # (no regex scraping of the rendered text). A dangerous block whose
-  # capability passes the envelope ward criteria may name the broker valve;
-  # one that fails them must steer to !allow-cmd instead.
-  def test_run_command_denial_metadata_carries_structured_hint
+  # (no regex scraping of the rendered text). A catastrophic fallback-regex
+  # hit has NO admitting valve — the regex re-runs after every allowlist and
+  # envelope admission — so no valve hint may be attached at all (#1047).
+  def test_run_command_catastrophic_denial_carries_no_valve_hint
     tool = Rubik::Tools::RunCommandTool.new(guard: @guard, runner: @runner, root_dir: @temp_dir)
 
-    dangerous = tool.execute("command" => "rm -rf /")
-    assert_equal "authorization", dangerous.metadata["denied"]
-    assert_includes dangerous.metadata["remediation_hint"], '!broker allow "rm -rf /"'
+    ["rm -rf /", 'bash -c "rm -rf /"'].each do |cmd|
+      result = tool.execute("command" => cmd)
+      assert_equal "authorization", result.metadata["denied"]
+      assert_nil result.metadata["remediation_hint"], "no valve can reopen a catastrophic denial: #{cmd}"
+    end
+  end
 
-    wrapper = tool.execute("command" => 'bash -c "rm -rf /"')
-    hint = wrapper.metadata["remediation_hint"]
+  # Non-catastrophic denials still name a real valve: a broker-eligible
+  # capability gets !broker allow, while one that fails the envelope ward
+  # steers to !allow-cmd instead (#1001). Both directions must survive #1047.
+  def test_run_command_non_catastrophic_denial_carries_structured_hint
+    tool = Rubik::Tools::RunCommandTool.new(guard: @guard, runner: @runner, root_dir: @temp_dir)
+
+    unknown = tool.execute("command" => "nmap -sS 10.0.0.1")
+    assert_equal %(!broker allow "nmap -sS 10.0.0.1"), unknown.metadata["remediation_hint"]
+
+    inline = tool.execute("command" => 'ruby -e "puts 1"')
+    hint = inline.metadata["remediation_hint"]
     assert_includes hint, "!allow-cmd add"
     refute_includes hint, "!broker allow", "a non-ward-checked dangerous capability must not steer to the envelope valve"
   end
