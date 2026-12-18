@@ -254,6 +254,15 @@ class TestVakanuvisTool < Minitest::Test
         refute_includes names, "vakanuvis", "'#{type}' plane must not see the chronicler tool (K7)"
       end
 
+      # Issue #1036: the distiller reads rubik:// sources and returns a
+      # proposal; the harness performs the write. It must not hold `storage`.
+      distiller_scoped = Rubik::Orchestrator::Subagent::ScopedRegistry.build(
+        source_registry: source, type_def: registry.get("vakanuvis"),
+        child_ctx: nil, buffer: nil, parent_buffer: nil
+      )
+      refute_includes distiller_scoped.list.map(&:name), "storage",
+                      "the vakanuvis plane must not obtain the raw storage write tool"
+
       self_scoped = Rubik::Orchestrator::Subagent::ScopedRegistry.build(
         source_registry: source, type_def: registry.get("self"),
         child_ctx: nil, buffer: nil, parent_buffer: nil
@@ -368,6 +377,65 @@ class TestVakanuvisTool < Minitest::Test
     out = t.execute({ "action" => "recall", "query" => "coeffect" })
     assert_includes out, "coeffect test"
     ctx.dispose
+  end
+
+  # Issue #1037: two distinct topics whose slugs fold to the same ref must not
+  # silently overwrite each other. The deterministic sibling ref is derived
+  # from the title, so replay lands on the same two rows.
+  def test_colliding_memory_topics_keep_two_distinct_records
+    v = Rubik::Storage::Vakanuvis
+    pairs = [["alpha beta", "alpha-beta"], ["foo_bar", "foo-bar"]]
+    expected = pairs.map do |topic_a, topic_b|
+      first = v.upsert(@store, type: "memory", ref: v::Vocabulary.memory_ref(topic_a), title: topic_a, body: "body for #{topic_a}")
+      second = v.upsert(@store, type: "memory", ref: v::Vocabulary.memory_ref(topic_b), title: topic_b, body: "body for #{topic_b}")
+      refute_equal first["id"], second["id"], "'#{topic_a}' and '#{topic_b}' must not share a row"
+
+      replay_a = v.upsert(@store, type: "memory", ref: v::Vocabulary.memory_ref(topic_a), title: topic_a, body: "body for #{topic_a}")
+      replay_b = v.upsert(@store, type: "memory", ref: v::Vocabulary.memory_ref(topic_b), title: topic_b, body: "body for #{topic_b}")
+      assert_equal first["id"], replay_a["id"]
+      assert_equal second["id"], replay_b["id"]
+      assert replay_a["skipped"] && replay_b["skipped"], "replay must skip both puts"
+      [first["id"], second["id"]]
+    end
+
+    assert_equal 4, @store.list(type: "memory").size
+    expected.flatten.each { |id| refute_nil @store.get(type: "memory", id: id) }
+  end
+
+  def test_colliding_wiki_topics_keep_two_distinct_records
+    v = Rubik::Storage::Vakanuvis
+    wiki_ref = ->(topic) { v::Vocabulary.wiki_ref(topic) }
+    first = v.upsert(@store, type: "wiki", ref: wiki_ref.call("alpha beta"), title: "alpha beta", body: "one")
+    second = v.upsert(@store, type: "wiki", ref: wiki_ref.call("alpha-beta"), title: "alpha-beta", body: "two")
+    refute_equal first["id"], second["id"], "wiki refs must not collapse distinct topics"
+
+    replay = v.upsert(@store, type: "wiki", ref: wiki_ref.call("alpha-beta"), title: "alpha-beta", body: "two")
+    assert_equal second["id"], replay["id"], "replay must land on the same sibling ref"
+    assert replay["skipped"]
+  end
+
+  # Issue #1038: unknown recall scopes are a caller error, not a reason to
+  # tell the caller to record the knowledge. Empty/nil still default.
+  def test_recall_rejects_unknown_types_and_names_searchable_types
+    @harness.record(topic: "deploy gate", body: "run gates before tagging")
+
+    ["bogus", ["bogus"], ["note"], ["memory", "bogus"]].each do |types|
+      error = assert_raises(ArgumentError) do
+        Rubik::Storage::Vakanuvis::Recall.recall(@store, "deploy gate", types: types)
+      end
+      assert_includes error.message, "invalid types"
+      assert_includes error.message, "memory, wiki"
+      refute_includes error.message, "record it"
+    end
+
+    out = tool.execute({ "action" => "recall", "query" => "deploy gate", "types" => ["note"] })
+    assert_includes out, "invalid types"
+    refute_includes out, "record it"
+
+    [[], nil].each do |types|
+      digest = Rubik::Storage::Vakanuvis::Recall.recall(@store, "deploy gate", types: types)
+      assert_includes digest, "deploy gate", "empty/nil types keep the memory+wiki default"
+    end
   end
 
   def test_handles_symbol_keyed_arguments

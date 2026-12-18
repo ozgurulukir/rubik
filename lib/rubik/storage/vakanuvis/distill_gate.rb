@@ -138,7 +138,7 @@ module Rubik
                          "index and transcripts below and say so on the page)"
                      else
                        shown = cards.last(CARD_SOURCE_CAP) # en yeni kartlar görünür — en eski 40'e kilitlenme (review bulgusu 3)
-                       extra = cards.size > shown.size ? "\n  (+ #{cards.size - shown.size} earlier cards — find them with the storage tool)" : ""
+                       extra = cards.size > shown.size ? "\n  (+ #{cards.size - shown.size} earlier cards — find them with read_file over rubik://storage/index)" : ""
                        card_lines = shown.map do |s|
                          "  - \"#{AnnalWriter.one_line(s.title, 120)}\": read_file(path: '#{store.uri_for('memory', s.id)}')"
                        end
@@ -224,7 +224,8 @@ module Rubik
           links = { "compiled_by" => "vakanuvis", "verified_session" => gate.session_slug.to_s }
           links["query"] = AnnalWriter.one_line(job[:query], 120) if job[:query]
           written = Vakanuvis.upsert(gate.store, type: "wiki", ref: proposal["ref"], title: title,
-                                                 body: proposal["body"], tags: Vocabulary::WIKI_TAGS, links: links)
+                                                 body: proposal["body"], tags: Vocabulary::WIKI_TAGS, links: links,
+                                                 allow_title_change: true)
           supersede_duplicate_pages(gate, proposal, title, written["id"])
           if proposal["body"].size > BODY_WARN_MAX
             Vakanuvis.log_via(gate.dmesg, :warn,

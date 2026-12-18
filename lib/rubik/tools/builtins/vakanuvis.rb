@@ -45,8 +45,8 @@ module Rubik
                            "space-separated term must literally appear); retry with other-language synonyms when empty."
             },
             types: {
-              type: "array", items: { type: "string", enum: ["memory", "wiki", "note"] },
-              description: "recall: entity scopes to search (default: memory + wiki)."
+              type: "array", items: { type: "string", enum: ["memory", "wiki"] },
+              description: "recall: searchable scopes (default: memory + wiki); 'note' is not a recall scope."
             },
             topic: { type: "string", description: "record: card topic — mints ref mem.<topic-slug> (upsert by topic)." },
             body: {

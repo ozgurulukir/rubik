@@ -26,6 +26,15 @@ module Rubik
 
           allowed = Array(types).map(&:to_s)
           allowed = RECALL_TYPES if allowed.empty?
+          # Issue #1038: silently dropping unknown scopes turns a caller error
+          # into the misleading "record it" guidance. Fail loud and name the
+          # searchable types (the tool schema also lists `note`, which is a
+          # valid store type but is an evidence-layer note, not searchable).
+          invalid = allowed - RECALL_TYPES
+          unless invalid.empty?
+            raise ArgumentError,
+                  "recall: invalid types: #{invalid.join(', ')} — searchable types are #{RECALL_TYPES.join(', ')}"
+          end
           hits = DistillGate.active_recall_hits(store, query: q, type: allowed).first(RECALL_LIMIT)
           unless hits.empty?
             header = "Recalled #{hits.size} entit#{hits.size == 1 ? 'y' : 'ies'} for '#{AnnalWriter.one_line(q, 80)}':"
