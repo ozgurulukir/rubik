@@ -421,4 +421,67 @@ class TestVakanuvisGate < Minitest::Test
     refute params.any? { |(_kind, name)| name == :harness },
            "no harness keyword: Gate is fed store/supervisor/strings, never its owner"
   end
+
+  # ---- lease watchdog (issue #1033) -----------------------------------------
+
+  def test_in_flight_lease_expiry_requeues_the_job_and_empties_the_ledger
+    now = 1000.0
+    spy = DmesgSpy.new
+    g = gate(supervisor: FakeSup.new(result: nil), clock: -> { now }, lease_ttl: 10, dmesg: spy)
+    g.submit("vanishing query", spawn: false)
+    g.flush_tick # confirms the job with a deadline at 1010
+    assert_equal ["wiki.vanishing-query"], g.job_targets[:in_flight]
+    assert_equal 1, g.instance_variable_get(:@distillers).size
+
+    g.define_singleton_method(:spawn_allowed?) { false } # no respawn — observe the requeue
+    now = 1011.0
+    g.flush_tick
+
+    assert_empty g.job_targets[:in_flight], "an expired lease must leave the in-flight ledger"
+    assert_empty g.instance_variable_get(:@distillers), "the orphaned distiller entry must be removed"
+    assert_equal ["wiki.vanishing-query"], g.job_targets[:queued], "the target is re-claimed for a fresh attempt"
+    assert(spy.warnings.any? { |w| w.include?("lease expired") && w.include?("digest requeued") },
+           "the expiry is logged with an explicit reason through the gate's own dmesg")
+  end
+
+  def test_lease_expiry_drops_after_the_attempt_cap_and_counts_it
+    now = 1000.0
+    spy = DmesgSpy.new
+    g = gate(supervisor: FakeSup.new(result: nil), clock: -> { now }, lease_ttl: 10, dmesg: spy)
+    g.submit("never completes", spawn: false)
+    g.flush_tick # first spawn (dirty footprint)
+    g.mark_compiled! # clean footprint: later flushes respawn only via the retry flag
+
+    [1011.0, 1031.0].each do |t|
+      now = t
+      g.flush_tick
+    end
+    now = 1051.0
+    g.send(:expire_stale_leases!) # third expiry retires the job without a flush-side batch spawn
+
+    assert_empty g.job_targets[:in_flight]
+    assert_empty g.job_targets[:queued]
+    assert_equal 3, g.supervisor.spawn_calls.size, "the attempt cap is reachable without a completion event"
+    assert_equal 1, g.job_targets[:dropped], "the retired job is counted for metrics"
+    assert(spy.warnings.any? { |w| w.include?("lease expired") && w.include?("dropped after 3 failed attempts") })
+    refute_nil @store.get(type: "note", id: "annal.digest-failed.never-completes"),
+               "the drop leaves the same durable trace as an incomplete completion"
+  end
+
+  def test_lease_does_not_perturb_byte_stable_receipts
+    receipts = [nil, 0.0, 999.0].map do |t|
+      clock = t.nil? ? nil : -> { t }
+      gate(supervisor: FakeSup.new(result: nil), clock: clock, lease_ttl: 1).submit("stable topic", spawn: false)
+    end
+
+    assert_equal 1, receipts.uniq.size, "the lease clock must never enter the deterministic receipt"
+    assert_includes receipts.first, "wiki.stable-topic"
+  end
+
+  def test_note_dropped_events_reports_harness_losses_without_changing_the_quiet_shape
+    g = gate
+    assert_equal({ queued: [], in_flight: [] }, g.job_targets, "a quiet gate keeps its byte-stable shape")
+    g.note_dropped_events(2)
+    assert_equal 2, g.job_targets[:dropped_events]
+  end
 end
