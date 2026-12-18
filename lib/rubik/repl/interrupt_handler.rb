@@ -130,6 +130,19 @@ module Rubik
         Rubik::Log.debug(:repl, "[Repl] console restore after interrupt failed: #{e.class}: #{e.message}")
         nil
       end
+
+      # True only for the legacy Win32API-backed Windows gate (reline <= 0.7).
+      # Reline 0.8 rewrote that gate on IO::Console::Windows, dropping both the
+      # Win32API constants and the handle ivars the self-healing patch drives.
+      # Kept public so the version boundary is pinable by tests.
+      def self.legacy_windows_patch_applicable?
+        return false unless defined?(Reline::Windows)
+
+        windows = Reline::Windows
+        windows.const_defined?(:Win32API) &&
+          windows.const_defined?(:STD_INPUT_HANDLE) &&
+          windows.method_defined?(:check_input_event)
+      end
     end
   end
 end
@@ -138,7 +151,9 @@ end
 # If external commands or process interruptions invalidate @hConsoleInputHandle,
 # prevent Reline::Windows#check_input_event from entering an infinite spin loop
 # by refreshing the console input handle on WAIT_FAILED (-1 / 0xFFFFFFFF).
-if defined?(Reline::Windows)
+# Reline 0.8's IO::Console::Windows gate has none of those internals; replacing
+# its check_input_event would raise NoMethodError on the first keypress.
+if Rubik::REPL::InterruptHandler.legacy_windows_patch_applicable?
   class Reline::Windows
     unless method_defined?(:rubik_original_check_input_event)
       alias rubik_original_check_input_event check_input_event
