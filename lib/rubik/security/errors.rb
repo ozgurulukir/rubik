@@ -25,7 +25,7 @@ module Rubik
     class BlockedWriteError < Rubik::Error
       attr_accessor :blocked_command, :rule_name, :probe_like, :kind, :path,
                     :segment_report, :classification_reason, :capability,
-                    :broker_eligible
+                    :broker_eligible, :catastrophic
 
       # Keyword form lets raise sites state every field up front (a field
       # cannot be forgotten). The attr_accessors (not just readers) keep the
@@ -58,10 +58,17 @@ module Rubik
       # admission path and deliberately does not count here — agents must
       # not read broker_eligible: false as "retry with a broader entry").
       # nil when the raise site predates the split.
+      #
+      # catastrophic (#1059): the gate's fallback-regex verdict on the RAW
+      # command string, computed at the raise site. Guidance must read this
+      # field instead of re-running the predicate on #capability (whitespace
+      # collapsed) or #blocked_command (control chars escaped) — both are
+      # lossy and can miss a catastrophic command that the gate actually
+      # vetoed. nil when the raise site predates the field.
       def initialize(message = nil, kind: nil, path: nil, blocked_command: nil,
                      rule_name: nil, probe_like: nil, segment_report: nil,
                      classification_reason: nil, capability: nil,
-                     broker_eligible: nil)
+                     broker_eligible: nil, catastrophic: nil)
         super(message)
         @kind = kind
         @path = path
@@ -72,6 +79,7 @@ module Rubik
         @classification_reason = classification_reason
         @capability = capability
         @broker_eligible = broker_eligible
+        @catastrophic = catastrophic
       end
     end
   end

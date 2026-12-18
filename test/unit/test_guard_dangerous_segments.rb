@@ -86,7 +86,34 @@ class TestGuardDangerousSegments < Minitest::Test
 
     wrapped = Rubik::Tools::RunCommandTool.blocked_guidance(block!('bash -c "rm -rf /"'))
     assert_includes wrapped, "1 dangerous segment in `bash -c '...'"
-    assert_includes wrapped, '!allow-cmd add "bash -c"'
+    # A catastrophic inner command admits no valve: the segment variant
+    # steers to restructuring instead of naming an un-allowlistable wrapper
+    # (#1059). Non-catastrophic wrappers keep their valve below.
+    refute_includes wrapped, '!allow-cmd add "bash -c"'
+    refute_includes wrapped, "Options:"
+    assert_includes wrapped, "No operator valve can admit this command"
+    assert_includes wrapped, "Restructure the command"
+  end
+
+  # The gate's verdict rides on the error from the RAW command (#1059). A
+  # newline-anchored catastrophic pattern disappears from the normalized
+  # capability, so re-deriving the verdict from it would suggest a valve.
+  def test_catastrophic_verdict_is_carried_from_the_raw_command
+    wrapped = block!('bash -c "rm -rf /"')
+    assert_equal true, wrapped.catastrophic
+    assert_nil Rubik::Security::BlockedGuidance.hint(wrapped)
+
+    newline = block!("echo ok\nshutdown now")
+    assert_equal true, newline.catastrophic
+    assert_nil Rubik::Security::BlockedGuidance.hint(newline)
+    refute Rubik::Security::CommandGate.fallback_regex_match?(newline.capability)
+    rendered = Rubik::Security::BlockedGuidance.render(newline)
+    refute_includes rendered, "!allow-cmd add"
+    assert_includes rendered, "No operator valve can admit this command"
+
+    safe_wrapper = block!("bash -c 'echo pwned > /etc/shadow'")
+    assert_equal false, safe_wrapper.catastrophic
+    assert_includes Rubik::Security::BlockedGuidance.render(safe_wrapper), '!allow-cmd add "bash -c"'
   end
 
   # The gate demands an entry for EVERY top-level command — safe siblings

@@ -406,6 +406,26 @@ class TestSecurityEnvelopeHardening < Minitest::Test
     assert_includes rendered, "Restructure the command"
   end
 
+  # Issue #1059: normalize_capability collapses newlines, so a
+  # newline-anchored catastrophic pattern (mkfs/shutdown/reboot at a command
+  # position) disappears from both capability and display_command. Guidance
+  # must read the verdict carried from the RAW command, not re-run the
+  # predicate on the lossy copy.
+  def test_lossy_capability_cannot_hide_catastrophic_verdict
+    error = assert_blocked(guard(mode: "auto", envelope: []), "echo ok\nshutdown now")
+
+    assert_equal true, error.catastrophic
+    refute Rubik::Security::CommandGate.fallback_regex_match?(error.capability)
+    refute Rubik::Security::CommandGate.fallback_regex_match?(Rubik::Security.display_command(error.blocked_command))
+    assert_nil Rubik::Security::BlockedGuidance.hint(error)
+
+    rendered = Rubik::Security::BlockedGuidance.render(error)
+    assert_includes rendered, "No operator valve can admit this command"
+    assert_includes rendered, "Restructure the command"
+    refute_includes rendered, "!allow-cmd add"
+    refute_includes rendered, "security.auto_approve"
+  end
+
   # Issue #1055: the fallback-regex raise site sets kind: :dangerous_pattern.
   # It used to match no render branch and fall through to the generic one,
   # which names a valve the veto re-runs after — an impossible remedy.
