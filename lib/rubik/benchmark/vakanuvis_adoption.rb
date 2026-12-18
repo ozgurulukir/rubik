@@ -92,6 +92,14 @@ module Rubik
 
       module_function
 
+      # A builtin may return ToolOutput.error(...) — a String subclass whose
+      # error? flag carries the failure with no "tool error: " prefix. Sniffing
+      # only the rescue-built prefix scored those as model behavior (#1043).
+      def tool_error_result?(result)
+        (result.respond_to?(:error?) && result.error?) ||
+          TOOL_ERROR_MARKERS.any? { |marker| result.to_s.start_with?(marker) }
+      end
+
       # ---- mağaza + araç masası ---------------------------------------------
 
       # Kronikçi yapılandırması: damıtıcı KAPALI (bench'te asla LLM doğumu —
@@ -321,9 +329,9 @@ module Rubik
             harness = Rubik::Storage::Vakanuvis::Harness.new(store: store, config: QuietConfig.new, session_slug: "bench-#{driver.label}")
             tools = ToolBench.new(store, harness)
             runs = TASKS.map { |task| driver.run_task(task, tools) }
-            tool_errors = runs.sum { |r| r[:calls].count { |_n, _a, res| TOOL_ERROR_MARKERS.any? { |m| res.to_s.start_with?(m) } } }
+            tool_errors = runs.sum { |r| r[:calls].count { |_n, _a, res| tool_error_result?(res) } }
             if tool_errors.positive?
-              first_bad = runs.flat_map { |r| r[:calls] }.find { |_n, _a, res| TOOL_ERROR_MARKERS.any? { |m| res.to_s.start_with?(m) } }
+              first_bad = runs.flat_map { |r| r[:calls] }.find { |_n, _a, res| tool_error_result?(res) }
               raise BenchError, "#{driver.label}: #{tool_errors} tool error(s) — the bench toolbelt itself failed; " \
                                 "these numbers would read as model behavior. first: #{first_bad[2].to_s[0, 160]}"
             end

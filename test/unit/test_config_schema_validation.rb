@@ -314,6 +314,61 @@ class TestConfigSchemaValidation < Minitest::Test
     FileUtils.remove_entry(temp_home)
   end
 
+  # Issue #1040: the non-boolean vakanuvis defaults were untyped, so a typo'd
+  # enum or zero budget survived `!config set` and degraded at the consumer.
+  def test_every_vakanuvis_typed_default_has_a_schema_spec
+    defaults = Rubik::Config::DEFAULT_CONFIG.dig("subagents", "vakanuvis")
+    typed = {
+      "max_steps" => :integer, "flush_events" => :integer, "max_digest_jobs" => :integer,
+      "orientation_max_topics" => :integer, "retention" => :enum, "model" => :string
+    }
+    typed.each do |leaf, type|
+      key = "subagents.vakanuvis.#{leaf}"
+      assert_equal type, Rubik::Config::Schema::DEFINITIONS[key]&.dig(:type),
+                   "#{key} must be typed at the write boundary"
+      assert defaults.key?(leaf), "#{key} must stay in DEFAULT_CONFIG"
+    end
+  end
+
+  def test_vakanuvis_integer_and_enum_values_validate_strictly
+    schema = Rubik::Config::Schema
+    assert schema.validate_value!("subagents.vakanuvis.max_steps", 8, strict: true)
+    assert schema.validate_value!("subagents.vakanuvis.retention", "purge", strict: true)
+    assert schema.validate_value!("subagents.vakanuvis.model", nil, strict: true)
+
+    { "subagents.vakanuvis.flush_events" => 0, "subagents.vakanuvis.max_digest_jobs" => 0,
+      "subagents.vakanuvis.orientation_max_topics" => 0, "subagents.vakanuvis.max_queue" => 0,
+      "subagents.vakanuvis.max_steps" => -1 }.each do |key, bad|
+      err = assert_raises(ArgumentError) { schema.validate_value!(key, bad, strict: true) }
+      assert_includes err.message, key
+    end
+
+    err = assert_raises(ArgumentError) do
+      schema.validate_value!("subagents.vakanuvis.retention", "purg", strict: true)
+    end
+    assert_includes err.message, "subagents.vakanuvis.retention must be one of"
+  end
+
+  def test_vakanuvis_config_set_rejects_a_typo_and_zero_budget
+    temp_dir = Dir.mktmpdir
+    temp_home = Dir.mktmpdir
+    config = Rubik::Config.new(root_dir: temp_dir, home_dir: temp_home)
+
+    assert_raises(ArgumentError) do
+      config.set("subagents.vakanuvis.retention", "purg", persist: false)
+    end
+    assert_equal "supersede", config.fetch("subagents.vakanuvis.retention")
+    assert_raises(ArgumentError) do
+      config.set("subagents.vakanuvis.flush_events", 0, persist: false)
+    end
+    assert_raises(ArgumentError) do
+      config.set("subagents.vakanuvis.max_queue", 0, persist: false)
+    end
+  ensure
+    FileUtils.remove_entry(temp_dir)
+    FileUtils.remove_entry(temp_home)
+  end
+
   private
 
   def walk_boolean_defaults(node, prefix = "", &block)

@@ -206,6 +206,53 @@ class TestVakanuvisAdoptionBench < Minitest::Test
     assert_includes err.message, "Unknown tool"
   end
 
+  # A real builtin returns ToolOutput.error(...) with no "tool error: " prefix
+  # (vakanuvis.rb:80, storage.rb:90) — prefix-only sniffing scored it as model
+  # behavior. Feed that typed result through the real ToolBench path (#1043).
+  class ToolOutputErrorDriver < VA::ReplayDriver
+    def run_task(_task, tools)
+      res = tools.execute("vakanuvis", { "action" => "recall", "query" => "anything" })
+      { turns: 1, answer: "x", calls: [["vakanuvis", {}, res]],
+        first_recall_turn: nil, hit_cap: false }
+    end
+  end
+
+  def typed_recall_error
+    Rubik::Tools::ToolOutput.error("vakanuvis recall failed: store offline")
+  end
+
+  def with_typed_recall_error(&)
+    fake = Object.new
+    error = typed_recall_error
+    fake.define_singleton_method(:execute) { |_args| error }
+    Rubik::Tools::VakanuvisTool.stub(:new, fake, &)
+  end
+
+  def test_replay_plane_raises_on_typed_tool_output_error
+    with_typed_recall_error do
+      err = assert_raises(VA::BenchError) do
+        VA.run([ToolOutputErrorDriver.new("adopter")], io: StringIO.new)
+      end
+      assert_includes err.message, "tool error(s)"
+      assert_includes err.message, "vakanuvis recall failed"
+    end
+  end
+
+  def test_live_plane_converts_typed_tool_output_error_into_error_row
+    driver = ToolOutputErrorDriver.new("adopter")
+    driver.define_singleton_method(:label) { "live/typed-error/model" }
+    driver.define_singleton_method(:live?) { true }
+
+    out = StringIO.new
+    rows = with_typed_recall_error { VA.run([driver], io: out) }
+    assert_instance_of VA::ErrorRow, rows.first, "a typed tool error is a bench failure, not a model score"
+    assert_kind_of VA::BenchError, rows.first.error
+    assert_includes rows.first.error.message, "tool error(s)"
+
+    VA.metric_results(rows, io: out)
+    assert_includes out.string, "| live/typed-error/model | error |"
+  end
+
   def test_live_plane_converts_bench_toolbelt_errors_into_error_rows
     broken = BrokenBenchDriver.new("adopter")
     broken.define_singleton_method(:label) { "live/broken/bench" }

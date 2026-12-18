@@ -378,6 +378,23 @@ class TestVakanuvisGate < Minitest::Test
     assert_equal({ queued: ["wiki.reserved"], in_flight: [] }, g.job_targets)
   end
 
+  def test_metrics_report_spawn_compile_reject_and_job_counts
+    compiled = gate(supervisor: FakeSup.new(result: "wiki.metric-topic\n# Page\nGates then tag then push. Sources: the annal.\n"))
+    compiled.submit("metric topic")
+    assert_equal :compiled, compiled.completion_event(completion("subagent-distill-1"))
+
+    rejected = gate(supervisor: FakeSup.new(result: "invalid proposal"))
+    rejected.submit("bad proposal")
+    assert_equal :rejected, rejected.completion_event(completion("subagent-distill-1"))
+
+    ok = compiled.metrics
+    assert_equal({ queued: 0, in_flight: 0, dropped: 0, dropped_events: 0, spawned: 1, compiled: 1, rejected: 0 }, ok)
+    bad = rejected.metrics
+    assert_equal 1, bad[:spawned]
+    assert_equal 0, bad[:compiled]
+    assert_equal 1, bad[:rejected]
+  end
+
   def test_success_and_rejection_release_capacity
     ["wiki.first\n# First\nA long enough durable lesson from the annal sources.\n", "invalid proposal"].each do |result|
       g = gate(supervisor: FakeSup.new(result: result), max_digest_jobs: 1)

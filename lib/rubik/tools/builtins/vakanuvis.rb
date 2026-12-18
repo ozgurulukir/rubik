@@ -78,7 +78,8 @@ module Rubik
         harness = service(:vakanuvis, @harness)
         unless harness
           return ToolOutput.error("Vakanüvis chronicler is not available: disabled by config " \
-                                  "(subagents.vakanuvis.enabled=false) or no store wired.")
+                                  "(subagents.vakanuvis.enabled=false), no store wired, or test armor " \
+                                  "(RUBIK_TEST=1 without RUBIK_VAKANUIS_FORCE=1).")
         end
 
         begin

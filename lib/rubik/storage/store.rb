@@ -49,7 +49,9 @@ module Rubik
       # remains and only the symlink refusal is unavailable.
       LOCK_NOFOLLOW = defined?(File::NOFOLLOW) ? File::NOFOLLOW : 0
 
-      Summary = Struct.new(:id, :row, :title, :status, :updated_at, :tags, keyword_init: true)
+      # `version` rides along so consumers (vakanuvis footprint) can detect a
+      # changed row from a single list pass instead of re-reading every record.
+      Summary = Struct.new(:id, :row, :title, :status, :updated_at, :tags, :version, keyword_init: true)
 
       attr_reader :root, :project, :legacy_project
 
@@ -367,7 +369,7 @@ module Rubik
       def summary_of(record)
         Summary.new(id: record["id"], row: record["row"].to_i, title: record["title"].to_s,
                     status: record["status"].to_s, updated_at: record["updated_at"].to_s,
-                    tags: Array(record["tags"]).dup)
+                    tags: Array(record["tags"]).dup, version: record["version"].to_i)
       end
 
       # Resolve the fields a put actually persists. On an update-by-id without

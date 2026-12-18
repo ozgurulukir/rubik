@@ -52,7 +52,7 @@ Rubik'in `lib/rubik/` dizini altındaki 27 bağımsız alt sistemi ve kendi dizi
 | 26 | **`session`** | `Rubik::Session` | Oturum kaydedici (`Recorder`), `Replayer`/`Manager`, JSONL loglama ve `rubik -c` devamlılığı. |
 | 27 | **`skills`** | `Rubik::Skills` | Agent Skills altyapısı (agentskills.io): `SKILL.md` keşfi ve ön-yüz doğrulaması (`Frontmatter`, `Validator`), proje/kullanıcı kapsamlı kayıt defteri (`Registry`), gölgeleme raporlaması, `skill_manager` koefekt yaşam döngüsü (`Manager`). |
 | 28 | **`storage`** | `Rubik::Storage` | `rubik://storage` dosya-sistemi veritabanı (`Store`, tip.satır.hash16 kimlikleri), URI okuma/yazma yönlendiricisi (`UriReader`, `Render`), transkript otomatik indeksleyici ve Vakanüvis kronikçisinin deterministik düzlemi (`vakanuvis/`: `Harness`, `AnnalWriter`, `MemorySteward`, `WikiSkeleton`, `DistillGate`, `Vocabulary` (ref-grameri ve etiket/durum sözlüğü SSOT'u); LLM damıtıcısı `Subagent::TypeRegistry`'deki `vakanuvis` tipiyle doğar). |
-| 29 | **`tools`** | `Rubik::Tools` | 36 yerleşik araç (+ dinamik `skill` proxy'si), araç kayıt defteri (`Registry`), Elm-tarzı yönlendirici hata formatı, `Services` (araç katmanı triple-chain çözümleme görünümü: kwarg → coeffect → fresh; standalone kurulum fail-closed kalır). |
+| 29 | **`tools`** | `Rubik::Tools` | 37 yerleşik araç (+ dinamik `skill` proxy'si), araç kayıt defteri (`Registry`), Elm-tarzı yönlendirici hata formatı, `Services` (araç katmanı triple-chain çözümleme görünümü: kwarg → coeffect → fresh; standalone kurulum fail-closed kalır). |
 | 30 | **`ui`** | `Rubik::UI` | TUI katmanı, canlı spinner, statusline, diff renklendirici, markdown renderer. |
 | 31 | **`uris`** | `Rubik::Uris` | `rubik://` sanal URI gramerinin ve üç şemasının (`storage` = FS-DB, `goal`, `subagent`) tek evi; araçlar `UriResolver` dispatch kaynağı tarafından tüketilir. |
 
@@ -72,7 +72,7 @@ flowchart TD
     Loop -->|Prompt| LLM[Rubik::LLM::Router / Provider]
     LLM -->|Tool Call| StepExec[Rubik::Orchestrator::StepExecutor]
 
-    StepExec --> Tools[Rubik::Tools::Registry<br/>36 Built-in + Skill Proxy + Custom Tools]
+    StepExec --> Tools[Rubik::Tools::Registry<br/>37 Built-in + Skill Proxy + Custom Tools]
     Tools -->|Dosya İşlemleri| Buffer[Rubik::Buffer::Manager]
     Tools -->|Sözdizim/Tip Kontrolü| LSP[Rubik::LSP::Manager]
     Tools -->|Kabuk/Test Yürütümü| Sandbox[Rubik::Sandbox::Runner]
