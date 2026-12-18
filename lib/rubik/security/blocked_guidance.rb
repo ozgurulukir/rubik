@@ -52,6 +52,20 @@ module Rubik
         broker_valve ? %( !broker allow "#{cap}").strip : %( !allow-cmd add "#{cap}").strip
       end
 
+      # No-valve steer shared by every catastrophic denial (both the
+      # :dangerous_command fallback-regex hit and the :dangerous_pattern
+      # raise site). The veto re-runs after every allowlist/envelope
+      # admission, so naming either valve would promise a remedy that cannot
+      # work (#1047, #1055). Kept in one place so the two branches cannot
+      # drift apart.
+      def self.catastrophic_steer_lines
+        [
+          "No operator valve can admit this command — not the allowlist, not an auto-approve envelope; " \
+          "the catastrophic-pattern veto runs after every admission.",
+          "Restructure the command so it no longer matches a catastrophic pattern — there is no admission for it."
+        ]
+      end
+
       # The operator-facing allowlist syntax is always a copy-pasteable
       # one-liner: `!allow-cmd add "<command>"`.
       def self.render(err)
@@ -161,11 +175,7 @@ module Rubik
                   # (#1047). Name no valve here — steer to restructuring.
                   catastrophic = Rubik::Security::CommandGate.fallback_regex_match?(exact_cmd)
                   steer_lines = if catastrophic
-                                  [
-                                    "No operator valve can admit this command — not the allowlist, not an auto-approve envelope; " \
-                                    "the catastrophic-pattern veto runs after every admission.",
-                                    "Restructure the command so it no longer matches a catastrophic pattern — there is no admission for it."
-                                  ]
+                                  catastrophic_steer_lines
                                 else
                                   [
                                     "This dangerous command is not broker-reachable by envelope continuation or prompt — " \
@@ -179,6 +189,18 @@ module Rubik
                   [
                     "Security blocked: `#{cmd || 'command'}` was denied (rule: #{rule || 'unknown'}).",
                     *steer_lines,
+                    "Report the command to the operator and stop retrying; the agent itself cannot run it."
+                  ]
+                elsif kind == :dangerous_pattern
+                  # The fallback-regex raise site (verify_command_fallback_regex!)
+                  # sets this kind. It is categorically catastrophic — the
+                  # regex re-runs after every admission — so it must never
+                  # fall through to the generic branch that names a valve
+                  # which cannot open the gate (#1055). Same no-valve steer
+                  # as the :dangerous_command catastrophic case above.
+                  [
+                    "Security blocked: `#{cmd || 'command'}` was denied (rule: #{rule || 'unknown'}).",
+                    *catastrophic_steer_lines,
                     "Report the command to the operator and stop retrying; the agent itself cannot run it."
                   ]
                 elsif text_munging?(cmd)
