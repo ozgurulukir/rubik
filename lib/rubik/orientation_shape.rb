@@ -18,15 +18,24 @@ module Rubik
     # Block-array content joins with "\n" (LLM::ContentBlocks.text_of), which
     # can add an extra newline at a block boundary — hence \n+ between markers.
     # A row missing any structural marker (esp. the depth hint) or with markers
-    # out of order is not genuine. The markers are text, so a row that copies
-    # all of them remains forgeable; a non-content authenticity signal is out
-    # of scope here.
+    # out of order is not generated. Markers are text and stay forgeable, so
+    # this is only a secondary guard; the out-of-band Symbol flag below is the
+    # primary trust signal.
     PATTERN = /\A#{Regexp.escape(OPEN_TAG)}\n+#{Regexp.escape(TOPIC_HEADER)}\d+(?: of \d+)?\):\n+.+?\n+#{Regexp.escape(DEPTH_HINT)}\n+#{Regexp.escape(CLOSE_TAG)}\s*\z/m
+
+    AUTHENTICITY_FLAG = :rubik_orientation
 
     module_function
 
     def generated?(text)
       text.is_a?(String) && PATTERN.match?(text)
+    end
+
+    # Trust check: only rows this runtime builds carry the Symbol-keyed flag.
+    # JSON-restored / model-authored rows are string-keyed and cannot forge a
+    # Symbol even when their text copies every marker verbatim.
+    def authentic?(row)
+      row.is_a?(Hash) && row.key?(AUTHENTICITY_FLAG) && row[AUTHENTICITY_FLAG] == true
     end
   end
 end
