@@ -252,7 +252,7 @@ module Rubik
         return true unless node.respond_to?(:type)
 
         type = node.type.to_s.downcase.to_sym
-        reject_unsafe(node, "node type :#{type}") if FORBIDDEN_SYNTHESIS_NODES.include?(type)
+        reject_unsafe(node, "node type :#{type}", capability: self.class.capability_for(type)) if FORBIDDEN_SYNTHESIS_NODES.include?(type)
 
         case type
         when :const, :colon3
@@ -260,31 +260,31 @@ module Rubik
           # RHS values, and local aliasing `k = Kernel`; :colon3 covers top-level scoped `::TCPSocket`.
           name = node.children[0]
           forbidden_const = FORBIDDEN_SYNTHESIS_NETWORK_CONSTS.include?(name) || FORBIDDEN_SYNTHESIS_CONSTS.include?(name)
-          reject_unsafe(node, "reference to forbidden constant :#{name}") if forbidden_const
+          reject_unsafe(node, "reference to forbidden constant :#{name}", capability: self.class.capability_for(name)) if forbidden_const
         when :colon2
           # Scoped constant reference like Rubik::Security::Guard
           name = node.children[1]
           forbidden_const = FORBIDDEN_SYNTHESIS_NETWORK_CONSTS.include?(name) || FORBIDDEN_SYNTHESIS_CONSTS.include?(name)
-          reject_unsafe(node, "reference to forbidden constant :#{name}") if forbidden_const
+          reject_unsafe(node, "reference to forbidden constant :#{name}", capability: self.class.capability_for(name)) if forbidden_const
         when :fcall, :vcall
           name = node.children[0]
-          reject_unsafe(node, "call to :#{name}") if FORBIDDEN_SYNTHESIS_CALLS.include?(name)
-          reject_unsafe(node, "bare call to :#{name}") if FORBIDDEN_SYNTHESIS_BARE_CALLS.include?(name)
+          reject_unsafe(node, "call to :#{name}", capability: self.class.capability_for(name)) if FORBIDDEN_SYNTHESIS_CALLS.include?(name)
+          reject_unsafe(node, "bare call to :#{name}", capability: self.class.capability_for(name)) if FORBIDDEN_SYNTHESIS_BARE_CALLS.include?(name)
         when :call, :qcall, :attrasgn
           recv = node.children[0]
           name = node.children[1]
 
-          reject_unsafe(node, "call to :#{name}") if FORBIDDEN_SYNTHESIS_CALLS.include?(name)
+          reject_unsafe(node, "call to :#{name}", capability: self.class.capability_for(name)) if FORBIDDEN_SYNTHESIS_CALLS.include?(name)
 
           # Receiver const check must accept const node shapes: :const, :colon3, and :colon2
           if recv.respond_to?(:type)
             recv_type = recv.type.to_s.downcase.to_sym
             if [:const, :colon3].include?(recv_type)
               const_name = recv.children[0]
-              reject_unsafe(node, "access to #{const_name}.#{name}") if FORBIDDEN_SYNTHESIS_CONSTS.include?(const_name)
+              reject_unsafe(node, "access to #{const_name}.#{name}", capability: self.class.capability_for(const_name)) if FORBIDDEN_SYNTHESIS_CONSTS.include?(const_name)
             elsif recv_type == :colon2
               const_name = recv.children[1]
-              reject_unsafe(node, "access to #{const_name}.#{name}") if FORBIDDEN_SYNTHESIS_CONSTS.include?(const_name)
+              reject_unsafe(node, "access to #{const_name}.#{name}", capability: self.class.capability_for(const_name)) if FORBIDDEN_SYNTHESIS_CONSTS.include?(const_name)
             end
           end
         end
@@ -295,32 +295,17 @@ module Rubik
         true
       end
 
-      def reject_unsafe(node, detail = nil)
+      def reject_unsafe(node, detail = nil, capability:)
         kind = node.type.inspect
         reason = detail ? "unsafe_#{detail.to_s.gsub(/\s+/, '_')}" : "unsafe_node_#{kind}"
         @audit.log_audit("blocked_synthesis", code: node.children[0].to_s, reason: reason)
-        cap_name = capability_from_detail(detail)
         raise BlockedWriteError.new(
           "Synthesized code was refused by the security guard: " \
           "#{detail || "a #{kind} node"} is not permitted in synthesized tools." \
           "#{SAFE_ALTERNATIVE_HINT}",
-          capability: cap_name,
+          capability: capability,
           kind: :synthesis
         )
-      end
-
-      # Reverse lookup from the matched symbol/detail to its owning row.
-      # Details carry a `:token` suffix ("call to :send"), a receiver const
-      # ("access to Thread.new"), or a plain constant reference — all resolve
-      # through the table derived from SYNTHESIS_CAPABILITIES.
-      def capability_from_detail(detail)
-        return nil if detail.nil?
-
-        text = detail.to_s
-        token = text[/\Aaccess to ([A-Za-z_]\w*)\./, 1] ||
-                text[/\A.*?:([A-Za-z_]\w*)\z/, 1] ||
-                text[/\b([A-Za-z_]\w*)\z/, 1]
-        self.class.capability_for(token)
       end
     end
   end

@@ -47,7 +47,7 @@ class TestSynthesisSecurity < Minitest::Test
       "code" => '->(args, out, shell) { system("rm -rf /") }'
     )
 
-    assert_includes res, "Security blocked by capability 'process_control'"
+    assert_includes res, "Security blocked: capability 'process_control'"
     assert_includes res, "Use the read_file tool or the sealed storage coeffect instead"
     refute @registered_commands.key?("evil_cmd")
   end
@@ -58,7 +58,7 @@ class TestSynthesisSecurity < Minitest::Test
       "description" => "Deletes everything",
       "code" => "->(args) { `rm -rf /` }"
     )
-    assert_includes res, "Security blocked by capability 'shell_execution'"
+    assert_includes res, "Security blocked: capability 'shell_execution'"
     assert_includes res, "Use the read_file tool or the sealed storage coeffect instead"
     assert_nil @tool_registry.get("evil_tool")
   end
@@ -126,9 +126,26 @@ class TestSynthesisSecurity < Minitest::Test
       "code" => "->(args) { Thread.new { loop { sleep 1 } } }"
     )
 
-    assert_includes res, "Security blocked by capability 'process_control'"
+    assert_includes res, "Security blocked: capability 'process_control'"
     assert_includes res, "Use the read_file tool or the sealed storage coeffect instead"
     assert_nil @tool_registry.get("thread_leaker")
+  end
+
+  def test_exit_bang_refusal_carries_process_control_capability
+    # `exit!` is the one denied token whose Ruby method-name suffix (`!`)
+    # defeats naive prose parsing — the capability must still be attached.
+    error = assert_raises(Rubik::Security::BlockedWriteError) do
+      @guard.verify_synthesis_safety!("->(args) { exit! }")
+    end
+    assert_equal :process_control, error.capability
+
+    res = @synth_tool.execute(
+      "name" => "exit_bang_tool",
+      "description" => "Exits the process",
+      "code" => "->(args) { exit! }"
+    )
+    assert_includes res, "Security blocked: capability 'process_control'"
+    assert_nil @tool_registry.get("exit_bang_tool")
   end
 
   def test_command_preflight_failure_blocks_registration

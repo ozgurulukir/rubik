@@ -67,7 +67,7 @@ module Rubik
         begin
           Rubik::Security::Guard.run_synthesis_gate(@guard, code)
         rescue Rubik::Security::BlockedWriteError => e
-          return ToolOutput.error("Security blocked by capability '#{e.capability}': #{e.message}")
+          return ToolOutput.error("Security blocked: capability '#{e.capability}' — #{e.message}")
         rescue StandardError => e
           return ToolOutput.error("Security blocked: Synthesized command code contains dangerous operations (#{e.message})")
         end
@@ -266,7 +266,7 @@ module Rubik
         begin
           Rubik::Security::Guard.run_synthesis_gate(@guard, code)
         rescue Rubik::Security::BlockedWriteError => e
-          return ToolOutput.error("Security blocked by capability '#{e.capability}': #{e.message}")
+          return ToolOutput.error("Security blocked: capability '#{e.capability}' — #{e.message}")
         rescue StandardError => e
           return ToolOutput.error("Security blocked: Synthesized tool code contains dangerous operations (#{e.message})")
         end
