@@ -56,6 +56,7 @@ module Rubik
         @probe = probe || Probes
         @catalog = {}
         @notes = []
+        @write_started = false
       end
 
       # -> {ok: true, provider:, model:, roles:, scope:, notes: []}
@@ -92,7 +93,12 @@ module Rubik
       end
 
       def finish_abort(reason)
-        @ui.puts @ui.paint("Wizard cancelled — nothing was written.", :dim)
+        message = if @write_started
+                    "Wizard interrupted during save — provider may be partially saved; verify with `!provider list`."
+                  else
+                    "Wizard cancelled — nothing was written."
+                  end
+        @ui.puts @ui.paint(message, :dim)
         { ok: false, reason: reason, error: nil, provider: nil, notes: @notes }
       end
 
@@ -482,6 +488,7 @@ module Rubik
       end
 
       def commit(plan)
+        @write_started = true
         res = @config.set("providers.#{plan[:id]}", build_spec(plan), persist: @scope)
         unless res[:ok]
           @ui.puts @ui.paint("Could not save: #{res[:error]}", :error)

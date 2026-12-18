@@ -3,6 +3,7 @@
 require "tty-spinner"
 
 require_relative "../log"
+require_relative "capability"
 require_relative "frame"
 require_relative "../storage/layout"
 
@@ -127,7 +128,9 @@ module Rubik
       # truthy value opts into a static, animation-free single line.
       def reduced_motion?
         value = ENV.fetch("REDUCE_MOTION", nil)
-        !value.nil? && !["0", "false", "no", "off"].include?(value.strip.downcase)
+        return false if value.nil? || value.strip.empty?
+
+        !Rubik::UI::Capability::FALSY_ENV_VALUES.include?(value.strip.downcase)
       end
 
       # One tty-spinner frame clears exactly one line, so a wrapped message

@@ -404,6 +404,34 @@ class TestConnectWizard < Minitest::Test
     assert(ui.printed.any? { |l| l.include?("nothing was written") })
   end
 
+  # An interrupt arriving mid-commit must not claim "nothing was written":
+  # the provider spec write is already underway, so the notice must point at
+  # verification instead. Deterministic stub — no real key store or PTY.
+  def test_interrupt_during_commit_reports_partial_save
+    ui = ScriptedConnectPrompt.new([
+                                     pick("OpenAI"),
+                                     accept_default,
+                                     pick("No"),
+                                     pick("API key"),
+                                     literal("fake-key-mid-commit"),
+                                     pick("model-a"),
+                                     pick("default only"),
+                                     literal(true) # confirm -> commit
+                                   ])
+    @config.define_singleton_method(:set) do |*args, **kwargs|
+      raise Interrupt if args.first.to_s.start_with?("providers.")
+
+      super(*args, **kwargs)
+    end
+
+    res = wizard(ui).run
+
+    refute res[:ok]
+    assert_equal :cancelled, res[:reason]
+    assert(ui.printed.any? { |l| l.include?("partially saved") })
+    refute(ui.printed.any? { |l| l.include?("nothing was written") })
+  end
+
   # ── scope + write failure ────────────────────────────────────────────
 
   def test_project_scope_write_refused_by_secret_policy

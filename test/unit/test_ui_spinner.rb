@@ -197,4 +197,14 @@ class TestUISpinner < Minitest::Test
   ensure
     spinner&.stop
   end
+
+  # Like NO_COLOR, an empty/whitespace value must NOT opt into reduced motion.
+  def test_reduce_motion_empty_or_whitespace_keeps_animated_mode
+    ["", "  ", "\t"].each do |value|
+      ENV["REDUCE_MOTION"] = value
+      spinner = Rubik::UI::Spinner.new(FakeTTYIO.new, Rubik::UI::Theme.new(enabled: false))
+
+      refute spinner.send(:reduced_motion?), "REDUCE_MOTION=#{value.inspect} must not opt in"
+    end
+  end
 end
