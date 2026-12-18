@@ -47,6 +47,7 @@ module Rubik
           @max_queue = max_queue.to_i
           @queue = Thread::Queue.new
           @monitor = Monitor.new
+          @lifecycle_lock = Mutex.new
           @seq = @goal_ordinal = @turn_ordinal = @events_since_distill = @dropped = @busy = 0
           @stopped = false
           @started = false
@@ -64,27 +65,6 @@ module Rubik
 
         # Tek süreçte deterministik, süreçler arasında ayrışır; replay testleri sabit slug enjekte eder.
         def self.mint_session_slug = "#{Time.now.utc.strftime('%Y%m%d-%H%M%S')}-#{Process.pid}"
-
-        # ---- yaşam döngüsü -------------------------------------------------
-
-        def start!
-          @monitor.synchronize do
-            return self if @started
-
-            if @stopped
-              # Clean restart: drop a stale STOP marker and orphaned busy increments.
-              @queue = Thread::Queue.new
-              @busy = 0
-              @stopped = false
-            end
-            @subscriptions = subscribe_events
-            @worker = Thread.new { run_worker }
-            @worker.name = "rubik-vakanuvis" if @worker.respond_to?(:name=)
-            @started = true
-            start_lease_watchdog!
-          end
-          self
-        end
 
         # ---- olay giriş kapıları (kworker thread'inde çağrılır) -----------
 

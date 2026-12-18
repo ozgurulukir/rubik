@@ -1053,6 +1053,61 @@ class TestVakanuvisHarness < Minitest::Test
     ctx&.dispose unless ctx&.disposed?
   end
 
+  # ---- Ticker mekaniği (gerçek timer, kısa aralık) -------------------------
+
+  def test_ticker_start_is_idempotent
+    ticker = Rubik::Storage::Vakanuvis::LeaseWatchdog::Ticker.new(interval: 0.01)
+    ticker.start { nil }
+    thread = ticker.instance_variable_get(:@thread)
+    ticker.start { nil }
+
+    assert_same thread, ticker.instance_variable_get(:@thread), "a second start must not spawn a second thread"
+    assert ticker.running?
+  ensure
+    ticker&.stop
+  end
+
+  def test_ticker_stop_then_start_creates_a_fresh_thread_without_a_leak
+    ticker = Rubik::Storage::Vakanuvis::LeaseWatchdog::Ticker.new(interval: 0.01)
+    ticker.start { nil }
+    first = ticker.instance_variable_get(:@thread)
+
+    ticker.stop
+    refute ticker.running?, "stop must clear the running flag"
+    assert first.join(2), "stop must end the old thread"
+
+    ticker.start { nil }
+    second = ticker.instance_variable_get(:@thread)
+    refute_same first, second, "restart must create a fresh thread"
+    assert ticker.running?, "the fresh ticker must be running"
+    assert second.alive?
+  ensure
+    ticker&.stop
+  end
+
+  def test_ticker_isolates_on_tick_exceptions_and_keeps_ticking
+    ticker = Rubik::Storage::Vakanuvis::LeaseWatchdog::Ticker.new(interval: 0.01)
+    ticks = Queue.new
+    logged = Queue.new
+    Rubik::Storage::Vakanuvis.stub(:log_via, ->(_dmesg, level, message) { logged.push([level, message]) }) do
+      ticker.start do
+        ticks.push(true)
+        raise StoreBoom, "tick boom"
+      end
+      # Two ticks prove the first exception did not kill the timer thread.
+      Timeout.timeout(2) { 2.times { ticks.pop } }
+      assert ticker.running?, "an on_tick exception must not kill the ticker"
+
+      level, message = Timeout.timeout(2) { logged.pop }
+      assert_equal :warn, level
+      assert_includes message, "lease watchdog tick failed"
+      assert_includes message, "StoreBoom: tick boom"
+      ticker.stop
+    end
+  ensure
+    ticker&.stop
+  end
+
   def test_shutdown_clears_started_before_the_worker_join
     h = harness
     h.start!
@@ -1076,6 +1131,65 @@ class TestVakanuvisHarness < Minitest::Test
     end
   ensure
     release&.push(true)
+    closer&.join(3)
+    h&.shutdown unless h&.stopped?
+  end
+
+  def test_concurrent_start_during_shutdown_waits_then_restarts_cleanly
+    # Regression #1053 follow-up: worker_on_stop clears @started inside the
+    # stop monitor, so an unserialized start! would restart *inside* the old
+    # shutdown tail — which then stops the new ticker, drops the new
+    # subscriptions and clobbers @worker. The lifecycle lock must make start!
+    # wait for the whole teardown and only then do a clean restart.
+    bus = TrackingBus.new
+    ticker = RecordingTicker.new
+    h = Rubik::Storage::Vakanuvis::Harness.new(
+      store: store, event_bus: bus, session_slug: SLUG, lease_ticker: ticker
+    )
+    h.start!
+    assert_equal 1, ticker.starts
+    assert_equal 4, bus.subscriptions.size
+
+    join_entered = Queue.new
+    release = Queue.new
+    closer = starter = nil
+    Rubik::Concurrency::Join.stub(:thread, lambda { |*_args|
+      join_entered.push(true)
+      release.pop
+      :ok
+    }) do
+      closer = Thread.new { h.shutdown }
+      Timeout.timeout(2) { join_entered.pop }
+
+      # Fire start! from another thread inside the join window. It must block
+      # on the lifecycle lock while the old shutdown still owns the harness.
+      start_called = Queue.new
+      starter = Thread.new do
+        start_called.push(true)
+        h.start!
+      end
+      Timeout.timeout(2) { start_called.pop }
+      Timeout.timeout(2) { Thread.pass while starter.alive? && starter.status != "sleep" }
+
+      assert closer.alive?, "shutdown must still be parked inside its join window"
+      assert_equal 1, ticker.starts, "start! must not arm a new ticker before shutdown finishes"
+
+      release.push(true)
+      assert closer.join(3), "shutdown must finish"
+      assert starter.join(3), "start! must finish once shutdown releases the lifecycle lock"
+      assert_same h, starter.value, "start! returns self"
+    end
+
+    assert h.instance_variable_get(:@started), "the post-shutdown restart must leave @started true"
+    refute h.stopped?, "the restarted harness must not be stopped"
+    refute_nil h.instance_variable_get(:@worker), "the restarted harness must own a worker"
+    assert_equal 2, ticker.starts, "the clean restart must arm a fresh ticker"
+    assert_equal 1, ticker.stops, "the old shutdown must have stopped the old ticker exactly once"
+    assert ticker.running?, "the fresh ticker must be running after the restart"
+    assert_equal 4, bus.subscriptions.size, "the restart must re-subscribe all four doors"
+  ensure
+    release&.push(true)
+    starter&.join(3)
     closer&.join(3)
     h&.shutdown unless h&.stopped?
   end

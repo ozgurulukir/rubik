@@ -9,9 +9,35 @@ module Rubik
       # sızdırmadan durdurur. Testler gerçek sleep yerine tick metodunu doğrudan
       # çağırır veya sahte bir ticker enjekte eder.
       module LeaseWatchdog
-        # Harness'e dahil edilen yaşam döngüsü kancaları. Tümü private: Worker
-        # iskeleti worker_on_stop'u, Harness start!/shutdown'ı kendi içinden çağırır.
+        # Harness'in yaşam döngüsü kancaları: start!/shutdown bir lifecycle
+        # kilidiyle serileşir (kilit sırası lifecycle → monitor). worker_on_stop
+        # @started'ı stop kilidi içinde erken temizler; serialize edilmezse
+        # eşzamanlı bir start! henüz bitmemiş teardown'un içinde yeniden başlar
+        # ve eski kuyruk yeni ticker'ı/abonelikleri/worker'ı parçalar (#1053).
         module HarnessSupport
+          def start!
+            @lifecycle_lock.synchronize do
+              @monitor.synchronize do
+                return self if @started
+
+                if @stopped
+                  # Clean restart: drop a stale STOP marker and orphaned busy increments.
+                  @queue = Thread::Queue.new
+                  @busy = 0
+                  @stopped = false
+                end
+                @subscriptions = subscribe_events
+                @worker = Thread.new { run_worker }
+                @worker.name = "rubik-vakanuvis" if @worker.respond_to?(:name=)
+                @started = true
+                start_lease_watchdog!
+              end
+            end
+            self
+          end
+
+          def shutdown = @lifecycle_lock.synchronize { super }
+
           private
 
           def start_lease_watchdog!
@@ -44,8 +70,11 @@ module Rubik
             @mutex.synchronize do
               return self if @thread
 
-              @stop_queue = Queue.new
-              @thread = Thread.new { run(@stop_queue, on_tick) }
+              # Capture the queue in a local: the thread reads it lazily, so a
+              # stop→start cycle must not let two ticker threads share one queue.
+              stop_queue = Queue.new
+              @stop_queue = stop_queue
+              @thread = Thread.new { run(stop_queue, on_tick) }
               @thread.name = "rubik-vakanuvis-lease" if @thread.respond_to?(:name=)
             end
             self
