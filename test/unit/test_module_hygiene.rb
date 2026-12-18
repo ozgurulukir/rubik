@@ -345,6 +345,30 @@ class TestModuleHygiene < Minitest::Test
     assert line_count("repl/terminal_guard.rb") < 170, "terminal_guard.rb must stay under 170 lines"
   end
 
+  def test_input_execution_module_hygiene
+    # Issue #1026: 500 (was 715) — the resume, error/teardown and cancellation
+    # clusters moved into included collaborators, leaving the command dispatch
+    # and the named free-text phases here. The caps keep them from re-absorbing
+    # the extracted logic (behavior stays on the Shell through `include`).
+    assert line_count("repl/input_execution.rb") < 500, "input_execution.rb must stay under 500 lines"
+    assert line_count("repl/turn_cancellation.rb") < 100, "turn_cancellation.rb must stay under 100 lines"
+    assert line_count("repl/turn_error_handler.rb") < 130, "turn_error_handler.rb must stay under 130 lines"
+    assert line_count("repl/turn_resume.rb") < 130, "turn_resume.rb must stay under 130 lines"
+  end
+
+  def test_repl_mandatory_verb_guard_ratchet
+    # Issue #1027: respond_to?(: lines on mandatory internal verbs silently
+    # skip required composition. 84 (was 91) after converting the seven
+    # notice/reap guards to explicit calls. NON-INCREASING: lower it as more
+    # mandatory verbs become explicit; never raise it.
+    ceiling = 84
+    guarded_lines = Dir.glob(File.join(lib_root, "repl", "*.rb")).sum do |file|
+      File.readlines(file).count { |line| line.include?("respond_to?(:") && !line.strip.start_with?("#") }
+    end
+    assert_operator guarded_lines, :<=, ceiling,
+                    "repl respond_to?(: guarded lines must not exceed #{ceiling} (got #{guarded_lines})"
+  end
+
   def test_ast_module_hygiene
     # 130 (was 100): issue #147 status plumbing — extract_result carries the
     # parse verdict (ok/partial/failed/unavailable) next to the symbols so a
