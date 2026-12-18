@@ -409,4 +409,26 @@ class TestWorkspaceApproval < Minitest::Test
     assert_includes @out.string, "Error: could not save to"
     refute_includes @out.string, "[Rubik::Allow] Removed"
   end
+
+  # Issue #1003: warn-only cross-valve checks. The warning is advisory —
+  # the entry is still persisted and audited exactly as before.
+  def test_prefix_add_warns_when_envelope_already_admits_entry
+    config = FakeConfig.new("security.auto_approve" => ["node .gitnexus/run.cjs"])
+    approval, = build_prefix_approval(config: config)
+
+    approval.add(["node", ".gitnexus/run.cjs"], :session)
+
+    assert_includes @out.string, "already admitted by envelope entry 'node .gitnexus/run.cjs'"
+    assert_equal ["node .gitnexus/run.cjs"], config.stored["security.command_allowlist"].first
+  end
+
+  def test_broker_add_warns_when_allowlist_already_admits_entry
+    config = FakeConfig.new("security.command_allowlist" => ["node run"])
+    approval, = build_broker_approval(config: config)
+
+    approval.add(["node", "run"], :session)
+
+    assert_includes @out.string, "already admitted by allowlist entry 'node run'"
+    assert_equal ["node run"], config.stored["security.auto_approve"].first
+  end
 end

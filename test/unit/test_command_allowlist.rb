@@ -89,6 +89,17 @@ class TestCommandAllowlist < Minitest::Test
     assert_includes actions, "blocked_command"
   end
 
+  # Issue #1003: the allowlist pass records the exact prefix that opened
+  # the gate, mirroring the broker's envelope_prefix audit field.
+  def test_allowed_command_audit_names_the_matching_prefix
+    @guard.verify_command_safety!("node .gitnexus/run.cjs status")
+
+    entry = File.readlines(@audit).filter_map { |l| JSON.parse(l) }
+                .find { |e| e["action"] == "allowed_command" && e.dig("details", "reason") == "operator_allowlist" }
+    refute_nil entry
+    assert_equal "node .gitnexus/run.cjs", entry.dig("details", "allowlist_prefix")
+  end
+
   # Paket C: the blocked-command guidance must point at the correct,
   # operator-only command gate — not the directory fence. (The per-situation
   # variants only mention !allow-cmd; !allow-dir belongs to the sandbox-gate

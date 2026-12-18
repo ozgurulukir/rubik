@@ -424,7 +424,8 @@ class TestVerbosityAndStepFormatter < Minitest::Test
       duration_ms: 12.5,
       output: "Security blocked: `bash --version` is blocklisted by the base rule for shell interpreters, even for version checks.\n" \
               "This looks like a safe read-only probe. If intended, the operator can allowlist it once:\n  " \
-              '!allow-cmd add "bash --version"'
+              '!allow-cmd add "bash --version"',
+      metadata: { "remediation_hint" => '!allow-cmd add "bash --version"' }
     }
 
     formatter_normal = Rubik::REPL::StepFormatter.new(verbosity: :normal)
@@ -455,7 +456,8 @@ class TestVerbosityAndStepFormatter < Minitest::Test
               "Everything else in the script passed classification (git checkout, echo, git merge, grep, head).\n" \
               "Options: drop the blocked segments and rerun each safe command directly, or the operator can allowlist once:\n  " \
               '!allow-cmd add "bash -c"' \
-              "\n(segment-level entries only cover top-level commands, not wrapped scripts)"
+              "\n(segment-level entries only cover top-level commands, not wrapped scripts)",
+      metadata: { "remediation_hint" => '!allow-cmd add "bash -c"' }
     }
 
     formatter_normal = Rubik::REPL::StepFormatter.new(verbosity: :normal)
@@ -471,5 +473,36 @@ class TestVerbosityAndStepFormatter < Minitest::Test
     assert_includes verb_out, '[!allow-cmd add "bash -c"]'
     refute_includes verb_out, "Preview:"
     assert_equal 1, verb_out.lines.size
+  end
+
+  # Issue #1001: the hint comes from structured metadata, never from a
+  # regex over the rendered prose. A denial whose prose names a valve but
+  # whose metadata carries no hint stays a bare one-line security summary.
+  def test_formatter_does_not_regex_hint_out_of_security_output
+    sec_event = {
+      type: :tool_result,
+      tool: "run_command",
+      status: :error,
+      output: "Security blocked: unknown command.\n  !broker allow \"nmap -sS 10.0.0.1\""
+    }
+
+    out = Rubik::REPL::StepFormatter.new(verbosity: :normal).format(sec_event)
+    assert_includes out, "⚠ [Security] Security blocked: unknown command."
+    refute_includes out, "!broker allow"
+    assert_equal 1, out.lines.size
+  end
+
+  def test_formatter_renders_broker_hint_from_metadata
+    sec_event = {
+      type: :tool_result,
+      tool: "run_command",
+      status: :error,
+      output: "Security blocked: unknown command.",
+      metadata: { remediation_hint: '!broker allow "nmap -sS 10.0.0.1"' }
+    }
+
+    out = Rubik::REPL::StepFormatter.new(verbosity: :normal).format(sec_event)
+    assert_includes out, '[!broker allow "nmap -sS 10.0.0.1"]'
+    assert_equal 1, out.lines.size
   end
 end

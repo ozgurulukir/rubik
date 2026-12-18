@@ -167,11 +167,17 @@ module Rubik
         # Authorization denial (issue #127): nothing executed, so no process
         # exit code is fabricated — the metadata says denied / not executed.
         # The prefix stays first for display consumers (StepExecutor::ERROR_PREFIXES).
+        # Issue #1001: the remediation hint rides as structured metadata so
+        # formatters never have to regex it out of the rendered prose.
+        metadata = { "executed" => false, "denied" => "authorization" }
+        if (hint = Rubik::Security::BlockedGuidance.hint(e))
+          metadata["remediation_hint"] = hint
+        end
         Rubik::Tools::Result.new(
           tool_name: "run_command", status: :error,
           output: Rubik::Tools::RunCommandTool.blocked_guidance(e),
           error: "command denied by security policy (not executed)",
-          exit_code: nil, metadata: { "executed" => false, "denied" => "authorization" }
+          exit_code: nil, metadata: metadata
         )
       rescue StandardError => e
         Rubik::Tools::Result.new(
