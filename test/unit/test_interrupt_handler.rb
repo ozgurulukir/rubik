@@ -198,6 +198,31 @@ class TestInterruptHandler < Minitest::Test
 
   # --- Windows Specific Console Handle Refresh & Buffer Flushing ---
   #
+
+  def test_legacy_windows_patch_applies_to_win32_api_gate
+    fake_windows = Class.new do
+      def check_input_event; end
+    end
+    fake_windows.const_set(:Win32API, Class.new)
+    fake_windows.const_set(:STD_INPUT_HANDLE, -10)
+
+    with_stubbed_const(Reline, :Windows, fake_windows) do
+      assert Rubik::REPL::InterruptHandler.legacy_windows_patch_applicable?
+    end
+  end
+
+  def test_legacy_windows_patch_skipped_for_io_console_gate
+    # Reline 0.8 still defines check_input_event, but drives it through
+    # IO::Console::Windows with none of the Win32API internals the patch needs.
+    fake_windows = Class.new do
+      def check_input_event; end
+    end
+
+    with_stubbed_const(Reline, :Windows, fake_windows) do
+      refute Rubik::REPL::InterruptHandler.legacy_windows_patch_applicable?
+    end
+  end
+
   # The fake_io doubles below carry their handle/probe state as ivars
   # (@GetStdHandle, @hConsoleInputHandle, ...) because that ivar layout IS
   # the contract under test: Reline::IOGate stores its Win32 handles in
