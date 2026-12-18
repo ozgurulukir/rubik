@@ -21,6 +21,7 @@ module Rubik
         TAG_CLOSE = Rubik::OrientationShape::CLOSE_TAG
         TOPIC_HEADER = Rubik::OrientationShape::TOPIC_HEADER
         DEPTH_HINT = Rubik::OrientationShape::DEPTH_HINT
+        AUTH_FLAG = Rubik::OrientationShape::AUTHENTICITY_FLAG
 
         # Oturum-içi durum ve terslenebilir kanca taşıyıcısı.
         class Hook
@@ -68,7 +69,7 @@ module Rubik
             excerpt = Orientation.format_excerpt(@harness, limit: max_topics(override_config))
             return nil unless excerpt
 
-            { role: "user", content: excerpt }
+            { role: "user", content: excerpt, AUTH_FLAG => true }
           end
 
           def inject_session_start!(history, config: nil)
@@ -220,6 +221,12 @@ module Rubik
         end
 
         def orientation_message?(msg)
+          return false unless Rubik::OrientationShape.authentic?(msg)
+
+          shape_orientation_message?(msg)
+        end
+
+        def shape_orientation_message?(msg)
           return false unless msg.is_a?(Hash)
 
           role = (msg[:role] || msg["role"]).to_s
@@ -232,7 +239,7 @@ module Rubik
         def strip_orientation_messages!(history)
           return history unless history.is_a?(Array)
 
-          history.reject! { |msg| orientation_message?(msg) }
+          history.reject! { |msg| shape_orientation_message?(msg) }
           history
         end
 
