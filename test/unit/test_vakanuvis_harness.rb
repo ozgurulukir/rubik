@@ -351,6 +351,58 @@ class TestVakanuvisHarness < Minitest::Test
     end
   end
 
+  # Lease-watchdog seam: a real timer would sleep; the fake records lifecycle
+  # calls so the idle-expiry tests need no real sleeps or later events.
+  class RecordingTicker
+    attr_reader :starts, :stops
+
+    def initialize
+      @starts = 0
+      @stops = 0
+      @running = false
+    end
+
+    def start
+      @starts += 1
+      @running = true
+      self
+    end
+
+    def stop
+      @stops += 1
+      @running = false
+      self
+    end
+
+    def running? = @running
+  end
+
+  # Minimal supervisor that can actually spawn a distiller — a lease only
+  # exists once a job has been confirmed by a real spawn.
+  class SpawningSup
+    attr_reader :spawn_calls
+
+    def initialize
+      @spawn_calls = 0
+      @instances = {}
+    end
+
+    def type_registry
+      @type_registry ||= Object.new.tap do |registry|
+        registry.define_singleton_method(:get) { |name| name == "vakanuvis" ? :defined : nil }
+      end
+    end
+
+    def spawn(**_opts)
+      @spawn_calls += 1
+      inst = Struct.new(:id, :result).new("distill-#{@spawn_calls}", nil)
+      @instances[inst.id] = inst
+      inst
+    end
+
+    def get(id) = @instances[id]
+  end
+
   def test_chronicler_never_posts_to_the_bus_and_wakes_nobody
     spy = SpyBus.new
     h = harness(store, event_bus: spy)
@@ -931,5 +983,229 @@ class TestVakanuvisHarness < Minitest::Test
     body = session_annal(h.store)["body"]
     assert_equal 1, body.scan("event(s) dropped").size,
                  "a later successful event already flushed the ledger — shutdown must not duplicate it"
+  end
+
+  # ---- idle-session lease expiry (issue #1053) ------------------------------
+
+  def test_idle_session_expires_a_dropped_completion_without_any_event
+    now = 1000.0
+    ctx = Rubik::Runtime::Context.new
+    ticker = RecordingTicker.new
+    sup = SpawningSup.new
+    s = store
+    h = Rubik::Storage::Vakanuvis::Harness.new(
+      store: s, supervisor: sup, event_bus: SpyBus.new, session_slug: SLUG,
+      clock: -> { now }, context: ctx, lease_ticker: ticker
+    )
+    baseline = ctx.disposable_count
+    h.start!
+    h.digest("vanishing query") # submit + spawn → in-flight with a lease
+
+    assert_equal 1, sup.spawn_calls
+    assert_equal ["wiki.vanishing-query"], h.gate.job_targets[:in_flight]
+    assert_equal 1, ticker.starts, "start! must arm the lease watchdog"
+    assert ticker.running?
+
+    now = 2000.0 # far past the 300s TTL — and NOT a single event enqueued
+    h.gate.define_singleton_method(:spawn_allowed?) { false } # observe the requeue, no respawn
+    h.send(:expire_stale_leases_tick!) # ONE deterministic tick, zero events, zero sleeps
+
+    assert_empty h.gate.job_targets[:in_flight], "a stale lease must expire without event traffic"
+    assert_empty h.gate.instance_variable_get(:@distillers), "the orphaned distiller entry must be cleared"
+    assert_includes h.gate.job_targets[:queued], "wiki.vanishing-query", "the target is requeued for a fresh attempt"
+
+    ctx.dispose
+    assert_equal 1, ticker.stops, "disposing the child ctx must stop the watchdog"
+    refute ticker.running?
+    assert_equal baseline, ctx.disposable_count, "the watchdog inverse must be unregistered (no leak)"
+  ensure
+    h&.shutdown unless h&.stopped?
+    ctx&.dispose unless ctx&.disposed?
+  end
+
+  def test_periodic_ticks_release_the_capacity_slot_after_the_attempt_cap
+    now = 1000.0
+    ctx = Rubik::Runtime::Context.new
+    ticker = RecordingTicker.new
+    sup = SpawningSup.new
+    h = Rubik::Storage::Vakanuvis::Harness.new(
+      store: store, supervisor: sup, event_bus: SpyBus.new, session_slug: SLUG,
+      clock: -> { now }, context: ctx, lease_ticker: ticker
+    )
+    h.start!
+    h.gate.mark_compiled! # clean footprint: ticks act only on the retry flag
+    h.digest("never completes")
+
+    assert_equal ["wiki.never-completes"], h.gate.job_targets[:in_flight]
+    [2000.0, 2400.0, 2800.0].each do |t|
+      now = t
+      h.send(:expire_stale_leases_tick!)
+    end
+
+    assert_empty h.gate.job_targets[:in_flight]
+    assert_empty h.gate.job_targets[:queued]
+    refute h.gate.instance_variable_get(:@digest_targets).key?("wiki.never-completes"),
+           "after the attempt cap the capacity slot is released — no indefinite pin"
+    assert_equal 1, h.gate.job_targets[:dropped]
+    assert_equal 3, sup.spawn_calls
+  ensure
+    h&.shutdown unless h&.stopped?
+    ctx&.dispose unless ctx&.disposed?
+  end
+
+  # ---- Ticker mekaniği (gerçek timer, kısa aralık) -------------------------
+
+  def test_ticker_start_is_idempotent
+    ticker = Rubik::Storage::Vakanuvis::LeaseWatchdog::Ticker.new(interval: 0.01)
+    ticker.start { nil }
+    thread = ticker.instance_variable_get(:@thread)
+    ticker.start { nil }
+
+    assert_same thread, ticker.instance_variable_get(:@thread), "a second start must not spawn a second thread"
+    assert ticker.running?
+  ensure
+    ticker&.stop
+  end
+
+  def test_ticker_stop_then_start_creates_a_fresh_thread_without_a_leak
+    ticker = Rubik::Storage::Vakanuvis::LeaseWatchdog::Ticker.new(interval: 0.01)
+    ticker.start { nil }
+    first = ticker.instance_variable_get(:@thread)
+
+    ticker.stop
+    refute ticker.running?, "stop must clear the running flag"
+    assert first.join(2), "stop must end the old thread"
+
+    ticker.start { nil }
+    second = ticker.instance_variable_get(:@thread)
+    refute_same first, second, "restart must create a fresh thread"
+    assert ticker.running?, "the fresh ticker must be running"
+    assert second.alive?
+  ensure
+    ticker&.stop
+  end
+
+  def test_ticker_isolates_on_tick_exceptions_and_keeps_ticking
+    ticker = Rubik::Storage::Vakanuvis::LeaseWatchdog::Ticker.new(interval: 0.01)
+    ticks = Queue.new
+    logged = Queue.new
+    Rubik::Storage::Vakanuvis.stub(:log_via, ->(_dmesg, level, message) { logged.push([level, message]) }) do
+      ticker.start do
+        ticks.push(true)
+        raise StoreBoom, "tick boom"
+      end
+      # Two ticks prove the first exception did not kill the timer thread.
+      Timeout.timeout(2) { 2.times { ticks.pop } }
+      assert ticker.running?, "an on_tick exception must not kill the ticker"
+
+      level, message = Timeout.timeout(2) { logged.pop }
+      assert_equal :warn, level
+      assert_includes message, "lease watchdog tick failed"
+      assert_includes message, "StoreBoom: tick boom"
+      ticker.stop
+    end
+  ensure
+    ticker&.stop
+  end
+
+  def test_shutdown_clears_started_before_the_worker_join
+    h = harness
+    h.start!
+    assert h.instance_variable_get(:@started)
+
+    join_entered = Queue.new
+    release = Queue.new
+    closer = nil
+    Rubik::Concurrency::Join.stub(:thread, lambda { |*_args|
+      join_entered.push(true)
+      release.pop
+      :ok
+    }) do
+      closer = Thread.new { h.shutdown }
+      Timeout.timeout(2) { join_entered.pop }
+      refute h.instance_variable_get(:@started),
+             "shutdown must clear @started before the join, not in its ensure"
+      assert h.stopped?, "@started and @stopped must flip together under the monitor"
+      release.push(true)
+      assert closer.join(3)
+    end
+  ensure
+    release&.push(true)
+    closer&.join(3)
+    h&.shutdown unless h&.stopped?
+  end
+
+  def test_concurrent_start_during_shutdown_waits_then_restarts_cleanly
+    # Regression #1053 follow-up: worker_on_stop clears @started inside the
+    # stop monitor, so an unserialized start! would restart *inside* the old
+    # shutdown tail — which then stops the new ticker, drops the new
+    # subscriptions and clobbers @worker. The lifecycle lock must make start!
+    # wait for the whole teardown and only then do a clean restart.
+    bus = TrackingBus.new
+    ticker = RecordingTicker.new
+    h = Rubik::Storage::Vakanuvis::Harness.new(
+      store: store, event_bus: bus, session_slug: SLUG, lease_ticker: ticker
+    )
+    h.start!
+    assert_equal 1, ticker.starts
+    assert_equal 4, bus.subscriptions.size
+
+    join_entered = Queue.new
+    release = Queue.new
+    closer = starter = nil
+    Rubik::Concurrency::Join.stub(:thread, lambda { |*_args|
+      join_entered.push(true)
+      release.pop
+      :ok
+    }) do
+      closer = Thread.new { h.shutdown }
+      Timeout.timeout(2) { join_entered.pop }
+
+      # Fire start! from another thread inside the join window. It must block
+      # on the lifecycle lock while the old shutdown still owns the harness.
+      start_called = Queue.new
+      starter = Thread.new do
+        start_called.push(true)
+        h.start!
+      end
+      Timeout.timeout(2) { start_called.pop }
+      Timeout.timeout(2) { Thread.pass while starter.alive? && starter.status != "sleep" }
+
+      assert closer.alive?, "shutdown must still be parked inside its join window"
+      assert_equal 1, ticker.starts, "start! must not arm a new ticker before shutdown finishes"
+
+      release.push(true)
+      assert closer.join(3), "shutdown must finish"
+      assert starter.join(3), "start! must finish once shutdown releases the lifecycle lock"
+      assert_same h, starter.value, "start! returns self"
+    end
+
+    assert h.instance_variable_get(:@started), "the post-shutdown restart must leave @started true"
+    refute h.stopped?, "the restarted harness must not be stopped"
+    refute_nil h.instance_variable_get(:@worker), "the restarted harness must own a worker"
+    assert_equal 2, ticker.starts, "the clean restart must arm a fresh ticker"
+    assert_equal 1, ticker.stops, "the old shutdown must have stopped the old ticker exactly once"
+    assert ticker.running?, "the fresh ticker must be running after the restart"
+    assert_equal 4, bus.subscriptions.size, "the restart must re-subscribe all four doors"
+  ensure
+    release&.push(true)
+    starter&.join(3)
+    closer&.join(3)
+    h&.shutdown unless h&.stopped?
+  end
+
+  def test_append_session_failure_keeps_the_drop_counter_for_a_later_flush
+    h = harness(max_queue: 2)
+    3.times { |i| h.enqueue_event(:subagent, subagent_event(storage_id: "drop-#{i}")) }
+    assert_equal 1, h.instance_variable_get(:@dropped)
+
+    Rubik::Storage::Vakanuvis::AnnalWriter.stub(:append, ->(*) { raise StoreBoom, "disk full" }) do
+      assert_raises(StoreBoom) { h.send(:append_session, []) }
+    end
+    assert_equal 1, h.instance_variable_get(:@dropped), "a failed append must not erase the pending drop line"
+
+    h.send(:append_session, [])
+    assert_equal 0, h.instance_variable_get(:@dropped), "a successful append clears the counter"
+    assert_includes session_annal(h.store)["body"], "1 event(s) dropped"
   end
 end
