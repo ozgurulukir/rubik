@@ -98,6 +98,74 @@ module Rubik
 
       module_function
 
+      # Parent-side coeffect pre-check. The child's duck-typed context makes
+      # require -> nil, so a genuinely absent coeffect would otherwise pass
+      # preflight. Only `require` is validated (it raises); get/has?/satisfied?
+      # stay non-raising optional probes. Names come from the AST, so a string
+      # or comment merely mentioning require is not a false positive. Checked
+      # on the REAL sealed context before spawning; child isolation unchanged.
+      def validate_required_coeffects!(code, context)
+        return if context.nil?
+
+        sealed = Rubik::Runtime::SynthesizedToolContext.wrap(context)
+        required_coeffect_names(code).each { |name| sealed.require(name) }
+      end
+
+      def required_coeffect_names(code)
+        ast = parse_for_coeffects(code)
+        return [] if ast.nil?
+
+        names = []
+        collect = lambda do |node|
+          next unless node.respond_to?(:type)
+
+          type = node.type.to_s.downcase.to_sym
+          case type
+          when :call, :qcall, :attrasgn
+            names << string_arg(node.children[2]) if node.children[1] == :require
+          when :fcall
+            names << string_arg(node.children[1]) if node.children[0] == :require
+          end
+          node.children.compact.each { |child| collect.call(child) if child.respond_to?(:type) }
+        end
+        collect.call(ast)
+        names.compact.uniq
+      end
+
+      def parse_for_coeffects(code)
+        RubyVM::AbstractSyntaxTree.parse(code.to_s)
+      rescue ArgumentError, SyntaxError
+        nil
+      end
+
+      def string_arg(node)
+        return nil unless node.respond_to?(:type)
+
+        case node.type.to_s.downcase.to_sym
+        when :str then node.children[0]
+        when :list then node.children.filter_map { |child| string_arg(child) }.first
+        end
+      end
+
+      # Reads the operator-configured preflight deadline, falling back to the
+      # hardcoded default when config is absent or the value is malformed.
+      def timeout_from(config)
+        value = config&.fetch("security.synthesis_preflight_timeout", nil)
+        value.is_a?(Integer) && value.positive? ? value : DEFAULT_TIMEOUT
+      end
+
+      def required_params?(schema)
+        required = schema["required"] || schema[:required]
+        !Array(required).empty?
+      end
+
+      def verification_note(test_args, defaulted)
+        return "Pre-flight verification skipped (no test_args provided)." if test_args.nil?
+        return "Pre-flight verified with default {} arguments (no required params)." if defaulted
+
+        "Pre-flight verified with provided test_args in an isolated sub-context."
+      end
+
       # Executes +code+ (a self-contained lambda) with +args+ in an isolated
       # child process. mode: :tool mirrors the ToolWrapper contract (exactly
       # one argument); :command mirrors the REPL arity dispatch (args, out,
@@ -111,12 +179,15 @@ module Rubik
       #
       # Returns nil on success, an error-detail String on failure, or
       # :spawn_failed when the child infrastructure is unusable.
-      def run(code, args, guard:, mode: :command, timeout: DEFAULT_TIMEOUT)
+      def run(code, args, guard:, mode: :command, timeout: DEFAULT_TIMEOUT, context: nil)
         # Shared gate at the spawn boundary: the duck-typed downgrade (a
         # test-double affordance — production guards always define
         # verify_synthesis_safety!) warns loudly at the single seam instead
         # of silently skipping the AST deny surface here too.
         Rubik::Security::Guard.run_synthesis_gate(guard, code)
+        # A genuinely absent coeffect must fail before the child's mocked
+        # context can silently satisfy require with nil (issue #1031/#1000).
+        validate_required_coeffects!(code, context)
         payload = JSON.dump(code: code, args: args || {}, mode: mode.to_s)
         run_subprocess(payload, timeout)
       rescue Rubik::Security::BlockedWriteError => e

@@ -104,6 +104,7 @@ module Rubik
         # Both keys are operator-only via the "security." prefix.
         "security.approval_mode" => { type: :enum, allowed: ["deny", "ask", "auto", "allow"] },
         "security.auto_approve" => { type: :array },
+        "security.synthesis_preflight_timeout" => { type: :integer, min: 1 },
         "buffer.auto_apply" => { type: :enum, allowed: ["manual", "on_test", "on_finish", "always"] },
         "buffer.model_can_apply" => { type: :boolean },
         "buffer.prompt_indicator" => { type: :boolean },

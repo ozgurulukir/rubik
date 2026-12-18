@@ -7,17 +7,17 @@ module Rubik
   module Security
     # The synthesis deny surface, split out of Guard (#403): the capability
     # table (the ONE declaration point), its derived projection constants,
-    # the regex layer, the RubyVM AST walk, and the spawn-boundary entry
-    # (run_synthesis_gate). Receives the shared AuditLog instance — every
-    # refusal is audit-logged there.
+    # the RubyVM AST walk, and the spawn-boundary entry (run_synthesis_gate).
+    # Receives the shared AuditLog instance — every refusal is audit-logged
+    # there.
     class SynthesisGate
-      # Synth-unsafe patterns. These catch RCE-y escapes a synthesis step might
-      # smuggle past the classifier (tuned for shell commands, not Ruby):
-      # `method(:x).call`, variable send/public_send/__send__, eval/binding.eval,
-      # and backticks/%x. The interpreter/eval lines precede the backtick and %x
-      # patterns so strings merely *mentioning* backticks aren't mislabelled.
-      # Symbol-level denials live in SYNTHESIS_CAPABILITIES below; the two
-      # layers are equivalence-locked by test_synthesis_capability_coverage.rb.
+      # Synth-unsafe patterns. Retained as a public constant (Guard aliases it)
+      # but NO LONGER applied to raw source: every pattern here is already
+      # denied by the authoritative RubyVM AST walk below, and matching raw
+      # source produced false positives inside strings/comments/heredocs
+      # (issue #1030). Symbol-level denials live in SYNTHESIS_CAPABILITIES
+      # below; the two layers are equivalence-locked by
+      # test_synthesis_capability_coverage.rb.
       DANGEROUS_SYNTHESIS_PATTERNS = [
         /\b(?:send|public_send|__send__)\s*[( \s]/,
         /\.(?:send|public_send|__send__)\b/,
@@ -42,6 +42,9 @@ module Rubik
         /`[^`]*`/,
         Regexp.new('%x\s*[({\[<|/]', Regexp::IGNORECASE)
       ].freeze
+
+      # Guidance-only: name PUBLIC safe APIs, never a retry/allowlist path.
+      SAFE_ALTERNATIVE_HINT = " Use the read_file tool or the sealed storage coeffect instead."
 
       # ── Synthesis capability table (Candidate 07) ───────────────────────
       # The ONE declaration point for everything the synthesis AST walk
@@ -177,6 +180,19 @@ module Rubik
       FORBIDDEN_SYNTHESIS_CONSTS         = synthesis_capability_layer(:consts)
       FORBIDDEN_SYNTHESIS_NETWORK_CONSTS = synthesis_capability_layer(:any_const)
 
+      # Reverse lookup: denied token -> owning capability name. Derived from
+      # the SAME table as the FORBIDDEN_* projections, so a structured denial
+      # can name its owner without a second declaration point.
+      CAPABILITY_BY_TOKEN = SYNTHESIS_CAPABILITIES.each_with_object({}) do |cap, map|
+        [:nodes, :calls, :bare_calls, :consts, :any_const].each do |field|
+          cap[field].to_a.each { |token| map[token.to_s] ||= cap.name }
+        end
+      end.freeze
+
+      def self.capability_for(token)
+        CAPABILITY_BY_TOKEN[token.to_s]
+      end
+
       # The ONE synthesis gate: every site about to eval synthesized code
       # comes through here (synthesis builtins AND PreflightRunner's
       # spawn-boundary re-check). A guard lacking verify_synthesis_safety!
@@ -203,22 +219,16 @@ module Rubik
 
       # Reject synthesized Ruby before it is ever eval'd.
       #
-      # Defense-in-depth architecture:
-      # 1. Fast regex pattern matching (DANGEROUS_SYNTHESIS_PATTERNS) intercepts known keywords.
-      # 2. RubyVM::AbstractSyntaxTree semantic walk checks normalized node types, method calls,
-      #    and receiver constants against explicit deny rules to block AST-level evasion vectors.
+      # The authoritative deny surface is the RubyVM::AbstractSyntaxTree walk:
+      # it checks node types, call names and receiver constants against the
+      # capability table. A raw-source regex layer used to pre-empt it, but
+      # matched strings/comments/heredocs too (issue #1030); every pattern it
+      # covered is already denied by the walk, so it is gone. Parse failures
+      # still return true (no security block from the walk).
       #
       # Raises Rubik::Security::BlockedWriteError with an actionable message.
       def verify_synthesis_safety!(code)
-        code_str = code.to_s
-
-        matched = DANGEROUS_SYNTHESIS_PATTERNS.find { |p| code_str.match?(p) }
-        if matched
-          @audit.log_audit("blocked_synthesis", code: code_str, reason: "dangerous_synthesis_pattern")
-          raise BlockedWriteError, "Dangerous synthesis code blocked by security guard: #{matched.inspect}"
-        end
-
-        synthesize_safety_walk(code_str)
+        synthesize_safety_walk(code.to_s)
       end
 
       def synthesize_safety_walk(code_str)
@@ -242,7 +252,7 @@ module Rubik
         return true unless node.respond_to?(:type)
 
         type = node.type.to_s.downcase.to_sym
-        reject_unsafe(node, "node type :#{type}") if FORBIDDEN_SYNTHESIS_NODES.include?(type)
+        reject_unsafe(node, "node type :#{type}", capability: self.class.capability_for(type)) if FORBIDDEN_SYNTHESIS_NODES.include?(type)
 
         case type
         when :const, :colon3
@@ -250,31 +260,31 @@ module Rubik
           # RHS values, and local aliasing `k = Kernel`; :colon3 covers top-level scoped `::TCPSocket`.
           name = node.children[0]
           forbidden_const = FORBIDDEN_SYNTHESIS_NETWORK_CONSTS.include?(name) || FORBIDDEN_SYNTHESIS_CONSTS.include?(name)
-          reject_unsafe(node, "reference to forbidden constant :#{name}") if forbidden_const
+          reject_unsafe(node, "reference to forbidden constant :#{name}", capability: self.class.capability_for(name)) if forbidden_const
         when :colon2
           # Scoped constant reference like Rubik::Security::Guard
           name = node.children[1]
           forbidden_const = FORBIDDEN_SYNTHESIS_NETWORK_CONSTS.include?(name) || FORBIDDEN_SYNTHESIS_CONSTS.include?(name)
-          reject_unsafe(node, "reference to forbidden constant :#{name}") if forbidden_const
+          reject_unsafe(node, "reference to forbidden constant :#{name}", capability: self.class.capability_for(name)) if forbidden_const
         when :fcall, :vcall
           name = node.children[0]
-          reject_unsafe(node, "call to :#{name}") if FORBIDDEN_SYNTHESIS_CALLS.include?(name)
-          reject_unsafe(node, "bare call to :#{name}") if FORBIDDEN_SYNTHESIS_BARE_CALLS.include?(name)
+          reject_unsafe(node, "call to :#{name}", capability: self.class.capability_for(name)) if FORBIDDEN_SYNTHESIS_CALLS.include?(name)
+          reject_unsafe(node, "bare call to :#{name}", capability: self.class.capability_for(name)) if FORBIDDEN_SYNTHESIS_BARE_CALLS.include?(name)
         when :call, :qcall, :attrasgn
           recv = node.children[0]
           name = node.children[1]
 
-          reject_unsafe(node, "call to :#{name}") if FORBIDDEN_SYNTHESIS_CALLS.include?(name)
+          reject_unsafe(node, "call to :#{name}", capability: self.class.capability_for(name)) if FORBIDDEN_SYNTHESIS_CALLS.include?(name)
 
           # Receiver const check must accept const node shapes: :const, :colon3, and :colon2
           if recv.respond_to?(:type)
             recv_type = recv.type.to_s.downcase.to_sym
             if [:const, :colon3].include?(recv_type)
               const_name = recv.children[0]
-              reject_unsafe(node, "access to #{const_name}.#{name}") if FORBIDDEN_SYNTHESIS_CONSTS.include?(const_name)
+              reject_unsafe(node, "access to #{const_name}.#{name}", capability: self.class.capability_for(const_name)) if FORBIDDEN_SYNTHESIS_CONSTS.include?(const_name)
             elsif recv_type == :colon2
               const_name = recv.children[1]
-              reject_unsafe(node, "access to #{const_name}.#{name}") if FORBIDDEN_SYNTHESIS_CONSTS.include?(const_name)
+              reject_unsafe(node, "access to #{const_name}.#{name}", capability: self.class.capability_for(const_name)) if FORBIDDEN_SYNTHESIS_CONSTS.include?(const_name)
             end
           end
         end
@@ -285,12 +295,17 @@ module Rubik
         true
       end
 
-      def reject_unsafe(node, detail = nil)
+      def reject_unsafe(node, detail = nil, capability:)
         kind = node.type.inspect
         reason = detail ? "unsafe_#{detail.to_s.gsub(/\s+/, '_')}" : "unsafe_node_#{kind}"
         @audit.log_audit("blocked_synthesis", code: node.children[0].to_s, reason: reason)
-        raise BlockedWriteError,
-              "Synthesized code was refused by the security guard: #{detail || "a #{kind} node"} is not permitted in synthesized tools."
+        raise BlockedWriteError.new(
+          "Synthesized code was refused by the security guard: " \
+          "#{detail || "a #{kind} node"} is not permitted in synthesized tools." \
+          "#{SAFE_ALTERNATIVE_HINT}",
+          capability: capability,
+          kind: :synthesis
+        )
       end
     end
   end

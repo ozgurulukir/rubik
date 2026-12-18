@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "open3"
+require_relative "../platform"
 require_relative "truncator"
 
 begin
@@ -194,9 +195,9 @@ module Rubik
               break if cap_reached
             end
             begin
-              Process.kill("KILL", waiter.pid) if cap_reached
-            rescue StandardError
-              nil
+              Rubik::Platform.kill_tree(waiter.pid) if cap_reached
+            rescue StandardError => e
+              Rubik::Log.warn(:tools, "failed to kill capped search process #{waiter.pid}: #{e.class}: #{e.message}")
             end
 
             status = waiter.value

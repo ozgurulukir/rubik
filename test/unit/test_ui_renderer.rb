@@ -95,6 +95,16 @@ class TestUIRenderer < Minitest::Test
     assert_includes out, "✖ Command not found (8.4ms)"
   end
 
+  def test_synthesis_denial_renders_through_security_path
+    denial = "Security blocked: capability 'process_control' — Synthesized code was refused by the security guard: " \
+             "call to :exit! is not permitted in synthesized tools."
+    event = { type: :tool_result, tool: "synthesize_tool", status: :error,
+              error: denial, output: denial, duration_ms: 3.2 }
+    out = renderer.render(event)
+    assert_includes out, "⚠ Security blocked: capability 'process_control'"
+    refute_includes out, "✖"
+  end
+
   def test_tool_result_verbose_preview
     out = renderer(verbosity: :verbose).render(tool_result_event)
     assert_includes out, "3 lines (21 B, 15.2ms)"

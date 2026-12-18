@@ -5,6 +5,7 @@ require "tempfile"
 require "timeout"
 require_relative "discovery"
 require_relative "diagnostic_engine"
+require_relative "../platform"
 require_relative "../lsp/client"
 
 module Rubik
@@ -110,11 +111,7 @@ module Rubik
           if Rubik::Platform.windows?
             Rubik::Platform.kill_tree(pid) unless reaped
           else
-            begin
-              Process.kill("KILL", -pid) unless reaped
-            rescue Errno::ESRCH
-              nil
-            end
+            Rubik::Platform.kill_process_group(pid) unless reaped
           end
           Process.waitpid(pid) unless reaped
         rescue Errno::ECHILD

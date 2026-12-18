@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "digest"
+
 module Rubik
   module Storage
     # Vakanüvis — arka plan kronikçisi (plan 2026-10-04, kararlar K1-K9).
@@ -29,13 +31,42 @@ module Rubik
       # bulur; içerik değişmediyse DOKUNMAZ (version/updated_at sabit —
       # replay idempotent), değiştiyse AYNI id ile günceller (refs/linkler
       # kopmaz). Dönen kayda "skipped" tanıklığı eklenir.
-      def upsert(store, type:, ref:, title:, body: "", tags: [], links: {}, status: Vocabulary::STATUS_ACTIVE)
+      def upsert(store, type:, ref:, title:, body: "", tags: [], links: {}, status: Vocabulary::STATUS_ACTIVE, allow_title_change: false)
         existing = store.get(type: type, id: ref)
+        # Issue #1037: different topics can canonicalize to the same ref
+        # ("alpha beta" and "alpha-beta"). A card at that ref with a DIFFERENT
+        # title is a different record — never overwrite it silently. Move the
+        # new record to a deterministic sibling ref derived from its title;
+        # replaying the same events lands on the same sibling (same title ⇒
+        # same hash), and a same-title rewrite still updates in place.
+        # The guard applies only when the caller derived ref from the title
+        # (MemorySteward.record). A digest compile pins the ref from the job
+        # target and derives the title independently from the page H1, so it
+        # passes allow_title_change: true to update the canonical ref in place.
+        collidable = ["memory", "wiki"].include?(type.to_s) && ref.to_s != Vocabulary::HOME_REF
+        guard_collision = !allow_title_change && collidable && existing && existing["title"].to_s != title.to_s
+        ref, existing = collision_sibling(store, type, ref, title) if guard_collision
         return existing.merge("skipped" => true) if existing && content_unchanged?(existing, title, body, tags, links, status)
 
         store.put(type: type, title: title, body: body, tags: tags, links: links,
                   status: status, id: existing&.[]("id"), ref: ref)
              .merge("skipped" => false)
+      end
+
+      # Deterministic sibling ref for a slug collision. The hash comes only
+      # from the title, so the same topic always resolves to the same sibling;
+      # a numeric tail breaks the (astronomically unlikely) hash collision.
+      def collision_sibling(store, type, ref, title)
+        suffix = Digest::SHA256.hexdigest(title.to_s)[0, 6]
+        candidate = "#{ref}-#{suffix}"
+        attempt = 0
+        occupant = store.get(type: type, id: candidate)
+        while occupant && occupant["title"].to_s != title.to_s
+          attempt += 1
+          candidate = "#{ref}-#{suffix}-#{attempt}"
+          occupant = store.get(type: type, id: candidate)
+        end
+        [candidate, occupant]
       end
 
       # K2 supersede: iz bırak — status "superseded" + superseded_by

@@ -4,28 +4,18 @@ require_relative "join"
 
 module Rubik
   module Concurrency
-    # Single home of the bounded-queue worker skeleton shared by the pruner
-    # and vakanuvis harnesses: one worker thread drains a bounded FIFO until
-    # a STOP marker, with atomic admission (stopped-check + push share one
-    # monitor critical section), idempotent shutdown, busy accounting and a
-    # last-ditch dispatch net. Mechanics only, per the join.rb contract: the
-    # host keeps its own monitor and log channel — the skeleton never
-    # allocates a lock and never logs directly.
-    #
-    # Host contract — state (host-initialized, skeleton-operated):
-    #   @monitor / @queue / @worker — host-owned; domain state shares the monitor
-    #   @stopped / @busy            — skeleton-owned flags under @monitor
-    #   plus private hooks: worker_max_queue (FIFO bound), worker_warn (log
-    #   sink), worker_drop_accounted (overflow reconciliation),
-    #   worker_dispatch_failed (net: receives kind, payload, error so the
-    #   host reconciles its accounting), worker_before_join
-    #   (pre-join teardown, default none) and handle_event (dispatch hook).
+    # Bounded-queue worker skeleton shared by the pruner and vakanuvis
+    # harnesses: one thread drains a bounded FIFO until STOP, with atomic
+    # admission, idempotent shutdown, busy accounting and a last-ditch net.
+    # Mechanics only: the host owns @monitor/@queue/@worker and logs; the
+    # skeleton owns @stopped/@busy and the private hooks (worker_max_queue,
+    # worker_warn, worker_drop_accounted, worker_dispatch_failed,
+    # worker_before_join, handle_event).
     module Worker
       # Queue terminator; drop-oldest must never swallow it (the worker would drain forever).
       STOP = :__worker_stop__
 
-      # Shutdown grants the worker JOIN_TIMEOUT seconds to drain; the idle
-      # probe polls at a cadence that keeps teardown feeling immediate.
+      # Shutdown drain budget and idle-poll cadence.
       JOIN_TIMEOUT = 2
       IDLE_POLL = 0.01
 
@@ -51,16 +41,19 @@ module Rubik
 
           @stopped = true
           @busy += 1 # the STOP marker counts as consumed work
+          @stop_consumed = false
           @queue.push(STOP)
         end
         worker_before_join
         outcome = Join.thread(@worker, timeout: JOIN_TIMEOUT)
         if outcome == :timeout
-          # Thread#kill waits out the dying thread's unwind, so the in-flight
-          # ensure decrement runs before we return; busy then equals the
-          # unconsumed queue — lost work stays honestly counted (-1: the
-          # STOP marker itself is still queued).
-          worker_warn("worker did not stop in #{JOIN_TIMEOUT}s — killing with #{queue_size - 1} event(s) unprocessed")
+          # busy equals the unconsumed queue after Thread#kill's unwind; subtract
+          # STOP only while still queued — a consumed marker makes -1 a low
+          # count (and an empty queue negative).
+          unprocessed = @monitor.synchronize do
+            @stop_consumed ? queue_size : [queue_size - 1, 0].max
+          end
+          worker_warn("worker did not stop in #{JOIN_TIMEOUT}s — killing with #{unprocessed} event(s) unprocessed")
           @worker.kill
         elsif outcome.is_a?(StandardError)
           # Error-as-data: Join returns a dead-with-exception thread's error
@@ -99,7 +92,10 @@ module Rubik
       def run_worker
         loop do
           kind, payload = @queue.pop
-          break if kind == STOP
+          if kind == STOP
+            @monitor.synchronize { @stop_consumed = true }
+            break
+          end
 
           handle_event(kind, payload)
         rescue StandardError => e

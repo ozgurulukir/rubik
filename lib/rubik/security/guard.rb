@@ -228,6 +228,16 @@ module Rubik
         @command_gate.last_blocked_capability
       end
 
+      # Issue #1002: phase + broker eligibility of the recalled denial, so
+      # the envelope editor can refuse a broker-ineligible recall.
+      def last_blocked_phase
+        @command_gate.last_blocked_phase
+      end
+
+      def last_blocked_broker_eligible
+        @command_gate.last_blocked_broker_eligible
+      end
+
       def clear_last_blocked_capability!
         @command_gate.clear_last_blocked_capability!
       end

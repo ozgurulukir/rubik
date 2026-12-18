@@ -77,7 +77,8 @@ module Rubik
           "allow_safe_probes" => true, # `bash --version`-style version/help probes bypass the blocklist
           "allow_project_secrets" => false, # SecretPolicy: project plaintext refused by default; true = legacy
           "approval_mode" => "deny", # #809 gate: deny|ask|auto|allow (unknown value -> deny)
-          "auto_approve" => [] # #809 envelope: operator-authored whole-word capabilities (Security::ApprovalBroker)
+          "auto_approve" => [], # #809 envelope: operator-authored whole-word capabilities (Security::ApprovalBroker)
+          "synthesis_preflight_timeout" => 5 # seconds; hard deadline for synthesize_* preflight child/in-process verification
         },
         "buffer" => {
           "auto_apply" => "manual",

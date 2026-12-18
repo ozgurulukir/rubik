@@ -221,6 +221,16 @@ class TestSecurityEnvelopeHardening < Minitest::Test
     assert guard(mode: "auto", envelope: [], allowlist: ["bash"]).verify_command_safety!("bash bin/watch.sh")
   end
 
+  # Issue #1003: the allowlist audit now names its matching prefix, the
+  # same way the dangerous broker admission names its envelope entry.
+  def test_allowlist_pass_audits_the_matching_prefix
+    assert guard(mode: "auto", envelope: [], allowlist: ["bash"]).verify_command_safety!("bash bin/watch.sh")
+
+    details = read_audit.find { |e| e.dig("details", "reason") == "operator_allowlist" }&.dig("details")
+    refute_nil details
+    assert_equal "bash", details["allowlist_prefix"]
+  end
+
   def test_dangerous_phase_broker_without_dangerous_support_fails_closed
     # A broker double with no dangerous_exact_match (older policy object)
     # must deny, never crash or admit by accident.
@@ -321,9 +331,13 @@ class TestSecurityEnvelopeHardening < Minitest::Test
 
     assert_blocked(g, "./bin/watch.sh", shell: non_interactive_shell)
     assert_equal "bin/watch.sh", g.last_blocked_capability, "store mirrors the normalized denial payload"
+    assert_equal :approval_unavailable, g.last_blocked_phase
+    assert_equal true, g.last_blocked_broker_eligible
 
     g.clear_last_blocked_capability!
     assert_nil g.last_blocked_capability
+    assert_nil g.last_blocked_phase
+    assert_nil g.last_blocked_broker_eligible
   end
 
   def test_dangerous_and_unknown_block_sites_record_the_recall_store
@@ -331,6 +345,8 @@ class TestSecurityEnvelopeHardening < Minitest::Test
     error = assert_blocked(dangerous, "bash  bin/watch.sh")
     assert_equal :dangerous_command, error.kind
     assert_equal "bash bin/watch.sh", dangerous.last_blocked_capability, "normalized exactly like the capability field"
+    assert_equal :dangerous, dangerous.last_blocked_phase
+    assert_equal false, dangerous.last_blocked_broker_eligible
 
     unknown = guard(mode: "deny")
     ok_shell = Object.new
@@ -339,6 +355,8 @@ class TestSecurityEnvelopeHardening < Minitest::Test
       assert_blocked(unknown, "nmap -sS 10.0.0.1", shell: ok_shell)
     end
     assert_equal "nmap -sS 10.0.0.1", unknown.last_blocked_capability
+    assert_equal :unknown, unknown.last_blocked_phase
+    assert_equal true, unknown.last_blocked_broker_eligible
   end
 
   def test_allow_paths_never_touch_the_recall_store

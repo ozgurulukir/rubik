@@ -123,9 +123,9 @@ ui:
   glyphs: unicode
   # Açılışta sürüm + model + çalışma alanı banner'ı (yalnızca interaktif TTY)
   banner: true
-  # LLM beklerken canlı fiil spinner'ı (Düşünüyor, Kavuruyor, Damıtıyor...)
+  # LLM beklerken canlı fiil spinner'ı (Thinking, Roasting, Distilling...)
   spinner: true
-  # Özel spinner fiilleri (boş bırakılırsa yerleşik Türkçe seti kullanılır)
+  # Özel spinner fiilleri (boş bırakılırsa yerleşik İngilizce seti kullanılır)
   spinner_verbs: []
   # Asistan yanıtının markdown işlenmesi: live (satır satır canlı) | off
   markdown: live
@@ -154,6 +154,8 @@ ui:
 #   • `rubik --no-color`  : ANSI renk/banner/spinner'ı tamamen kapatır (CI uyumlu).
 #   • `rubik --color`     : Boruya yönlendirilse bile renkleri zorlar (CLICOLOR_FORCE).
 #   • NO_COLOR=1 ortam değişkeni de desteklenir (https://no-color.org).
+#   • REDUCE_MOTION=1 spinner'ı statik tek satıra geçirir (animasyon yok);
+#     NO_COLOR gibi, boş olmayan ve 0/false/no/off dışındaki her değer açar.
 #   • `!config set ui.color never -g` gibi tüm ui.* anahtarları REPL çalışırken
 #     değiştirilebilir; display katmanı dinamik olarak yeniden inşa edilir (refresh_ui!).
 #   • Spinner thread'i Runtime Context LIFO ters işlemiyle (ctx.on_dispose)
