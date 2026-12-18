@@ -39,10 +39,8 @@ module Rubik
       end
 
       # Best-effort reset of Reline's line editor and console state after an interrupt.
-      # On Windows, an interrupted/aborted readline or external command execution can
-      # leave the line editor with dirty input buffers or stale console handles.
-      # Resetting the editor drops any half-entered buffer, clears IOGate input/output
-      # buffers, flushes console input, and refreshes standard handles.
+      # Resetting the editor drops any half-entered buffer and clears IOGate
+      # input/output buffers so control bytes don't bleed into the next prompt.
       def self.restore_console_after_interrupt
         return unless defined?(Reline)
 
@@ -81,47 +79,6 @@ module Rubik
           rescue StandardError
             nil
           end
-
-          # Refresh Windows console handles and flush console buffer if on Windows
-          begin
-            if io.is_a?(Reline::Windows) || (defined?(Reline::Windows) && io.class.name.to_s.include?("Windows"))
-              get_std_handle = io.instance_variable_get(:@GetStdHandle)
-              if get_std_handle
-                new_in = begin
-                  get_std_handle.call(Reline::Windows::STD_INPUT_HANDLE)
-                rescue StandardError
-                  nil
-                end
-                io.instance_variable_set(:@hConsoleInputHandle, new_in) if new_in && new_in != 0
-
-                new_out = begin
-                  get_std_handle.call(Reline::Windows::STD_OUTPUT_HANDLE)
-                rescue StandardError
-                  nil
-                end
-                io.instance_variable_set(:@hConsoleHandle, new_out) if new_out && new_out != 0
-
-                if new_in && new_in != 0 && defined?(Reline::Windows::Win32API)
-                  flush_func = io.instance_variable_get(:@FlushConsoleInputBuffer) ||
-                               begin
-                                 Reline::Windows::Win32API.new("kernel32", "FlushConsoleInputBuffer", ["L"], "I")
-                               rescue StandardError
-                                 nil
-                               end
-                  if flush_func
-                    io.instance_variable_set(:@FlushConsoleInputBuffer, flush_func)
-                    begin
-                      flush_func.call(new_in)
-                    rescue StandardError
-                      nil
-                    end
-                  end
-                end
-              end
-            end
-          rescue StandardError
-            nil
-          end
         end
       rescue StandardError => e
         # Best-effort by design — but the blanket method-level rescue must
@@ -129,107 +86,6 @@ module Rubik
         # rescues above stay silent on purpose.
         Rubik::Log.debug(:repl, "[Repl] console restore after interrupt failed: #{e.class}: #{e.message}")
         nil
-      end
-
-      # True only for the legacy Win32API-backed Windows gate (reline <= 0.7).
-      # Reline 0.8 rewrote that gate on IO::Console::Windows, dropping both the
-      # Win32API constants and the handle ivars the self-healing patch drives.
-      # Kept public so the version boundary is pinable by tests.
-      def self.legacy_windows_patch_applicable?
-        return false unless defined?(Reline::Windows)
-
-        windows = Reline::Windows
-        windows.const_defined?(:Win32API) &&
-          windows.const_defined?(:STD_INPUT_HANDLE) &&
-          windows.method_defined?(:check_input_event)
-      end
-    end
-  end
-end
-
-# Windows Reline Self-Healing Console Input Patch:
-# If external commands or process interruptions invalidate @hConsoleInputHandle,
-# prevent Reline::Windows#check_input_event from entering an infinite spin loop
-# by refreshing the console input handle on WAIT_FAILED (-1 / 0xFFFFFFFF).
-# Reline 0.8's IO::Console::Windows gate has none of those internals; replacing
-# its check_input_event would raise NoMethodError on the first keypress.
-if Rubik::REPL::InterruptHandler.legacy_windows_patch_applicable?
-  class Reline::Windows
-    unless method_defined?(:rubik_original_check_input_event)
-      alias rubik_original_check_input_event check_input_event
-
-      def check_input_event
-        if @hConsoleInputHandle.nil? || @hConsoleInputHandle.zero? || @hConsoleInputHandle == -1
-          @hConsoleInputHandle = begin # rubocop:disable Naming/VariableName -- Win32 FFI SDK adlandırması; yalnızca Windows konsol yolu
-            @GetStdHandle.call(STD_INPUT_HANDLE)
-          rescue StandardError
-            nil
-          end
-        end
-
-        num_of_events = 0.chr * 8
-        while @output_buf.empty?
-          Reline.core.line_editor.handle_signal
-          wait_res = @WaitForSingleObject.call(@hConsoleInputHandle, 100)
-          if wait_res != 0
-            if [0xFFFFFFFF, 4_294_967_295, -1].include?(wait_res)
-              @hConsoleInputHandle = begin # rubocop:disable Naming/VariableName -- Win32 FFI SDK adlandırması; yalnızca Windows konsol yolu
-                @GetStdHandle.call(STD_INPUT_HANDLE)
-              rescue StandardError
-                nil
-              end
-              @hConsoleHandle = begin # rubocop:disable Naming/VariableName -- Win32 FFI SDK adlandırması; yalnızca Windows konsol yolu
-                @GetStdHandle.call(STD_OUTPUT_HANDLE)
-              rescue StandardError
-                nil
-              end
-            end
-            @legacy_console = begin
-              getconsolemode.nobits?(ENABLE_VIRTUAL_TERMINAL_PROCESSING)
-            rescue StandardError
-              false
-            end
-            next
-          end
-          if @GetNumberOfConsoleInputEvents.call(@hConsoleInputHandle, num_of_events).zero? || num_of_events.unpack1("L").zero?
-            @hConsoleInputHandle = begin # rubocop:disable Naming/VariableName -- Win32 FFI SDK adlandırması; yalnızca Windows konsol yolu
-              @GetStdHandle.call(STD_INPUT_HANDLE)
-            rescue StandardError
-              nil
-            end
-            next
-          end
-          input_records = 0.chr * 20 * 80
-          read_event = 0.chr * 4
-          if @ReadConsoleInputW.call(@hConsoleInputHandle, input_records, 80, read_event).zero?
-            @hConsoleInputHandle = begin # rubocop:disable Naming/VariableName -- Win32 FFI SDK adlandırması; yalnızca Windows konsol yolu
-              @GetStdHandle.call(STD_INPUT_HANDLE)
-            rescue StandardError
-              nil
-            end
-          else
-            read_events = read_event.unpack1("L") || 0
-            read_events.times do |idx|
-              input_record = input_records[idx * 20, 20]
-              next unless input_record && input_record.bytesize >= 20
-
-              event = input_record[0, 2].unpack1("s*")
-              case event
-              when WINDOW_BUFFER_SIZE_EVENT
-                @winch_handler&.call
-              when KEY_EVENT
-                key_down = input_record[4, 4].unpack1("l*")
-                repeat_count = input_record[8, 2].unpack1("s*")
-                virtual_key_code = input_record[10, 2].unpack1("s*")
-                virtual_scan_code = input_record[12, 2].unpack1("s*")
-                char_code = input_record[14, 2].unpack1("S*")
-                control_key_state = input_record[16, 2].unpack1("S*")
-                is_key_down = !key_down.zero?
-                process_key_event(repeat_count, virtual_key_code, virtual_scan_code, char_code, control_key_state) if is_key_down
-              end
-            end
-          end
-        end
       end
     end
   end

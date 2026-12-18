@@ -15,7 +15,7 @@ end
 # ~10ms poll iteration. Reline 0.6.x checks that buffer once at getc entry and
 # then waits on raw terminal input, so the injected Enter strands until the
 # next keystroke — the "maestro only wakes when I press a key" report.
-# rubik.gemspec floors reline >= 0.7 for exactly this; this test pins the
+# rubik.gemspec floors reline >= 0.8: this wakeup needs >= 0.7, 0.8 also drops installs relying on the removed Win32API patch; this test pins the
 # contract against the gate the environment actually loads (probe child under
 # a PTY — unit doubles cannot see gate internals).
 class TestRelineWakeupContract < Minitest::Test
@@ -33,7 +33,7 @@ class TestRelineWakeupContract < Minitest::Test
     assert_includes output, "WAKE_RETURNED true",
                     "Reline #{probe_reline_version(output)} stranded the injected Enter: the blocked readline " \
                     "did not return without a keystroke. This is the maestro reactive-wakeup regression — keep " \
-                    "the gemspec reline >= 0.7 floor, or make safe_wakeup! version-independent first."
+                    "the gemspec reline >= 0.8 floor, or make safe_wakeup! version-independent first."
   end
 
   private
