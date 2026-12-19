@@ -80,8 +80,15 @@ class TestE2EPermissionsPillar3 < Minitest::Test
       end
     RUBY
 
+    # Parallel runners can exceed the default preflight spawn deadline.
+    config = Rubik::Config.new
+    config.set("security.synthesis_preflight_timeout", 20)
+    tool = Rubik::Tools::SynthesizeToolTool.new(
+      @registry, @storage, @guard, runtime_manager: @runtime_manager, config: config
+    )
+
     # Valid test_args -> preflight passes and notes verification
-    res = @tool.execute(
+    res = tool.execute(
       "name" => "divide_with_test",
       "description" => "Divides 100 by divisor",
       "code" => code,
@@ -93,7 +100,7 @@ class TestE2EPermissionsPillar3 < Minitest::Test
     assert_includes res, "Pre-flight verified with provided test_args"
 
     # Failing test_args -> preflight catches error and rejects tool
-    res_fail = @tool.execute(
+    res_fail = tool.execute(
       "name" => "divide_broken",
       "description" => "Broken division",
       "code" => code,
