@@ -85,8 +85,8 @@ module Rubik
         ]
       end
 
-      # No-valve tail for path-policy blocks: the path check re-runs after
-      # every admission, so steer to a safe target instead of a dead valve.
+      # No-valve tail for path-policy blocks: the path check runs before any
+      # admission, so steer to a safe target instead of a dead valve.
       # nil for every other kind, whose caller keeps its admitting remedy.
       def self.path_policy_tail(kind)
         return nil unless PATH_POLICY_KINDS.include?(kind)
