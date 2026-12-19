@@ -72,7 +72,7 @@ module Rubik
         candidates.uniq.each do |c|
           if critical_path?(c)
             @audit.log_audit("blocked_write", path: path.to_s, reason: "critical_path")
-            raise BlockedWriteError, "Write blocked on critical path: #{path}"
+            raise BlockedWriteError.new("Write blocked on critical path: #{path}", kind: :critical_path_write)
           end
         end
 
@@ -84,11 +84,11 @@ module Rubik
         resolved = Rubik::Platform.resolved_path(path.to_s, strict: true)
         if resolved.nil?
           @audit.log_audit("blocked_write", path: path.to_s, reason: "path_resolution_failed")
-          raise BlockedWriteError, "Write blocked: path could not be safely resolved: #{path}"
+          raise BlockedWriteError.new("Write blocked: path could not be safely resolved: #{path}", kind: :critical_path_write)
         end
         if critical_path?(resolved)
           @audit.log_audit("blocked_write", path: path.to_s, reason: "critical_path_symlink", resolved: resolved)
-          raise BlockedWriteError, "Write blocked on critical path (symlink-resolved): #{path} -> #{resolved}"
+          raise BlockedWriteError.new("Write blocked on critical path (symlink-resolved): #{path} -> #{resolved}", kind: :critical_path_write)
         end
         true
       end
@@ -104,7 +104,7 @@ module Rubik
            Rubik::Platform.drive_root?(expanded) ||
            Rubik::Platform.path_equal?(expanded, Rubik::Platform.home_dir)
           @audit.log_audit("blocked_root_addition", path: expanded, reason: "dangerous_system_root")
-          raise BlockedWriteError, "Adding dangerous system root as workspace is blocked: #{path} (#{expanded})"
+          raise BlockedWriteError.new("Adding dangerous system root as workspace is blocked: #{path} (#{expanded})", kind: :dangerous_system_root)
         end
         true
       end

@@ -25,6 +25,9 @@ module Rubik
       SAFE_SEGMENT_LIMIT = 8
       BLOCKED_PREVIEW_CAP = 80
 
+      # Path checks run before any admission, so no allowlist entry can open them.
+      PATH_POLICY_KINDS = [:critical_path_write, :dangerous_system_root].freeze
+
       # The gate's catastrophic verdict on the RAW command, carried on the
       # error by every command-gate raise site (#1059). Guidance must read
       # this instead of re-running the predicate on capability (whitespace
@@ -82,6 +85,25 @@ module Rubik
         ]
       end
 
+      # No-valve tail for path-policy blocks: the path check runs before any
+      # admission, so steer to a safe target instead of a dead valve.
+      # nil for every other kind, whose caller keeps its admitting remedy.
+      def self.path_policy_tail(kind)
+        return nil unless PATH_POLICY_KINDS.include?(kind)
+
+        if kind == :dangerous_system_root
+          [
+            "No operator valve can admit a dangerous system root as a workspace; the path check runs before any admission.",
+            "Choose a workspace root outside system and secret locations — report the request to the operator and stop retrying."
+          ]
+        else
+          [
+            "No operator valve can open a critical-path write block; the path check runs before any allowlist admission.",
+            "Restructure the write so no critical path (.git, .env, keys, secrets) is touched — report the command to the operator and stop retrying."
+          ]
+        end
+      end
+
       # Operator-side tail shared by the two unknown-class branches. A
       # catastrophic verdict has no admitting valve, so it gets the no-valve
       # steer instead of the prompt line and `!allow-cmd` entry (#1059).
@@ -121,7 +143,7 @@ module Rubik
                 elsif !structural && message
                   [
                     "Security blocked: #{message}",
-                    "If genuinely required and safe, the operator can allowlist it once:"
+                    *(path_policy_tail(kind) || ["If genuinely required and safe, the operator can allowlist it once:"])
                   ]
                 elsif kind == :unknown_command
                   # Database-less binary (fail-closed), NOT an interpreter
@@ -242,13 +264,16 @@ module Rubik
                     "Security blocked: shell text-munging is not allowed for file edits.",
                     "Use the native tools instead: read_file → replace_file_content / write_file,",
                     "then verify with lsp_diagnostics or run_tests.",
-                    *unknown_class_tail(quoted, catastrophic, "If genuinely required, the operator can allowlist the exact command:")
+                    *(path_policy_tail(kind) ||
+                      unknown_class_tail(quoted, catastrophic, "If genuinely required, the operator can allowlist the exact command:"))
                   ]
                 else
                   [
                     "Security blocked: `#{cmd || 'command'}` was denied (rule: #{rule || 'unknown'}).",
-                    "If genuinely required and safe, the operator can allowlist it once:",
-                    "  !allow-cmd add #{quoted}"
+                    *(path_policy_tail(kind) || [
+                      "If genuinely required and safe, the operator can allowlist it once:",
+                      "  !allow-cmd add #{quoted}"
+                    ])
                   ]
                 end
 

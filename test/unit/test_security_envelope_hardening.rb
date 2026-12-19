@@ -506,4 +506,68 @@ class TestSecurityEnvelopeHardening < Minitest::Test
     assert_includes rendered, "shell text-munging is not allowed"
     refute_includes rendered, "security.auto_approve"
   end
+
+  # Path policy runs before admission, so an allowlist entry cannot open it.
+
+  def test_critical_path_guidance_names_no_valve
+    cmd = "echo x > .git/config"
+    error = assert_blocked(guard(mode: "auto", envelope: [cmd]), cmd)
+
+    assert_equal :critical_path_write, error.kind
+    assert_nil Rubik::Security::BlockedGuidance.hint(error)
+
+    rendered = Rubik::Security::BlockedGuidance.render(error)
+    assert rendered.lines.first.start_with?("Security blocked:")
+    assert_includes rendered, "No operator valve can open a critical-path write block"
+    assert_includes rendered, "stop retrying"
+    refute_includes rendered, "!allow-cmd add"
+    refute_includes rendered, "!broker allow"
+    refute_includes rendered, "allowlist it once"
+  end
+
+  def test_newline_catastrophic_critical_path_guidance_names_no_valve
+    cmd = "echo x > .git/config\nshutdown now"
+    error = assert_blocked(guard(mode: "auto", envelope: [cmd]), cmd)
+
+    assert_equal :critical_path_write, error.kind
+    assert_nil error.catastrophic, "no gate-decision field is added by a guidance fix"
+
+    rendered = Rubik::Security::BlockedGuidance.render(error)
+    assert_includes rendered.lines.first, "\\n"
+    refute_includes rendered.lines.first.chomp, "\n"
+    assert_includes rendered, "No operator valve can open a critical-path write block"
+    refute_includes rendered, "!allow-cmd add"
+    refute_includes rendered, "!broker allow"
+  end
+
+  def test_text_munging_critical_path_guidance_names_no_valve
+    cmd = "sed -i 's/foo/bar/' f > .git/config"
+    error = assert_blocked(guard(mode: "auto", envelope: [cmd]), cmd)
+
+    assert_equal :critical_path_write, error.kind
+
+    rendered = Rubik::Security::BlockedGuidance.render(error)
+    assert_includes rendered, "shell text-munging is not allowed"
+    assert_includes rendered, "No operator valve can open a critical-path write block"
+    refute_includes rendered, "!allow-cmd add"
+  end
+
+  def test_bare_path_policy_raises_render_the_same_no_valve_steer
+    g = guard(mode: "deny")
+
+    path_error = assert_raises(Rubik::Security::BlockedWriteError) { g.verify_path_write!(".git/config") }
+    assert_equal :critical_path_write, path_error.kind
+    path_guidance = Rubik::Security::BlockedGuidance.render(path_error)
+    assert_includes path_guidance, "No operator valve can open a critical-path write block"
+    refute_includes path_guidance, "!allow-cmd add"
+
+    root = Rubik::Platform.dangerous_system_roots.first
+    skip "no dangerous system root on this platform" unless root
+
+    root_error = assert_raises(Rubik::Security::BlockedWriteError) { g.verify_root_safety!(root) }
+    assert_equal :dangerous_system_root, root_error.kind
+    root_guidance = Rubik::Security::BlockedGuidance.render(root_error)
+    assert_includes root_guidance, "No operator valve can admit a dangerous system root"
+    refute_includes root_guidance, "!allow-cmd add"
+  end
 end
