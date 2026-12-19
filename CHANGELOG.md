@@ -6,6 +6,67 @@ commits, 2026-08-23 → 2026-10-09, see `git log`).
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.20.2] - 2026-12-19
+
+The fail-closed patch: catastrophic denials no longer suggest an allowlist or
+envelope valve that cannot open the gate, blocked guidance carries the raw
+verdict through every renderer, the vakanuvis lease watchdog expires silent
+completions, and the connect wizard bounds catalog requests and cleans up on
+Ctrl-C.
+
+### Changed
+
+- **Dependency refresh:** prism 2.1.0 to 2.3.0, reline 0.7.0 to 0.8.0,
+  tree_sitter_language_pack 2.1.1 to 2.2.0, fiddle 1.1.8 to 1.1.9, and
+  `ruby/setup-ruby` 1.348.0 to 1.349.0 in CI (#1062-#1066). The legacy Win32API
+  console recovery patch was removed because reline 0.8 rewrote its Windows
+  gate on `IO::Console`; the gemspec floor now requires 0.8 (#1067).
+
+### Fixed
+
+- **Catastrophic denial guidance (issues #1058, #1059, #1061):** `BlockedWriteError`
+  now carries the gate verdict computed from the raw command string, so hints
+  and renderers stop re-running the fallback regex on normalized capabilities
+  or display-escaped text where newline-anchored patterns disappear. Every
+  render branch for catastrophic wrappers, parse-ambiguous commands, probe
+  shapes and text-munging shares a no-valve steer instead of naming `!allow-cmd`
+  entries that cannot admit the command. Path-policy raise sites now carry
+  structured kinds with the same tail, so operators are not told to add an
+  allow-cmd entry for a block that no entry can open; `explain` dry runs state
+  that they model valves only.
+- **Vakanuvis lease expiry, digests, and orientation (issues #1049-#1051,
+  #1056):** a ctx-scoped watchdog with an injectable clock expires stale leases
+  without event traffic, and a lifecycle lock serializes start/shutdown so a
+  concurrent start cannot be torn down by the previous ticker. Config knobs
+  are typed at the write boundary, reserved digests warn honestly, receipts
+  stay byte-stable, and the footprint cache is linear. Orientation markers and
+  the full ordered shape check moved into one leaf so forged rows cannot
+  suppress session-start injection; wiki ref collisions are only enforced on
+  the memory-record path, letting digest recompiles rename their derived refs.
+- **Connect wizard and HTTP deadline (issue #1048):** Ctrl-C inside a spinner
+  routes through `finish_abort` and restores the console without relying on
+  Reline; catalog and probe GETs share one monotonic deadline so slow-drip
+  bodies cannot hang; spinner messages fit the terminal width and honor
+  `REDUCE_MOTION`. A cancel during commit now reports the real state instead of
+  claiming nothing was written.
+- **Synthesis denials and preflight (issue #1046):** denials resolve the owning
+  capability from the matched AST token instead of reverse-parsing formatted
+  prose, so commands such as `exit!` keep their capability id. The
+  `Security blocked:` prefix was restored so the formatter and renderer select
+  the security style, and denials, the AST-only safety gate and preflight
+  configuration are surfaced structurally.
+- **Runtime process termination and flaky tests (issue #1045):** rollback paths
+  route all termination through `Platform.kill_tree`/`kill_process_group`
+  instead of raw `Process.kill`, which orphaned grandchildren; timing windows
+  were widened in tests that flaked under parallel release gates.
+- **REPL execution split and command suggestions (issues #1052, #1067):** command
+  suggestions were added, execution was split into turn cancellation, error
+  handling and resume modules, and the `respond_to?` ratchet now counts lines
+  instead of files so its ceiling can actually fail.
+- **Prompt orientation provenance (issue #1057):** runtime-generated orientation
+  rows carry a Symbol out-of-band flag that JSON-restored rows cannot forge,
+  with the exact-shape check kept as a secondary guard.
+
 ## [0.20.1] - 2026-12-16
 
 The robustness patch: the AST layer stopped caching failed parses as clean
@@ -2544,7 +2605,8 @@ installation section.
 - Context: serialized index mutations, snapshot-outside-lock reconcile,
   streaming-first truncation.
 
-[Unreleased]: https://github.com/ozgurulukir/rubik/compare/v0.20.1...HEAD
+[Unreleased]: https://github.com/ozgurulukir/rubik/compare/v0.20.2...HEAD
+[0.20.2]: https://github.com/ozgurulukir/rubik/compare/v0.20.1...v0.20.2
 [0.20.1]: https://github.com/ozgurulukir/rubik/compare/v0.20.0...v0.20.1
 [0.20.0]: https://github.com/ozgurulukir/rubik/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/ozgurulukir/rubik/compare/v0.18.0...v0.19.0
