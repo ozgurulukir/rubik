@@ -20,7 +20,7 @@ module Rubik
 
         # Whole-command synopses: shared by the spine registration (usage:)
         # and the empty-args branches that print them, so the two cannot drift.
-        USAGE_PLAN = "Usage: !plan <task description>"
+        USAGE_PLAN = "Usage: !plan [--steps N|-s N] <task description>"
         USAGE_GOAL = "Usage: !goal [--steps N|-s N] <goal description>  |  !goal resume  |  !goal list"
 
         # The !goal run lifecycle (start/suspend/resume/terminal mapping) is
@@ -39,14 +39,25 @@ module Rubik
         private_class_method def self.register_plan_command(shell)
           shell.register_command("plan", description: "Formulate step-by-step plan for a task and ask for confirmation",
                                          usage: USAGE_PLAN) do |args, ctx|
-            task = Rubik::LLM::ToolCallId.trim_unicode_whitespace(args.join(" ")).to_s
-            if task.empty?
+            parsed = parse_plan_args(args)
+            if !parsed[:valid]
+              ctx.out.puts USAGE_PLAN
+              ctx.out.puts "⚠️ [Rubik::Plan] --steps expects a positive integer (e.g. !plan --steps 200 <task>)"
+              next
+            elsif parsed[:task].empty?
               ctx.out.puts USAGE_PLAN
               next
             end
 
-            Rubik::REPL::Commands::AgentPlanSession.execute(ctx, task)
+            Rubik::REPL::Commands::AgentPlanSession.execute(ctx, parsed[:task], custom_steps: parsed[:custom_steps])
           end
+        end
+
+        # The !plan flag grammar is the !goal grammar with a different result
+        # key: parse_goal_args stays the single parser, this only re-labels it.
+        private_class_method def self.parse_plan_args(args)
+          parsed = parse_goal_args(args)
+          { custom_steps: parsed[:custom_steps], task: parsed[:goal_text], valid: parsed[:valid] }
         end
 
         private_class_method def self.register_goal_command(shell)

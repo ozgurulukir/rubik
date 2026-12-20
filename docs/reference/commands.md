@@ -142,10 +142,11 @@ Shows or changes the active model roles (`default`, `fast`, `advanced`), their c
 
 ## 🔁 2. Autonomous Agent, Planning & Budget Commands
 
-### `!plan <task description>`
-For the given task, first inspects the codebase, produces a numbered step-by-step implementation plan, and asks for your `[Y/n]` approval.
+### `!plan [--steps N|-s N] <task description>`
+For the given task, produces a numbered step-by-step implementation plan from the preloaded `<workspace_status>`, `<protocol>`, `<buffer_status>`, `<lsp_diagnostics>` and `<extra_context>` sections, then asks for your `[y/N]` approval (default is "n"). No tools are exposed in plan mode and file contents are not read; use `!context add <file>` to prime `<extra_context>` with the files you want considered first. The optional `--steps N` / `-s N` flag sets the plan step budget and requires a positive integer; anything else is a usage error.
 ```bash
 !plan Add rate limiting and redis cache support to the user registration service
+!plan --steps 25 Add rate limiting and redis cache support to the user registration service
 ```
 
 ### `!goal [--steps N|-s N] <goal description>`

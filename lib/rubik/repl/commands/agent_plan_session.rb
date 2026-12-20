@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
+require_relative "../../coeffects"
 require_relative "../../log"
+require_relative "../../tools/truncator"
 
 module Rubik
   module REPL
@@ -12,8 +14,8 @@ module Rubik
       module AgentPlanSession
         module_function
 
-        def execute(ctx, task)
-          plan_steps = Rubik::Storage::Layout.config_get(ctx.config, "agent.plan_max_steps", 15).to_i
+        def execute(ctx, task, custom_steps: nil)
+          plan_steps = custom_steps || Rubik::Storage::Layout.config_get(ctx.config, "agent.plan_max_steps", 15).to_i
           routed = ctx.router.route(task_type: :plan, prompt: task)
           ctx.runtime_manager.provide(:llm_client, routed[:provider]) if routed[:provider]
 
@@ -37,49 +39,82 @@ module Rubik
             return
           end
 
-          ctx.out.puts "[Rubik::Plan] Generating plan using #{routed[:role]} model (#{routed[:model]})..."
-          ctx.apply_staged_prune_plan!
-          res = orchestrator.run(task, plan_only: true, conversation_history: ctx.conversation_history)
-          res = continue_on_budget_exhaustion(ctx, orchestrator, res)
+          # The live loop is published before prune/run so reactive notices
+          # landing mid-turn take the active path (same contract as !goal).
+          ctx.active_loop = orchestrator
+          begin
+            ctx.out.puts "[Rubik::Plan] Generating plan using #{routed[:role]} model (#{routed[:model]})..."
+            ctx.apply_staged_prune_plan!
+            res = orchestrator.run(task, plan_only: true, conversation_history: ctx.conversation_history)
+            res = continue_on_budget_exhaustion(ctx, orchestrator, res)
 
-          if res[:ok]
-            plan_text = res[:output].to_s
-            ctx.out.puts "\n=== Proposed Plan ==="
-            ctx.out.puts plan_text
-            ctx.out.puts "=====================\n"
-            # Fail closed: ask_yes_no returns the default on Ctrl+C/EOF, so
-            # "y" would execute an unapproved plan on a non-interactive turn.
-            ans = ctx.ask_yes_no("[Rubik::Plan] Should the plan be applied?", default: "n")
-            if ["y", "yes", "evet"].include?(ans)
-              ctx.out.puts "[Rubik::Act] Executing approved plan..."
-              # Record the plan pair BEFORE the nested turn so its rows follow
-              # in chronology and the execution output is never duplicated.
-              record_pair.call(plan_text)
-              ctx.execute_free_text("Execute the following approved plan step by step:\n#{plan_text}")
+            if res[:ok]
+              full_plan_text = res[:output].to_s
+              max_chars = Rubik::Storage::Layout.config_get(ctx.config, "tools.max_output_chars", Rubik::Tools::Truncator::DEFAULT_MAX_CHARS)
+              trunc = Rubik::Tools::Truncator.truncate(full_plan_text, max_chars: max_chars, strategy: :head_tail)
+              # The user approves exactly the text that executes; storage keeps
+              # the full plan so the bound display never loses content.
+              plan_text = trunc[:text]
+              persist_plan(ctx, task, full_plan_text)
+              ctx.out.puts "\n=== Proposed Plan ==="
+              ctx.out.puts plan_text
+              ctx.out.puts "=====================\n"
+              # Fail closed: ask_yes_no returns the default on Ctrl+C/EOF, so
+              # "y" would execute an unapproved plan on a non-interactive turn.
+              ans = ctx.ask_yes_no("[Rubik::Plan] Should the plan be applied?", default: "n")
+              if ["y", "yes", "evet"].include?(ans)
+                ctx.out.puts "[Rubik::Act] Executing approved plan..."
+                # Record the plan pair BEFORE the nested turn so its rows follow
+                # in chronology and the execution output is never duplicated.
+                record_pair.call(plan_text)
+                ctx.execute_free_text("Execute the following approved plan step by step:\n#{plan_text}")
+              else
+                ctx.out.puts "[Rubik] Plan cancelled."
+                record_pair.call("#{plan_text}\n[Rubik] Plan cancelled.")
+              end
             else
-              ctx.out.puts "[Rubik] Plan cancelled."
-              record_pair.call("#{plan_text}\n[Rubik] Plan cancelled.")
+              message = "Plan could not be generated: #{res[:error]}"
+              ctx.out.puts message
+              record_pair.call(message)
             end
-          else
-            message = "Plan could not be generated: #{res[:error]}"
+          rescue Interrupt
+            record_pair&.call("[Plan interrupted]")
+            raise
+          rescue Rubik::LLM::ClientError => e
+            # No transient auto-continue here: the resume seam is free-text-only.
+            message = "Plan could not be generated: #{Rubik::Platform.safe_utf8(e.message)}"
+            Rubik::Log.error(:repl, "[Rubik::Plan] generation failed: #{e.class}: #{message}")
             ctx.out.puts message
-            record_pair.call(message)
+            record_pair&.call(message)
+          rescue StandardError => e
+            message = "Plan could not be generated: #{e.class}: #{Rubik::Platform.safe_utf8(e.message)}"
+            Rubik::Log.error(:repl, "[Rubik::Plan] generation failed: #{e.class}: #{message}")
+            ctx.out.puts message
+            record_pair&.call(message)
+          ensure
+            ctx.active_loop = nil
           end
-        rescue Interrupt
-          record_pair&.call("[Plan interrupted]")
-          raise
-        rescue Rubik::LLM::ClientError => e
-          # No transient auto-continue here: the resume seam is free-text-only.
-          message = "Plan could not be generated: #{Rubik::Platform.safe_utf8(e.message)}"
-          Rubik::Log.error(:repl, "[Rubik::Plan] generation failed: #{e.class}: #{message}")
-          ctx.out.puts message
-          record_pair&.call(message)
-        rescue StandardError => e
-          message = "Plan could not be generated: #{e.class}: #{Rubik::Platform.safe_utf8(e.message)}"
-          Rubik::Log.error(:repl, "[Rubik::Plan] generation failed: #{e.class}: #{message}")
-          ctx.out.puts message
-          record_pair&.call(message)
         end
+
+        # rubik://storage is the SSOT for long-horizon artifacts: a plan is
+        # persisted as an entity, never as a file in the worktree. Persistence
+        # is best-effort — a missing store or a failed put must not block
+        # approval, but both are reported instead of swallowed.
+        def persist_plan(ctx, task, plan_text)
+          store = Rubik::Coeffects.get(ctx.runtime_manager&.context, Rubik::Coeffects::STORAGE_STORE)
+          if store.nil?
+            Rubik::Log.warn(:repl, "[Rubik::Plan] plan not saved: STORAGE_STORE coeffect is unavailable")
+            ctx.out.puts "[Rubik::Plan] Plan not saved to rubik://storage (store unavailable); approval continues."
+            return
+          end
+
+          store.put(type: "plan", title: task, body: plan_text, tags: ["plan"])
+        rescue StandardError => e
+          reason = Rubik::Platform.safe_utf8(e.message)
+          Rubik::Log.warn(:repl, "[Rubik::Plan] plan not saved: #{e.class}: #{reason}")
+          ctx.out.puts "[Rubik::Plan] Plan not saved to rubik://storage (#{e.class}: #{reason}); approval continues."
+        end
+        private_class_method :persist_plan
 
         # A plan turn can exhaust its budget on non-plan output. Offer the
         # same +20 continuation as the other channels; continue_loop keeps

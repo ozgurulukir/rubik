@@ -89,6 +89,28 @@ class TestPlanAndGoal < Minitest::Test
     end
   end
 
+  # #1074/#1077: observes the shell's live loop at the moment the provider
+  # runs, so active_loop publication can be asserted from inside the turn.
+  class ActiveLoopObservingProvider < Rubik::LLM::BaseProvider
+    attr_reader :observed_loops
+
+    def initialize(shell, responses, error: nil)
+      super()
+      @shell = shell
+      @responses = responses.dup
+      @error = error
+      @observed_loops = []
+    end
+
+    def complete(_messages, _opts = {})
+      @observed_loops << @shell.active_loop
+      raise @error if @error
+
+      text = @responses.shift || '{"tool": "finish", "args": { "message": "done" }}'
+      Rubik::LLM::Response.new(text: text, usage: { input_tokens: 10, output_tokens: 20 })
+    end
+  end
+
   def setup
     @temp_dir = Dir.mktmpdir("rubik_plan_test")
     @temp_home = Dir.mktmpdir("rubik_plan_home")
@@ -848,5 +870,172 @@ class TestPlanAndGoal < Minitest::Test
     assert_includes contents[idx + 1], "StandardError: boom"
     lines = File.readlines(@shell.recorder.session_file).map { |l| JSON.parse(l) }
     assert_equal 1, lines.count { |e| e["type"] == "assistant_response" }, "the failure must be paired once"
+  end
+
+  # ---- issue #1074 / #1075 / #1077: steps parity, bounded display,
+  #      active_loop lifecycle and storage persistence ----
+
+  def test_plan_command_accepts_steps_flag
+    provider = ActiveLoopObservingProvider.new(@shell, ["1. Do the thing"])
+    @shell.instance_variable_get(:@llm_registry).register("ollama", provider)
+
+    @shell.execute_input("!plan --steps 25 Do the thing")
+
+    assert_includes @output.string, "=== Proposed Plan ==="
+    loop_instance = provider.observed_loops.first
+    refute_nil loop_instance, "the plan turn must reach the provider"
+    assert_equal 25, loop_instance.max_steps, "--steps must set the plan loop budget"
+  end
+
+  def test_plan_rejects_invalid_steps_flag_without_routing
+    provider = ActiveLoopObservingProvider.new(@shell, ["1. Must not run"])
+    @shell.instance_variable_get(:@llm_registry).register("ollama", provider)
+
+    @shell.execute_input("!plan --steps 0 Zero budget")
+    @shell.execute_input("!plan --steps=abc Bad value")
+    @shell.execute_input("!plan -s Missing value")
+
+    assert_equal 3, @output.string.scan("--steps expects a positive integer").length
+    assert_empty provider.observed_loops, "no plan may reach the provider from an invalid flag"
+    refute_includes @output.string, "=== Proposed Plan ==="
+  end
+
+  def test_plan_truncates_display_and_records_the_displayed_text
+    @config.set("tools.max_output_chars", 120)
+    full_plan = format("HEAD_MARKER %s TAIL_MARKER", "m" * 400)
+    store = Rubik::Storage::Store.new(root: File.join(@temp_home, "store"), project: "truncate-test")
+    @shell.runtime_manager.provide(Rubik::Coeffects::STORAGE_STORE, store)
+    @shell.instance_variable_get(:@llm_registry).register("ollama", MockScriptProvider.new([full_plan]))
+
+    @shell.execute_input("!plan Bound this plan")
+
+    out = @output.string
+    assert_includes out, "[Truncated:"
+    refute_includes out, "m" * 100, "the omitted middle must not be displayed"
+    contents = @shell.conversation_history.map { |m| m[:content].to_s }
+    idx = contents.index { |c| c == "plan Bound this plan" }
+    refute_nil idx
+    assert_includes contents[idx + 1], "[Truncated:", "the recorded row must hold the displayed text"
+    refute_includes contents[idx + 1], "m" * 100
+    rows = store.list(type: "plan")
+    assert_equal 1, rows.size
+    assert_equal full_plan, store.get(type: "plan", id: rows.first.id)["body"], "storage must keep the full plan"
+  end
+
+  def test_plan_sets_active_loop_during_generation_and_clears_it_after
+    provider = ActiveLoopObservingProvider.new(@shell, ["1. Do the thing"])
+    @shell.instance_variable_get(:@llm_registry).register("ollama", provider)
+
+    @shell.execute_input("!plan Track the live loop")
+
+    assert_equal 1, provider.observed_loops.size
+    loop_instance = provider.observed_loops.first
+    refute_nil loop_instance, "the provider must observe the live plan loop"
+    assert_equal 15, loop_instance.max_steps, "the observed loop is the plan loop (default budget)"
+    assert_nil @shell.active_loop, "the plan loop must be cleared after the turn"
+  end
+
+  def test_plan_clears_active_loop_on_generation_failure
+    provider = ActiveLoopObservingProvider.new(@shell, [], error: Rubik::LLM::ClientError.new("boom"))
+    @shell.instance_variable_get(:@llm_registry).register("ollama", provider)
+
+    @shell.execute_input("!plan Fail while tracking loop")
+
+    refute_nil provider.observed_loops.first, "the loop must be live when the provider fails"
+    assert_nil @shell.active_loop, "failure must clear the loop"
+    assert_includes @output.string, "Plan could not be generated"
+  end
+
+  def test_plan_keeps_active_loop_through_budget_continuation
+    @config.set("agent.plan_max_steps", 1)
+    provider = ActiveLoopObservingProvider.new(@shell, ["", "1. Finished plan"])
+    @shell.instance_variable_get(:@llm_registry).register("ollama", provider)
+    @shell.define_singleton_method(:ask_yes_no) do |prompt, **|
+      prompt.to_s.include?("Continue with +20 steps?") ? "y" : "n"
+    end
+
+    @shell.execute_input("!plan Continue with live loop")
+
+    assert_equal 2, provider.observed_loops.size
+    assert provider.observed_loops.all? { |loop_instance| loop_instance.equal?(provider.observed_loops.first) },
+           "the same plan loop must stay live through the continuation"
+    assert_nil @shell.active_loop, "the continuation path must clear the loop too"
+  end
+
+  def test_plan_persists_full_plan_on_approval
+    store = Rubik::Storage::Store.new(root: File.join(@temp_home, "store"), project: "persist-approve-test")
+    @shell.runtime_manager.provide(Rubik::Coeffects::STORAGE_STORE, store)
+    plan_output = "1. Do the persisted thing"
+    provider = MockScriptProvider.new([plan_output, '{"tool": "finish", "args": {"message": "done"}}'])
+    @shell.instance_variable_get(:@llm_registry).register("ollama", provider)
+    @shell.define_singleton_method(:ask_yes_no) { |*, **| "y" }
+
+    @shell.execute_input("!plan Persist approved")
+
+    rows = store.list(type: "plan")
+    assert_equal 1, rows.size
+    assert_equal "Persist approved", rows.first.title
+    row = store.get(type: "plan", id: rows.first.id)
+    assert_equal ["plan"], row["tags"]
+    assert_equal plan_output, row["body"]
+    assert_includes @output.string, "Executing approved plan"
+  end
+
+  def test_plan_persists_on_cancellation
+    store = Rubik::Storage::Store.new(root: File.join(@temp_home, "store"), project: "persist-cancel-test")
+    @shell.runtime_manager.provide(Rubik::Coeffects::STORAGE_STORE, store)
+    @shell.instance_variable_get(:@llm_registry).register("ollama", MockScriptProvider.new(["1. Cancelled plan"]))
+
+    @shell.execute_input("!plan Persist cancelled")
+
+    assert_equal 1, store.list(type: "plan").size
+    assert_includes @output.string, "Plan cancelled"
+  end
+
+  def test_plan_does_not_persist_on_generation_failure
+    store = Rubik::Storage::Store.new(root: File.join(@temp_home, "store"), project: "persist-fail-test")
+    @shell.runtime_manager.provide(Rubik::Coeffects::STORAGE_STORE, store)
+    @shell.instance_variable_get(:@llm_registry).register("ollama", ExplodingProvider.new(StandardError.new("boom")))
+
+    @shell.execute_input("!plan Do not persist failures")
+
+    assert_empty store.list(type: "plan"), "generation failures must never persist a plan"
+    assert_includes @output.string, "Plan could not be generated"
+  end
+
+  def test_plan_never_writes_a_plan_file_into_the_worktree
+    store = Rubik::Storage::Store.new(root: File.join(@temp_home, "store"), project: "worktree-test")
+    @shell.runtime_manager.provide(Rubik::Coeffects::STORAGE_STORE, store)
+    @shell.instance_variable_get(:@llm_registry).register("ollama", MockScriptProvider.new(["1. Leave the worktree clean"]))
+    before = Dir.glob(File.join(@temp_dir, "**", "*"), File::FNM_DOTMATCH).sort
+
+    @shell.execute_input("!plan Keep the worktree clean")
+
+    assert_equal before, Dir.glob(File.join(@temp_dir, "**", "*"), File::FNM_DOTMATCH).sort
+    refute @buffer_manager.dirty?
+    assert_equal 1, store.list(type: "plan").size
+  end
+
+  def test_plan_degrades_honestly_when_storage_put_fails
+    failing_store = Object.new
+    failing_store.define_singleton_method(:put) { |**| raise "disk full" }
+    @shell.runtime_manager.provide(Rubik::Coeffects::STORAGE_STORE, failing_store)
+    @shell.instance_variable_get(:@llm_registry).register("ollama", MockScriptProvider.new(["1. Survive storage failure"]))
+    @shell.define_singleton_method(:ask_yes_no) { |*, **| "y" }
+
+    @shell.execute_input("!plan Survive storage failure")
+
+    assert_includes @output.string, "Plan not saved to rubik://storage"
+    assert_includes @output.string, "Executing approved plan", "storage failure must not block approval"
+  end
+
+  def test_plan_degrades_honestly_when_store_is_unavailable
+    @shell.runtime_manager.provide(Rubik::Coeffects::STORAGE_STORE, nil)
+    @shell.instance_variable_get(:@llm_registry).register("ollama", MockScriptProvider.new(["1. No store here"]))
+
+    @shell.execute_input("!plan Survive missing store")
+
+    assert_includes @output.string, "Plan not saved to rubik://storage (store unavailable)"
+    assert_includes @output.string, "Plan cancelled", "an unavailable store must not block the prompt"
   end
 end
