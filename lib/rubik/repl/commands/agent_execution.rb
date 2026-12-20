@@ -10,6 +10,7 @@ require_relative "../../sandbox"
 require_relative "../../tools/diagnostic_reporter"
 require_relative "../../orchestrator/auto_apply"
 require_relative "../../orchestrator/goal_session"
+require_relative "plan_session"
 
 module Rubik
   module REPL
@@ -44,37 +45,7 @@ module Rubik
               next
             end
 
-            plan_steps = Rubik::Storage::Layout.config_get(ctx.config, "agent.plan_max_steps", 15).to_i
-            routed = ctx.router.route(task_type: :plan, prompt: task)
-            ctx.runtime_manager.provide(:llm_client, routed[:provider]) if routed[:provider]
-            orchestrator = ctx.orchestrator_loop(
-              provider: routed[:provider],
-              model: routed[:model],
-              max_steps: plan_steps,
-              context_limit: routed[:context_limit],
-              max_output_tokens: routed[:max_output_tokens],
-              on_step: ->(step_info) { ctx.render_step_event(step_info) }
-            )
-
-            ctx.out.puts "[Rubik::Plan] Generating plan using #{routed[:role]} model (#{routed[:model]})..."
-            res = orchestrator.run(task, plan_only: true)
-
-            if res[:ok]
-              ctx.out.puts "\n=== Proposed Plan ==="
-              ctx.out.puts res[:output]
-              ctx.out.puts "=====================\n"
-              # Fail closed: ask_yes_no returns the default on Ctrl+C/EOF, so
-              # "y" would execute an unapproved plan on a non-interactive turn.
-              ans = ctx.ask_yes_no("[Rubik::Plan] Should the plan be applied?", default: "n")
-              if ["y", "yes", "evet"].include?(ans)
-                ctx.out.puts "[Rubik::Act] Executing approved plan..."
-                ctx.execute_free_text("Execute the following approved plan step by step:\n#{res[:output]}")
-              else
-                ctx.out.puts "[Rubik] Plan cancelled."
-              end
-            else
-              ctx.out.puts "Plan could not be generated: #{res[:error]}"
-            end
+            Rubik::REPL::Commands::PlanSession.execute(ctx, task)
           end
         end
 

@@ -1,0 +1,96 @@
+# frozen_string_literal: true
+
+require_relative "../../log"
+
+module Rubik
+  module REPL
+    module Commands
+      # The !plan run lifecycle (issues #1069/#1070/#1071): history seeding
+      # and prune, one recording contract, and provider/error handling live
+      # here so the command block keeps only argument parsing. REPL-plane
+      # analogue of Orchestrator::GoalSession.
+      module PlanSession
+        module_function
+
+        def execute(ctx, task)
+          plan_steps = Rubik::Storage::Layout.config_get(ctx.config, "agent.plan_max_steps", 15).to_i
+          routed = ctx.router.route(task_type: :plan, prompt: task)
+          ctx.runtime_manager.provide(:llm_client, routed[:provider]) if routed[:provider]
+
+          ctx.recorder&.record_user_turn("!plan #{task}")
+          record_pair = build_record_pair(ctx, task)
+
+          orchestrator = ctx.orchestrator_loop(
+            provider: routed[:provider],
+            model: routed[:model],
+            max_steps: plan_steps,
+            context_limit: routed[:context_limit],
+            max_output_tokens: routed[:max_output_tokens],
+            on_step: ->(step_info) { ctx.render_step_event(step_info) }
+          )
+
+          unless orchestrator
+            spec = routed[:spec].is_a?(Hash) ? "#{routed[:spec]['provider']}/#{routed[:spec]['name']}" : routed[:spec].to_s
+            message = "Error: Could not initialize model provider (#{spec})."
+            ctx.out.puts message
+            record_pair.call(message)
+            return
+          end
+
+          ctx.out.puts "[Rubik::Plan] Generating plan using #{routed[:role]} model (#{routed[:model]})..."
+          ctx.apply_staged_prune_plan!
+          res = orchestrator.run(task, plan_only: true, conversation_history: ctx.conversation_history)
+
+          if res[:ok]
+            plan_text = res[:output].to_s
+            ctx.out.puts "\n=== Proposed Plan ==="
+            ctx.out.puts plan_text
+            ctx.out.puts "=====================\n"
+            # Fail closed: ask_yes_no returns the default on Ctrl+C/EOF, so
+            # "y" would execute an unapproved plan on a non-interactive turn.
+            ans = ctx.ask_yes_no("[Rubik::Plan] Should the plan be applied?", default: "n")
+            if ["y", "yes", "evet"].include?(ans)
+              ctx.out.puts "[Rubik::Act] Executing approved plan..."
+              # Record the plan pair BEFORE the nested turn so its rows follow
+              # in chronology and the execution output is never duplicated.
+              record_pair.call(plan_text)
+              ctx.execute_free_text("Execute the following approved plan step by step:\n#{plan_text}")
+            else
+              ctx.out.puts "[Rubik] Plan cancelled."
+              record_pair.call("#{plan_text}\n[Rubik] Plan cancelled.")
+            end
+          else
+            message = "Plan could not be generated: #{res[:error]}"
+            ctx.out.puts message
+            record_pair.call(message)
+          end
+        rescue Interrupt
+          record_pair&.call("[Plan interrupted]")
+          raise
+        rescue Rubik::LLM::ClientError => e
+          # No transient auto-continue: the resume seam is free-text-only and
+          # a plan turn has no budget extension to continue into.
+          message = "Plan could not be generated: #{Rubik::Platform.safe_utf8(e.message)}"
+          Rubik::Log.error(:repl, "[Rubik::Plan] generation failed: #{e.class}: #{message}")
+          ctx.out.puts message
+          record_pair&.call(message)
+        rescue StandardError => e
+          message = "Plan could not be generated: #{e.class}: #{Rubik::Platform.safe_utf8(e.message)}"
+          Rubik::Log.error(:repl, "[Rubik::Plan] generation failed: #{e.class}: #{message}")
+          ctx.out.puts message
+          record_pair&.call(message)
+        end
+
+        def build_record_pair(ctx, task)
+          lambda do |assistant_content|
+            ctx.conversation_history << { role: "user", content: "plan #{task}" }
+            ctx.conversation_history << { role: "assistant", content: assistant_content }
+            ctx.recorder&.record_assistant_response(assistant_content)
+            ctx.trim_conversation_window!
+          end
+        end
+        private_class_method :build_record_pair
+      end
+    end
+  end
+end
