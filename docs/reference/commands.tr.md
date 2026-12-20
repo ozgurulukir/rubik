@@ -126,10 +126,11 @@ Aktif model rollerini (`default`, `fast`, `advanced`), context limitlerini ve y�
 
 ## 🔁 2. Otonom Ajan, Planlama & Bütçe Komutları
 
-### `!plan <görev açıklaması>`
-Verilen görev için önce kod tabanını inceler, numaralandırılmış adım adım bir uygulama planı oluşturur ve sizden `[Y/n]` onayı ister.
+### `!plan [--steps N|-s N] <görev açıklaması>`
+Verilen görev için, önceden yüklenmiş `<workspace_status>`, `<protocol>`, `<buffer_status>`, `<lsp_diagnostics>` ve `<extra_context>` bölümlerinden numaralandırılmış adım adım bir uygulama planı oluşturur ve sizden `[y/N]` onayı ister (varsayılan "n"). Plan modunda hiçbir araç sunulmaz ve dosya içerikleri okunmaz; değerlendirilmesini istediğiniz dosyaları `<extra_context>`'e almak için önce `!context add <file>` kullanın. İsteğe bağlı `--steps N` / `-s N` bayrağı plan adım bütçesini belirler ve pozitif tam sayı gerektirir; aksi hâlde kullanım hatasıdır.
 ```bash
 !plan Kullanıcı kayıt servisine rate limiting ve redis cache desteği ekle
+!plan --steps 25 Kullanıcı kayıt servisine rate limiting ve redis cache desteği ekle
 ```
 
 ### `!goal [--steps N|-s N] <hedef açıklaması>`

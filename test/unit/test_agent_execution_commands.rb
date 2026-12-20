@@ -97,6 +97,31 @@ class TestAgentExecutionCommands < Minitest::Test
     assert_equal(expected, parsed)
   end
 
+  def test_plan_arg_grammar_accepts_space_form_steps
+    parsed = Rubik::REPL::Commands::AgentExecution.send(:parse_plan_args, ["--steps", "25", "ship", "it"])
+    expected = { custom_steps: 25, task: "ship it", valid: true }
+    assert_equal(expected, parsed)
+  end
+
+  def test_plan_arg_grammar_accepts_equals_form_steps
+    parsed = Rubik::REPL::Commands::AgentExecution.send(:parse_plan_args, ["--steps=12", "fix", "the", "bug"])
+    expected = { custom_steps: 12, task: "fix the bug", valid: true }
+    assert_equal(expected, parsed)
+  end
+
+  def test_plan_arg_grammar_rejects_invalid_and_valueless_steps
+    invalid = Rubik::REPL::Commands::AgentExecution.send(:parse_plan_args, ["--steps=abc", "do", "it"])
+    assert_equal({ custom_steps: nil, task: "do it", valid: false }, invalid)
+
+    valueless = Rubik::REPL::Commands::AgentExecution.send(:parse_plan_args, ["-s"])
+    assert_equal({ custom_steps: nil, task: "", valid: false }, valueless)
+  end
+
+  def test_plan_arg_grammar_rejects_zero_steps
+    parsed = Rubik::REPL::Commands::AgentExecution.send(:parse_plan_args, ["--steps", "0", "x"])
+    assert_equal({ custom_steps: 0, task: "x", valid: false }, parsed)
+  end
+
   def test_multi_word_goal_starting_with_resume_stays_goal_text
     # Tek-argüman şartı: a multi-word goal whose first token is "resume"
     # is still goal text, not the resume subcommand.
