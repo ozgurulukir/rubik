@@ -170,6 +170,9 @@ class TestApplyIntentLog < Minitest::Test
     refute store.send(:safe_recovery_path?, "/etc/passwd", @root)
     refute store.send(:safe_recovery_path?, "rubik:/storage/kilim/note/id", @root)
     refute store.send(:safe_recovery_path?, "file://rubik://storage/x", @root)
+    refute store.send(:safe_recovery_path?, "rubik:", @root)
+    refute store.send(:safe_recovery_path?, "C:rubik:/storage/x", @root)
+    refute store.send(:safe_recovery_path?, " rubik:/storage/x", @root)
     assert store.send(:safe_recovery_path?, "a.rb", @root)
   end
 

@@ -178,7 +178,7 @@ module Rubik
         # not a path. Reject on the write seam before expand_path turns it
         # into a worktree-relative `rubik:` directory. Reads deliberately keep
         # the documented UriResolver fall-through for unknown schemes.
-        if for_write && Rubik::Uris::VIRTUAL_PATH.match?(path.to_s)
+        if for_write && Rubik::Uris::VIRTUAL_PATH.match?(path.to_s.strip)
           raise InvalidPathError, "Cannot use '#{path}' as a file path: rubik:// addresses are virtual. " \
                                   "Write work artifacts with the `storage` tool and read them with read_file."
         end

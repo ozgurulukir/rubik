@@ -371,7 +371,7 @@ module Rubik
         # A virtual URI key can reach a snapshot through a prefixed spelling
         # (e.g. `./rubik://...`), which the write seam normalises but apply!
         # skips. Recovery must not replay it into a literal `rubik:` dir.
-        return false if Rubik::Uris::VIRTUAL_PATH.match?(rel)
+        return false if Rubik::Uris::VIRTUAL_PATH.match?(rel.strip)
 
         Rubik::Platform.resolved_path_under?(File.expand_path(rel, root_dir), root_dir)
       rescue StandardError

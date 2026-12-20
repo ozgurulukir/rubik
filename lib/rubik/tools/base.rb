@@ -286,9 +286,11 @@ module Rubik
       # this gate a model-supplied URI expands relative to the worktree and
       # apply! materialises a literal `rubik:` directory there.
       def self.uri_write_error(path)
+        # Do not echo the rejected spelling back as a read_file example:
+        # prefixed forms (`file://rubik://...`) are not resolvable addresses.
         "Error: '#{path}' is a rubik:// virtual URI, not a filesystem path. " \
           "Write work artifacts with the `storage` tool (action 'put', e.g. type 'note') to keep them in " \
-          "central storage, and read them back with read_file(path: '#{path}'). " \
+          "central storage, and read them back with read_file using the bare rubik:// address. " \
           "Buffer write tools accept real file paths only."
       end
 
