@@ -41,11 +41,8 @@ module Rubik
         @warn_at_ratio = (warn_at_ratio || 0.75).to_f
         @model = model
         @on_step = on_step
-        # The shell must be STABLE from construction through run(): the
-        # ivars below snapshot its services at initialize (execution uses
-        # these), while the system prompt re-reads the public readers at
-        # run() start (Prompt::Services.from_shell) — a service swapped
-        # in between would make prompt and execution disagree.
+        # Shell must be STABLE from construction through run(): services are
+        # snapshotted here while the prompt re-reads readers at run() start.
         @shell = shell
         @buffer_manager = shell&.buffer_manager
         @lsp_manager = shell&.lsp_manager
@@ -63,11 +60,8 @@ module Rubik
         @context_warning_emitted = false
         # Plan 61 D-15: per-run activity ledger feeding the turn summary.
         @activity = ActivityLog.new
-        # Plan 87 E-1: collaborators reach loop state only through the
-        # ShellDeps façade, not through raw @loop reach-through.
-        # Review Öneri 3: provider-config resolution follows the same
-        # collaborator-extraction pattern (ProviderResolver, built lazily
-        # on first use — see #provider_resolver).
+        # Collaborators reach loop state only through the ShellDeps façade;
+        # provider-config resolution follows the same extraction pattern.
         @shell_deps = ShellDeps.new(self)
         @step_executor = StepExecutor.new(@shell_deps)
         @budget_manager = BudgetManager.new(@shell_deps)
@@ -77,12 +71,11 @@ module Rubik
         @goal_mode = false
         @goal_wait = nil
         @last_prompt_fingerprint = nil
+        @plan_only = false
       end
 
-      # §7.2 item 3 (ContinuationManager mold): the notice queue lives in
-      # SubagentNoticeInbox; Loop keeps the original public names as
-      # delegation shims — repl/lifecycle.rb routes by respond_to?(
-      # :enqueue_subagent_notice), so that name is load-bearing.
+      # Notice queue lives in SubagentNoticeInbox; the public name stays as a
+      # delegation shim (lifecycle.rb routes by respond_to? on it).
       def enqueue_subagent_notice(notice) = subagent_notice_inbox.enqueue(notice)
 
       def drain_subagent_notices_into_history!
@@ -99,18 +92,14 @@ module Rubik
 
       def subagent_notice_inbox = (@subagent_notice_inbox ||= SubagentNoticeInbox.new)
 
-      # Goal-mode flag (run/continue_loop lifecycle above) and the
-      # premature-completion guard collaborator. Lazy so Class#allocate
-      # test doubles — which skip initialize — answer goal_mode? false and
-      # never build the collaborator off a nil @shell_deps.
+      # Lazy so Class#allocate test doubles (which skip initialize) answer
+      # goal_mode? false without building the guard off a nil @shell_deps.
       def goal_mode? = @goal_mode == true
       def goal_wait = (@goal_wait ||= GoalWait.new(@shell_deps))
       def continuation_manager = (@continuation_manager ||= ContinuationManager.new(config: @config))
 
-      # Loop-side resume window collaborator (issue #475): owns the
-      # ctx.extend lifecycle, the cross-process history prefix and the
-      # goal_resumed marker. Lazy like goal_wait — Class#allocate test
-      # doubles skip initialize.
+      # Owns the ctx.extend lifecycle, cross-process prefix and resume marker.
+      # Lazy like goal_wait so Class#allocate test doubles skip initialize.
       def resume_window = (@resume_window ||= ResumeWindow.new(@shell_deps))
 
       # Agent-turn-executor plan: response processing is shared with the
@@ -130,6 +119,7 @@ module Rubik
         # set per run so a reused Loop instance cannot inherit the flag;
         # continue_loop deliberately keeps it (same run resumed).
         @goal_mode = goal_mode
+        @plan_only = plan_only
         @initial_context = initial_context # the mid-run refresh reuses it (issue #679)
         # Fresh inbox per run, aligned with the history reset; continue_loop
         # deliberately keeps the queue (SubagentNoticeInbox contract docs).
@@ -177,15 +167,15 @@ module Rubik
       end
 
       # auto: unattended auto-extension (!goal auto-continue) — an honest notice, not a fake "User approved".
-      def continue_loop(extra_steps = 20, plan_only: false, auto: false)
-        # run()'ın ensure'i eski alt bağlamı imha etti; resume_turn! ile aynı
-        # disiplin (issue #595-3, §C): bayat bağlamı imha et, taze ctx.extend
-        # kur — ResumeWindow tek home (#475 disiplini), koşu sonunda imha et.
+      def continue_loop(extra_steps = 20, plan_only: nil, auto: false)
+        # run()'ın ensure'i eski alt bağlamı imha etti; taze ctx.extend kur —
+        # ResumeWindow tek home (#475), koşu sonunda imha et.
+        plan_only = @plan_only if plan_only.nil?
         resume_window.reopen_context!
         begin
           subagent_notice_inbox.keep_for_continuation # retention seam: SubagentNoticeInbox#keep_for_continuation
           extend_budget(extra_steps)
-          opts = resume_request_opts # keeps run(model:)'s override (issue #679)
+          opts = resume_request_opts(plan_only: plan_only) # keeps run(model:)'s override (issue #679)
 
           # Plan 61 D-14: notifications travel as their own user message — appending to
           # @history.last may target a tool/tool-less row that formatters mangle.
@@ -216,7 +206,7 @@ module Rubik
         resume_window.reopen_context!
         begin
           resume_window.stamp_resume_marker!(reason: reason, suspended_at: suspended_at, attempt: attempt)
-          execute_steps(opts: resume_request_opts)
+          execute_steps(opts: resume_request_opts(plan_only: @plan_only), plan_only: @plan_only)
         ensure
           resume_window.close_context!
         end
@@ -238,7 +228,7 @@ module Rubik
                                                     system_prompt: system_prompt)
           @last_prompt_fingerprint = prompt_state_fingerprint(plan_only: false)
           resume_window.stamp_resume_marker!(reason: reason, suspended_at: suspended_at, attempt: attempt)
-          execute_steps(opts: resume_request_opts)
+          execute_steps(opts: resume_request_opts(plan_only: @plan_only), plan_only: @plan_only)
         ensure
           resume_window.close_context!
         end
@@ -260,7 +250,7 @@ module Rubik
           @history << { role: "user", content: "<turn_resumed reason=\"#{Rubik::Platform.xml_escape(reason.to_s)[0, 300]}\" " \
                                                "step=\"#{@step_count}\" max_steps=\"#{@max_steps}\" message=\"The previous turn was interrupted by an LLM error. " \
                                                "Resuming the SAME task with full context and step budget preserved. Continue working toward completion.\" />" }
-          execute_steps(opts: resume_request_opts)
+          execute_steps(opts: resume_request_opts(plan_only: @plan_only), plan_only: @plan_only)
         ensure
           resume_window.close_context!
           @loop_context = nil
@@ -343,12 +333,15 @@ module Rubik
         Rubik::Log.warn(:orchestrator, "system prompt refresh failed (#{e.class}: #{e.message}); keeping previous system prompt")
       end
 
-      # continue_loop'un opts sözleşmesinin aynısı: model override'ı yok —
-      # resume, koşunun başındaki modeliyle sürer.
-      def resume_request_opts
+      # continue_loop'un opts sözleşmesinin aynısı: model override'ı yok.
+      def resume_request_opts(plan_only: @plan_only)
         target_model = @active_model || @model
         opts = target_model ? { model: target_model } : {}
-        opts[:tools] = @tool_registry.schemas
+        if plan_only
+          opts.delete(:tools)
+        else
+          opts[:tools] = @tool_registry.schemas
+        end
         opts
       end
 
@@ -411,7 +404,11 @@ module Rubik
           @budget_manager.evaluate_context_compaction!
           refresh_goal_ledger_row!
 
-          opts[:tools] = @tool_registry.schemas unless plan_only
+          if plan_only
+            opts.delete(:tools)
+          else
+            opts[:tools] = @tool_registry.schemas
+          end
 
           prov_name = provider_registry_key || "custom"
 
