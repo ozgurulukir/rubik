@@ -20,6 +20,12 @@ module Rubik
     # Şema segmenti: [a-z][a-z0-9_-]* (çözümleme anahtarları küçük harfe
     # iner; scheme_of). Önek ya da URI sonunda olmalı; yarıda kesilmez.
     SCHEME_PREFIX = %r{\Arubik://([a-z][a-z0-9_-]*)}i
+    # A virtual address before OR after filesystem normalisation (`rubik://`
+    # collapses to `rubik:/`). Match it as a whole path SEGMENT, not just at
+    # the start: `./rubik://...`, `file://rubik://...` and nested variants
+    # normalise to a literal `rubik:` directory too. Windows drives and
+    # ordinary names are unaffected.
+    VIRTUAL_PATH = %r{(?:\A|[/\\])rubik:[/\\]}i
     STORAGE_PREFIX = %r{\Arubik://storage(?:/|\z)}i
     STORAGE_RELATIVE = %r{\Arubik://storage/(.*)\z}i
     GOAL_STATE = %r{\Arubik://goal(?:/state)?(?:\.xml)?\z}i

@@ -4,6 +4,7 @@ require "pathname"
 require_relative "declaration"
 require_relative "services" unless defined?(Rubik::Tools::Services)
 require_relative "../coeffects" unless defined?(Rubik::Coeffects)
+require_relative "../uris"
 
 module Rubik
   module Tools
@@ -278,6 +279,17 @@ module Rubik
       def self.invalid_path_error(path)
         "Error: Invalid file path '#{path}'. Path must be a valid file path relative to the " \
           "project root (e.g. 'lib/app.rb', 'Gemfile') or an authorized absolute path."
+      end
+
+      # rubik:// URIs are virtual addresses served by UriResolver (read_file)
+      # and written by the `storage` tool — never filesystem paths. Without
+      # this gate a model-supplied URI expands relative to the worktree and
+      # apply! materialises a literal `rubik:` directory there.
+      def self.uri_write_error(path)
+        "Error: '#{path}' is a rubik:// virtual URI, not a filesystem path. " \
+          "Write work artifacts with the `storage` tool (action 'put', e.g. type 'note') to keep them in " \
+          "central storage, and read them back with read_file(path: '#{path}'). " \
+          "Buffer write tools accept real file paths only."
       end
 
       def to_h

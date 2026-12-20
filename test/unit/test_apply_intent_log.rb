@@ -146,11 +146,30 @@ class TestApplyIntentLog < Minitest::Test
            "a traversal path must be rejected, never written outside the root"
   end
 
+  def test_recovery_rejects_virtual_rubik_uri_keys
+    store = Rubik::Buffer::SnapshotStore.new(storage_dir: @snap_dir)
+    virtual = "rubik:/storage/kilim/note/id"
+    snapshot = Rubik::Buffer::Snapshot.new(files: { virtual => "evil", "a.rb" => "intended-a" })
+    store.send(:persist_snapshot, snapshot)
+
+    intent_path = File.join(@snap_dir, Log::FILE)
+    record = { "op" => "begin", "paths" => [virtual, "a.rb"],
+               "root_dir" => @root, "snapshot_id" => snapshot.id, "pid" => Process.pid }
+    File.write(intent_path, "#{JSON.generate(record)}\n")
+
+    fresh_store.recover_interrupted_apply
+
+    assert_equal "intended-a", File.binread(File.join(@root, "a.rb"))
+    refute File.exist?(File.join(@root, "rubik:")), "recovery must not materialise a rubik: directory"
+  end
+
   def test_safe_recovery_path_rejects_absolute_and_parent_paths
     store = Rubik::Buffer::SnapshotStore.new(storage_dir: @snap_dir)
 
     refute store.send(:safe_recovery_path?, "../escape.rb", @root)
     refute store.send(:safe_recovery_path?, "/etc/passwd", @root)
+    refute store.send(:safe_recovery_path?, "rubik:/storage/kilim/note/id", @root)
+    refute store.send(:safe_recovery_path?, "file://rubik://storage/x", @root)
     assert store.send(:safe_recovery_path?, "a.rb", @root)
   end
 

@@ -7,6 +7,7 @@ require "securerandom"
 require "monitor"
 require_relative "../log"
 require_relative "../platform"
+require_relative "../uris"
 require_relative "apply_intent_log"
 
 module Rubik
@@ -367,6 +368,10 @@ module Rubik
         rel = rel_path.to_s
         return false if rel.empty? || File.absolute_path?(rel)
         return false if rel.split(%r{[/\\]}).include?("..")
+        # A virtual URI key can reach a snapshot through a prefixed spelling
+        # (e.g. `./rubik://...`), which the write seam normalises but apply!
+        # skips. Recovery must not replay it into a literal `rubik:` dir.
+        return false if Rubik::Uris::VIRTUAL_PATH.match?(rel)
 
         Rubik::Platform.resolved_path_under?(File.expand_path(rel, root_dir), root_dir)
       rescue StandardError

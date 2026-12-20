@@ -112,6 +112,7 @@ module Rubik
         content = param(args, :content)
 
         return ToolOutput.error("Error: `path` parameter is required.") if path.empty?
+        return ToolOutput.error(BaseTool.uri_write_error(path)) if Rubik::Uris::VIRTUAL_PATH.match?(path)
         return ToolOutput.error("Error: `content` parameter is required.") if content.nil?
         return ToolOutput.error("Error: `content` parameter must be a string, got #{content.class}.") unless content.is_a?(String)
         return ToolOutput.error("Error: `content` exceeds the #{MAX_CONTENT_BYTES}-byte limit.") if content.bytesize > MAX_CONTENT_BYTES
@@ -268,6 +269,7 @@ module Rubik
         allow_multiple = param(args, :allow_multiple, type: :flag)
 
         return ToolOutput.error("Error: `path` parameter is required.") if path.empty?
+        return ToolOutput.error(BaseTool.uri_write_error(path)) if Rubik::Uris::VIRTUAL_PATH.match?(path)
         return ToolOutput.error(BaseTool.invalid_path_error(path)) unless Rubik::Buffer::PathValidator.valid?(path)
         # Containment is delegated to Buffer::Manager (single write contract).
         return ToolOutput.error("Error: `target_content` parameter is required.") if target.nil?

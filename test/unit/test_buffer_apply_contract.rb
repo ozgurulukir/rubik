@@ -94,6 +94,16 @@ class TestBufferApplyContract < Minitest::Test
     assert manager.dirty?("a.txt"), "buffer stays dirty for the operator"
   end
 
+  def test_operator_apply_rejects_rubik_uri_without_a_repl_crash
+    manager = Rubik::Buffer::Manager.new(root_dir: @temp_dir)
+    ctx = FakeCtx.new(manager)
+
+    build_repl_apply_handler.call(["rubik://storage/kilim/note/id"], ctx)
+
+    assert_includes ctx.out.string, "rubik:// addresses are virtual"
+    refute File.exist?(File.join(@temp_dir, "rubik:"))
+  end
+
   def test_operator_apply_flow_works_when_model_can_apply_false
     config = Rubik::Config.new(root_dir: @temp_dir, home_dir: @temp_home)
     config.set("buffer.model_can_apply", false)
