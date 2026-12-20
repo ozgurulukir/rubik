@@ -9,7 +9,7 @@ module Rubik
       # and prune, one recording contract, and provider/error handling live
       # here so the command block keeps only argument parsing. REPL-plane
       # analogue of Orchestrator::GoalSession.
-      module PlanSession
+      module AgentPlanSession
         module_function
 
         def execute(ctx, task)

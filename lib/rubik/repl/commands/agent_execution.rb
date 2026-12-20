@@ -10,7 +10,7 @@ require_relative "../../sandbox"
 require_relative "../../tools/diagnostic_reporter"
 require_relative "../../orchestrator/auto_apply"
 require_relative "../../orchestrator/goal_session"
-require_relative "plan_session"
+require_relative "agent_plan_session"
 
 module Rubik
   module REPL
@@ -45,7 +45,7 @@ module Rubik
               next
             end
 
-            Rubik::REPL::Commands::PlanSession.execute(ctx, task)
+            Rubik::REPL::Commands::AgentPlanSession.execute(ctx, task)
           end
         end
 
