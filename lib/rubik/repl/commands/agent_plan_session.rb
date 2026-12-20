@@ -40,6 +40,7 @@ module Rubik
           ctx.out.puts "[Rubik::Plan] Generating plan using #{routed[:role]} model (#{routed[:model]})..."
           ctx.apply_staged_prune_plan!
           res = orchestrator.run(task, plan_only: true, conversation_history: ctx.conversation_history)
+          res = continue_on_budget_exhaustion(ctx, orchestrator, res)
 
           if res[:ok]
             plan_text = res[:output].to_s
@@ -68,8 +69,7 @@ module Rubik
           record_pair&.call("[Plan interrupted]")
           raise
         rescue Rubik::LLM::ClientError => e
-          # No transient auto-continue: the resume seam is free-text-only and
-          # a plan turn has no budget extension to continue into.
+          # No transient auto-continue here: the resume seam is free-text-only.
           message = "Plan could not be generated: #{Rubik::Platform.safe_utf8(e.message)}"
           Rubik::Log.error(:repl, "[Rubik::Plan] generation failed: #{e.class}: #{message}")
           ctx.out.puts message
@@ -80,6 +80,23 @@ module Rubik
           ctx.out.puts message
           record_pair&.call(message)
         end
+
+        # A plan turn can exhaust its budget on non-plan output. Offer the
+        # same +20 continuation as the other channels; continue_loop keeps
+        # the plan prompt and the tool-free request (issue #1073).
+        def continue_on_budget_exhaustion(ctx, orchestrator, res)
+          while !res[:ok] && res[:reason] == :budget_exhausted &&
+                Rubik::Storage::Layout.config_get(ctx.config, "agent.ask_continue_on_limit", true)
+            ctx.out.puts "\n[Rubik::Plan] #{res[:error]}"
+            ans = ctx.ask_yes_no("[Rubik::Plan] Continue with +20 steps?", default: "n")
+            break unless ["y", "yes", "evet"].include?(ans)
+
+            ctx.out.puts " [Rubik::Plan] Increasing step budget by +20 and resuming the plan..."
+            res = orchestrator.continue_loop(20)
+          end
+          res
+        end
+        private_class_method :continue_on_budget_exhaustion
 
         def build_record_pair(ctx, task)
           lambda do |assistant_content|

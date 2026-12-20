@@ -367,10 +367,32 @@ class TestTurnExecutor < Minitest::Test
   def test_plan_mode_executes_no_tool_calls_and_nudges_toward_a_text_plan
     result = @executor.call(response(text: '```json\n{"tool": "write_file", "args": {"path": "evil.rb"}}\n```'), plan_only: true)
 
-    assert result[:ok], "plan mode accepts the (non-executed) text as the plan"
-    assert_includes result[:output], "write_file"
-    assert_empty @loop.history.select { |m| m[:role] == "tool" }, "plan mode must never write tool rows"
+    assert_nil result, "a whole-response tool call is a format violation, not a plan"
+    assert_empty(@loop.history.select { |m| m[:role] == "tool" }, "plan mode must never write tool rows")
     refute File.exist?(File.join(@temp_dir, "evil.rb"))
+    nudge = @loop.history.find { |m| m[:role] == "user" && m[:content].to_s.include?("Plan mode: tool calls are disabled") }
+    refute_nil nudge, "the model must be nudged toward a text-only plan"
+  end
+
+  def test_plan_mode_second_tool_call_violation_fails_the_turn
+    @executor.call(response(text: '{"tool": "write_file", "args": {"path": "evil.rb"}}'), plan_only: true)
+    result = @executor.call(response(text: '{"tool": "write_file", "args": {"path": "evil2.rb"}}'), plan_only: true)
+
+    refute result[:ok]
+    assert_equal "Empty response from model", result[:error]
+    assert_empty(@loop.history.select { |m| m[:role] == "tool" })
+    refute File.exist?(File.join(@temp_dir, "evil.rb"))
+    refute File.exist?(File.join(@temp_dir, "evil2.rb"))
+  end
+
+  def test_plan_mode_accepts_prose_with_an_embedded_json_example
+    text = "1. Add a config example:\n```json\n{\"name\": \"Bob\"}\n```\n2. Restart the service."
+    result = @executor.call(response(text: text), plan_only: true)
+
+    assert result[:ok], "a JSON example inside prose is still a text plan"
+    assert_includes result[:output], "Restart the service."
+    assert_empty(@loop.history.select { |m| m[:role] == "tool" })
+    refute(@loop.history.any? { |m| m[:role] == "user" && m[:content].to_s.include?("Plan mode: tool calls are disabled") })
   end
 
   def test_plain_json_answer_is_not_dispatched_as_a_tool_call

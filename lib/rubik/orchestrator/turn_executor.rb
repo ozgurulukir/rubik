@@ -97,7 +97,7 @@ module Rubik
         return nil if handled == :consumed
         return handled if handled.is_a?(Hash)
 
-        return plan_turn(res, text_resp) if plan_only
+        return plan_turn(res, text_resp, tool_calls) if plan_only
         return text_turn(res, text_resp) if tool_calls.empty?
 
         tool_turn(res, text_resp, tool_calls)
@@ -199,8 +199,9 @@ module Rubik
         nil
       end
 
-      def plan_turn(res, text_resp)
-        return channel.empty_response_turn(res, channel.plan_nudge_message) if text_resp.empty?
+      # A whole-response JSON call is a format violation, not a plan; prose with a JSON example never normalizes to a call.
+      def plan_turn(res, text_resp, tool_calls)
+        return channel.empty_response_turn(res, channel.plan_nudge_message) if text_resp.empty? || !tool_calls.empty?
 
         final_text_turn(res, text_resp)
       end

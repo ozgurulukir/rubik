@@ -128,6 +128,27 @@ class TestPlanAndGoal < Minitest::Test
     assert_equal "def helper; 42; end", @buffer_manager.read("lib/app.rb")
   end
 
+  def test_plan_exhausted_budget_continues_with_a_tool_free_plan_prompt
+    @config.set("agent.plan_max_steps", 1)
+    provider = RecordingMessagesProvider.new(["", "1. Finished plan"])
+    @shell.instance_variable_get(:@llm_registry).register("ollama", provider)
+    # Approve the +20 continuation but decline applying the plan, so the only
+    # provider calls are the two plan turns (no tool-bearing execution turn).
+    @shell.define_singleton_method(:ask_yes_no) do |prompt, **|
+      prompt.to_s.include?("Continue with +20 steps?") ? "y" : "n"
+    end
+
+    @shell.execute_input("!plan Continue on budget")
+
+    out = @output.string
+    assert_includes out, "Max steps budget exceeded"
+    assert_includes out, "Increasing step budget by +20 and resuming the plan..."
+    assert_includes out, "=== Proposed Plan ==="
+    assert_includes out, "1. Finished plan"
+    assert_equal 2, provider.calls.size, "the approved continuation must issue a second provider call"
+    provider.calls.each { |call| refute call[:opts].key?(:tools), "every plan call must stay tool-free" }
+  end
+
   def test_goal_command_executes_autonomous_loop
     responses = [
       '{"tool": "list_files", "args": {}}',

@@ -463,10 +463,10 @@ class TestOrchestratorLoop < Minitest::Test
 
     result = loop_inst.run("plan the refactor", plan_only: true)
 
-    assert result[:ok]
-    assert_includes result[:output], "write_file"
+    refute result[:ok], "a whole-response tool call is a plan-format violation, not a plan"
     refute File.exist?(File.join(@temp_dir, "evil.rb")), "Plan mode must not execute parsed tool calls"
     refute loop_inst.history.any? { |m| m[:role] == "tool" }, "No tool results may be recorded in plan mode"
+    assert(loop_inst.history.any? { |m| m[:role] == "user" && m[:content].to_s.include?("Plan mode: tool calls are disabled") })
   end
 
   def test_plan_mode_system_prompt_omits_toolbelt
@@ -494,6 +494,54 @@ class TestOrchestratorLoop < Minitest::Test
     assert_equal "Empty response from model", result[:error]
     nudge = loop_inst.history.find { |m| m[:role] == "user" && m[:content].to_s.include?("Plan mode: tool calls are disabled") }
     refute_nil nudge, "Model must be nudged toward a text-only plan"
+  end
+
+  def test_continue_loop_on_a_plan_mode_loop_keeps_tools_absent_and_prompt_plan
+    provider = MockProvider.new(["1. Initial plan", "2. Continued plan"])
+    loop_inst = create_loop(provider: provider)
+    loop_inst.run("plan the work", plan_only: true)
+
+    result = loop_inst.continue_loop(20)
+
+    assert result[:ok]
+    assert_equal "2. Continued plan", result[:output]
+    refute provider.last_opts.key?(:tools), "a plan continuation must not publish tools"
+    system_msg = loop_inst.history.first
+    assert_includes system_msg[:content], "PLAN-ONLY mode", "the prompt must stay in plan mode"
+    refute_includes system_msg[:content], "native function calling"
+  end
+
+  def test_resume_turn_on_a_plan_mode_loop_keeps_tools_absent_and_prompt_plan
+    provider = MockProvider.new(["1. Initial plan", "2. Resumed plan"])
+    loop_inst = create_loop(provider: provider)
+    loop_inst.run("plan the work", plan_only: true)
+
+    result = loop_inst.resume_turn!(reason: "test recovery")
+
+    assert result[:ok]
+    assert_equal "2. Resumed plan", result[:output]
+    refute provider.last_opts.key?(:tools), "a plan resume must not publish tools"
+    assert_includes loop_inst.history.first[:content], "PLAN-ONLY mode"
+  end
+
+  def test_resume_request_opts_omits_tools_for_plan_and_publishes_them_otherwise
+    loop_inst = create_loop
+    loop_inst.instance_variable_set(:@plan_only, true)
+
+    refute loop_inst.send(:resume_request_opts).key?(:tools), "plan opts must omit :tools entirely"
+    assert_equal @registry.schemas, loop_inst.send(:resume_request_opts, plan_only: false)[:tools]
+  end
+
+  def test_execute_steps_deletes_preexisting_tools_when_plan_only
+    provider = MockProvider.new(["1. A text plan"])
+    loop_inst = create_loop(provider: provider)
+    opts = { tools: @registry.schemas }
+
+    result = loop_inst.send(:execute_steps, opts: opts, plan_only: true)
+
+    assert result[:ok]
+    refute opts.key?(:tools), "plan steps must strip tools from shared opts, not merely skip assigning them"
+    refute provider.last_opts.key?(:tools)
   end
 
   def test_default_mode_publishes_compact_native_tool_section
