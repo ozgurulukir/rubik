@@ -15,12 +15,13 @@ module Rubik
         module_function
 
         def execute(ctx, task, custom_steps: nil)
+          # Record before routing so setup failures still get one honest pair.
+          ctx.recorder&.record_user_turn("!plan #{task}")
+          record_pair = build_record_pair(ctx, task)
+
           plan_steps = custom_steps || Rubik::Storage::Layout.config_get(ctx.config, "agent.plan_max_steps", 15).to_i
           routed = ctx.router.route(task_type: :plan, prompt: task)
           ctx.runtime_manager.provide(:llm_client, routed[:provider]) if routed[:provider]
-
-          ctx.recorder&.record_user_turn("!plan #{task}")
-          record_pair = build_record_pair(ctx, task)
 
           orchestrator = ctx.orchestrator_loop(
             provider: routed[:provider],
@@ -77,23 +78,23 @@ module Rubik
               ctx.out.puts message
               record_pair.call(message)
             end
-          rescue Interrupt
-            record_pair&.call("[Plan interrupted]")
-            raise
-          rescue Rubik::LLM::ClientError => e
-            # No transient auto-continue here: the resume seam is free-text-only.
-            message = "Plan could not be generated: #{Rubik::Platform.safe_utf8(e.message)}"
-            Rubik::Log.error(:repl, "[Rubik::Plan] generation failed: #{e.class}: #{message}")
-            ctx.out.puts message
-            record_pair&.call(message)
-          rescue StandardError => e
-            message = "Plan could not be generated: #{e.class}: #{Rubik::Platform.safe_utf8(e.message)}"
-            Rubik::Log.error(:repl, "[Rubik::Plan] generation failed: #{e.class}: #{message}")
-            ctx.out.puts message
-            record_pair&.call(message)
           ensure
             ctx.active_loop = nil
           end
+        rescue Interrupt
+          record_pair&.call("[Plan interrupted]")
+          raise
+        rescue Rubik::LLM::ClientError => e
+          # No transient auto-continue here: the resume seam is free-text-only.
+          message = "Plan could not be generated: #{Rubik::Platform.safe_utf8(e.message)}"
+          Rubik::Log.error(:repl, "[Rubik::Plan] generation failed: #{e.class}: #{message}")
+          ctx.out.puts message
+          record_pair&.call(message)
+        rescue StandardError => e
+          message = "Plan could not be generated: #{e.class}: #{Rubik::Platform.safe_utf8(e.message)}"
+          Rubik::Log.error(:repl, "[Rubik::Plan] generation failed: #{e.class}: #{message}")
+          ctx.out.puts message
+          record_pair&.call(message)
         end
 
         # rubik://storage is the SSOT for long-horizon artifacts: a plan is

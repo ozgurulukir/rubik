@@ -92,7 +92,7 @@ class TestPlanAndGoal < Minitest::Test
   # #1074/#1077: observes the shell's live loop at the moment the provider
   # runs, so active_loop publication can be asserted from inside the turn.
   class ActiveLoopObservingProvider < Rubik::LLM::BaseProvider
-    attr_reader :observed_loops
+    attr_reader :observed_loops, :observed_opts
 
     def initialize(shell, responses, error: nil)
       super()
@@ -100,10 +100,12 @@ class TestPlanAndGoal < Minitest::Test
       @responses = responses.dup
       @error = error
       @observed_loops = []
+      @observed_opts = []
     end
 
-    def complete(_messages, _opts = {})
+    def complete(_messages, opts = {})
       @observed_loops << @shell.active_loop
+      @observed_opts << opts
       raise @error if @error
 
       text = @responses.shift || '{"tool": "finish", "args": { "message": "done" }}'
@@ -831,6 +833,24 @@ class TestPlanAndGoal < Minitest::Test
     assert_equal 1, lines.count { |e| e["type"] == "assistant_response" }, "the failure must be paired once"
   end
 
+  def test_plan_setup_error_is_reported_and_paired_once
+    router = Object.new
+    router.define_singleton_method(:route) { |**| raise StandardError, "router down" }
+    @shell.define_singleton_method(:router) { router }
+
+    @shell.execute_input("!plan Setup explodes")
+
+    assert_includes @output.string, "Plan could not be generated: StandardError: router down"
+    refute_includes @output.string, "[REPL Error]"
+    contents = @shell.conversation_history.map { |m| m[:content].to_s }
+    assert_equal 1, contents.count { |c| c == "plan Setup explodes" },
+                 "a setup failure must record exactly one plan user row"
+    idx = contents.index { |c| c == "plan Setup explodes" }
+    assert_includes contents[idx + 1], "router down"
+    lines = File.readlines(@shell.recorder.session_file).map { |l| JSON.parse(l) }
+    assert_equal 1, lines.count { |e| e["type"] == "assistant_response" }, "a setup failure must be paired once"
+  end
+
   def test_plan_client_error_is_handled_and_paired_once
     @shell.instance_variable_get(:@llm_registry).register(
       "ollama", ExplodingProvider.new(Rubik::LLM::ClientError.new("HTTP Request failed with code 404"))
@@ -911,11 +931,15 @@ class TestPlanAndGoal < Minitest::Test
 
     out = @output.string
     assert_includes out, "[Truncated:"
+    assert_includes out, "HEAD_MARKER", "head-tail truncation must keep the head"
+    assert_includes out, "TAIL_MARKER", "head-tail truncation must keep the tail"
     refute_includes out, "m" * 100, "the omitted middle must not be displayed"
     contents = @shell.conversation_history.map { |m| m[:content].to_s }
     idx = contents.index { |c| c == "plan Bound this plan" }
     refute_nil idx
     assert_includes contents[idx + 1], "[Truncated:", "the recorded row must hold the displayed text"
+    assert_includes contents[idx + 1], "HEAD_MARKER"
+    assert_includes contents[idx + 1], "TAIL_MARKER"
     refute_includes contents[idx + 1], "m" * 100
     rows = store.list(type: "plan")
     assert_equal 1, rows.size
@@ -959,6 +983,8 @@ class TestPlanAndGoal < Minitest::Test
     assert_equal 2, provider.observed_loops.size
     assert provider.observed_loops.all? { |loop_instance| loop_instance.equal?(provider.observed_loops.first) },
            "the same plan loop must stay live through the continuation"
+    assert provider.observed_opts.none? { |opts| opts.key?(:tools) },
+           "the continuation must stay tool-free, not silently become an agentic turn"
     assert_nil @shell.active_loop, "the continuation path must clear the loop too"
   end
 
@@ -1022,20 +1048,28 @@ class TestPlanAndGoal < Minitest::Test
     @shell.runtime_manager.provide(Rubik::Coeffects::STORAGE_STORE, failing_store)
     @shell.instance_variable_get(:@llm_registry).register("ollama", MockScriptProvider.new(["1. Survive storage failure"]))
     @shell.define_singleton_method(:ask_yes_no) { |*, **| "y" }
-
-    @shell.execute_input("!plan Survive storage failure")
+    warnings = []
+    Rubik::Log.stub(:warn, ->(subsystem, message) { warnings << [subsystem, message] }) do
+      @shell.execute_input("!plan Survive storage failure")
+    end
 
     assert_includes @output.string, "Plan not saved to rubik://storage"
     assert_includes @output.string, "Executing approved plan", "storage failure must not block approval"
+    assert(warnings.any? { |subsystem, message| subsystem == :repl && message.include?("disk full") },
+           "the degradation must be logged, not swallowed")
   end
 
   def test_plan_degrades_honestly_when_store_is_unavailable
     @shell.runtime_manager.provide(Rubik::Coeffects::STORAGE_STORE, nil)
     @shell.instance_variable_get(:@llm_registry).register("ollama", MockScriptProvider.new(["1. No store here"]))
-
-    @shell.execute_input("!plan Survive missing store")
+    warnings = []
+    Rubik::Log.stub(:warn, ->(subsystem, message) { warnings << [subsystem, message] }) do
+      @shell.execute_input("!plan Survive missing store")
+    end
 
     assert_includes @output.string, "Plan not saved to rubik://storage (store unavailable)"
     assert_includes @output.string, "Plan cancelled", "an unavailable store must not block the prompt"
+    assert(warnings.any? { |subsystem, message| subsystem == :repl && message.include?("STORAGE_STORE") },
+           "the missing store must be logged, not swallowed")
   end
 end
