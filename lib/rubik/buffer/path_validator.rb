@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../platform"
+require_relative "../uris"
 
 module Rubik
   module Buffer
@@ -48,6 +49,11 @@ module Rubik
           #    Runs BEFORE positive checks — catches LLM code fragment leakage
           #    (trailing comma, leading question mark, etc.).
           return false if contains_invalid_chars?(cleaned)
+
+          # rubik:// URIs are virtual addresses (UriResolver / storage tool),
+          # never filesystem paths. Treating one as a path writes a literal
+          # `rubik:` directory into the worktree on apply!.
+          return false if Rubik::Uris::VIRTUAL_PATH.match?(cleaned)
 
           # 2. Simple filename (alphanumeric + hyphens/underscores, no extension)
           return true if SIMPLE_FILENAME_RE.match?(cleaned)

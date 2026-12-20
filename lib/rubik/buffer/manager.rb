@@ -13,6 +13,7 @@ require_relative "diff"
 require_relative "../errors"
 require_relative "../log"
 require_relative "../platform"
+require_relative "../uris"
 require_relative "../security/guard"
 
 module Rubik
@@ -173,6 +174,15 @@ module Rubik
       public
 
       def sanitize_path(path, for_write: false)
+        # A rubik:// URI (or its normalised rubik:/ form) is a virtual address,
+        # not a path. Reject on the write seam before expand_path turns it
+        # into a worktree-relative `rubik:` directory. Reads deliberately keep
+        # the documented UriResolver fall-through for unknown schemes.
+        if for_write && Rubik::Uris::VIRTUAL_PATH.match?(path.to_s.strip)
+          raise InvalidPathError, "Cannot use '#{path}' as a file path: rubik:// addresses are virtual. " \
+                                  "Write work artifacts with the `storage` tool and read them with read_file."
+        end
+
         expanded = begin
           File.expand_path(path.to_s, @root_dir)
         rescue ArgumentError => e

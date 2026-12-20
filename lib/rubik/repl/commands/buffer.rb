@@ -139,6 +139,10 @@ module Rubik
             lines = Rubik::Buffer::ApplyContract.failure_lines(e, sync: ->(paths) { ctx.sync_context_and_ast(paths) })
             ctx.out.puts "❌ #{lines.first}"
             lines[1..].each { |line| ctx.out.puts line }
+          rescue Rubik::Buffer::InvalidPathError => e
+            # Sibling of !diff's rescue: a rejected target (virtual rubik://
+            # URI, traversal) is an operator-facing result, not a REPL crash.
+            ctx.out.puts "❌ #{e.message}"
           end
         end
 

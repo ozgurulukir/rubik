@@ -99,6 +99,15 @@ class TestWriteFilePathValidation < Minitest::Test
     refute Rubik::Buffer::PathValidator.valid?("file\0.rb")
   end
 
+  def test_validator_rejects_rubik_virtual_uri_scheme
+    # Both the raw URI and its filesystem-normalised rubik:/ form are virtual.
+    ["rubik://storage/kilim/note/id", "RUBIK://storage/index", "rubik://goal/state",
+     "rubik:/storage/kilim/note/id", "RUBIK:/storage/index", "rubik:",
+     "C:rubik:/storage/x", " rubik://storage/x"].each do |uri|
+      refute Rubik::Buffer::PathValidator.valid?(uri), "#{uri.inspect} is a virtual URI, not a path"
+    end
+  end
+
   # =====================
   #  Geçerli yollar
   # =====================
@@ -272,6 +281,55 @@ class TestWriteFilePathValidation < Minitest::Test
     assert_includes result, "Error"
   end
 
+  def test_write_file_rejects_rubik_uri_without_polluting_worktree
+    uri = "rubik://storage/kilim-87ea65af2fe5/note/d1-d2-verification-notes"
+    result = @tool.execute("path" => uri, "content" => "# verifier notes")
+
+    assert_includes result, "rubik:// virtual URI"
+    assert_includes result, "`storage` tool"
+    refute_includes result, "Successfully wrote"
+    refute @manager.dirty?, "a virtual URI must never enter the buffer"
+
+    @manager.apply!
+    refute File.exist?(File.join(@temp_dir, "rubik:")), "apply! must not create a literal rubik: directory"
+  end
+
+  def test_write_file_rejects_normalised_rubik_path_too
+    result = @tool.execute("path" => "rubik:/storage/kilim/note/id", "content" => "x")
+
+    assert_includes result, "rubik:// virtual URI"
+    refute @manager.dirty?
+  end
+
+  def test_write_file_rejects_prefixed_rubik_uri_forms
+    ["rubik://storage/kilim/note/id", "./rubik://storage/kilim/note/id",
+     "file://rubik://storage/kilim/note/id"].each do |path|
+      result = @tool.execute("path" => path, "content" => "x")
+      assert_includes result, "rubik:// virtual URI", "rejected spelling: #{path}"
+      refute @manager.dirty?, "#{path} must never enter the buffer"
+    end
+
+    @manager.apply!
+    refute File.exist?(File.join(@temp_dir, "rubik:")), "no literal rubik: directory"
+    refute File.exist?(File.join(@temp_dir, "file:")), "no literal file: directory"
+  end
+
+  def test_write_file_error_does_not_echo_a_prefixed_uri_as_read_hint
+    result = @tool.execute("path" => "file://rubik://storage/x", "content" => "x")
+
+    assert_includes result, "bare rubik:// address"
+    refute_includes result, "read_file(path: 'file://"
+  end
+
+  def test_replace_file_content_rejects_rubik_uri
+    tool = Rubik::Tools::ReplaceFileContentTool.new(@manager)
+    result = tool.execute("path" => "rubik://storage/kilim/note/id",
+                          "target_content" => "a", "replacement_content" => "b")
+
+    assert_includes result, "rubik:// virtual URI"
+    refute @manager.dirty?
+  end
+
   # =====================
   #  apply! garbage atlama
   # =====================
@@ -288,6 +346,25 @@ class TestWriteFilePathValidation < Minitest::Test
     assert_includes applied, "lib/valid.rb"
     refute_includes applied, "garbage,"
     refute File.exist?(File.join(@temp_dir, "garbage,"))
+  end
+
+  def test_buffer_write_rejects_rubik_uri_before_it_can_be_staged
+    error = assert_raises(Rubik::Buffer::InvalidPathError) do
+      @manager.write("rubik://storage/kilim/note/id", "payload")
+    end
+    assert_includes error.message, "rubik:// addresses are virtual"
+
+    @manager.write("lib/valid.rb", "ok")
+    @manager.apply!
+    refute File.exist?(File.join(@temp_dir, "rubik:"))
+  end
+
+  def test_buffer_write_rejects_bare_and_prefixed_virtual_uris
+    ["rubik:", "C:rubik:/storage/x", " rubik://storage/kilim/note/id"].each do |path|
+      error = assert_raises(Rubik::Buffer::InvalidPathError) { @manager.write(path, "payload") }
+      assert_includes error.message, "rubik:// addresses are virtual"
+    end
+    refute @manager.dirty?, "none of the virtual spellings may enter the buffer"
   end
 
   def test_apply_does_not_skip_valid_paths
