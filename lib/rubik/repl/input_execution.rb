@@ -67,13 +67,13 @@ module Rubik
         if cmd_meta
           @hooks.trigger(:before_command, parsed.command_name, parsed.args)
 
-          # Lifecycle cmds + goal (which self-manages its own history turns).
-          # Issue #757: the check must see the RESOLVED command name — an
-          # alias to an untracked lifecycle command ("k" -> "clear") must
+          # Lifecycle cmds + goal/plan (which self-manage their own history
+          # turns). Issue #757: the check must see the RESOLVED command name —
+          # an alias to an untracked lifecycle command ("k" -> "clear") must
           # take the same untracked branch, or the cleared window gets the
           # command's own output pushed back as a user/assistant pair and a
           # repl_command row is recorded.
-          untracked_commands = ["quit", "exit", "clear", "reset", "goal"]
+          untracked_commands = ["quit", "exit", "clear", "reset", "goal", "plan"]
           if untracked_commands.include?(cmd_name)
             begin
               cmd_meta[:handler].call(parsed.args, command_context)

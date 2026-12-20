@@ -71,6 +71,24 @@ class TestPlanAndGoal < Minitest::Test
     end
   end
 
+  # #1069: captures the exact messages/opts handed to the provider so the
+  # plan turn's history seeding and tool-free request can be asserted.
+  class RecordingMessagesProvider < Rubik::LLM::BaseProvider
+    attr_reader :calls
+
+    def initialize(responses)
+      super()
+      @responses = responses.dup
+      @calls = []
+    end
+
+    def complete(messages, opts = {})
+      @calls << { messages: messages, opts: opts }
+      text = @responses.shift || '{"tool": "finish", "args": { "message": "done" }}'
+      Rubik::LLM::Response.new(text: text, usage: { input_tokens: 10, output_tokens: 20 })
+    end
+  end
+
   def setup
     @temp_dir = Dir.mktmpdir("rubik_plan_test")
     @temp_home = Dir.mktmpdir("rubik_plan_home")
@@ -208,6 +226,28 @@ class TestPlanAndGoal < Minitest::Test
     assert_match(/\[Goal attempt ended/, contents[goal_idx + 1].to_s,
                  "restored goal turn must be followed by its failure note, not dangle unpaired")
     contents.each { |c| refute_includes c, "!goal" }
+  ensure
+    shell2&.stop
+  end
+
+  def test_plan_session_restores_as_bang_free_paired_dialogue
+    @shell.recorder.record_user_turn("!plan Build helper")
+    @shell.recorder.record_assistant_response("1. Read the helper\n2. Edit the helper")
+
+    session_file = @shell.recorder.session_file
+    refute_nil session_file
+
+    out2 = StringIO.new
+    shell2 = Rubik::REPL::Shell.new(config: @config, buffer_manager: Rubik::Buffer::Manager.new(root_dir: @temp_dir), output: out2)
+    res = Rubik::Session::Manager.restore_session(shell2, session_file)
+    assert res[:ok], "session restore must succeed: #{res[:error]}"
+
+    contents = shell2.conversation_history.map { |m| m[:content].to_s }
+    plan_idx = contents.index { |c| c == "plan Build helper" }
+    refute_nil plan_idx, "restored history must hydrate the plan turn without the bang"
+    assert_equal "1. Read the helper\n2. Edit the helper", contents[plan_idx + 1],
+                 "restored plan turn must stay paired with its assistant note"
+    contents.each { |c| refute_includes c, "!plan" }
   ensure
     shell2&.stop
   end
@@ -676,5 +716,153 @@ class TestPlanAndGoal < Minitest::Test
     out = @output.string
     assert_equal 3, out.scan("--steps expects a positive integer").length, "every invalid --steps form must be rejected"
     refute_includes out, "Starting autonomous goal loop", "no goal may start from an invalid flag"
+  end
+
+  # ---- issues #1069 / #1070 / #1071: standard !plan turn lifecycle ----
+
+  def test_plan_seeds_prior_history_and_publishes_no_tools
+    provider = RecordingMessagesProvider.new(["1. Use the seeded note"])
+    @shell.instance_variable_get(:@llm_registry).register("ollama", provider)
+    @shell.conversation_history << { role: "user", content: "UNIQUE_PRIOR_NOTE_7f3a" }
+
+    @shell.execute_input("!plan Use the seeded note")
+
+    request = provider.calls.first
+    refute_nil request, "the plan turn must reach the provider"
+    assert request[:messages].any? { |m| m[:role] == "user" && m[:content].to_s.include?("UNIQUE_PRIOR_NOTE_7f3a") },
+           "the plan request must carry the seeded prior user turn, not just the task text"
+    assert (request[:opts][:tools] || []).empty?, "plan mode must publish no tools"
+  end
+
+  def test_plan_applies_staged_prune_plan_before_running
+    prune_calls = 0
+    @shell.define_singleton_method(:apply_staged_prune_plan!) { prune_calls += 1 }
+    @shell.instance_variable_get(:@llm_registry).register("ollama", MockScriptProvider.new(["1. Pruned plan"]))
+
+    @shell.execute_input("!plan Prune before me")
+
+    assert_equal 1, prune_calls, "plan must apply the staged prune plan before its orchestrator run"
+  end
+
+  def test_approved_plan_records_one_pair_before_execution_rows
+    plan_output = "1. Inspect lib/app.rb\n2. Add helper"
+    execution_output = '{"tool": "finish", "args": { "message": "Plan executed" }}'
+    provider = MockScriptProvider.new([plan_output, execution_output])
+    @shell.instance_variable_get(:@llm_registry).register("ollama", provider)
+    @shell.define_singleton_method(:ask_yes_no) { |*, **| "y" }
+
+    @shell.execute_input("!plan Build helper")
+
+    contents = @shell.conversation_history.map { |m| m[:content].to_s }
+    plan_idxs = contents.each_index.select { |i| contents[i] == "plan Build helper" }
+    assert_equal 1, plan_idxs.size, "approved plan must record exactly one neutral plan user row"
+    plan_idx = plan_idxs.first
+    assert_equal plan_output, contents[plan_idx + 1], "the plan assistant row must hold only the plan text"
+    exec_idx = contents.index { |c| c.start_with?("Execute the following approved plan step by step:") }
+    refute_nil exec_idx, "the approved execution must land in the conversation history"
+    assert_operator plan_idx + 1, :<, exec_idx, "the plan pair must precede the execution user row"
+    refute_includes contents[plan_idx + 1], "Plan executed", "execution output must not leak into the plan assistant row"
+
+    lines = File.readlines(@shell.recorder.session_file).map { |l| JSON.parse(l) }
+    refute lines.any? { |e| e["type"] == "repl_command" && e["payload"]["command"].to_s.include?("!plan") },
+           "plan must not be recorded as a repl_command"
+    assert_equal 1, lines.count { |e| e["type"] == "user_turn" && e["payload"]["content"] == "!plan Build helper" },
+                 "plan must record exactly one recorder user_turn"
+  end
+
+  def test_cancelled_plan_records_one_pair_with_cancellation_marker
+    plan_output = "1. Do the cancelled thing"
+    @shell.instance_variable_get(:@llm_registry).register("ollama", MockScriptProvider.new([plan_output]))
+
+    @shell.execute_input("!plan Cancel me")
+
+    contents = @shell.conversation_history.map { |m| m[:content].to_s }
+    assert_equal 1, contents.count { |c| c == "plan Cancel me" }, "cancelled plan must record exactly one plan user row"
+    idx = contents.index { |c| c == "plan Cancel me" }
+    assert_equal "#{plan_output}\n[Rubik] Plan cancelled.", contents[idx + 1],
+                 "the assistant row must carry the plan text plus the explicit cancellation marker"
+
+    lines = File.readlines(@shell.recorder.session_file).map { |l| JSON.parse(l) }
+    assert_equal 1, lines.count { |e| e["type"] == "user_turn" && e["payload"]["content"] == "!plan Cancel me" },
+                 "cancelled plan must record exactly one recorder user_turn"
+    assert_equal 1, lines.count { |e| e["type"] == "assistant_response" },
+                 "cancelled plan must pair the user_turn with exactly one assistant_response"
+    assert(lines.any? { |e| e["type"] == "assistant_response" && e["payload"]["content"].to_s.include?("[Rubik] Plan cancelled.") })
+  end
+
+  def test_plan_without_provider_reports_friendly_error_and_records_pair
+    router = Object.new
+    router.define_singleton_method(:route) do |**|
+      { provider: nil, role: "plan", model: "m", spec: { "provider" => "openai", "name" => "gpt-test" } }
+    end
+    @shell.define_singleton_method(:router) { router }
+    @shell.define_singleton_method(:orchestrator_loop) { |*| nil }
+
+    @shell.execute_input("!plan No provider here")
+
+    assert_includes @output.string, "Error: Could not initialize model provider (openai/gpt-test)."
+    contents = @shell.conversation_history.map { |m| m[:content].to_s }
+    assert_equal 1, contents.count { |c| c == "plan No provider here" },
+                 "the failure must record exactly one plan user row"
+    idx = contents.index { |c| c == "plan No provider here" }
+    assert_includes contents[idx + 1], "Could not initialize model provider"
+    lines = File.readlines(@shell.recorder.session_file).map { |l| JSON.parse(l) }
+    assert_equal 1, lines.count { |e| e["type"] == "assistant_response" }, "the failure must be paired once"
+  end
+
+  def test_plan_client_error_is_handled_and_paired_once
+    @shell.instance_variable_get(:@llm_registry).register(
+      "ollama", ExplodingProvider.new(Rubik::LLM::ClientError.new("HTTP Request failed with code 404"))
+    )
+
+    @shell.execute_input("!plan Explode client")
+
+    out = @output.string
+    assert_includes out, "Plan could not be generated"
+    assert_includes out, "HTTP Request failed with code 404"
+    refute_includes out, "Executing approved plan"
+
+    contents = @shell.conversation_history.map { |m| m[:content].to_s }
+    assert_equal 1, contents.count { |c| c == "plan Explode client" },
+                 "the failure must record exactly one plan user row"
+    idx = contents.index { |c| c == "plan Explode client" }
+    assert_includes contents[idx + 1], "HTTP Request failed with code 404"
+    lines = File.readlines(@shell.recorder.session_file).map { |l| JSON.parse(l) }
+    assert_equal 1, lines.count { |e| e["type"] == "assistant_response" }, "the failure must be paired once"
+  end
+
+  def test_plan_interrupt_is_handled_and_paired_once
+    @shell.instance_variable_get(:@llm_registry).register("ollama", ExplodingProvider.new(Interrupt.new))
+
+    @shell.execute_input("!plan Interrupt me")
+
+    assert_includes @output.string, "Command cancelled by user"
+    contents = @shell.conversation_history.map { |m| m[:content].to_s }
+    assert_equal 1, contents.count { |c| c == "plan Interrupt me" },
+                 "the interrupt must record exactly one plan user row"
+    idx = contents.index { |c| c == "plan Interrupt me" }
+    assert_equal "[Plan interrupted]", contents[idx + 1]
+    lines = File.readlines(@shell.recorder.session_file).map { |l| JSON.parse(l) }
+    assert_equal 1, lines.count { |e| e["type"] == "assistant_response" }, "the interrupt must be paired once"
+  end
+
+  def test_plan_unexpected_error_is_handled_and_paired_once
+    @shell.instance_variable_get(:@llm_registry).register(
+      "ollama", ExplodingProvider.new(StandardError.new("boom"))
+    )
+
+    @shell.execute_input("!plan Explode std")
+
+    out = @output.string
+    assert_includes out, "Plan could not be generated"
+    assert_includes out, "StandardError: boom"
+
+    contents = @shell.conversation_history.map { |m| m[:content].to_s }
+    assert_equal 1, contents.count { |c| c == "plan Explode std" },
+                 "the failure must record exactly one plan user row"
+    idx = contents.index { |c| c == "plan Explode std" }
+    assert_includes contents[idx + 1], "StandardError: boom"
+    lines = File.readlines(@shell.recorder.session_file).map { |l| JSON.parse(l) }
+    assert_equal 1, lines.count { |e| e["type"] == "assistant_response" }, "the failure must be paired once"
   end
 end

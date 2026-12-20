@@ -226,6 +226,7 @@ module Rubik
           when "user_turn"
             content = event_text(payload.is_a?(Hash) ? payload["content"] : payload)
             content = content.sub(/\A!goal\s+/i, "Goal: ")
+            content = content.sub(/\A!plan\s+/i, "plan ")
             turns << { role: "user", content: content }
             last_prompt = content
           when "assistant_response"
