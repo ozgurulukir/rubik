@@ -275,6 +275,28 @@ class TestPlanAndGoal < Minitest::Test
     shell2&.stop
   end
 
+  def test_plan_session_restores_as_bang_free_paired_dialogue
+    @shell.recorder.record_user_turn("!plan Build helper")
+    @shell.recorder.record_assistant_response("1. Read the helper\n2. Edit the helper")
+
+    session_file = @shell.recorder.session_file
+    refute_nil session_file
+
+    out2 = StringIO.new
+    shell2 = Rubik::REPL::Shell.new(config: @config, buffer_manager: Rubik::Buffer::Manager.new(root_dir: @temp_dir), output: out2)
+    res = Rubik::Session::Manager.restore_session(shell2, session_file)
+    assert res[:ok], "session restore must succeed: #{res[:error]}"
+
+    contents = shell2.conversation_history.map { |m| m[:content].to_s }
+    plan_idx = contents.index { |c| c == "plan Build helper" }
+    refute_nil plan_idx, "restored history must hydrate the plan turn without the bang"
+    assert_equal "1. Read the helper\n2. Edit the helper", contents[plan_idx + 1],
+                 "restored plan turn must stay paired with its assistant note"
+    contents.each { |c| refute_includes c, "!plan" }
+  ensure
+    shell2&.stop
+  end
+
   def test_goal_run_provides_live_goal_state_coeffect
     provider = MockScriptProvider.new([
                                         '{"tool": "list_files", "args": {}}',
@@ -870,6 +892,21 @@ class TestPlanAndGoal < Minitest::Test
     assert_includes contents[idx + 1], "HTTP Request failed with code 404"
     lines = File.readlines(@shell.recorder.session_file).map { |l| JSON.parse(l) }
     assert_equal 1, lines.count { |e| e["type"] == "assistant_response" }, "the failure must be paired once"
+  end
+
+  def test_plan_interrupt_is_handled_and_paired_once
+    @shell.instance_variable_get(:@llm_registry).register("ollama", ExplodingProvider.new(Interrupt.new))
+
+    @shell.execute_input("!plan Interrupt me")
+
+    assert_includes @output.string, "Command cancelled by user"
+    contents = @shell.conversation_history.map { |m| m[:content].to_s }
+    assert_equal 1, contents.count { |c| c == "plan Interrupt me" },
+                 "the interrupt must record exactly one plan user row"
+    idx = contents.index { |c| c == "plan Interrupt me" }
+    assert_equal "[Plan interrupted]", contents[idx + 1]
+    lines = File.readlines(@shell.recorder.session_file).map { |l| JSON.parse(l) }
+    assert_equal 1, lines.count { |e| e["type"] == "assistant_response" }, "the interrupt must be paired once"
   end
 
   def test_plan_unexpected_error_is_handled_and_paired_once

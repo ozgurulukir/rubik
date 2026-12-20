@@ -40,6 +40,29 @@ module Rubik
           end
         end
 
+        # A bare JSON object or a single fenced JSON object IS the whole
+        # response; prose that merely embeds a fenced JSON example is not.
+        def whole_response_call?(text)
+          fragment = json_fragment(text.to_s).to_s
+          return false if fragment.empty?
+
+          cleaned = text.to_s.strip
+          if cleaned.start_with?("```json")
+            cleaned = cleaned.delete_prefix("```json")
+            cleaned = cleaned[0...-3].strip if cleaned.end_with?("```")
+          end
+          cleaned == fragment
+        end
+
+        # Plan mode rejects native tool calls, empty text, and whole-response
+        # JSON calls; a JSON example inside an otherwise prose plan is valid.
+        def plan_format_violation?(text_resp, tool_calls, raw_calls)
+          return true if text_resp.to_s.strip.empty?
+          return true if raw_calls.is_a?(Array) && !raw_calls.empty?
+
+          !tool_calls.empty? && whole_response_call?(text_resp)
+        end
+
         # A parse failure is the only trigger for the repair retry (and only
         # once): the repaired copy may still be invalid, in which case the
         # second failure stays a nil, never a raise.

@@ -395,6 +395,28 @@ class TestTurnExecutor < Minitest::Test
     refute(@loop.history.any? { |m| m[:role] == "user" && m[:content].to_s.include?("Plan mode: tool calls are disabled") })
   end
 
+  def test_plan_mode_accepts_prose_with_a_fenced_tool_call_example
+    text = "1. Inspect repo\n2. Call:\n```json\n{\"tool\": \"list_files\", \"args\": {}}\n```\n3. Report"
+    result = @executor.call(response(text: text), plan_only: true)
+
+    assert result[:ok], "a tool-call JSON example inside prose is still a text plan"
+    assert_includes result[:output], "Inspect repo"
+    assert_includes result[:output], "3. Report"
+    assert_empty(@loop.history.select { |m| m[:role] == "tool" })
+    refute(@loop.history.any? { |m| m[:role] == "user" && m[:content].to_s.include?("Plan mode: tool calls are disabled") })
+  end
+
+  def test_plan_mode_nudges_a_whole_response_fenced_tool_call_object
+    text = "```json\n{\"tool\": \"list_files\", \"args\": {}}\n```"
+    result = @executor.call(response(text: text), plan_only: true)
+
+    assert_nil result, "a whole-response fenced tool call is a format violation, not a plan"
+    assert_empty(@loop.history.select { |m| m[:role] == "tool" })
+    nudge = @loop.history.find { |m| m[:role] == "user" && m[:content].to_s.include?("Plan mode: tool calls are disabled") }
+
+    refute_nil nudge, "the model must be nudged toward a text-only plan"
+  end
+
   def test_plain_json_answer_is_not_dispatched_as_a_tool_call
     result = @executor.call(response(text: '{"name": "Bob", "age": 30}'))
 
