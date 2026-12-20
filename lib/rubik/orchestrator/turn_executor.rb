@@ -199,9 +199,9 @@ module Rubik
         nil
       end
 
-      # A whole-response JSON call is a format violation, not a plan; prose with a JSON example never normalizes to a call.
+      # A whole-response tool call is a format violation; prose with a JSON example is still a plan.
       def plan_turn(res, text_resp, tool_calls)
-        return channel.empty_response_turn(res, channel.plan_nudge_message) if text_resp.empty? || !tool_calls.empty?
+        return channel.empty_response_turn(res, channel.plan_nudge_message) if JsonCallFallback.plan_format_violation?(text_resp, tool_calls, channel.raw_tool_calls(res))
 
         final_text_turn(res, text_resp)
       end
