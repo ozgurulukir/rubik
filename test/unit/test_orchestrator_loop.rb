@@ -524,6 +524,19 @@ class TestOrchestratorLoop < Minitest::Test
     assert_includes loop_inst.history.first[:content], "PLAN-ONLY mode"
   end
 
+  def test_resume_on_a_plan_mode_loop_keeps_tools_absent_and_prompt_plan
+    provider = MockProvider.new(["1. Initial plan", "2. Resumed plan"])
+    loop_inst = create_loop(provider: provider)
+    loop_inst.run("plan the work", plan_only: true)
+
+    result = loop_inst.resume!(reason: "test recovery")
+
+    assert result[:ok]
+    assert_equal "2. Resumed plan", result[:output]
+    refute provider.last_opts.key?(:tools), "a plan resume must not publish tools"
+    assert_includes loop_inst.history.first[:content], "PLAN-ONLY mode"
+  end
+
   def test_resume_request_opts_omits_tools_for_plan_and_publishes_them_otherwise
     loop_inst = create_loop
     loop_inst.instance_variable_set(:@plan_only, true)
