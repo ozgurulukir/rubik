@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative "../../coeffects"
 require_relative "notices"
 require_relative "../provider_recovery"
 
@@ -20,8 +21,10 @@ module Rubik
           )
           return unless needs
 
+          store = Rubik::Coeffects.get(@context, Rubik::Coeffects::STORAGE_STORE) if @context.respond_to?(:get)
           compacted = Rubik::Prompt::ContextCompactor.compact_history(
-            @history, context_limit: @context_limit, max_output_tokens: @max_output_tokens, config: context_cfg
+            @history, context_limit: @context_limit, max_output_tokens: @max_output_tokens, config: context_cfg,
+                      store: store
           )
           before = @history.size
           @history.replace(compacted)

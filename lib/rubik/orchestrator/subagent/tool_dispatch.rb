@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative "../../coeffects"
 require_relative "../../tools/result_normalizer"
 require_relative "../tool_timeout"
 
@@ -41,7 +42,8 @@ module Rubik
         # here); wrapping stays local so a normalize bug is contained into an
         # error result by dispatch_subagent_tool's rescue.
         def normalize_tool_result(raw, name)
-          Rubik::Tools::ResultNormalizer.normalize(raw, tool_name: name, config: @config)
+          store = Rubik::Coeffects.get(@context, Rubik::Coeffects::STORAGE_STORE) if @context.respond_to?(:get)
+          Rubik::Tools::ResultNormalizer.normalize(raw, tool_name: name, config: @config, store: store)
         end
 
         def error_result(name, text, error: nil)

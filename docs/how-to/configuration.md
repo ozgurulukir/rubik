@@ -1077,6 +1077,41 @@ subagents:
 
 ---
 
+## In-band full-text pointer for truncated content
+
+When Rubik truncates content for the model or an agent, the displayed text now
+ends with an in-band pointer line so the full copy can be retrieved in band:
+
+```text
+[Rubik] Full text: rubik://storage/<project>/note/<id> — read_file(path: ...) retrieves the full, redacted text.
+```
+
+The pointer is appended as a separate, newline-prefixed line; the existing
+truncation marker text is unchanged. The full copy is persisted as a `note`
+entity in `rubik://storage` (an existing entity type, not a new one), tagged
+`truncated-full-text`. Redaction runs before persistence: raw tool output is
+never written to durable storage — the stored copy is the redacted text.
+
+This seam is best-effort and nil-safe. If no storage store is wired, or
+persistence fails, no pointer is appended and a warning is logged through
+`Rubik::Log`; the truncated output is otherwise unchanged. No URI is fabricated
+on failure — the failure is reported honestly.
+
+The pointer applies to tool results on both orchestrator planes (root and
+subagent, via `ResultNormalizer`), to bang-command echo in REPL history, and to
+pruned intermediate tool results during context compaction.
+
+Retrieve the full copy with:
+
+```text
+read_file(path: "rubik://storage/<project>/note/<id>")
+```
+
+or with `!storage`. Storage entities have no TTL today, so the copy persists
+until it is deleted — a deliberate trade-off that favors retrievability over
+automatic cleanup. No new config key, service, entity type, or error class was
+introduced.
+
 ## Project identity
 
 By default, a project's storage directory is `<basename>-<digest>`, where

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../prompt"
+require_relative "../coeffects"
 require_relative "provider_recovery"
 require_relative "goal_ledger"
 
@@ -66,7 +67,7 @@ module Rubik
                                  @deps.history, context_limit: @deps.context_limit,
                                                 max_output_tokens: @deps.max_output_tokens, config: context_cfg,
                                                 absorb: GoalLedger::ObservationProjection.directive_for(deps: @deps),
-                                                reserved_tokens: reserved
+                                                reserved_tokens: reserved, store: storage_store
                                ))
         manager = @deps.runtime_manager if @deps.respond_to?(:runtime_manager)
         Rubik::Storage::Vakanuvis::Orientation.inject_after_compaction!(@deps.history, manager, config: @deps.config)
@@ -124,6 +125,16 @@ module Rubik
         # usage fallback must agree with the window the request was sized for.
         Rubik::Prompt::TokenEstimator.estimate_history(@deps.history)
       end
+
+      # The central store is a coeffect on the runtime context; nil when no
+      # store is wired (the pointer seam then stays a no-op).
+      def storage_store
+        return nil unless @deps.respond_to?(:runtime_manager)
+
+        ctx = @deps.runtime_manager&.context
+        Rubik::Coeffects.get(ctx, Rubik::Coeffects::STORAGE_STORE)
+      end
+      private :storage_store
     end
   end
 end

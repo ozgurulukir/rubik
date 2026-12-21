@@ -5,6 +5,7 @@ require_relative "conversation_rows"
 require_relative "../llm/message_shapes"
 require_relative "../llm/content_blocks"
 require_relative "../tools/truncator"
+require_relative "../tools/full_text_pointer"
 
 module Rubik
   module Prompt
@@ -66,7 +67,7 @@ module Rubik
       def compact_history(
         history, context_limit:, max_output_tokens: DEFAULT_MAX_OUTPUT_TOKENS,
         safety_margin: DEFAULT_SAFETY_MARGIN_TOKENS, max_tokens_ratio: DEFAULT_MAX_TOKENS_RATIO,
-        config: {}, force: false, absorb: nil, reserved_tokens: DEFAULT_RESERVED_TOKENS
+        config: {}, force: false, absorb: nil, reserved_tokens: DEFAULT_RESERVED_TOKENS, store: nil
       )
         return [] if history.nil? || history.empty?
 
@@ -110,7 +111,8 @@ module Rubik
             compacted,
             preserve_first_n: preserve_first_n,
             preserve_last_n: preserve_last_n,
-            max_chars: tool_result_prune_chars
+            max_chars: tool_result_prune_chars,
+            store: store
           )
 
           return compacted if strategy == "prune_tool_results" || (!force && TokenEstimator.estimate_history(compacted) <= threshold)
@@ -130,7 +132,7 @@ module Rubik
         compacted
       end
 
-      def prune_intermediate_tool_results(history, preserve_first_n:, preserve_last_n:, max_chars:)
+      def prune_intermediate_tool_results(history, preserve_first_n:, preserve_last_n:, max_chars:, store: nil)
         return history if history.size <= preserve_first_n + preserve_last_n
 
         first_end_idx = preserve_first_n
@@ -159,10 +161,16 @@ module Rubik
           # measured the way TokenEstimator measures it (inspect for arrays) so
           # a row carrying a large image/document payload is still reduced.
           content = Rubik::LLM::ContentBlocks.text_of(raw)
-          if content_size(raw) > max_chars
-            trunc = Rubik::Tools::Truncator.truncate(content, max_chars: max_chars, strategy: :head_tail)
-            msg[content_key] = trunc[:text]
-          end
+          # A pointer-bearing row already links to the full, redacted copy
+          # persisted by normalize. Re-truncating would append a second,
+          # misleading pointer whose stored body is only the truncated window
+          # (including the first pointer) and orphan the original note.
+          next if Rubik::Tools::FullTextPointer.marker?(content)
+          next unless content_size(raw) > max_chars
+
+          trunc = Rubik::Tools::Truncator.truncate(content, max_chars: max_chars, strategy: :head_tail)
+          pointer = Rubik::Tools::FullTextPointer.attach(store: store, full_text: content, trunc: trunc, title: "compacted tool result")
+          msg[content_key] = pointer ? "#{trunc[:text]}#{pointer}" : trunc[:text]
         end
 
         history
