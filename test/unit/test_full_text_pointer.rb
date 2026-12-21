@@ -46,6 +46,51 @@ class TestFullTextPointer < Minitest::Test
     assert_nil Rubik::Tools::FullTextPointer.attach(store: @store, full_text: "x", trunc: trunc("x", truncated: false), title: "t")
   end
 
+  def test_attach_is_a_noop_when_full_text_already_carries_a_pointer
+    pointer_bearing = "header\n#{Rubik::Tools::FullTextPointer::MARKER} rubik://storage/pointer-test/note/note.1.abc\n"
+    notes_before = @store.list(type: "note").size
+
+    result = Rubik::Tools::FullTextPointer.attach(store: @store, full_text: pointer_bearing, trunc: trunc("preview"), title: "t")
+
+    assert_nil result
+    assert_equal notes_before, @store.list(type: "note").size, "pointer-bearing full text must not create a nested note"
+  end
+
+  def test_normalize_then_compact_keeps_one_pointer_and_the_original_full_copy
+    full_text = "public header\napi_key=supersecret-1234567890\n#{SECRET}\n" + ("body line\n" * 1_000)
+    normalized = Rubik::Tools::ResultNormalizer.normalize(full_text, tool_name: "probe", store: @store)
+
+    assert normalized.truncated
+    assert_equal 1, normalized.output.scan(Rubik::Tools::FullTextPointer::MARKER).size
+
+    history = [
+      { role: "system", content: "System" },
+      { role: "user", content: "Run analysis" },
+      { role: "assistant", content: "Calling", tool_calls: [{ "id" => "c1", "name" => "probe" }] },
+      { role: "tool", tool_call_id: "c1", content: normalized.output },
+      { role: "assistant", content: "Done" }
+    ]
+    config = { "compaction_strategy" => "prune_tool_results", "tool_result_prune_chars" => 200, "preserve_first_n" => 2, "preserve_last_n" => 1 }
+
+    compacted = Rubik::Prompt::ContextCompactor.compact_history(
+      history, context_limit: 1_000, max_output_tokens: 0, safety_margin: 0, config: config, force: true, store: @store
+    )
+
+    tool_row = compacted.find { |m| m[:role] == "tool" }
+
+    assert tool_row, "the intermediate tool row must survive pruning"
+    assert_equal 1, tool_row[:content].scan(Rubik::Tools::FullTextPointer::MARKER).size, "compaction must not append a second pointer"
+    assert_equal normalized.output, tool_row[:content], "an already-pointered row must be left intact"
+
+    notes = @store.list(type: "note")
+
+    assert_equal 1, notes.size, "compaction must not create a second note"
+    note = @store.get(type: "note", id: notes.first.id)
+
+    assert_equal Rubik::Security::Redactor.redact(full_text), note["body"], "the full copy must be the original redacted text, not the truncated window"
+    refute_includes note["body"], Rubik::Tools::FullTextPointer::MARKER
+  end
+
   def test_attach_swallows_store_failures_and_logs_a_warning
     broken = Object.new
     broken.define_singleton_method(:put) { |**_kwargs| raise "disk exploded" }

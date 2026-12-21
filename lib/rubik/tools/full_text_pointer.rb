@@ -14,16 +14,25 @@ module Rubik
     module FullTextPointer
       ENTITY_TYPE = "note" # reuse Store::TYPES; no new entity type
       TAG = "truncated-full-text"
+      MARKER = "[Rubik] Full text:"
 
       module_function
 
+      # True when text already carries an in-band recovery pointer. A
+      # pointer-bearing body must never be stored as another pointer's "full
+      # copy" — that would nest pointers and orphan the original note.
+      def self.marker?(text)
+        text.to_s.include?(MARKER)
+      end
+
       def attach(store:, full_text:, trunc:, title:)
         return nil unless trunc[:truncated] && store
+        return nil if marker?(full_text)
 
         uri = persist(store, full_text, title)
         return nil unless uri
 
-        "\n[Rubik] Full text: #{uri} — read_file(path: ...) retrieves the full, redacted text."
+        "\n#{MARKER} #{uri} — read_file(path: ...) retrieves the full, redacted text."
       end
 
       def persist(store, full_text, title)

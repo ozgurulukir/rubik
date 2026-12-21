@@ -161,6 +161,11 @@ module Rubik
           # measured the way TokenEstimator measures it (inspect for arrays) so
           # a row carrying a large image/document payload is still reduced.
           content = Rubik::LLM::ContentBlocks.text_of(raw)
+          # A pointer-bearing row already links to the full, redacted copy
+          # persisted by normalize. Re-truncating would append a second,
+          # misleading pointer whose stored body is only the truncated window
+          # (including the first pointer) and orphan the original note.
+          next if Rubik::Tools::FullTextPointer.marker?(content)
           next unless content_size(raw) > max_chars
 
           trunc = Rubik::Tools::Truncator.truncate(content, max_chars: max_chars, strategy: :head_tail)
