@@ -6,6 +6,56 @@ commits, 2026-08-23 → 2026-10-09, see `git log`).
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.21.0] - 2026-12-21
+
+The full-plan minor: `!plan` executes the complete generated plan behind an
+abbreviated display instead of truncating the text it runs, honours every
+output truncation knob, persists plans to `rubik://storage`, and keeps plan
+state intact through continuations and session restore. Truncated tool output
+carries an in-band pointer to a retrievable full copy, and virtual URIs can no
+longer leak into filesystem write paths.
+
+### Added
+
+- **In-band full-text pointer:** truncated output shown to the model carries a
+  pointer to a redacted full copy in `rubik://storage`, retrievable with
+  `read_file` instead of parsing the session JSONL. Wired through
+  `ResultNormalizer` for both orchestrator planes, REPL bang-command echo, and
+  context-compaction pruning (PR #1088). Persistence is best-effort and
+  nil-safe: with no store the output is byte-identical, and failures warn
+  instead of fabricating a URI.
+
+### Changed
+
+- **Plan display and execution:** `!plan` announces the abbreviation before
+  approval and executes the in-memory full text, while the displayed and
+  recorded text stay truncated so the approval contract stays honest
+  (#1083, PR #1085). The bounded display now reads `max_output_lines`,
+  `truncation_strategy`, and `max_output_chars` together (PR #1087); the
+  300-line display bound is documented in the English and Turkish references.
+- **Plan persistence and lifecycle:** generated plans are persisted to
+  `rubik://storage` without writing worktree files, published as `active_loop`,
+  and recorded as one coherent user/assistant pair for approval, cancellation,
+  and failure (PR #1082). Plan mode survives budget continuations and error
+  resumes without republishing tools or re-rendering the default prompt.
+
+### Fixed
+
+- Plan-only state survives `resume!` and session restore; whole-response tool
+  calls in plan mode nudge instead of being shown as a plan, while prose JSON
+  examples stay valid (PRs #1080, #1081).
+- Plan setup failures stay inside the plan error path with a paired history row;
+  tool-free budget continuation, head-tail truncation, and storage-degradation
+  warnings are pinned. Missing providers and LLM errors produce friendly
+  messages instead of escaping command dispatch.
+- The full-text pointer survives context compaction without appending a second
+  pointer or orphaning the original full-copy note.
+- Virtual-URI write paths reject `rubik://` targets; bare keys, drive-relative
+  spellings, and whitespace-prefixed URIs are closed in snapshot recovery and
+  the manager write seam (PR #1078).
+- The E2E pillar-3 synthesis test uses a load-safe 20s preflight deadline
+  instead of the 5s default that timed out under parallel CI load.
+
 ## [0.20.2] - 2026-12-19
 
 The fail-closed patch: catastrophic denials no longer suggest an allowlist or
@@ -2605,7 +2655,8 @@ installation section.
 - Context: serialized index mutations, snapshot-outside-lock reconcile,
   streaming-first truncation.
 
-[Unreleased]: https://github.com/ozgurulukir/rubik/compare/v0.20.2...HEAD
+[Unreleased]: https://github.com/ozgurulukir/rubik/compare/v0.21.0...HEAD
+[0.21.0]: https://github.com/ozgurulukir/rubik/compare/v0.20.2...v0.21.0
 [0.20.2]: https://github.com/ozgurulukir/rubik/compare/v0.20.1...v0.20.2
 [0.20.1]: https://github.com/ozgurulukir/rubik/compare/v0.20.0...v0.20.1
 [0.20.0]: https://github.com/ozgurulukir/rubik/compare/v0.19.0...v0.20.0
