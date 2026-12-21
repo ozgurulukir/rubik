@@ -807,6 +807,7 @@ class TestPlanAndGoal < Minitest::Test
     refute_nil exec_idx, "the approved execution must land in the conversation history"
     assert_operator plan_idx + 1, :<, exec_idx, "the plan pair must precede the execution user row"
     refute_includes contents[plan_idx + 1], "Plan executed", "execution output must not leak into the plan assistant row"
+    refute_includes @output.string, "Display abbreviated", "an untruncated plan must not announce an abbreviated display"
 
     lines = File.readlines(@shell.recorder.session_file).map { |l| JSON.parse(l) }
     refute lines.any? { |e| e["type"] == "repl_command" && e["payload"]["command"].to_s.include?("!plan") },
@@ -978,9 +979,32 @@ class TestPlanAndGoal < Minitest::Test
     assert_includes contents[idx + 1], "HEAD_MARKER"
     assert_includes contents[idx + 1], "TAIL_MARKER"
     refute_includes contents[idx + 1], "m" * 100
+    assert_includes out, "Display abbreviated", "a truncated plan must announce the abbreviated display"
+    assert_includes out, "the full plan will be executed", "the notice must promise full-text execution"
+    assert_includes out, "rubik://storage/truncate-test/plan/", "the notice must offer the recovery URI"
+    assert_includes contents[idx + 1], "Display abbreviated", "the recorded row must carry the truncation notice"
+    assert_includes contents[idx + 1], "rubik://storage/truncate-test/plan/", "the recorded row must carry the recovery URI"
     rows = store.list(type: "plan")
     assert_equal 1, rows.size
     assert_equal full_plan, store.get(type: "plan", id: rows.first.id)["body"], "storage must keep the full plan"
+  end
+
+  def test_approved_truncated_plan_executes_the_full_text
+    @config.set("tools.max_output_chars", 120)
+    full_plan = format("HEAD_MARKER %s TAIL_MARKER", "m" * 400)
+    execution_output = '{"tool": "finish", "args": { "message": "Plan executed" }}'
+    provider = MockScriptProvider.new([full_plan, execution_output])
+    @shell.instance_variable_get(:@llm_registry).register("ollama", provider)
+    @shell.define_singleton_method(:ask_yes_no) { |*, **| "y" }
+
+    @shell.execute_input("!plan Execute full plan")
+
+    contents = @shell.conversation_history.map { |m| m[:content].to_s }
+    exec_row = contents.find { |c| c.start_with?("Execute the following approved plan step by step:") }
+    refute_nil exec_row, "the approved execution must land in the conversation history"
+    assert_includes exec_row, "m" * 100, "execution must use the omitted middle, not the truncated display"
+    assert_includes exec_row, full_plan, "execution must carry the full plan verbatim"
+    refute_includes exec_row, "[Truncated:", "the execution prompt must not carry the display truncation marker"
   end
 
   def test_plan_sets_active_loop_during_generation_and_clears_it_after
@@ -1094,6 +1118,29 @@ class TestPlanAndGoal < Minitest::Test
     assert_includes @output.string, "Executing approved plan", "storage failure must not block approval"
     assert(warnings.any? { |subsystem, message| subsystem == :repl && message.include?("disk full") },
            "the degradation must be logged, not swallowed")
+  end
+
+  def test_truncated_plan_with_failed_persistence_still_executes_full_text
+    @config.set("tools.max_output_chars", 120)
+    full_plan = format("HEAD_MARKER %s TAIL_MARKER", "m" * 400)
+    failing_store = Object.new
+    failing_store.define_singleton_method(:put) { |**| raise "disk full" }
+    @shell.runtime_manager.provide(Rubik::Coeffects::STORAGE_STORE, failing_store)
+    execution_output = '{"tool": "finish", "args": { "message": "Plan executed" }}'
+    provider = MockScriptProvider.new([full_plan, execution_output])
+    @shell.instance_variable_get(:@llm_registry).register("ollama", provider)
+    @shell.define_singleton_method(:ask_yes_no) { |*, **| "y" }
+
+    @shell.execute_input("!plan Execute unpersisted full plan")
+
+    out = @output.string
+    assert_includes out, "Display abbreviated", "a truncated plan must announce the abbreviated display"
+    assert_includes out, "the full plan will be executed", "the notice must promise full-text execution"
+    refute_includes out, "Recovery:", "a failed persist must not advertise a recovery URI"
+    contents = @shell.conversation_history.map { |m| m[:content].to_s }
+    exec_row = contents.find { |c| c.start_with?("Execute the following approved plan step by step:") }
+    refute_nil exec_row, "the approved execution must land in the conversation history"
+    assert_includes exec_row, full_plan, "storage failure must not block full-text execution"
   end
 
   def test_plan_degrades_honestly_when_store_is_unavailable
