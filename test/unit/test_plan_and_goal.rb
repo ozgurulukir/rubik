@@ -1007,6 +1007,61 @@ class TestPlanAndGoal < Minitest::Test
     refute_includes exec_row, "[Truncated:", "the execution prompt must not carry the display truncation marker"
   end
 
+  def test_plan_honors_max_output_lines_when_chars_are_unbounded
+    @config.set("tools.max_output_chars", 100_000)
+    @config.set("tools.max_output_lines", 10)
+    full_plan = (0...24).map { |i| format("LINE_%02d unique step detail", i) }.join("\n")
+    @shell.instance_variable_get(:@llm_registry).register("ollama", MockScriptProvider.new([full_plan]))
+    @shell.define_singleton_method(:ask_yes_no) { |*, **| "y" }
+
+    @shell.execute_input("!plan Bound by lines")
+
+    out = @output.string
+    assert_includes out, "[Truncated:", "a plan over the line limit must announce truncation"
+    assert_includes out, "LINE_00", "head-tail truncation must keep the head lines"
+    assert_includes out, "LINE_23", "head-tail truncation must keep the tail lines"
+    refute_includes out, "LINE_12", "lines beyond the configured window must not be displayed"
+
+    contents = @shell.conversation_history.map { |m| m[:content].to_s }
+    idx = contents.index { |c| c == "plan Bound by lines" }
+    refute_nil idx
+    assert_includes contents[idx + 1], "[Truncated:", "the recorded row must hold the line-truncated text"
+    assert_includes contents[idx + 1], "LINE_00"
+    assert_includes contents[idx + 1], "LINE_23"
+    refute_includes contents[idx + 1], "LINE_12"
+
+    exec_row = contents.find { |c| c.start_with?("Execute the following approved plan step by step:") }
+    refute_nil exec_row, "the approved execution must land in the conversation history"
+    assert_includes exec_row, "LINE_12", "execution must use the full plan, not the line-truncated display"
+    assert_includes exec_row, full_plan, "execution must carry the full plan verbatim"
+    refute_includes exec_row, "[Truncated:", "the execution prompt must not carry the display truncation marker"
+  end
+
+  def test_plan_honors_truncation_strategy_head_only
+    @config.set("tools.max_output_chars", 100_000)
+    @config.set("tools.max_output_lines", 10)
+    @config.set("tools.truncation_strategy", "head_only")
+    lines = (0...24).map { |i| format("LINE_%02d unique step detail", i) }
+    lines[0] = "HEAD_ONLY_MARKER step zero"
+    lines[-1] = "TAIL_ONLY_MARKER step twenty-three"
+    full_plan = lines.join("\n")
+    @shell.instance_variable_get(:@llm_registry).register("ollama", MockScriptProvider.new([full_plan]))
+
+    @shell.execute_input("!plan Bound by strategy")
+
+    out = @output.string
+    assert_includes out, "[Truncated:", "a plan over the line limit must announce truncation"
+    assert_includes out, "HEAD_ONLY_MARKER", "head_only must keep the head marker"
+    refute_includes out, "TAIL_ONLY_MARKER", "head_only must drop the tail marker"
+
+    contents = @shell.conversation_history.map { |m| m[:content].to_s }
+    idx = contents.index { |c| c == "plan Bound by strategy" }
+    refute_nil idx
+    assert_includes contents[idx + 1], "[Truncated:", "the recorded row must hold the truncated text"
+    assert_includes contents[idx + 1], "HEAD_ONLY_MARKER"
+    refute_includes contents[idx + 1], "TAIL_ONLY_MARKER"
+  end
+
   def test_plan_sets_active_loop_during_generation_and_clears_it_after
     provider = ActiveLoopObservingProvider.new(@shell, ["1. Do the thing"])
     @shell.instance_variable_get(:@llm_registry).register("ollama", provider)
