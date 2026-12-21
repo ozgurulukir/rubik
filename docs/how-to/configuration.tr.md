@@ -838,6 +838,43 @@ subagents:
 
 ---
 
+## Kırpılan içerik için satır içi tam metin işaretçisi
+
+Rubik, model veya bir ajan için içeriği kırptığında, gösterilen metin artık tam
+kopyanın satır içinde alınabilmesi için bir işaretçi satırıyla sonlanır:
+
+```text
+[Rubik] Full text: rubik://storage/<project>/note/<id> — read_file(path: ...) retrieves the full, redacted text.
+```
+
+İşaretçi ayrı bir, satır başıyla öneklenmiş satır olarak eklenir; mevcut kırpma
+işareti metni değişmez. Tam kopya, `rubik://storage` içinde bir `note` varlığı
+olarak (mevcut bir varlık tipi, yeni bir tip değil) saklanır ve
+`truncated-full-text` etiketiyle işaretlenir. Kırmızıleme kayıttan önce çalışır:
+ham tool çıktısı kalıcı depoya asla yazılmaz — saklanan kopya kırmızılenmiş
+metindir.
+
+Bu ek en iyi çaba ve nil-güvenlidir. Bir storage deposu bağlı değilse veya kayıt
+başarısız olursa hiçbir işaretçi eklenmez ve `Rubik::Log` üzerinden bir uyarı
+yazılır; kırpılmış çıktı aksi halde değişmez. Başarısızlıkta uydurma bir URI
+üretilmez — hata dürüstçe bildirilir.
+
+Bu işaretçi, her iki orkestratör düzlemindeki (kök ve subagent,
+`ResultNormalizer` aracılığıyla) tool sonuçlarına, REPL geçmişindeki
+bang-komut yankısına ve bağlam sıkıştırması sırasında ayıklanan ara tool
+sonuçlarına uygulanır.
+
+Tam kopyayı şununla alın:
+
+```text
+read_file(path: "rubik://storage/<project>/note/<id>")
+```
+
+veya `!storage` ile. Storage varlıklarının bugün bir TTL'si yoktur, dolayısıyla
+kopya silinene kadar kalır — bu, otomatik temizlik yerine erişilebilirliği
+tercih eden kasıtlı bir ödünleşimdir. Yeni config anahtarı, servis, varlık tipi
+veya hata sınıfı eklenmedi.
+
 ## Proje kimliği
 
 Varsayılan olarak bir projenin depo dizini `<basename>-<digest>` biçimindedir;

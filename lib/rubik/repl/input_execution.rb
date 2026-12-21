@@ -2,8 +2,10 @@
 
 require "stringio"
 require_relative "../log"
+require_relative "../coeffects"
 require_relative "../llm/provider_key"
 require_relative "../tools/fuzzy_matcher"
+require_relative "../tools/full_text_pointer"
 require_relative "tee_io"
 require_relative "../storage/layout"
 require_relative "turn_cancellation"
@@ -116,8 +118,15 @@ module Rubik
               # tool-output contract (the two orchestrator planes); bang-command echo
               # is REPL history capture and stays head_tail, outside the knob's promise.
               trunc = Rubik::Tools::Truncator.truncate(output_text, max_chars: max_chars, strategy: :head_tail)
+              store_ctx = @runtime_manager&.context
+              # Coeffects.get is nil-safe: an unwired context yields nil and the
+              # pointer seam stays a no-op (byte-identical output).
+              store = Rubik::Coeffects.get(store_ctx, Rubik::Coeffects::STORAGE_STORE)
+              pointer = Rubik::Tools::FullTextPointer.attach(
+                store: store, full_text: output_text, trunc: trunc, title: "bang command output: #{parsed.command_name}"
+              )
               @conversation_history << { role: "user", content: clean_raw.delete_prefix("!") } # bangs stay out of LLM history; recorder keeps the literal
-              @conversation_history << { role: "assistant", content: trunc[:truncated] ? trunc[:text] : output_text }
+              @conversation_history << { role: "assistant", content: trunc[:truncated] ? "#{trunc[:text]}#{pointer}" : output_text }
               trim_conversation_window!
             end
           end

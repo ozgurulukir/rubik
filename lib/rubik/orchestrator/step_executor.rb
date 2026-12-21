@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../log"
+require_relative "../coeffects"
 require_relative "finish_message_selector"
 require_relative "auto_apply"
 require_relative "tool_call_id"
@@ -207,7 +208,17 @@ module Rubik
       # Tools::ResultNormalizer (single home for both orchestrator planes).
       def normalize_raw_output(raw_output, tool_name, call_id, dur)
         Rubik::Tools::ResultNormalizer.normalize(raw_output, tool_name: tool_name, call_id: call_id,
-                                                             duration_ms: dur, config: @deps.shell&.config)
+                                                             duration_ms: dur, config: @deps.shell&.config,
+                                                             store: storage_store)
+      end
+
+      # The central store is a coeffect on the runtime context; nil when no
+      # store is wired (the pointer seam then stays a no-op).
+      def storage_store
+        return nil unless @deps.respond_to?(:runtime_manager)
+
+        ctx = @deps.runtime_manager&.context
+        Rubik::Coeffects.get(ctx, Rubik::Coeffects::STORAGE_STORE)
       end
 
       def record_circuit_breaker_result(breaker, tool_name, status)
