@@ -53,7 +53,11 @@ module Rubik
             if res[:ok]
               full_plan_text = res[:output].to_s
               max_chars = Rubik::Storage::Layout.config_get(ctx.config, "tools.max_output_chars", Rubik::Tools::Truncator::DEFAULT_MAX_CHARS)
-              trunc = Rubik::Tools::Truncator.truncate(full_plan_text, max_chars: max_chars, strategy: :head_tail)
+              max_lines = Rubik::Storage::Layout.config_get(ctx.config, "tools.max_output_lines", Rubik::Tools::Truncator::DEFAULT_MAX_LINES)
+              strategy = Rubik::Tools::Truncator.resolve_strategy(
+                Rubik::Storage::Layout.config_get(ctx.config, "tools.truncation_strategy", Rubik::Tools::Truncator::DEFAULT_STRATEGY)
+              )
+              trunc = Rubik::Tools::Truncator.truncate(full_plan_text, max_chars: max_chars, max_lines: max_lines, strategy: strategy)
               # Display stays bounded for readability, but execution uses the
               # full in-memory plan; the user is told about this before approving.
               plan_text = trunc[:text]
