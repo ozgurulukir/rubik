@@ -2,6 +2,7 @@
 
 require_relative "fiber"
 require_relative "../coeffects"
+require_relative "../composition_wiring"
 require_relative "../storage/layout"
 require_relative "service_registration"
 
@@ -37,7 +38,7 @@ module Rubik
         end
       end
 
-      def build_loop(context, shell: nil, config: {})
+      def build_loop(context, shell: nil, config: {}, loop_builder: nil)
         ctx = context.respond_to?(:context) ? context.context : context
         provider = config[:provider] || (ctx.respond_to?(:get) ? Rubik::Coeffects.get(ctx, Rubik::Coeffects::LLM_CLIENT) : nil)
         tool_registry = config[:tool_registry] || (if ctx.respond_to?(:get)
@@ -55,9 +56,9 @@ module Rubik
         max_output_tokens = config[:max_output_tokens] ||
                             Rubik::Storage::Layout.config_get(app_config, "llm.default_max_output_tokens", 4_096).to_i
 
-        require_relative "../orchestrator"
+        builder = loop_builder || ->(**kwargs) { Rubik::CompositionWiring.build_loop(**kwargs) }
 
-        Rubik::Orchestrator::Loop.new(
+        builder.call(
           provider: provider,
           tool_registry: tool_registry,
           max_steps: max_steps,

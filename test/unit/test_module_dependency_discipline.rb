@@ -14,9 +14,9 @@ require "open3"
 # moving the dotted-key read seam to a neutral low-level home
 # (config/reader.rb). Two new guards cover ALL require_relative lines
 # (including method-body requires) on a file-level graph, with a targeted
-# assertion for the platform/layout pair. A separate SCC around
-# runtime/orchestrator/tools is tracked by another PR, so this suite does not
-# yet assert zero cycles globally on the all-lines graph.
+# assertion for the platform/layout pair. Issue #1093 breaks the remaining
+# runtime/orchestrator/tools SCC via injected composition-root factories, so
+# the all-lines graph is now gated at ZERO cycles globally.
 class TestModuleDependencyDiscipline < Minitest::Test
   # Legacy graph uses the original __dir__-relative root; under rake's -Itest
   # loader that path does not exist, so the legacy top-level guard remains a
@@ -49,27 +49,43 @@ class TestModuleDependencyDiscipline < Minitest::Test
     # on the full file-level graph. The platform.rb <-> storage/layout.rb
     # pair must be acyclic; Layout -> Platform is the one allowed direction
     # (project_digest uses Platform.normalize_path) and Platform must never
-    # require Storage::Layout. The only remaining SCC is the separate
-    # 16-file runtime/orchestrator/tools cycle handled by another PR, so we
-    # pin it as the sole known exception instead of a global zero-cycles gate.
+    # require Storage::Layout.
     graph = full_file_require_graph(REAL_LIB_ROOT)
-    pending_scc = [
-      "orchestrator.rb", "orchestrator/loop.rb", "orchestrator/lsp_feedback.rb",
-      "orchestrator/maestro_gate.rb", "orchestrator/step_executor.rb",
-      "orchestrator/subagent/builtin_types.rb", "orchestrator/subagent/scoped_registry.rb",
-      "orchestrator/subagent/supervisor.rb", "orchestrator/subagent/type_registry.rb",
-      "runtime.rb", "runtime/loop_service.rb", "tools/builtins.rb",
-      "tools/builtins/lifecycle.rb", "tools/builtins/synthesis.rb",
-      "tools/builtins/unsynthesize.rb", "tools/catalog.rb"
-    ].sort
-    sccs = detect_sccs(graph)
-    assert_equal [pending_scc], sccs,
-                 "full require graph must have only the pending runtime/orchestrator/tools SCC; " \
-                 "unexpected cycle(s): #{(sccs - [pending_scc]).map { |c| c.join(' -> ') }.join('; ')}"
+    assert_empty detect_sccs(graph),
+                 "full require graph has cycle(s): #{detect_sccs(graph).map { |c| c.join(' -> ') }.join('; ')}"
     refute_includes graph["platform.rb"], "storage/layout.rb",
                     "platform.rb must not require storage/layout (use Rubik::Config.get instead)"
     assert_includes graph["storage/layout.rb"], "platform.rb",
                     "Layout.project_digest keeps its one-way dependency on Platform.normalize_path"
+  end
+
+  def test_full_require_graph_has_zero_cycles
+    # Issue #1093: gate ALL require_relative lines across ALL lib/**/*.rb
+    # (including method-body requires) at zero strongly connected components.
+    sccs = detect_sccs(full_file_require_graph(REAL_LIB_ROOT))
+    assert_empty sccs, "cyclic require_relative component(s) found: #{sccs.map { |c| c.join(' -> ') }.join('; ')}"
+  end
+
+  def test_no_method_body_require_relative_for_core_wiring
+    # Issue #1093: runtime -> orchestrator and tools -> runtime/adapter core
+    # wiring must go through Rubik::CompositionWiring installed by lib/rubik.rb,
+    # not ad-hoc indented require_relative inside methods. Legacy lazy requires
+    # in unrelated subsystems (llm formatters, security, sandbox, ui) are out
+    # of scope; the full-graph SCC guard above covers their acyclicity.
+    core_files = [
+      "runtime.rb", "runtime/loop_service.rb",
+      "tools/builtins/synthesis.rb", "tools/builtins/unsynthesize.rb", "tools/builtins/lifecycle.rb",
+      "tools/catalog.rb", "tools/builtins.rb"
+    ]
+    offenders = []
+    core_files.each do |rel|
+      File.foreach(File.join(REAL_LIB_ROOT, rel)).with_index(1) do |line, idx|
+        next unless line =~ /^\s+require_relative "([^"]+)"/
+
+        offenders << "#{rel}:#{idx}: #{line.strip}"
+      end
+    end
+    assert_empty offenders, "method-body require_relative found in core wiring:\n#{offenders.join("\n")}"
   end
 
   def test_standalone_require_of_platform_and_layout_is_acyclic
@@ -122,9 +138,7 @@ class TestModuleDependencyDiscipline < Minitest::Test
   end
 
   # Repo-relative file-level graph built from ALL require_relative lines,
-  # including indented/method-body requires. Used for targeted acyclicity
-  # assertions; not yet a global zero-cycles gate while the separate
-  # runtime/orchestrator/tools SCC is pending.
+  # including indented/method-body requires. Used for the global zero-cycles gate.
   def full_file_require_graph(lib_root)
     graph = Hash.new { |h, k| h[k] = [] }
     Dir.glob(File.join(lib_root, "**/*.rb")).each do |file|

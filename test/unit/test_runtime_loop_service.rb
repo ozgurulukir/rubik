@@ -185,6 +185,40 @@ class TestRuntimeLoopService < Minitest::Test
     assert_equal "done", res[:output]
   end
 
+  def test_build_loop_accepts_injected_loop_builder
+    provider = create_mock_provider
+    seen = nil
+    sentinel = Object.new
+    builder = lambda do |**kwargs|
+      seen = kwargs
+      sentinel
+    end
+
+    result = Rubik::Runtime::LoopService.build_loop(
+      @ctx,
+      config: { provider: provider, max_steps: 7 },
+      loop_builder: builder
+    )
+
+    assert_same sentinel, result
+    assert_equal provider, seen[:provider]
+    assert_equal 7, seen[:max_steps]
+  end
+
+  def test_build_loop_raises_actionable_error_when_wiring_unconfigured
+    original = Rubik::CompositionWiring.loop_builder
+    Rubik::CompositionWiring.loop_builder = nil
+
+    error = assert_raises(RuntimeError) { Rubik::Runtime::LoopService.build_loop(@ctx) }
+    assert_match(/loop_builder not configured/, error.message)
+
+    sentinel = Object.new
+    result = Rubik::Runtime::LoopService.build_loop(@ctx, loop_builder: ->(**_kwargs) { sentinel })
+    assert_same sentinel, result
+  ensure
+    Rubik::CompositionWiring.loop_builder = original
+  end
+
   def test_hot_swap_rebuilds_loop_with_new_provider
     @manager.provide(:buffer_manager, @buffer_manager)
     @manager.provide(:tool_registry, @tool_registry)

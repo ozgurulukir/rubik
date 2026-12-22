@@ -8,6 +8,7 @@ require_relative "rubik/concurrency"
 require_relative "rubik/uris"
 require_relative "rubik/events"
 require_relative "rubik/config"
+require_relative "rubik/composition_wiring"
 require_relative "rubik/workspace/scratch_root"
 require_relative "rubik/workspace/temp_dir_boundary"
 require_relative "rubik/event_bus"
@@ -39,6 +40,12 @@ require_relative "rubik/kernel/dmesg"
 require_relative "rubik/kernel/dispatcher"
 require_relative "rubik/kernel/unit"
 require_relative "rubik/kernel/init"
+Rubik::CompositionWiring.configure!(
+  loop_builder: ->(**kwargs) { Rubik::Orchestrator::Loop.new(**kwargs) },
+  generic_adapter_factory: lambda { |lang, guard: nil, **options|
+    Rubik::Adapter::GenericAdapter.new(lang, **options, guard: guard)
+  }
+)
 
 module Rubik
   class << self

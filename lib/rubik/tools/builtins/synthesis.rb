@@ -3,12 +3,15 @@
 require "json"
 require "stringio"
 require "timeout"
-require_relative "../../log"
 require_relative "../base"
 require_relative "../output"
 require_relative "../preflight_runner"
-require_relative "../../runtime"
 require_relative "../../llm/provider_key"
+require_relative "../../log"
+require_relative "../../runtime/context"
+require_relative "../../runtime/overlay_storage"
+require_relative "../../runtime/synthesized_command_context"
+require_relative "../../runtime/synthesized_tool_context"
 module Rubik
   module Tools
     class SynthesizeCommandTool < BaseTool
@@ -43,9 +46,7 @@ module Rubik
       end
 
       def execute(args = {})
-        # One canonical spelling for guard checks, persistence, registration, and the dispose inverse (Issue #985: ProviderKey.normalize).
-        clean_name = Rubik::LLM::ProviderKey.normalize(args["name"] || args[:name]).delete_prefix("!")
-        name = clean_name
+        name = Rubik::LLM::ProviderKey.normalize(args["name"] || args[:name]).delete_prefix("!")
         description = (args["description"] || args[:description] || "Custom dynamic command").to_s.strip
         scope = (args["scope"] || args[:scope] || "session").to_s.downcase.to_sym
         code = (args["code"] || args[:code]).to_s.strip
@@ -59,8 +60,8 @@ module Rubik
 
         previous_meta = nil
         if @shell
-          previous_meta = @shell.commands[clean_name]
-          return ToolOutput.error("Cannot overwrite reserved built-in command '!#{clean_name}'") if previous_meta && !previous_meta[:custom]
+          previous_meta = @shell.commands[name]
+          return ToolOutput.error("Cannot overwrite reserved built-in command '!#{name}'") if previous_meta && !previous_meta[:custom]
         end
 
         # 1. Security & Syntax Verification
@@ -135,15 +136,16 @@ module Rubik
             hook = ctx.respond_to?(:on_dispose) ? :on_dispose : :register_disposable
             ctx.send(hook) do
               if previous_meta
-                @shell.register_command(clean_name, description: previous_meta[:description],
-                                                    custom: previous_meta[:custom], audience: previous_meta[:audience],
-                                        &previous_meta[:handler])
+                @shell.register_command(
+                  name, description: previous_meta[:description], custom: previous_meta[:custom], audience: previous_meta[:audience],
+                  &previous_meta[:handler]
+                )
               else
                 @shell.unregister_command(name)
               end
             end
           else
-            Rubik::Log.warn(:tools, "[Synthesize] no runtime context; dispose inverse not registered for '!#{clean_name}'")
+            Rubik::Log.warn(:tools, "[Synthesize] no runtime context; dispose inverse not registered for '!#{name}'")
           end
         end
 
