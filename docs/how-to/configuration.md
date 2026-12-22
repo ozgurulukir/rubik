@@ -508,7 +508,7 @@ lsp:
     typescript: "typescript-language-server --stdio"
     javascript: "typescript-language-server --stdio"
     python: "ruff server"
-    ruby: "typeprof --lsp --stdio"
+    ruby: "ruby-lsp"
     bash: "bash-language-server start"
     crystal: "crystalline"
     gleam: "gleam lsp"

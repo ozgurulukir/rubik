@@ -18,6 +18,16 @@ class TestLSPClient < Minitest::Test
 
     client_py = Rubik::LSP::Client.new("python")
     assert_equal "ruff server", client_py.server_cmd
+
+    client_ruby = Rubik::LSP::Client.new("ruby")
+    assert_equal "ruby-lsp", client_ruby.server_cmd
+    assert_equal "ruby-lsp", client_ruby.binary_name
+    assert_equal ["ruby-lsp"], client_ruby.instance_variable_get(:@server_argv)
+    assert_equal "ruby-lsp", Rubik::LSP::Client::SERVERS["ruby"]
+    assert_equal "ruby-lsp", Rubik::Config::Defaults::DEFAULT_CONFIG["lsp"]["servers"]["ruby"]
+
+    client_typeprof = Rubik::LSP::Client.new("ruby", server_cmd: "typeprof")
+    assert_equal ["typeprof", "--stdio"], client_typeprof.instance_variable_get(:@server_argv)
   end
 
   def test_lsp_client_graceful_handling_when_server_absent

@@ -14,8 +14,8 @@ module Rubik
       # an untrusted repository could auto-spawn its own file (issue #697).
       LSP_CANDIDATES = {
         "ruby" => [
-          "solargraph stdio",
           "ruby-lsp",
+          "solargraph stdio",
           "typeprof --lsp --stdio"
         ],
         "python" => [
