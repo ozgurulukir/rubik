@@ -61,7 +61,7 @@ module Rubik
         # Real Config exposes #home_dir; fallback covers duck-typed configs.
         def home_dir
           config = self[:config]
-          @home_dir ||= config&.home_dir || ENV.fetch("HOME", nil)
+          @home_dir ||= (config.home_dir if config.respond_to?("home_dir")) || ENV.fetch("HOME", nil)
         end
       end
 
@@ -318,8 +318,8 @@ module Rubik
           ENTRIES.reject { |e| e.parts_member == false }.map(&:name)
         end
 
-        # Canonical struct is REPL::Composition::Parts, pinned by tests.
-        def parts_struct = Composition::Parts
+        # Canonical struct is REPL::Composition::Parts; standalone requires derive it from member_names.
+        def parts_struct = defined?(Rubik::REPL::Composition::Parts) ? Rubik::REPL::Composition::Parts : Struct.new(*member_names, keyword_init: true)
 
         def injectable
           ENTRIES.select(&:injectable?)
