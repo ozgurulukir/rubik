@@ -134,6 +134,100 @@ class TestAdapterCustomCmdValidation < Minitest::Test
     refute @runtime_manager.context.has?("linter:ruby")
   end
 
+  # =========================================================================
+  # 4. Public apply_custom_command! API (#1089)
+  # =========================================================================
+
+  def test_apply_custom_command_validates_exactly_once_and_returns_previous_value
+    adapter = Rubik::Adapter::BaseAdapter.new("base", "base_bin")
+    adapter.custom_test_cmd = "rubocop -a"
+    calls = 0
+    adapter.stub :validate_custom_command!, ->(*) { calls += 1 } do
+      previous = adapter.apply_custom_command!(:custom_test_cmd, "rubocop -f", config: { "k" => 1 })
+
+      assert_equal "rubocop -a", previous, "API returns the previous command for rollback"
+      assert_equal 1, calls, "validation must happen exactly once"
+    end
+    assert_equal "rubocop -f", adapter.custom_test_cmd
+    assert_equal({ "k" => 1 }, adapter.config)
+  end
+
+  def test_apply_custom_command_rejects_unknown_field_without_mutation
+    adapter = Rubik::Adapter::BaseAdapter.new("base", "base_bin")
+    adapter.custom_test_cmd = "rubocop -a"
+
+    assert_raises(Rubik::Error) { adapter.apply_custom_command!(:custom_syntax_cmd, "rubocop -f") }
+    assert_equal "rubocop -a", adapter.custom_test_cmd
+  end
+
+  def test_apply_custom_command_rejects_dangerous_cmd_and_keeps_previous_value
+    adapter = Rubik::Adapter::BaseAdapter.new("base", "base_bin")
+    adapter.custom_test_cmd = "rubocop -a"
+    config = { "k" => 1 }
+    adapter.config = config
+
+    assert_raises(Rubik::Security::BlockedWriteError) do
+      adapter.apply_custom_command!(:custom_test_cmd, DANGEROUS_CMD, config: { "other" => 2 })
+    end
+    assert_equal "rubocop -a", adapter.custom_test_cmd
+    assert_same config, adapter.config
+  end
+
+  def test_apply_custom_command_preserves_existing_config
+    adapter = Rubik::Adapter::BaseAdapter.new("base", "base_bin")
+    config = { "k" => 1 }
+    adapter.config = config
+
+    adapter.apply_custom_command!(:custom_format_cmd, "rubocop -a", config: { "other" => 2 })
+
+    assert_same config, adapter.config, "config ||= semantics must be preserved"
+  end
+
+  def test_promotion_apply_calls_public_api_and_rolls_back_on_later_failure
+    adapter = @adapter_registry.get("ruby")
+    adapter.custom_test_cmd = "rubocop -a"
+    calls = 0
+    original = adapter.method(:apply_custom_command!)
+    adapter.define_singleton_method(:apply_custom_command!) do |*args, **kwargs|
+      calls += 1
+      original.call(*args, **kwargs)
+    end
+
+    original_set = @config.method(:set)
+    persistence_failure = lambda do |*args, **kwargs|
+      kwargs[:persist] == :project ? raise("persistence failed") : original_set.call(*args, **kwargs)
+    end
+    @config.stub :set, persistence_failure do
+      result = promote_with_passing_probe(target: "test_runner", proposed: "rubocop -f")
+      assert_includes result, "Persistence failed"
+      assert_includes result, "persistence failed"
+    end
+
+    assert_equal 2, calls, "expected one promotion call and one rollback call through the public API"
+    assert_equal "rubocop -a", adapter.custom_test_cmd
+  end
+
+  def test_rollback_restores_previously_installed_command_without_revalidation
+    adapter = @adapter_registry.get("ruby")
+    adapter.custom_test_cmd = "old runner" # operator-supplied, not classifiable by a fresh guard
+    calls = []
+    original = adapter.method(:apply_custom_command!)
+    adapter.define_singleton_method(:apply_custom_command!) do |*args, **kwargs|
+      calls << kwargs.fetch(:validate, true)
+      original.call(*args, **kwargs)
+    end
+
+    result = @config.stub(:set, lambda { |_key, _value, **options|
+      options[:persist] ? { ok: false, error: "disk full" } : nil
+    }) do
+      promote_with_passing_probe(target: "test_runner", proposed: "ruby -v")
+    end
+
+    assert_includes result, "Persistence failed"
+    assert_equal [true, false], calls, "promotion validates; rollback must not revalidate the old value"
+    assert_equal "old runner", adapter.custom_test_cmd
+  end
+
   private
 
   # Bypass only the pre-flight functional probe; everything downstream (the

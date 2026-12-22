@@ -2,6 +2,7 @@
 
 require "shellwords"
 require_relative "process"
+require_relative "../errors"
 require_relative "../storage/layout"
 require_relative "../platform"
 require_relative "../runtime/discovery"
@@ -141,6 +142,45 @@ module Rubik
         return base if path.nil? || path.to_s.strip.empty?
 
         targeted_test_cmd(base, path.to_s.strip)
+      end
+
+      # Public, validated mutation seam for operator-supplied custom commands.
+      # Lifecycle promotion previously reached into protected
+      # validate_custom_command! and wrote the generated setter from outside;
+      # this method keeps validation and assignment together so an
+      # unvalidated value cannot be installed on the adapter.
+      #
+      # Returns the previous value so callers can register an exact rollback.
+      # Only the two known command fields are accepted — unknown fields are
+      # rejected before validation or mutation.
+      CUSTOM_COMMAND_FIELDS = [:custom_test_cmd, :custom_format_cmd].freeze
+
+      # `validate: false` is reserved for rollback of a value that was
+      # already validated when installed; a blocking rollback must never be
+      # prevented by a re-classification of the old command.
+      def apply_custom_command!(field, cmd, config: nil, validate: true)
+        key = field.to_s.to_sym
+        raise Rubik::Error, "Unknown custom command field: #{field.inspect}" unless CUSTOM_COMMAND_FIELDS.include?(key)
+
+        validate_custom_command!(cmd) if validate
+        old_value = custom_command(key)
+        self.config ||= config if config
+        case key
+        when :custom_test_cmd then self.custom_test_cmd = cmd
+        when :custom_format_cmd then self.custom_format_cmd = cmd
+        end
+        old_value
+      end
+
+      # Explicit readers for the two known fields — callers must not build
+      # setter names from untrusted input.
+      def custom_command(field)
+        key = field.to_s.to_sym
+        case key
+        when :custom_test_cmd then @custom_test_cmd
+        when :custom_format_cmd then @custom_format_cmd
+        else raise Rubik::Error, "Unknown custom command field: #{field.inspect}"
+        end
       end
 
       def targeted_test_cmd(base_cmd, path)
