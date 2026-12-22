@@ -2,7 +2,10 @@
 
 require_relative "../base"
 require_relative "../output"
-require_relative "../../runtime"
+require_relative "../../composition_wiring"
+require_relative "../../runtime/context"
+require_relative "../../runtime/discovery"
+require_relative "../../runtime/diagnostic_engine"
 require_relative "../../runtime/repair_probe"
 require_relative "../../buffer/apply_contract"
 require_relative "../../storage/layout"
@@ -122,7 +125,7 @@ module Rubik
         }
       )
       def initialize(runtime_manager: nil, lsp_manager: nil, adapter_registry: nil, overlay_storage: nil, config: nil, root_dir: Dir.pwd,
-                     guard: nil)
+                     guard: nil, adapter_factory: nil)
         super(DECLARATION)
         @runtime_manager = runtime_manager
         @lsp_manager = lsp_manager
@@ -131,6 +134,7 @@ module Rubik
         @config = config
         @root_dir = File.expand_path(root_dir)
         @guard = guard
+        @adapter_factory = adapter_factory
       end
 
       def execute(args = {})
@@ -300,9 +304,9 @@ module Rubik
                                                                   old_value: old_value, old_config: old_config, state: state))
                 adapter.apply_custom_command!(field, proposed_cmd, config: @config)
               else
-                require_relative "../../adapter/generic" unless defined?(Rubik::Adapter::GenericAdapter)
                 options = target == "test_runner" ? { test_cmd: proposed_cmd } : { format_cmd: proposed_cmd }
-                adapter = Rubik::Adapter::GenericAdapter.new(lang, **options, guard: @guard)
+                factory = @adapter_factory || Rubik::CompositionWiring
+                adapter = factory.build_generic_adapter(lang, guard: @guard, **options)
                 adapter.config = @config
                 promotion_ctx.on_dispose(AdapterUnregisterRollback.new(
                                            adapter_registry: @adapter_registry, lang: lang, adapter: adapter, state: state

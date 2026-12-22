@@ -9,7 +9,8 @@
 
 require_relative "../base"
 require_relative "../output"
-require_relative "../../runtime"
+require_relative "../../runtime/context"
+require_relative "../../runtime/overlay_storage"
 require_relative "../../llm/provider_key"
 
 module Rubik
