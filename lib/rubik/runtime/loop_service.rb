@@ -56,7 +56,7 @@ module Rubik
         max_output_tokens = config[:max_output_tokens] ||
                             Rubik::Storage::Layout.config_get(app_config, "llm.default_max_output_tokens", 4_096).to_i
 
-        builder = loop_builder || Rubik::CompositionWiring.loop_builder || Rubik::CompositionWiring
+        builder = loop_builder || ->(**kwargs) { Rubik::CompositionWiring.build_loop(**kwargs) }
 
         builder.call(
           provider: provider,
