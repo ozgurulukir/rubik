@@ -6,6 +6,39 @@ commits, 2026-08-23 → 2026-10-09, see `git log`).
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.21.1] - 2026-12-22
+
+The load-order patch: standalone requires no longer trip over runtime,
+platform/layout, or composition require cycles, and reflection seams that
+existed only to satisfy test doubles are replaced with explicit wiring.
+Adapter custom command updates go through a validated public API, and the
+dependency-discipline tests now guard both require orders.
+
+### Changed
+
+- **Explicit wiring over reflection:** computed-name reflection in tool dispatch
+  and REPL/orchestrator seams is replaced with explicit dispatch, and the loop
+  builder fallback delegates to `CompositionWiring.build_loop` (PRs #1091,
+  #1093, #1094, #1097). Module dependency discipline tests cover standalone
+  load orders and the full require graph.
+- **Adapter encapsulation:** custom command promotion and rollback use a public
+  validated API with explicit fields, preserving config semantics and exact
+  rollback (#1089, #1090, PR #1095).
+
+### Fixed
+
+- `Scope#home_dir` checks `respond_to?` before calling the reader so configs
+  without it fall back to `HOME`, and `ServiceCatalog.parts_struct` falls back
+  to a catalog-derived `Struct` when `Composition::Parts` is not loaded.
+- `UriReader` requires `Tools::Output` directly so standalone
+  `rubik/storage` loads surface honest `ToolOutput` errors instead of
+  `NameError`; `platform`/`storage/layout` and runtime/tool composition
+  require cycles are broken (PRs #1092, #1093, #1096).
+- The loop builder fallback no longer masks the actionable
+  "loop_builder not configured" error behind `NoMethodError`.
+- Standalone dependency and `UriReader` tests invoke `RbConfig.ruby` with an
+  absolute `-I` so Windows `bundle exec` argv quoting cannot truncate them.
+
 ## [0.21.0] - 2026-12-21
 
 The full-plan minor: `!plan` executes the complete generated plan behind an
@@ -2655,7 +2688,8 @@ installation section.
 - Context: serialized index mutations, snapshot-outside-lock reconcile,
   streaming-first truncation.
 
-[Unreleased]: https://github.com/ozgurulukir/rubik/compare/v0.21.0...HEAD
+[Unreleased]: https://github.com/ozgurulukir/rubik/compare/v0.21.1...HEAD
+[0.21.1]: https://github.com/ozgurulukir/rubik/compare/v0.21.0...v0.21.1
 [0.21.0]: https://github.com/ozgurulukir/rubik/compare/v0.20.2...v0.21.0
 [0.20.2]: https://github.com/ozgurulukir/rubik/compare/v0.20.1...v0.20.2
 [0.20.1]: https://github.com/ozgurulukir/rubik/compare/v0.20.0...v0.20.1
