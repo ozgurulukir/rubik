@@ -13,13 +13,15 @@ module Rubik
 
       DECLARATION = Declaration.new(
         name: "search_symbols", aliases: ["find_symbols", "symbols"],
-        description: "Search function, class, struct definitions and call hierarchies in the AST symbol graph",
+        description: "Search function, class, struct definitions and call hierarchies in the AST symbol graph. " \
+                     "Prefer this over `grep_search`/`read_file` for symbol and code-structure questions.",
         risk: :read, archetypes: [:research, :coder],
         params_schema: {
           type: "object",
           properties: {
-            query: { type: "string", description: "Symbol name or partial name to search" },
-            smart_context: { type: "boolean", description: "Return full smart context with dependencies (optional)" }
+            query: { type: "string", description: "Symbol name or partial name to search; a partial name is ok — " \
+                                                  "disambiguate with a qualified key `Class#method` (or a candidate key from ambiguous results)" },
+            smart_context: { type: "boolean", description: "Return definition body plus dependency/call context (optional)" }
           },
           required: ["query"]
         }
@@ -82,6 +84,7 @@ module Rubik
         name: "get_outline", aliases: ["file_outline", "outline"],
         description: "Get high-level semantic outline (classes, methods, functions, and line ranges) " \
                      "of a source file from the AST without reading entire file content. " \
+                     "Prefer this over `read_file` when only structure (classes/methods/line ranges) is needed. " \
                      "Accepts 'file_path' (or 'path').",
         risk: :read, archetypes: [:research, :coder],
         params_schema: {
@@ -143,7 +146,8 @@ module Rubik
         params_schema: {
           type: "object",
           properties: {
-            symbol_name: { type: "string", description: "Symbol name to find callers/references for" }
+            symbol_name: { type: "string", description: "Symbol name to find callers/references for; " \
+                                                        "use a qualified key `Class#method` for ambiguous names (e.g. \"Calculator#total\")" }
           },
           required: ["symbol_name"]
         }
@@ -195,12 +199,14 @@ module Rubik
       DECLARATION = Declaration.new(
         name: "get_symbol", aliases: ["get_definition", "symbol_info"],
         description: "Get isolated definition, signature, docstring, and body of a specific class or method from the AST. " \
+                     "Prefer this over `grep_search`/`read_file` for a specific definition, signature, or body. " \
                      "Accepts 'symbol_name' (or 'symbol').",
         risk: :read, archetypes: [:research, :coder],
         params_schema: {
           type: "object",
           properties: {
-            symbol_name: { type: "string", description: "Symbol name to retrieve definition for" }
+            symbol_name: { type: "string", description: "Symbol name to retrieve definition for; " \
+                                                        "use a qualified key `Class#method` for ambiguous names (e.g. \"Calculator#total\")" }
           },
           required: ["symbol_name"]
         }

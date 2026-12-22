@@ -35,6 +35,8 @@ module Rubik
                              "modify files or run destructive commands. Central storage entities (goals, plans, memory, " \
                              "wiki, transcripts) are readable via read_file 'rubik://storage/...' URIs — start " \
                              "from 'rubik://storage/index' to discover them. " \
+                             "Prefer the AST tools (`search_symbols`, `get_outline`, `find_references`, `get_symbol`) over `grep_search`/`read_file` " \
+                             "for symbol and code-structure questions; use qualified `Class#method` keys for ambiguous names. " \
                              "Your final message MUST follow this exact 4-part structure: " \
                              "1. Outcome: SUCCESS | INCONCLUSIVE (1-line status), " \
                              "2. Key Locations: Relevant file paths, line ranges, and symbols, " \
@@ -63,6 +65,8 @@ module Rubik
                              "findings (`note`, `plan`, `review`) via the 'storage' tool; never scatter workfiles; " \
                              "surface durable lessons in your report so the maestro can record them via `vakanuvis`; " \
                              "write `memory`/`wiki` via `storage` only when explicitly instructed as a fallback. " \
+                             "Prefer the AST tools (`search_symbols`, `get_outline`, `find_references`, `get_symbol`) over `grep_search`/`read_file` " \
+                             "for symbol/structure questions, with qualified `Class#method` keys when ambiguous. " \
                              "Your final message MUST follow this exact 4-part structure: " \
                              "1. Outcome: SUCCESS | FAILED | BLOCKED (1-line status), " \
                              "2. Changes: Modified or created files and what changed in each, " \

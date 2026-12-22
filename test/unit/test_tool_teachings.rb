@@ -113,6 +113,28 @@ class TestToolTeachings < Minitest::Test
     assert_includes declared_props, "replacement_content"
   end
 
+  def test_ast_tool_teachings_name_their_schema_parameters
+    expectations = {
+      "search_symbols" => ["`query`", "`smart_context`"],
+      "get_outline" => ["`file_path`"],
+      "find_references" => ["`symbol_name`"],
+      "get_symbol" => ["`symbol_name`"]
+    }
+    expectations.each do |tool_name, params|
+      teaching = Rubik::Prompt::ToolTeachings.teaching_for(tool_name)
+      refute_nil teaching, "missing teaching for '#{tool_name}'"
+      params.each do |param|
+        assert_includes teaching, param, "#{tool_name} teaching must name schema param #{param}"
+      end
+    end
+    ["search_symbols", "find_references", "get_symbol"].each do |tool_name|
+      teaching = Rubik::Prompt::ToolTeachings.teaching_for(tool_name)
+      assert_includes teaching, "Class#method", "#{tool_name} teaching must mention the qualified `Class#method` key"
+    end
+    assert_includes Rubik::Prompt::ToolTeachings.teaching_for("search_symbols"), "[Warming:",
+                    "search_symbols teaching must label partial warmup results"
+  end
+
   def test_synthesize_tool_teaching_and_schema_explain_params_schema_for_parameterized_and_no_arg_tools
     teaching = Rubik::Prompt::ToolTeachings.teaching_for("synthesize_tool")
     schema = Rubik::Tools::SynthesizeToolTool::DECLARATION.params_schema

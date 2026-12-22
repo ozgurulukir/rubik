@@ -70,6 +70,18 @@ class TestSubagentTypeRegistry < Minitest::Test
     assert @registry.get("research").system_prompt.include?("Codebase Research Subagent")
   end
 
+  def test_builtin_research_and_coder_prompts_name_the_ast_tools
+    ["research", "coder"].each do |name|
+      prompt_text = @registry.get(name).system_prompt
+      ["search_symbols", "get_outline", "find_references", "get_symbol"].each do |tool_name|
+        assert_includes prompt_text, tool_name, "#{name} system_prompt must name the #{tool_name} AST tool"
+      end
+      assert_includes prompt_text, "Class#method", "#{name} system_prompt must teach qualified Class#method keys"
+    end
+    assert_includes @registry.get("research").system_prompt, "Codebase Research Subagent"
+    assert_includes @registry.get("research").system_prompt, "ask the maestro with the ask_question tool"
+  end
+
   def test_direct_type_definition_registration_validates_contract_and_rejects_untrusted_filter
     invalid = Rubik::Orchestrator::Subagent::TypeDefinition.new(
       name: "direct_invalid", description: "Invalid direct profile", system_prompt: "Do not register.",

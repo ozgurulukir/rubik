@@ -285,6 +285,7 @@ module Rubik
         services = Rubik::Prompt::Services.from_shell(@shell,
                                                       skills_index: Rubik::Coeffects.get(@runtime_manager&.context, Rubik::Coeffects::SKILL_MANAGER)&.prompt_index,
                                                       type_registry: resolve_type_registry,
+                                                      ast_graph: Rubik::Coeffects.get(@runtime_manager&.context, Rubik::Coeffects::AST_GRAPH),
                                                       context_limit: @context_limit,
                                                       max_output_tokens: @max_output_tokens,
                                                       root_dir: @root_dir,
@@ -304,7 +305,23 @@ module Rubik
         dirty = @buffer_manager.dirty_files if @buffer_manager.respond_to?(:dirty_files)
         dirty = dirty.is_a?(Hash) ? dirty.keys : Array(dirty)
         lsp_diags = @lsp_manager.respond_to?(:all_diagnostics) ? @lsp_manager.all_diagnostics.size : 0
-        [tools, skills, subagents, dirty, lsp_diags].hash
+        ast_fp = nil
+        begin
+          graph = Rubik::Coeffects.get(@runtime_manager&.context, Rubik::Coeffects::AST_GRAPH)
+          if graph
+            status = graph.respond_to?(:warmup_status) ? graph.warmup_status : nil
+            syms = graph.respond_to?(:symbols) ? graph.symbols : nil
+            size = syms.respond_to?(:size) ? syms.size : nil
+            ast_fp = if status.is_a?(Hash)
+                       [status[:state] || status["state"], size, status[:indexed] || status["indexed"], status[:total] || status["total"]]
+                     else
+                       [nil, size, nil, nil]
+                     end
+          end
+        rescue StandardError
+          ast_fp = nil
+        end
+        [tools, skills, subagents, dirty, lsp_diags, ast_fp].hash
       end
 
       # Updates @history[0] in-place when tools, skills, subagents, dirty files

@@ -64,7 +64,14 @@ module Rubik
           "cleanup with `prune_context(action: 'prune', reason: '...')`: it queues an LLM-proposed, " \
           "harness-validated keep/drop/summarize plan that applies at the NEXT turn boundary — the call returns " \
           "a deterministic receipt and never blocks. Goal/task statements, decisions and recent context are " \
-          "always preserved; deterministic compaction remains the emergency safety net."
+          "always preserved; deterministic compaction remains the emergency safety net.",
+        "search_symbols" => "Prefer `search_symbols` over `grep_search`/`read_file` for symbol/structure questions: pass `query` (partial ok; qualified " \
+                            "`Class#method` disambiguates), optionally `smart_context` for body plus deps/call context; warmup results may be partial (`[Warming: ...]`).",
+        "get_outline" => "Prefer `get_outline` over `read_file` when only structure is needed: pass `file_path` for classes/methods/line ranges without reading the whole file.",
+        "find_references" => "Prefer `find_references` over `grep_search` for call sites/callers: pass `symbol_name`, " \
+                             "using a qualified `Class#method` key when ambiguous (e.g. `Calculator#total`).",
+        "get_symbol" => "Prefer `get_symbol` over `grep_search`/`read_file` for a specific definition: pass `symbol_name` " \
+                        "(qualified `Class#method` when ambiguous) for signature/body."
       }.freeze
 
       module_function
