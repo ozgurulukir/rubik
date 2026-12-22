@@ -6,8 +6,8 @@ require "securerandom"
 
 # Issue #583: two long-standing LSP contract gaps.
 #
-# 1. Pull diagnostics. Servers advertising `diagnosticProvider` (typeprof —
-#    the DEFAULT ruby server — or ruby-lsp) never push
+# 1. Pull diagnostics. Servers advertising `diagnosticProvider` (ruby-lsp —
+#    the DEFAULT ruby server — or typeprof as a fallback) never push
 #    textDocument/publishDiagnostics; the client must send an explicit
 #    textDocument/diagnostic request after didOpen/didChange or every
 #    snapshot stays :pending forever.

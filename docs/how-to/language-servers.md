@@ -33,7 +33,7 @@ lsp:
   auto_start: true         # start a server in the background when its file type is touched
   auto_diagnostics: true   # feed compiler/linter errors back to the model right after write_file
   servers:                 # language -> launch command (override any entry)
-    ruby: "typeprof --lsp --stdio"
+    ruby: "ruby-lsp"
     python: "ruff server"
     go: "gopls"
 ```
@@ -57,7 +57,7 @@ Default server commands (`lsp.servers`):
 | `zig`                 | `zls`                                  |
 | `c`, `cpp`            | `clangd`                               |
 | `python`              | `ruff server`                          |
-| `ruby`                | `typeprof --lsp --stdio`               |
+| `ruby`                | `ruby-lsp`                             |
 | `typescript`, `javascript` | `typescript-language-server --stdio` |
 | `bash`                | `bash-language-server start`           |
 | `crystal`             | `crystalline`                          |
@@ -67,8 +67,9 @@ Default server commands (`lsp.servers`):
 Note: if a `lsp.servers.<lang>` key is absent, the hard-coded fallback in
 `Rubik::LSP::Client::SERVERS` is used (differs only for `python`: `pylsp`), and
 a third fallback probes well-known alternates (`Runtime::Discovery::
-LSP_CANDIDATES`), e.g. Ruby: `solargraph stdio`, `ruby-lsp`, `typeprof`;
-Python: `pyright-langserver --stdio`, `pylsp`, `jedi-language-server`.
+LSP_CANDIDATES`), e.g. Ruby: `ruby-lsp`, `solargraph stdio`,
+`typeprof --lsp --stdio`; Python: `pyright-langserver --stdio`, `pylsp`,
+`jedi-language-server`.
 
 Use a structured value when an executable or argument contains spaces or
 literal shell metacharacters:
@@ -100,7 +101,7 @@ Install commands are generic examples — use your platform's package manager
 - **zig**: install `zls` from your package manager or build from source
 - **c / cpp**: `clangd` ships with LLVM/clang (e.g. `scoop install llvm`)
 - **python**: `pip install ruff` (alternates: `npm install -g pyright`, `pip install python-lsp-server`)
-- **ruby**: `gem install typeprof` (alternates: `gem install solargraph` or `gem install ruby-lsp`)
+- **ruby**: `gem install ruby-lsp` (alternates: `gem install typeprof` or `gem install solargraph`)
 - **typescript / javascript**: `npm install -g typescript-language-server typescript`
 - **bash**: `npm install -g bash-language-server`
 - **crystal**: `crystalline` — grab a release binary or use your package manager

@@ -96,7 +96,7 @@ module Rubik
           "feedback_timeout" => 0.5,
           "servers" => {
             "go" => "gopls", "rust" => "rust-analyzer", "zig" => "zls", "c" => "clangd", "cpp" => "clangd",
-            "vue" => "vue-language-server --stdio", "python" => "ruff server", "ruby" => "typeprof --lsp --stdio",
+            "vue" => "vue-language-server --stdio", "python" => "ruff server", "ruby" => "ruby-lsp",
             "typescript" => "typescript-language-server --stdio", "javascript" => "typescript-language-server --stdio",
             "bash" => "bash-language-server start", "crystal" => "crystalline", "gleam" => "gleam lsp"
           }

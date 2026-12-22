@@ -24,7 +24,7 @@ module Rubik
         "c" => "clangd",
         "cpp" => "clangd",
         "python" => "ruff server",
-        "ruby" => "typeprof --lsp --stdio",
+        "ruby" => "ruby-lsp",
         "typescript" => "typescript-language-server --stdio",
         "javascript" => "typescript-language-server --stdio",
         "bash" => "bash-language-server start",
@@ -375,8 +375,8 @@ module Rubik
       private
 
       # ---- Pull diagnostics (issue #583). Servers that advertise
-      # ---- `diagnosticProvider` (e.g. typeprof, the DEFAULT ruby server,
-      # ---- with ruby-lsp the configured fallback) never push
+      # ---- `diagnosticProvider` (e.g. ruby-lsp, the DEFAULT ruby server,
+      # ---- or typeprof as a fallback) never push
       # ---- publishDiagnostics; without an explicit textDocument/diagnostic
       # ---- request the document stays :pending forever and every
       # ---- diagnostics surface reports nothing. Pulls ride the
@@ -697,8 +697,9 @@ module Rubik
       # Spec 3.17: Full sync (kind 1) replaces the whole document with a
       # range-less change event. Incremental sync (kind 2) REQUIRES a range —
       # a range-less event is invalid there, and servers that honor the spec
-      # (e.g. typeprof, the default ruby server) drop or misapply it. For
-      # incremental servers we send ONE edit spanning the entire OLD document,
+      # (e.g. ruby-lsp, the default ruby server, or typeprof as a fallback)
+      # drop or misapply it. For incremental servers we send ONE edit spanning
+      # the entire OLD document,
       # which is semantically a full replacement but structurally spec-valid.
       # Character offsets are UTF-16 code units per the LSP spec.
       def build_content_changes(old_content, new_content)

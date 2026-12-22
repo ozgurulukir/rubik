@@ -36,7 +36,7 @@ lsp:
   auto_start: true         # start a server in the background when its file type is touched
   auto_diagnostics: true   # feed compiler/linter errors back to the model right after write_file
   servers:                 # language -> launch command (override any entry)
-    ruby: "typeprof --lsp --stdio"
+    ruby: "ruby-lsp"
     python: "ruff server"
     go: "gopls"
 ```
@@ -61,7 +61,7 @@ Varsayılan sunucu komutları (`lsp.servers`):
 | `zig`                      | `zls`                                |
 | `c`, `cpp`                 | `clangd`                             |
 | `python`                   | `ruff server`                        |
-| `ruby`                     | `typeprof --lsp --stdio`             |
+| `ruby`                     | `ruby-lsp`                           |
 | `typescript`, `javascript` | `typescript-language-server --stdio` |
 | `bash`                     | `bash-language-server start`         |
 | `crystal`                  | `crystalline`                        |
@@ -71,9 +71,9 @@ Varsayılan sunucu komutları (`lsp.servers`):
 Not: `lsp.servers.<lang>` anahtarı yoksa `Rubik::LSP::Client::SERVERS` içindeki
 sabit kodlanmış (hard-coded) yedek kullanılır (yalnızca `python` için
 farklıdır: `pylsp`); üçüncü yedek ise bilinen alternatifleri yoklar
-(`Runtime::Discovery::LSP_CANDIDATES`), örn. Ruby: `solargraph stdio`,
-`ruby-lsp`, `typeprof`; Python: `pyright-langserver --stdio`, `pylsp`,
-`jedi-language-server`.
+(`Runtime::Discovery::LSP_CANDIDATES`), örn. Ruby: `ruby-lsp`,
+`solargraph stdio`, `typeprof --lsp --stdio`; Python: `pyright-langserver --stdio`,
+`pylsp`, `jedi-language-server`.
 
 Çalıştırılabilir dosya veya argüman boşluk ya da kabuk metakarakterleri
 içeriyorsa yapılandırılmış değer kullanın:
@@ -106,7 +106,7 @@ kullanın (scoop, brew, apt, cargo, gem, npm, pip). Sunucu ikili dosyasının
 - **zig**: `zls`'i paket yöneticinizden kurun veya kaynaktan derleyin
 - **c / cpp**: `clangd`, LLVM/clang ile birlikte gelir (örn. `scoop install llvm`)
 - **python**: `pip install ruff` (alternatifler: `npm install -g pyright`, `pip install python-lsp-server`)
-- **ruby**: `gem install typeprof` (alternatifler: `gem install solargraph` veya `gem install ruby-lsp`)
+- **ruby**: `gem install ruby-lsp` (alternatifler: `gem install typeprof` veya `gem install solargraph`)
 - **typescript / javascript**: `npm install -g typescript-language-server typescript`
 - **bash**: `npm install -g bash-language-server`
 - **crystal**: `crystalline` — bir sürüm ikili dosyasını indirin veya paket yöneticinizi kullanın

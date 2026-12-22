@@ -94,8 +94,9 @@ class TestLspIssues245251Regressions < Minitest::Test
       assert_equal 1, changes.size
       # Issue #583: spec 3.17 — Incremental sync (kind 2) REQUIRES a range;
       # a range-less event is invalid there and gets dropped by spec-strict
-      # servers (e.g. typeprof, the default ruby server). Full sync (kind 1)
-      # keeps the range-less whole-document form. Both are now asserted per
+      # servers (e.g. ruby-lsp, the default ruby server, or typeprof as a
+      # fallback). Full sync (kind 1) keeps the range-less whole-document form.
+      # Both are now asserted per
       # kind instead of sharing one (formerly bug-encoding) expectation.
       if kind == 2
         edit = changes.first.dig("params", "contentChanges").first
