@@ -324,8 +324,13 @@ module Rubik
         resolved_cmd = resolve_command_alias(base_cmd)
 
         if REDIRECT_MAP.key?(resolved_cmd)
+          ast_note = if ["symbols", "outline", "refs", "ast"].include?(resolved_cmd)
+                       " Native AST tools serve cached/partial results during index warmup (labeled '[Warming: ...]') instead of failing."
+                     else
+                       ""
+                     end
           return ToolOutput.error("Notice: Please use native tool '#{REDIRECT_MAP[resolved_cmd]}' directly instead of exec_repl_command('#{cmd}'). " \
-                                  "REPL commands are not suitable for autonomous tool invocation for this action.")
+                                  "REPL commands are not suitable for autonomous tool invocation for this action.#{ast_note}")
         end
 
         if SESSION_CONTROL_COMMANDS.include?(resolved_cmd)

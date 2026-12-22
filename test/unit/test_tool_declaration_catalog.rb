@@ -18,9 +18,9 @@ class TestToolDeclarationCatalog < Minitest::Test
   # type_registry.rb CODER_TOOLS; coder gained the execution toolbelt
   # (run_command, manage_task) with the maestro-consistency plan 2026-10-02.
   CODER_PARITY = [
-    "apply_buffer", "ask_question", "git_status", "grep_search", "list_files", "lsp_diagnostics",
-    "manage_task", "read_file", "replace_file_content", "run_command", "run_tests",
-    "storage", "write_file"
+    "apply_buffer", "ask_question", "find_references", "get_outline", "get_symbol", "git_status", "grep_search",
+    "list_files", "lsp_diagnostics", "manage_task", "read_file", "replace_file_content", "run_command", "run_tests",
+    "search_symbols", "storage", "write_file"
   ].freeze
 
   # type_registry.rb SUBAGENT_SPAWN_TOOLS + define_custom write-deny, 2026-10-01
@@ -70,6 +70,13 @@ class TestToolDeclarationCatalog < Minitest::Test
 
   def test_coder_tool_set_derives_from_archetype_declarations
     assert_equal CODER_PARITY, Rubik::Tools::Catalog.coder_tools
+  end
+
+  def test_coder_tool_set_includes_all_four_ast_tools
+    coder_tools = Rubik::Tools::Catalog.coder_tools
+    ["search_symbols", "get_outline", "find_references", "get_symbol"].each do |name|
+      assert_includes coder_tools, name
+    end
   end
 
   def test_spawn_tool_set_and_custom_write_grant_set_derive_from_declarations

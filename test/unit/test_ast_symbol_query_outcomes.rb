@@ -181,7 +181,7 @@ class TestASTSymbolQueryOutcomes < Minitest::Test
     assert_includes partial_output, "Known"
   end
 
-  def test_symbol_tools_report_index_warming_with_progress
+  def test_symbol_tools_error_on_empty_graph_while_warming
     token = @graph.begin_warmup(total: 5)
     @graph.update_warmup(token, indexed: 2, total: 5)
 
@@ -198,6 +198,64 @@ class TestASTSymbolQueryOutcomes < Minitest::Test
       assert_includes output, "AST index warming"
       assert_includes output, "2/5"
     end
+  ensure
+    @graph.finish_warmup(token) if token
+  end
+
+  def test_symbol_tools_serve_cached_results_with_warming_notice_while_warming
+    path = write_file("warm.rb", "def warm_render; end\ndef warm_caller; warm_render; end\ndef warm_uncalled; end\n")
+    @graph.index_file(path)
+
+    token = @graph.begin_warmup(total: 5)
+    @graph.update_warmup(token, indexed: 2, total: 5)
+
+    search = Rubik::Tools::SearchSymbolsTool.new(@graph).execute(query: "warm_render")
+    refute search.error? if search.respond_to?(:error?)
+    assert_includes search, "warm_render"
+    assert_includes search, "[Warming: 2/5 files indexed"
+
+    outline = Rubik::Tools::GetOutlineTool.new(@graph).execute(file_path: path)
+    refute outline.error? if outline.respond_to?(:error?)
+    assert_includes outline, "warm_render"
+    assert_includes outline, "[Warming: 2/5 files indexed"
+
+    references = Rubik::Tools::FindReferencesTool.new(@graph).execute(symbol_name: "warm_render")
+    refute references.error? if references.respond_to?(:error?)
+    assert_includes references, "warm_caller"
+    assert_includes references, "[Warming: 2/5 files indexed"
+
+    definition = Rubik::Tools::GetSymbolTool.new(@graph).execute(symbol_name: "warm_render")
+    refute definition.error? if definition.respond_to?(:error?)
+    assert_includes definition, "Symbol: warm_render"
+    assert_includes definition, "[Warming: 2/5 files indexed"
+
+    missing = Rubik::Tools::SearchSymbolsTool.new(@graph).execute(query: "does_not_exist_xyz")
+    assert missing.error?
+    assert_includes missing, "[Warming:"
+
+    uncalled = Rubik::Tools::FindReferencesTool.new(@graph).execute(symbol_name: "warm_uncalled")
+    assert_includes uncalled, "No references"
+    assert_includes uncalled, "[Warming:"
+
+    @graph.finish_warmup(token)
+    token = nil
+    after = Rubik::Tools::SearchSymbolsTool.new(@graph).execute(query: "warm_render")
+    refute_includes after, "[Warming:"
+  ensure
+    @graph.finish_warmup(token) if token
+  end
+
+  def test_symbol_tools_error_when_warmup_failed
+    path = write_file("failed_warmup.rb", "def failed_warm_render; end\n")
+    @graph.index_file(path)
+
+    token = @graph.begin_warmup(total: 5)
+    @graph.update_warmup(token, indexed: 2, total: 5)
+    @graph.finish_warmup(token, state: :failed)
+
+    output = Rubik::Tools::SearchSymbolsTool.new(@graph).execute(query: "failed_warm_render")
+    assert output.error?
+    assert_includes output, "warmup failed"
   ensure
     @graph.finish_warmup(token) if token
   end

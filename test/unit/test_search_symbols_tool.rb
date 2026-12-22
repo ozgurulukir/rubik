@@ -17,7 +17,7 @@ class TestSearchSymbolsTool < Minitest::Test
     assert_equal "search_symbols", tool.declaration.name
     assert_equal ["find_symbols", "symbols"], tool.declaration.aliases
     assert_equal :read, tool.declaration.risk
-    assert_equal [:research], tool.declaration.archetypes
+    assert_equal [:research, :coder], tool.declaration.archetypes
     assert_equal [Rubik::Coeffects::AST_GRAPH], Rubik::Tools::SearchSymbolsTool::REQUIRES
 
     schema = tool.declaration.params_schema
