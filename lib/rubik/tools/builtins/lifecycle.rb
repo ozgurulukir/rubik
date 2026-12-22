@@ -291,15 +291,14 @@ module Rubik
               adapter = @adapter_registry.get(lang)
               if adapter
                 field = target == "test_runner" ? :custom_test_cmd : :custom_format_cmd
-                old_value = adapter.public_send(field)
                 old_config = adapter.config
+                old_value = adapter.custom_command(field)
+                # The public API validates exactly once before mutating. The
+                # rollback is registered first so any later failure in this
+                # phase restores the previous command and config.
                 promotion_ctx.on_dispose(AdapterFieldRollback.new(adapter: adapter, field: field,
                                                                   old_value: old_value, old_config: old_config, state: state))
-                # Execution-time gate (TOCTOU closure): the probe ran once but the
-                # sink is unguarded; failure raises into the rescue below.
-                adapter.send(:validate_custom_command!, proposed_cmd)
-                adapter.config ||= @config
-                adapter.public_send("#{field}=", proposed_cmd)
+                adapter.apply_custom_command!(field, proposed_cmd, config: @config)
               else
                 require_relative "../../adapter/generic" unless defined?(Rubik::Adapter::GenericAdapter)
                 options = target == "test_runner" ? { test_cmd: proposed_cmd } : { format_cmd: proposed_cmd }

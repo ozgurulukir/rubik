@@ -85,7 +85,11 @@ module Rubik
         def call
           return if state.released
 
-          adapter.public_send("#{field}=", old_value)
+          # Same public seam as promotion: no computed setter names and no
+          # protected-method reach-through. The old value was validated when
+          # it was installed; rollback must not be blocked by re-classifying
+          # it under a possibly different guard state.
+          adapter.apply_custom_command!(field, old_value, validate: false)
           adapter.config = old_config
         end
       end

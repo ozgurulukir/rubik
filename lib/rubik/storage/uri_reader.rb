@@ -6,6 +6,7 @@ require_relative "render"
 require_relative "../coeffects"
 require_relative "../uris"
 require_relative "../tools/fuzzy_matcher"
+require_relative "../tools/output"
 # Store id'lerinin tip kesimi kronikçinin gramer evinden (SSOT):
 # uri_reader depolama düzleminde yaşadığı için vocabulary'yi tüketebilir
 # (öncül: store.rb da storage-plane kelime hazinesini kullanır).
@@ -15,8 +16,10 @@ module Rubik
   module Storage
     # rubik://storage URI çözümleyicisi — read_file (files.rb) rotası satır
     # sınırı yüzünden buraya delege edilir. String (başarı) ya da ToolOutput
-    # (dürüst hata) döndürür; ToolOutput require edilmez: çağıran tools
-    # katmanı (builtins barrel) onu her zaman daha önce yüklemiştir.
+    # (dürüst hata) döndürür. ToolOutput burada doğrudan require edilir:
+    # storage katmanı tek başına yüklendiğinde de hata dönüşü NameError
+    # olmadan çalışmalıdır (burada bir require döngüsü oluşmaz; output.rb
+    # bağımlılıksızdır).
     #
     #   rubik://storage/index[.json]                  — merkezi indeks
     #   rubik://storage/<project>[.json]              — proje özeti
