@@ -58,11 +58,10 @@ module Rubik
           raise KeyError, "ServiceCatalog: :#{name} is not constructed yet — ordered later in the catalog (or missing)"
         end
 
-        # instance_variable_get (not the home_dir reader) is kept verbatim
-        # from the pre-catalog Shell#initialize: it tolerates duck-typed
-        # configs without the reader.
+        # Real Config exposes #home_dir; fallback covers duck-typed configs.
         def home_dir
-          @home_dir ||= self[:config]&.instance_variable_get(:@home_dir) || ENV.fetch("HOME", nil)
+          config = self[:config]
+          @home_dir ||= (config.home_dir if config.respond_to?("home_dir")) || ENV.fetch("HOME", nil)
         end
       end
 
@@ -319,9 +318,8 @@ module Rubik
           ENTRIES.reject { |e| e.parts_member == false }.map(&:name)
         end
 
-        def parts_struct
-          Struct.new(*member_names, keyword_init: true)
-        end
+        # Canonical struct is REPL::Composition::Parts; standalone requires derive it from member_names.
+        def parts_struct = defined?(Rubik::REPL::Composition::Parts) ? Rubik::REPL::Composition::Parts : Struct.new(*member_names, keyword_init: true)
 
         def injectable
           ENTRIES.select(&:injectable?)
@@ -344,9 +342,7 @@ module Rubik
           injectable.find { |e| e.name == :buffer_manager }&.after_inject&.call(values, parts, true) if injected_buffer
         end
 
-        # The construction fold: overrides (config, event_bus, buffer_manager,
-        # snapshot_store kwargs) adopt their entry verbatim; everything else
-        # runs its builder. after_build hooks run per-entry (config.event_bus).
+        # Construction fold: overrides adopt their entry; run after_build / after_inject.
         def build(scope)
           ENTRIES.each do |entry|
             next if entry.parts_member == false
@@ -358,17 +354,23 @@ module Rubik
           scope.built
         end
 
-        # Wire provide rows, in catalog order. Order is inert at wire time:
-        # zero registered fibers until phase 4 (register_runtime_services)
-        # and phase 3 (load_plugins) — every reconcile_all inside
-        # Manager#provide iterates an empty fiber map.
+        WIRE_READERS = { # explicit shell readers for :ivar provide rows; nil reads parts
+          config: :config, event_bus: :event_bus, guard: :guard, buffer_manager: :buffer_manager,
+          snapshot_store: :snapshot_store, lsp_manager: :lsp_manager, mcp_manager: :mcp_manager,
+          skill_manager: :skill_manager, sandbox_runner: :sandbox_runner, adapter_registry: :adapter_registry,
+          plugin_manager: nil, plugin_storage: nil, task_manager: :task_manager,
+          subagent_supervisor: :subagent_supervisor, router: :router, dmesg: :dmesg, dispatcher: :dispatcher, init: :init
+        }.freeze
+
         def wire_rows(shell, parts)
           provided.to_h do |entry|
-            [entry.provide, case entry.provide_from
-                            when :ivar  then shell.instance_variable_get(:"@#{entry.name}")
-                            when :parts then parts.respond_to?(entry.name) ? parts[entry.name] : nil
-                            when :self  then shell
-                            end]
+            value = case entry.provide_from
+                    when :ivar
+                      (r = WIRE_READERS.fetch(entry.name)) ? shell.public_send(r) : parts[entry.name]
+                    when :parts then parts.respond_to?(entry.name) ? parts[entry.name] : nil
+                    when :self  then shell
+                    end
+            [entry.provide, value]
           end
         end
       end

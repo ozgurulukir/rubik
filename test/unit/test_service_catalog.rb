@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "open3"
+require "rbconfig"
 require_relative "../test_helper"
 
 # Candidate 05: the ServiceCatalog guard lock. The catalog is the single
@@ -31,7 +33,8 @@ class TestServiceCatalog < Minitest::Test
     assert_equal EXPECTED_MEMBER_NAMES, CATALOG.member_names
   end
 
-  def test_parts_struct_members_derive_from_the_catalog
+  def test_parts_struct_members_match_the_catalog_ssot
+    assert_equal CATALOG.member_names, Rubik::REPL::Composition::Parts.members
     assert_equal EXPECTED_MEMBER_NAMES, Rubik::REPL::Composition::Parts.members
   end
 
@@ -137,6 +140,30 @@ class TestServiceCatalog < Minitest::Test
 
     assert_same injected, scope.override_for(:guard)
     assert_nil scope.override_for(:buffer_manager)
+  end
+
+  def test_scope_home_dir_falls_back_for_duck_typed_config_without_reader
+    duck_config = Object.new
+    duck_config.instance_variable_set(:@home_dir, "/should-not-be-read")
+    scope = CATALOG::Scope.new(root_dir: @temp_dir, overrides: { config: duck_config })
+
+    assert_equal ENV.fetch("HOME", nil), scope.home_dir
+  end
+
+  def test_scope_home_dir_uses_config_reader_when_available
+    config_with_reader = Struct.new(:home_dir).new("/custom/home")
+    scope = CATALOG::Scope.new(root_dir: @temp_dir, overrides: { config: config_with_reader })
+
+    assert_equal "/custom/home", scope.home_dir
+  end
+
+  def test_parts_struct_works_when_service_catalog_is_required_standalone
+    lib_dir = File.expand_path("../../lib", __dir__)
+    script = 'require "rubik/repl/service_catalog"; print Rubik::REPL::ServiceCatalog.parts_struct.members.join(",")'
+    stdout, stderr, status = Open3.capture3(RbConfig.ruby, "-I", lib_dir, "-e", script)
+
+    assert_predicate status, :success?, "standalone require failed: #{stderr}"
+    assert_equal CATALOG.member_names.join(","), stdout
   end
 
   def test_fold_builds_every_part_with_shared_guard_identity

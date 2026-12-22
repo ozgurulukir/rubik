@@ -162,11 +162,21 @@ module Rubik
       def overlay_present?(kind, clean, scope)
         return false unless [:project, :global].include?(scope)
 
-        dir_method = "#{scope}_#{kind == :command ? 'commands' : 'tools'}_dir"
-        return false unless @overlay_storage.respond_to?(dir_method)
+        dir = overlay_dir_for(kind, scope)
+        return false unless dir
 
-        dir = @overlay_storage.public_send(dir_method)
         File.file?(File.join(dir, overlay_filename(kind, clean)))
+      end
+
+      # Explicit (scope, kind) -> overlay-storage directory mapping; the
+      # method names are statically known, so no computed-name dispatch.
+      def overlay_dir_for(kind, scope)
+        case [scope, kind]
+        when [:project, :command] then @overlay_storage.project_commands_dir
+        when [:global, :command] then @overlay_storage.global_commands_dir
+        when [:project, :tool] then @overlay_storage.project_tools_dir
+        when [:global, :tool] then @overlay_storage.global_tools_dir
+        end
       end
 
       # Filename the overlay store will write for this kind/name pair

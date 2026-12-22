@@ -260,33 +260,25 @@ class TestLLMCustomHeadersAndConfigKnobs < Minitest::Test
     assert_equal 0.2, captured_effective_opts[:thinking_budget_ratio]
   end
 
-  # Locks the allocate-compatibility contract from review Öneri 3: the loop's
-  # provider-config resolution must work on an allocated (never-initialized)
-  # loop, because build_knob_loop skips initialize entirely.
-  def test_provider_registry_key_works_on_allocated_loop
-    mock_loop = Rubik::Orchestrator::Loop.allocate
+  # The loop's provider-config resolution uses the real constructor contract
+  # (issue #1094): no Class#allocate + instance_variable_set doubles.
+  def test_provider_registry_key_uses_the_real_constructor
     provider = Object.new
     def provider.name = "internlm"
-    mock_loop.instance_variable_set(:@provider, provider)
+    mock_loop = build_knob_loop(Rubik::Config.new(root_dir: @temp_dir, home_dir: @temp_home), provider)
     assert_equal "internlm", mock_loop.send(:provider_registry_key)
   end
 
-  # Builds an allocated Loop wired with the minimum state needed to observe
-  # the send_llm_request_with_recovery routing decision.
+  # Builds a real Loop via its constructor with a minimal stub shell/provider.
+  # The constructor contract stays load-bearing in the test itself; the
+  # stream manager's retry notifier is stubbed on the real collaborator.
   def build_knob_loop(cfg, provider)
-    mock_loop = Rubik::Orchestrator::Loop.allocate
-    mock_loop.instance_variable_set(:@config, cfg)
-    mock_loop.instance_variable_set(:@context_limit, 32_000)
-    mock_loop.instance_variable_set(:@max_output_tokens, 2048)
-    mock_loop.instance_variable_set(:@history, [])
-    mock_loop.instance_variable_set(:@provider, provider)
-
-    stream_mgr = Object.new
-
-    def stream_mgr.llm_retry_notifier
-      -> {}
-    end
-    mock_loop.instance_variable_set(:@stream_manager, stream_mgr)
+    shell = Struct.new(:config, :buffer_manager, :lsp_manager, :runtime_manager).new(cfg, nil, nil, nil)
+    mock_loop = Rubik::Orchestrator::Loop.new(
+      provider: provider, tool_registry: Object.new, shell: shell,
+      context_limit: 32_000, max_output_tokens: 2048
+    )
+    mock_loop.stream_manager.define_singleton_method(:llm_retry_notifier) { -> {} }
     mock_loop
   end
 
@@ -294,7 +286,7 @@ class TestLLMCustomHeadersAndConfigKnobs < Minitest::Test
   # lives on the loop's stream manager, not on the loop itself.
   def capture_routing(mock_loop)
     hits = { routed: nil }
-    stream_mgr = mock_loop.instance_variable_get(:@stream_manager)
+    stream_mgr = mock_loop.stream_manager
     stream_mgr.define_singleton_method(:execute_streaming_request) { |_opts| hits[:routed] = :streamed }
     mock_loop.define_singleton_method(:execute_batch_request) { |_opts| hits[:routed] = :batch }
     hits
@@ -581,7 +573,7 @@ class TestLLMCustomHeadersAndConfigKnobs < Minitest::Test
 
     provider = Object.new
     def provider.name = "internlm"
-    mock_loop = build_knob_loop(cfg, provider) # @runtime_manager left nil (allocated loop)
+    mock_loop = build_knob_loop(cfg, provider) # no runtime_manager on the stub shell
     captured = nil
     mock_loop.define_singleton_method(:execute_batch_request) { |opts| captured = opts }
 
@@ -600,7 +592,7 @@ class TestLLMCustomHeadersAndConfigKnobs < Minitest::Test
     mock_loop = build_knob_loop(cfg, provider)
     mock_loop.instance_variable_set(:@runtime_manager, runtime_stub)
     captured = nil
-    stream_mgr = mock_loop.instance_variable_get(:@stream_manager)
+    stream_mgr = mock_loop.stream_manager
     stream_mgr.define_singleton_method(:execute_streaming_request) { |opts| captured = opts }
 
     mock_loop.send(:send_llm_request_with_recovery, {})

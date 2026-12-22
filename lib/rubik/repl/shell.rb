@@ -42,6 +42,12 @@ module Rubik
 
       attr_accessor :output, :conversation_history, :conversation_route_stamp,
                     :active_loop, :agent_caller, :terminal_guard
+
+      # Explicit live-state readers for NoticeRouter (issue #1094); these
+      # mirror the ordinary Shell accessors so no dynamic instance-variable
+      # probing is needed anywhere in the notice-routing path.
+      def replaying? = @replaying
+      def autonomous_turn? = @autonomous_turn
       # Shell-owned readers (lifecycle state, not composed services).
       attr_reader :commands, :hooks, :tool_registry, :input, :reline, :ui_theme,
                   :ui_renderer, :config_cleanups, :indexer_thread, :pending_path_requests

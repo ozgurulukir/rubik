@@ -28,7 +28,9 @@ module Rubik
       attr_reader :max_steps, :step_count, :model, :total_tokens, :warn_at_ratio, :runtime_manager, :context_limit, :max_output_tokens, :config
       # Collaborator-facing state (Plan 54 D-5): loop state stays on Loop; collaborators reach it via these accessors.
       attr_reader :provider, :on_step, :tool_registry, :shell, :buffer_manager, :lsp_manager, :step_executor,
-                  :budget_manager, :stream_manager, :activity
+                  :budget_manager, :stream_manager, :activity,
+                  :subagent_notice_inbox, :goal_wait, :continuation_manager, :resume_window,
+                  :turn_executor, :provider_resolver
 
       # Channel-owned counter (TurnExecutor::NudgePolicy); public reader name is load-bearing.
       def empty_response_count = turn_executor.nudge_policy.count
@@ -69,13 +71,16 @@ module Rubik
         @continuation_manager = ContinuationManager.new(config: @config)
         @subagent_notice_inbox = SubagentNoticeInbox.new
         @goal_mode = false
-        @goal_wait = nil
+        @goal_wait = GoalWait.new(@shell_deps)
+        @resume_window = ResumeWindow.new(@shell_deps)
+        @turn_executor = TurnExecutor.new(channel: TurnExecutor::UserChannel.new(self))
+        @provider_resolver = ProviderResolver.new(provider: @provider, config: @config)
         @last_prompt_fingerprint = nil
         @plan_only = false
       end
 
       # Notice queue lives in SubagentNoticeInbox; the public name stays as a
-      # delegation shim (lifecycle.rb routes by respond_to? on it).
+      # delegation shim for callers and lifecycle.rb.
       def enqueue_subagent_notice(notice) = subagent_notice_inbox.enqueue(notice)
 
       def drain_subagent_notices_into_history!
@@ -90,25 +95,7 @@ module Rubik
       # single home, shared with the REPL injector and the compaction layer).
       def merge_notice_block_into_history!(xml_payload) = Prompt::ConversationRows.append_notice!(@history, xml_payload)
 
-      def subagent_notice_inbox = (@subagent_notice_inbox ||= SubagentNoticeInbox.new)
-
-      # Lazy so Class#allocate test doubles (which skip initialize) answer
-      # goal_mode? false without building the guard off a nil @shell_deps.
       def goal_mode? = @goal_mode == true
-      def goal_wait = (@goal_wait ||= GoalWait.new(@shell_deps))
-      def continuation_manager = (@continuation_manager ||= ContinuationManager.new(config: @config))
-
-      # Owns the ctx.extend lifecycle, cross-process prefix and resume marker.
-      # Lazy like goal_wait so Class#allocate test doubles skip initialize.
-      def resume_window = (@resume_window ||= ResumeWindow.new(@shell_deps))
-
-      # Agent-turn-executor plan: response processing is shared with the
-      # subagent channel through TurnExecutor; Loop supplies the
-      # user-channel adapter. Built lazily on first use, NOT in
-      # initialize: several test doubles construct loops via
-      # Class#allocate + instance_variable_set (build_knob_loop), which
-      # skips initialize.
-      def turn_executor = (@turn_executor ||= TurnExecutor.new(channel: TurnExecutor::UserChannel.new(self)))
 
       def extend_budget(extra_steps) = (@max_steps += extra_steps.to_i)
 
@@ -364,15 +351,8 @@ module Rubik
       def provider_registry_key = provider_resolver.registry_key
       def provider_llm_config(key, default) = provider_resolver.llm_config(key, default)
 
-      # Built lazily on first use, NOT in initialize: several test doubles
-      # construct loops via Class#allocate + instance_variable_set
-      # (build_knob_loop), which skips initialize. Reading @provider/
-      # @config at first use keeps that pattern working. Memoization is
-      # safe: the provider reference is immutable for the loop's lifetime
-      # and the config object is held by reference (values re-read per
-      # fetch — config reactivity preserved).
-      def provider_resolver = (@provider_resolver ||= ProviderResolver.new(provider: @provider, config: @config))
-
+      # provider_resolver is an attr_reader above. Config is held by
+      # reference, so knob updates remain visible on every fetch.
       def resolve_type_registry
         if @runtime_manager&.context.respond_to?(:get)
           sup = Rubik::Coeffects.get(@runtime_manager.context, Rubik::Coeffects::SUBAGENT_SUPERVISOR)

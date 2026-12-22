@@ -241,9 +241,7 @@ module Rubik
       # context is wired (plain registries keep advertising everything), or
       # when the context chain satisfies every declared dependency.
       def coeffects_satisfied?(tool)
-        return true unless tool.class.const_defined?(:REQUIRES)
-
-        deps = tool.class.const_get(:REQUIRES)
+        deps = tool.class.requires if tool.is_a?(BaseTool) || tool.class.respond_to?(:requires)
         return true if deps.nil? || deps.empty?
         return true unless @coeffect_ctx.respond_to?(:satisfied?)
 

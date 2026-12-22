@@ -4,7 +4,7 @@ module Rubik
   module Orchestrator
     # The Loop-side mailbox for subagent notices (fresh-scan card 4;
     # ContinuationManager mold: plain constructor, own state, eager init in
-    # Loop#initialize plus a lazy reader for Loop.allocate test doubles).
+    # Loop#initialize and exposed through Loop#subagent_notice_inbox).
     #
     # Boundary: QUEUE-ONLY. This class owns the thread-safe queue, the
     # notice-shape validation at entry, and the run/continuation lifecycle

@@ -102,9 +102,14 @@ class TestSubagentPromptAndSnr < Minitest::Test
     refute_includes output, "action: 'status'"
   end
 
+  def build_notice_loop(initial_history = [])
+    loop_inst = Rubik::Orchestrator::Loop.new(provider: Object.new, tool_registry: Object.new)
+    loop_inst.history = initial_history
+    loop_inst
+  end
+
   def test_loop_drains_subagent_notices_into_history
-    loop_inst = Rubik::Orchestrator::Loop.allocate
-    loop_inst.instance_variable_set(:@history, [])
+    loop_inst = build_notice_loop
     loop_inst.enqueue_subagent_notice(completed_notice(id: "subagent-1", role: "Tester"))
     loop_inst.enqueue_subagent_notice(budget_notice(id: "subagent-2", role: "Worker", max_steps: 10))
 
@@ -127,8 +132,7 @@ class TestSubagentPromptAndSnr < Minitest::Test
   end
 
   def test_loop_drain_merges_into_existing_user_turn
-    loop_inst = Rubik::Orchestrator::Loop.allocate
-    loop_inst.instance_variable_set(:@history, [{ role: "user", content: "Fix the bug" }])
+    loop_inst = build_notice_loop([{ role: "user", content: "Fix the bug" }])
     loop_inst.enqueue_subagent_notice(completed_notice(id: "subagent-1", role: "Tester"))
     loop_inst.drain_subagent_notices_into_history!
 
@@ -140,8 +144,7 @@ class TestSubagentPromptAndSnr < Minitest::Test
   end
 
   def test_loop_drain_creates_new_turn_after_assistant
-    loop_inst = Rubik::Orchestrator::Loop.allocate
-    loop_inst.instance_variable_set(:@history, [{ role: "assistant", content: "working on it" }])
+    loop_inst = build_notice_loop([{ role: "assistant", content: "working on it" }])
     loop_inst.enqueue_subagent_notice(completed_notice(id: "subagent-1", role: "Tester"))
     loop_inst.drain_subagent_notices_into_history!
 
@@ -154,7 +157,7 @@ class TestSubagentPromptAndSnr < Minitest::Test
   end
 
   def test_loop_enqueue_notice_rejects_legacy_string_dialect
-    loop_inst = Rubik::Orchestrator::Loop.allocate
+    loop_inst = build_notice_loop
 
     error = assert_raises(ArgumentError) { loop_inst.enqueue_subagent_notice("⚡ legacy string") }
     assert_includes error.message, "Hash with :kind"
