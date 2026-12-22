@@ -22,7 +22,7 @@ class TestStorageUriReaderStandalone < Minitest::Test
     RUBY
 
     stdout, stderr, status = Open3.capture3(
-      { "RUBIK_TEST" => "1" }, "bundle", "exec", "ruby", "-Ilib", "-e", script, chdir: ROOT
+      { "RUBIK_TEST" => "1" }, RbConfig.ruby, "-Ilib", "-e", script, chdir: ROOT
     )
 
     assert status.success?, "standalone rubik/storage require failed: #{stderr}"
