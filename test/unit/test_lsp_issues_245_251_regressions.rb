@@ -96,8 +96,7 @@ class TestLspIssues245251Regressions < Minitest::Test
       # a range-less event is invalid there and gets dropped by spec-strict
       # servers (e.g. ruby-lsp, the default ruby server, or typeprof as a
       # fallback). Full sync (kind 1) keeps the range-less whole-document form.
-      # Both are now asserted per
-      # kind instead of sharing one (formerly bug-encoding) expectation.
+      # Both are now asserted per kind instead of sharing one (formerly bug-encoding) expectation.
       if kind == 2
         edit = changes.first.dig("params", "contentChanges").first
         assert_equal({ "line" => 0, "character" => 0 }, edit["range"]["start"])

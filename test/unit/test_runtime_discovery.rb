@@ -13,9 +13,7 @@ class TestRuntimeDiscovery < Minitest::Test
 
   def test_lsp_candidates_lookup
     candidates = Rubik::Runtime::Discovery.lsp_candidates("ruby")
-    assert_equal "ruby-lsp", candidates.first, "ruby-lsp must be the first ruby LSP fallback candidate"
-    assert_includes candidates, "solargraph stdio"
-    assert_includes candidates, "typeprof --lsp --stdio"
+    assert_equal ["ruby-lsp", "solargraph stdio", "typeprof --lsp --stdio"], candidates
 
     py_candidates = Rubik::Runtime::Discovery.lsp_candidates("PYTHON")
     assert_includes py_candidates, "pylsp"

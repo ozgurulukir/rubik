@@ -698,9 +698,9 @@ module Rubik
       # range-less change event. Incremental sync (kind 2) REQUIRES a range —
       # a range-less event is invalid there, and servers that honor the spec
       # (e.g. ruby-lsp, the default ruby server, or typeprof as a fallback)
-      # drop or misapply it. For incremental servers we send ONE edit spanning
-      # the entire OLD document,
-      # which is semantically a full replacement but structurally spec-valid.
+      # drop or misapply it. For incremental servers we send ONE edit spanning the
+      # entire OLD document, which is semantically a full replacement but
+      # structurally spec-valid.
       # Character offsets are UTF-16 code units per the LSP spec.
       def build_content_changes(old_content, new_content)
         return [{ text: new_content }] unless @sync_capabilities[:change].to_i == 2
