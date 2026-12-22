@@ -9,8 +9,7 @@ module Rubik
   module Orchestrator
     class TurnExecutor
       # The user-channel adapter: wraps the Loop through the ShellDeps
-      # façade, so bare Class#allocate-built test loops keep working
-      # (the StepExecutor/BudgetManager/StreamManager precedent). Owns the
+      # façade (the StepExecutor/BudgetManager/StreamManager precedent). Owns the
       # user channel's response shaping: continuation stitching, the
       # truncation/auto-continue flow, thought-aware nudges, step events,
       # and the turn_result contract.

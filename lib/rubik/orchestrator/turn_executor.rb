@@ -16,9 +16,8 @@ module Rubik
     # neither carries its own copy of "one provider response → history
     # mutations → (nudge | final text | tool dispatch) → turn decision".
     #
-    # Stateless-per-call: one instance per channel, built lazily by its
-    # owner (the provider_resolver precedent keeps Class#allocate-built
-    # test doubles working). Channel policy lives in the adapters (Channel
+    # Stateless-per-call: one instance per channel, built eagerly by its
+    # owner in Loop#initialize. Channel policy lives in the adapters (Channel
     # base + UserChannel + SubagentChannel); request assembly stays
     # channel-native on purpose — stream vs batch and their recovery stacks
     # genuinely differ, so the channel hands the executor the raw response

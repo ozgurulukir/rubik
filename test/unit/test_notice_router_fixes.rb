@@ -20,7 +20,7 @@ class TestNoticeRouterFixes < Minitest::Test
   end
 
   def host_double
-    host = Object.new
+    host = Object.new.extend(Rubik::REPL::ShellStateReaders)
     host.instance_variable_set(:@running, true)
     host.instance_variable_set(:@output, StringIO.new)
     host.instance_variable_set(:@conversation_history, [])
@@ -37,9 +37,7 @@ class TestNoticeRouterFixes < Minitest::Test
     host.instance_variable_set(:@active_loop, loop_double)
     router = Rubik::REPL::NoticeRouter.new(host)
     reads = 0
-    router.define_singleton_method(:shell_state) do |name|
-      next super(name) unless name == :active_loop
-
+    router.define_singleton_method(:host_active_loop) do
       reads += 1
       reads == 1 ? loop_double : nil
     end

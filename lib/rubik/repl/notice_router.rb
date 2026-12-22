@@ -18,10 +18,10 @@ module Rubik
     # delegating methods).
     #
     # The router holds a reference to its host (Shell or a bare test double)
-    # and reads turn/UI state off it via instance_variable_get: @running,
-    # @replaying, @autonomous_turn, @active_loop, @output, @terminal_guard,
-    # @conversation_history, @config, @event_bus and @runtime_manager are the
-    # host's live state and must never be snapshotted.
+    # and reads turn/UI state through explicit readers (see ShellStateReaders
+    # below). @running, @replaying, @autonomous_turn, @active_loop, @output,
+    # @terminal_guard, @conversation_history, @config, @event_bus and
+    # @runtime_manager are the host's live state and are never snapshotted.
     #
     # Threading semantics are carried over verbatim: bus dispatch runs on the
     # kworker thread, so handlers touch only the Queue push, the standby
@@ -71,18 +71,18 @@ module Rubik
       # mode only — a synchronous boot finishes before the first prompt, so
       # its failures already surfaced on stderr.
       def wire_mcp_boot_notices!(async:)
-        return unless async && event_bus
+        return unless async && host_event_bus
         return if @mcp_notice_tokens # idempotent re-wire
 
-        ctx = runtime_manager&.context
+        ctx = host_runtime_manager&.context
         return unless ctx.respond_to?(:on_dispose)
 
         @mcp_notice_tokens = [
-          [:mcp_server_loaded, event_bus.subscribe(:mcp_server_loaded) { |payload| print_mcp_boot_notice(:loaded, payload) }],
-          [:mcp_server_failed, event_bus.subscribe(:mcp_server_failed) { |payload| print_mcp_boot_notice(:failed, payload) }]
+          [:mcp_server_loaded, host_event_bus.subscribe(:mcp_server_loaded) { |payload| print_mcp_boot_notice(:loaded, payload) }],
+          [:mcp_server_failed, host_event_bus.subscribe(:mcp_server_failed) { |payload| print_mcp_boot_notice(:failed, payload) }]
         ]
         ctx.on_dispose do
-          @mcp_notice_tokens&.each { |(event, token)| event_bus.unsubscribe(event, token) }
+          @mcp_notice_tokens&.each { |(event, token)| host_event_bus.unsubscribe(event, token) }
           @mcp_notice_tokens = nil
         end
       end
@@ -92,7 +92,7 @@ module Rubik
       # still on stderr and in dmesg). Pure display line — never enters the
       # conversation history and never wakes an idle turn.
       def print_mcp_boot_notice(state, payload)
-        return unless shell_state(:running) && shell_state(:output)
+        return unless host_running? && host_output
         return unless payload.is_a?(Hash)
 
         name = safe_notice_text(payload[:server])
@@ -101,7 +101,7 @@ module Rubik
                else
                  "mcp: server '#{name}' failed (#{safe_notice_text(payload[:error])})"
                end
-        shell_state(:terminal_guard)&.print_safe_notice(line)
+        host_terminal_guard&.print_safe_notice(line)
       end
 
       # #686: MCP boot payloads are process/network controlled. Scrub binary
@@ -112,12 +112,12 @@ module Rubik
       end
 
       def wire_subagent_events!
-        return unless event_bus
+        return unless host_event_bus
         return if @subagent_event_tokens # idempotent re-wire (RenderService precedent)
 
         # Inverse-by-construction: subscribe only where the unsubscribe
         # inverse can be registered in the same breath (AGENTS.md §1A).
-        ctx = runtime_manager&.context
+        ctx = host_runtime_manager&.context
         return unless ctx.respond_to?(:on_dispose)
 
         @subagent_notices_mutex = Mutex.new
@@ -126,13 +126,13 @@ module Rubik
         # subscription exists so handlers never race its construction.
         @pending_notice_queue = PendingNoticeQueue.new
         tokens = Rubik::Orchestrator::Subagent::Notices::EVENTS.keys.map do |event|
-          [event, event_bus.subscribe(event) { |payload| handle_subagent_event(event, payload) }]
+          [event, host_event_bus.subscribe(event) { |payload| handle_subagent_event(event, payload) }]
         end
-        tokens << [Rubik::Events::UNIT_STATE_CHANGED, event_bus.subscribe(Rubik::Events::UNIT_STATE_CHANGED) { |payload| handle_unit_event(payload) }]
-        tokens << [Rubik::Events::SUBAGENT_MESSAGE_TO_PARENT, event_bus.subscribe(Rubik::Events::SUBAGENT_MESSAGE_TO_PARENT) { |payload| handle_parent_message(payload) }]
+        tokens << [Rubik::Events::UNIT_STATE_CHANGED, host_event_bus.subscribe(Rubik::Events::UNIT_STATE_CHANGED) { |payload| handle_unit_event(payload) }]
+        tokens << [Rubik::Events::SUBAGENT_MESSAGE_TO_PARENT, host_event_bus.subscribe(Rubik::Events::SUBAGENT_MESSAGE_TO_PARENT) { |payload| handle_parent_message(payload) }]
         @subagent_event_tokens = tokens
         ctx.on_dispose do
-          @subagent_event_tokens&.each { |(event, token)| event_bus.unsubscribe(event, token) }
+          @subagent_event_tokens&.each { |(event, token)| host_event_bus.unsubscribe(event, token) }
           @subagent_event_tokens = nil
         end
       end
@@ -148,14 +148,14 @@ module Rubik
       # is injected into the conversation history, printed, and — when
       # wake-worthy — queued to owe agent-0 an autonomous notice turn.
       def handle_subagent_event(event_name, payload)
-        return unless shell_state(:running) && shell_state(:output) && !shell_state(:replaying)
+        return unless host_running? && host_output && !host_replaying?
 
         notice = Rubik::Orchestrator::Subagent::Notices.normalize(event_name, payload)
         route_subagent_notice(notice) if notice
       end
 
       def handle_unit_event(payload)
-        return unless shell_state(:running) && shell_state(:output) && !shell_state(:replaying)
+        return unless host_running? && host_output && !host_replaying?
         return unless payload.is_a?(Hash)
 
         type = payload[:type]&.to_sym
@@ -168,7 +168,7 @@ module Rubik
       end
 
       def handle_parent_message(payload)
-        return unless shell_state(:running) && shell_state(:output) && !shell_state(:replaying)
+        return unless host_running? && host_output && !host_replaying?
         return unless payload.is_a?(Hash)
 
         route_subagent_notice({ kind: :message, id: payload[:sender_id] || "subagent",
@@ -177,12 +177,12 @@ module Rubik
 
       def route_subagent_notice(notice)
         line = Rubik::Orchestrator::Subagent::Notices.user_line(notice)
-        return if shell_state(:active_loop) && enqueue_to_active_loop(notice, line)
+        return if host_active_loop && enqueue_to_active_loop(notice, line)
 
         inject_subagent_notice_into_conversation_history!(notice)
-        output = shell_state(:output)
-        if shell_state(:terminal_guard)
-          shell_state(:terminal_guard).print_safe_notice(line)
+        output = host_output
+        if host_terminal_guard
+          host_terminal_guard.print_safe_notice(line)
         else
           output.puts "\n#{line}"
         end
@@ -193,7 +193,7 @@ module Rubik
         # History injection and the printed line above still happen (no
         # loss); only the synthetic Enter is withheld. A fresh event at a
         # genuinely idle prompt (@autonomous_turn false) wakes as designed.
-        request_reactive_wakeup!(notice) unless shell_state(:autonomous_turn)
+        request_reactive_wakeup!(notice) unless host_autonomous_turn?
       end
 
       # #686: share the standby mutex with the turn-thread teardown drain.
@@ -202,11 +202,11 @@ module Rubik
       # here and falls through to the idle path instead of stranding in a
       # dead loop's inbox.
       def enqueue_to_active_loop(notice, line)
-        loop_instance = shell_state(:active_loop)
+        loop_instance = host_active_loop
         return false unless loop_instance
 
         subagent_notices_mutex.synchronize do
-          return false unless shell_state(:active_loop).equal?(loop_instance)
+          return false unless host_active_loop.equal?(loop_instance)
 
           loop_instance.enqueue_subagent_notice(notice) if loop_instance.respond_to?(:enqueue_subagent_notice)
           subagent_notices << line
@@ -229,11 +229,11 @@ module Rubik
         return unless notice.is_a?(Hash) && WAKE_KINDS.include?(notice[:kind])
 
         pending_notice_queue.enqueue(notice)
-        shell_state(:terminal_guard)&.safe_wakeup!
+        host_terminal_guard&.safe_wakeup!
       end
 
       def reactive_wakeup_enabled?
-        Rubik::Storage::Layout.config_get(shell_state(:config), "subagents.reactive_wakeup", true) != false
+        Rubik::Storage::Layout.config_get(host_config, "subagents.reactive_wakeup", true) != false
       end
 
       # Eager init happens in wire_subagent_events! (before any
@@ -266,17 +266,17 @@ module Rubik
         # with that mutation so a notice is never written to a stale array
         # (issue #557).
         subagent_notices_mutex.synchronize do
-          history = shell_state(:conversation_history)
+          history = host_conversation_history
           unless history
             history = []
-            @shell.instance_variable_set(:@conversation_history, history)
+            write_conversation_history(history)
           end
           Rubik::Prompt::ConversationRows.append_notice!(history, xml_payload)
         end
       end
 
       def flush_subagent_notices!
-        output = shell_state(:output)
+        output = host_output
         return unless output
 
         notices = subagent_notices_mutex.synchronize do
@@ -286,8 +286,8 @@ module Rubik
         end
         return if notices.empty?
 
-        if shell_state(:terminal_guard)
-          notices.each { |m| shell_state(:terminal_guard).print_safe_notice(m) }
+        if host_terminal_guard
+          notices.each { |m| host_terminal_guard.print_safe_notice(m) }
         else
           output.puts ""
           notices.each { |m| output.puts m }
@@ -329,20 +329,24 @@ module Rubik
         end
       end
 
+      # Live host state readers. Real Shell supplies these directly;
+      # bare Lifecycle doubles get them from ShellStateReaders.
+      # The host_* prefix keeps them distinct from local variables named
+      # after the state they read.
+      HOST_STATE_READERS = [
+        :running?, :output, :replaying?, :autonomous_turn?, :active_loop,
+        :terminal_guard, :conversation_history, :config, :event_bus, :runtime_manager
+      ].freeze
+
       private
 
-      # Live host state — never snapshotted; instance_variable_get keeps
-      # bare Lifecycle test doubles (plain ivars, no readers) working.
-      def shell_state(name)
-        @shell.instance_variable_get(:"@#{name}")
+      HOST_STATE_READERS.each do |reader|
+        define_method(:"host_#{reader}") { @shell.public_send(reader) }
       end
 
-      def event_bus
-        shell_state(:event_bus)
-      end
-
-      def runtime_manager
-        shell_state(:runtime_manager)
+      # Redirect the history writer to the live host with the actual value.
+      def write_conversation_history(history)
+        @shell.public_send(:conversation_history=, history)
       end
     end
   end

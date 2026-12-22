@@ -90,6 +90,29 @@ module Rubik
       # bare subclasses that predate profiles.
       attr_reader :capabilities
 
+      # Explicit capability-resolver inputs (issue #1094). Concrete providers
+      # assign these ivars in their constructors; bare subclasses see the
+      # declared nil defaults rather than production code probing ivars.
+      # `#name` is intentionally NOT declared here: ProviderKey.derive(self)
+      # relies on bare BaseProvider subclasses answering respond_to?(:name)
+      # false (pinned by test_llm_router_stream.rb), while concrete providers
+      # that carry a normalized provider name declare their own reader.
+      attr_reader :dialect, :endpoint, :host, :capability_overrides,
+                  :catalog_capability_overrides
+
+      def initialize
+        @dialect = nil
+        @endpoint = nil
+        @host = nil
+        @capability_overrides = nil
+        @catalog_capability_overrides = nil
+      end
+
+      # Live provider-name input for capability resolution. Concrete providers
+      # assign @name in their constructors; bare subclasses have no #name, so
+      # capability_provider_name falls back to ProviderKey.derive(self).
+      def provider_name = defined?(@name) ? @name : nil
+
       # Abstract: concrete providers must implement one of:
       #   - `#stream_chat` (preferred — enables both APIs via the `complete` fallback below)
       #   - `#complete` (legacy blocking-only path)
@@ -231,32 +254,30 @@ module Rubik
 
       protected
 
-      # Resolver inputs this instance was built with (issue #886). Read via
-      # instance_variable_get so bare subclasses that never set them simply
-      # resolve through vendor/host/name hints.
+      # Resolver inputs read through the explicit readers declared above
+      # (issue #1094). Bare subclasses see the declared nil defaults.
       def capability_dialect
-        instance_variable_get(:@dialect)
+        dialect
       end
 
       def capability_endpoint
-        endpoint = instance_variable_get(:@endpoint)
-        endpoint || (instance_variable_get(:@host) if instance_variable_defined?(:@host))
+        endpoint || host
       end
 
       def capability_provider_name
-        normalized = Rubik::LLM::ProviderKey.normalize(instance_variable_get(:@name))
+        normalized = Rubik::LLM::ProviderKey.normalize(provider_name)
         normalized.empty? ? Rubik::LLM::ProviderKey.derive(self) : normalized
       end
 
       def capability_provider_overrides
-        instance_variable_get(:@capability_overrides)
+        capability_overrides
       end
 
       # Issue #900 seam: per-model catalog overrides injected by the
       # registry ({ "model" => {field => value} }); nil for instances
       # built without a registry spec.
       def catalog_capability_overrides_for(model_name)
-        map = instance_variable_get(:@catalog_capability_overrides)
+        map = catalog_capability_overrides
         return nil unless map.is_a?(Hash)
 
         map[Profiles.normalize_model_name(model_name)] || map[model_name.to_s] || map[Profiles.bare_model_name(model_name)]

@@ -10,6 +10,7 @@ require_relative "../orchestrator/subagent/notices"
 require_relative "../prompt/conversation_rows"
 require_relative "pending_notice_queue"
 require_relative "notice_router"
+require_relative "shell_state_readers"
 
 module Rubik
   module REPL
@@ -24,6 +25,12 @@ module Rubik
     # (and the bare-Lifecycle test-double harnesses) stay unchanged. The
     # router owns the queue/mutex/token concurrency state.
     module Lifecycle
+      # Explicit live-state readers for NoticeRouter (issue #1094). Real
+      # Shell overrides these with its own accessors; bare doubles that
+      # include/extend Lifecycle get them here instead of forcing production
+      # code to probe computed ivar names.
+      include ShellStateReaders
+
       # Plan 109 Faz B: notice kinds worth interrupting the idle prompt —
       # vocabulary now owned by NoticeRouter; re-exported here because
       # callers (and silence-contract tests) pin Rubik::REPL::Lifecycle::
@@ -31,19 +38,62 @@ module Rubik
       WAKE_KINDS = NoticeRouter::WAKE_KINDS
 
       # The notice-routing collaborator (issue #469): lazily created so bare
-      # Lifecycle test doubles (which set plain ivars, no constructor) keep
-      # working; the router reads host state live via instance_variable_get.
+      # Lifecycle harnesses work; the router reads host state live through
+      # explicit readers (ShellStateReaders).
       def notice_router
         @notice_router ||= NoticeRouter.new(self)
       end
 
+      # Explicit assignment seam for catalog-injected services (issue #1094).
+      # Each writer names its ivar directly; no computed instance-variable
+      # names, so the set of assignable services stays visible to refactoring
+      # tools. ServiceCatalog remains the SSOT for the entries themselves —
+      # test_service_catalog checks that this mapping covers every injectable.
+      PART_WRITERS = {
+        config: :assign_part_config, dmesg: :assign_part_dmesg, dispatcher: :assign_part_dispatcher,
+        event_bus: :assign_part_event_bus, guard: :assign_part_guard,
+        buffer_manager: :assign_part_buffer_manager, snapshot_store: :assign_part_snapshot_store,
+        cache_store: :assign_part_cache_store, ast_graph: :assign_part_ast_graph,
+        context_index: :assign_part_context_index, recorder: :assign_part_recorder,
+        adapter_registry: :assign_part_adapter_registry, llm_registry: :assign_part_llm_registry,
+        router: :assign_part_router, runtime_manager: :assign_part_runtime_manager,
+        overlay_storage: :assign_part_overlay_storage, lsp_manager: :assign_part_lsp_manager,
+        mcp_manager: :assign_part_mcp_manager, skill_manager: :assign_part_skill_manager,
+        sandbox_runner: :assign_part_sandbox_runner, plugin_manager: :assign_part_plugin_manager,
+        task_manager: :assign_part_task_manager, subagent_supervisor: :assign_part_subagent_supervisor,
+        init: :assign_part_init
+      }.freeze
+
+      def assign_part_config(value) = @config = value
+      def assign_part_dmesg(value) = @dmesg = value
+      def assign_part_dispatcher(value) = @dispatcher = value
+      def assign_part_event_bus(value) = @event_bus = value
+      def assign_part_guard(value) = @guard = value
+      def assign_part_buffer_manager(value) = @buffer_manager = value
+      def assign_part_snapshot_store(value) = @snapshot_store = value
+      def assign_part_cache_store(value) = @cache_store = value
+      def assign_part_ast_graph(value) = @ast_graph = value
+      def assign_part_context_index(value) = @context_index = value
+      def assign_part_recorder(value) = @recorder = value
+      def assign_part_adapter_registry(value) = @adapter_registry = value
+      def assign_part_llm_registry(value) = @llm_registry = value
+      def assign_part_router(value) = @router = value
+      def assign_part_runtime_manager(value) = @runtime_manager = value
+      def assign_part_overlay_storage(value) = @overlay_storage = value
+      def assign_part_lsp_manager(value) = @lsp_manager = value
+      def assign_part_mcp_manager(value) = @mcp_manager = value
+      def assign_part_skill_manager(value) = @skill_manager = value
+      def assign_part_sandbox_runner(value) = @sandbox_runner = value
+      def assign_part_plugin_manager(value) = @plugin_manager = value
+      def assign_part_task_manager(value) = @task_manager = value
+      def assign_part_subagent_supervisor(value) = @subagent_supervisor = value
+      def assign_part_init(value) = @init = value
+
       # Plan 1, Phase 1: assign built subsystems. Entries derive from the
       # ServiceCatalog (the single declaration point): one loop assigns every
-      # injectable entry's ivar, then a second pass runs the per-entry
-      # after_inject hooks (injected-buffer post-wiring — which runs only on
-      # the buffer_manager kwarg route, where Composition did not own the
-      # manager's config — and the ast_graph sync cache load). Optional
-      # entries keep their respond_to? nil-guard for older parts fixtures.
+      # injectable entry, then a second pass runs the per-entry after_inject
+      # hooks. Optional entries keep their respond_to? nil-guard for older
+      # parts fixtures.
       def inject_parts(parts, injected_buffer: false)
         values = {}
         ServiceCatalog.injectable.each do |entry|
@@ -53,7 +103,7 @@ module Rubik
             else
               parts[entry.name]
             end
-          instance_variable_set(:"@#{entry.name}", values[entry.name])
+          send(PART_WRITERS.fetch(entry.name), values[entry.name])
         end
         # Two passes by design: after_inject hooks may reference ANY entry's
         # value (the ast_graph cache load reads cache_store), so they run
