@@ -2,6 +2,7 @@
 
 require "digest"
 require "fileutils"
+require_relative "../config/reader"
 require_relative "../platform"
 require_relative "../uris"
 
@@ -17,29 +18,11 @@ module Rubik
 
       DEFAULT_ROOT = "~/.rubik/rubikstorage"
 
-      # Noktalı anahtar okuması her iki config şeklinde aynı çalışsın:
-      # Rubik::Config#fetch noktalı yolları böler, düz Hash için hem düz
-      # anahtar (config[key]) hem de iç içe Hash (dig) desteklenir —
-      # Hash için flat || dig, diğerleri için fetch, nil durumunda default.
+      # Backwards-compatible delegate to the neutral Config.get read seam.
+      # New callers should use Rubik::Config.get directly; this shim stays so
+      # existing Storage::Layout.config_get consumers do not break.
       def config_get(config, key, default = nil)
-        return default if config.nil?
-
-        val = if config.is_a?(Hash)
-                if config.key?(key)
-                  config[key]
-                elsif config.key?(key.to_s)
-                  config[key.to_s]
-                else
-                  begin
-                    config.dig(*key.to_s.split("."))
-                  rescue TypeError
-                    nil
-                  end
-                end
-              elsif config.respond_to?(:fetch)
-                config.fetch(key, nil)
-              end
-        val.nil? ? default : val
+        Rubik::Config.get(config, key, default)
       end
 
       # storage.root yapılandırması (~ dahil) — EXPAND_PATH Home'u kendisi

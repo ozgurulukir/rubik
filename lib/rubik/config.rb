@@ -17,6 +17,7 @@ require_relative "config/multi_set"
 require_relative "config/pruner"
 require_relative "config/schema"
 require_relative "config/env_loader"
+require_relative "config/reader"
 require_relative "config/secret_policy"
 require_relative "config/scoped"
 
