@@ -75,19 +75,27 @@ class TestModuleDependencyDiscipline < Minitest::Test
   def test_standalone_require_of_platform_and_layout_is_acyclic
     # Fresh-process check: requiring either file first must not depend on
     # load order (a residual cycle could otherwise be masked by test_helper).
-    script = <<~RUBY
-      require "rubik/platform"
-      require "rubik/storage/layout"
-      raise "async_knob wrong" unless Rubik::Platform.async_knob({ "ast.async_warm" => false }, "ast.async_warm") == false
-      raise "slugify wrong" unless Rubik::Storage::Layout.slugify("A/B") == "a-b"
-      puts "ok"
-    RUBY
-    out, err, status = Open3.capture3(
-      { "RUBIK_TEST" => "1" }, RbConfig.ruby, "-Ilib", "-e", script,
-      chdir: File.expand_path("..", REAL_LIB_ROOT)
-    )
-    assert status.success?, "standalone platform/layout require failed: #{err}"
-    assert_equal "ok", out.strip
+    include_path = "-I#{File.dirname(REAL_LIB_ROOT)}"
+    repo_root = File.dirname(REAL_LIB_ROOT, 2)
+    [
+      ["rubik/platform", "rubik/storage/layout"],
+      ["rubik/storage/layout", "rubik/platform"]
+    ].each do |first, second|
+      script = <<~RUBY
+        require "#{first}"
+        require "#{second}"
+        raise "async_knob wrong" unless Rubik::Platform.async_knob({ "ast.async_warm" => false }, "ast.async_warm") == false
+        raise "slugify wrong" unless Rubik::Storage::Layout.slugify("A/B") == "a-b"
+        puts "ok"
+      RUBY
+      out, err, status = Open3.capture3(
+        { "RUBIK_TEST" => "1" }, RbConfig.ruby, include_path, "-e", script,
+        chdir: repo_root
+      )
+
+      assert_predicate status, :success?, "standalone #{first} -> #{second} require failed: #{err}"
+      assert_equal "ok", out.strip
+    end
   end
 
   private
