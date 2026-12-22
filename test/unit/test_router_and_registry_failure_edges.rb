@@ -583,13 +583,12 @@ class TestRouterAndRegistryFailureEdges < Minitest::Test
     assert_empty warnings, "a resolving role provider must not emit a fallback warning"
   end
 
-  class NeedsDatabase
+  class NeedsDatabase < Rubik::Tools::BaseTool
     REQUIRES = [:database].freeze
 
-    def name = "needs_database"
-    def description = "gated"
-    def schema = { name: "needs_database", description: "gated" }
-    def to_h = schema
+    def initialize = super(name: "needs_database", description: "gated")
+
+    def to_h = { name: "needs_database", description: "gated" }
     def call(*) = "ran"
   end
 

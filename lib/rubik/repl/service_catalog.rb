@@ -319,8 +319,11 @@ module Rubik
           ENTRIES.reject { |e| e.parts_member == false }.map(&:name)
         end
 
+        # Kept for compatibility: the canonical struct is
+        # REPL::Composition::Parts, whose explicit member list is pinned
+        # against member_names by test_service_catalog.rb.
         def parts_struct
-          Struct.new(*member_names, keyword_init: true)
+          Composition::Parts
         end
 
         def injectable

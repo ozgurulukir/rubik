@@ -31,7 +31,8 @@ class TestServiceCatalog < Minitest::Test
     assert_equal EXPECTED_MEMBER_NAMES, CATALOG.member_names
   end
 
-  def test_parts_struct_members_derive_from_the_catalog
+  def test_parts_struct_members_match_the_catalog_ssot
+    assert_equal CATALOG.member_names, Rubik::REPL::Composition::Parts.members
     assert_equal EXPECTED_MEMBER_NAMES, Rubik::REPL::Composition::Parts.members
   end
 

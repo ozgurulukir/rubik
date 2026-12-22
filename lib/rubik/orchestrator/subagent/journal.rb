@@ -268,10 +268,20 @@ module Rubik
         def usage_value(usage, key)
           value = if usage.is_a?(Hash)
                     usage.key?(key) ? usage[key] : usage[key.to_s]
-                  elsif usage.respond_to?(key)
-                    usage.public_send(key)
+                  else
+                    explicit_usage_value(usage, key)
                   end
           value if value.is_a?(Integer) && value >= 0
+        end
+
+        # The supported object-shaped usage contracts are fixed and small;
+        # dispatch them explicitly rather than routing arbitrary keys through
+        # public_send.
+        def explicit_usage_value(usage, key)
+          case key
+          when :input_tokens then usage.input_tokens if usage.respond_to?(:input_tokens)
+          when :output_tokens then usage.output_tokens if usage.respond_to?(:output_tokens)
+          end
         end
 
         def mark_truncated

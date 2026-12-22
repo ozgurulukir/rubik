@@ -13,7 +13,17 @@ module Rubik
     # through this module's config/event_bus/buffer_manager/snapshot_store
     # override kwargs, which adopt their catalog entry verbatim).
     module Composition
-      Parts = ServiceCatalog.parts_struct
+      # Explicit member list (the SSOT for the composed shell parts). Kept
+      # in lockstep with ServiceCatalog.member_names by test_service_catalog.
+      Parts = Struct.new(
+        :config, :dmesg, :dispatcher, :event_bus, :extra_roots, :allowed_ext_dirs, :allow_ext_writes,
+        :scratch_root, :guard, :buffer_manager, :snapshot_store, :cache_store, :ast_graph,
+        :context_index, :recorder, :adapter_registry, :llm_registry, :router,
+        :runtime_manager, :overlay_storage, :lsp_manager, :mcp_manager,
+        :skill_manager, :sandbox_runner, :plugin_manager, :plugin_storage,
+        :task_manager, :subagent_supervisor, :init,
+        keyword_init: true
+      )
 
       def self.build(config:, root_dir: nil, event_bus: nil, buffer_manager: nil, snapshot_store: nil, dmesg: nil, dispatcher: nil, init: nil)
         fallback_root = (ENV["RUBIK_TEST"] == "1" && ENV.fetch("RUBIK_TEST_ROOT", nil)) || Dir.pwd
