@@ -137,13 +137,28 @@ class TestPathPolicyCriticalWrites < Minitest::Test
       [
         "tar -cf .git/config src",
         "tar -czf .git/config src",
-        "tar -cf $'\\x2e'git/config src"
+        "tar -cf $'\\x2e'git/config src",
+        "tar -czf.git/config src",
+        "tar -cf$'\\x2e'git/config src"
       ].each do |cmd|
         ast = Rubik::Security::Classifier.classify(cmd)
         assert_raises(Rubik::Security::BlockedWriteError, "expected block: #{cmd}") do
           @policy.check_critical_path_writes!(ast, cmd)
         end
       end
+    end
+  end
+
+  def test_guard_blocks_bundled_short_write_target_flags_end_to_end
+    guard = Rubik::Security::Guard.new(audit_log_path: nil)
+    Dir.chdir(@temp_dir) do
+      ["tar -czf.git/config src", "tar -cf$'\\x2e'git/config src"].each do |cmd|
+        assert_raises(Rubik::Security::BlockedWriteError, "expected block: #{cmd}") do
+          guard.verify_command_safety!(cmd)
+        end
+      end
+      assert guard.verify_command_safety!("tar -czf /tmp/archive.tar.gz src")
+      assert guard.verify_command_safety!("tar -cf$'\\\\x5cx2e'git/config src")
     end
   end
 
