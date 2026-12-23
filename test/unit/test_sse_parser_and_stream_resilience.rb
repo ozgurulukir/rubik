@@ -2,6 +2,7 @@
 
 require_relative "../test_helper"
 require "rubik/llm/client"
+require "rubik/llm/openai_compatible"
 
 class TestSSEParserAndStreamResilience < Minitest::Test
   def setup
@@ -178,5 +179,202 @@ class TestSSEParserAndStreamResilience < Minitest::Test
 
     assert_equal 1, events.size
     assert_equal payload, events[0][:data], "capping the fallback buffer must not affect real events"
+  end
+
+  # Issue #1124: missing \n\r and \r\n\r blank-line separators must split events
+  # separately instead of merging two events into one unparseable payload.
+  def test_lf_cr_and_crlf_cr_separators
+    stream = "data: one\n\rdata: two\r\n\rdata: three\n\n"
+    events = @parser.feed(stream)
+
+    assert_equal(["one", "two", "three"], events.map { |e| e[:data] })
+  end
+
+  def test_chunk_boundary_split_on_lf_cr_and_crlf_cr
+    assert_empty @parser.feed("data: msg1\n\r")
+
+    events = @parser.feed("data: msg2\r\n\r")
+    assert_equal(["msg1"], events.map { |e| e[:data] })
+
+    events2 = @parser.feed("\ndata: msg3\n\n")
+    assert_equal(["msg2", "msg3"], events2.map { |e| e[:data] })
+  end
+
+  # Issue #1124: keepalive lines without blank-line separators must not grow
+  # @buffer without bound.
+  def test_keepalive_without_blank_line_keeps_buffer_bounded
+    keepalive = ": ping #{'x' * 100}\n"
+    2000.times { @parser.feed(keepalive) }
+
+    buf_size = @parser.instance_variable_get(:@buffer).bytesize
+    assert_operator buf_size, :<=, Rubik::LLM::SSEParser::MAX_RAW_BODY_BYTES,
+                    "keepalive-only stream without blank lines must keep @buffer bounded"
+
+    events = @parser.feed("data: still works\n\n")
+    assert_equal(["still works"], events.map { |e| e[:data] })
+  end
+
+  def test_unterminated_keepalive_without_newlines_stays_bounded
+    @parser.feed(": #{'z' * (Rubik::LLM::SSEParser::MAX_RAW_BODY_BYTES + 4096)}")
+
+    buf_size = @parser.instance_variable_get(:@buffer).bytesize
+    assert_operator buf_size, :<=, Rubik::LLM::SSEParser::MAX_RAW_BODY_BYTES
+  end
+
+  def test_unterminated_data_event_caps_at_plain_body_limit
+    @parser.feed("data: #{'a' * (Rubik::LLM::SSEParser::MAX_PLAIN_BODY_BYTES + 1024)}")
+
+    buf_size = @parser.instance_variable_get(:@buffer).bytesize
+    assert_operator buf_size, :<=, Rubik::LLM::SSEParser::MAX_PLAIN_BODY_BYTES
+  end
+
+  # Issue #1124: error-body drain must read the whole socket so keep-alive
+  # connections remain reusable while bounding retained bytes in memory.
+  def test_stream_error_body_drain_is_bounded_and_reads_full_socket
+    chunks_read = 0
+    chunk = "E" * 2048
+    total_chunks = 100
+
+    fake_response = Object.new
+    fake_response.define_singleton_method(:code) { "500" }
+    fake_response.define_singleton_method(:key?) { |_k| false }
+    fake_response.define_singleton_method(:read_body) do |&blk|
+      total_chunks.times do
+        chunks_read += 1
+        blk.call(chunk)
+      end
+    end
+
+    fake_http = Object.new
+    fake_http.define_singleton_method(:read_timeout=) { |_| nil }
+    fake_http.define_singleton_method(:open_timeout=) { |_| nil }
+    fake_http.define_singleton_method(:request) { |_req, &blk| blk.call(fake_response) }
+
+    snapshot = snapshot_env("RUBIK_DEBUG")
+    ENV["RUBIK_DEBUG"] = "1"
+    begin
+      err = assert_raises(Rubik::LLM::ClientError) do
+        Rubik::LLM::HTTPClient.post_stream_json(
+          "https://example.test/v1/chat/completions",
+          payload: { model: "test" },
+          max_retries: 0,
+          http_factory: ->(_uri) { fake_http }
+        ) { |_e| nil }
+      end
+
+      assert err.transient?
+      assert_equal total_chunks, chunks_read, "full socket body must still be drained"
+      body_part = err.message.sub(/\AHTTP Request failed with code 500: /, "")
+      assert_operator body_part.bytesize, :<=, Rubik::LLM::HTTPClient::MAX_ERROR_BODY_DRAIN_BYTES
+    ensure
+      restore_env(snapshot)
+    end
+  end
+
+  # Issue #1107: batch post_json requests should advertise Accept: application/json.
+  def test_post_json_sends_accept_application_json_header
+    captured_req = nil
+    fake_res = build_fake_http_response("200", '{"ok":true}')
+    fake_http = Object.new
+    fake_http.define_singleton_method(:request) do |req|
+      captured_req = req
+      fake_res
+    end
+
+    result = Rubik::LLM::HTTPClient.post_json(
+      "https://example.test/v1/chat/completions",
+      payload: { model: "test" },
+      http_factory: ->(_uri) { fake_http }
+    )
+
+    assert_equal({ "ok" => true }, result)
+    assert_equal "application/json", captured_req["Accept"]
+  end
+
+  # Issue #1107: without an SSE assembler callback, HTTP 200 SSE is classified
+  # as transient so retry/failover layers can recover instead of aborting.
+  def test_post_json_without_sse_callback_raises_transient_on_http_200_sse
+    sse_body = "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\ndata: [DONE]\n\n"
+    fake_res = build_fake_http_response("200", sse_body, headers: { "content-type" => "application/json" })
+    fake_http = Object.new
+    fake_http.define_singleton_method(:request) { |_req| fake_res }
+
+    err = assert_raises(Rubik::LLM::ClientError) do
+      Rubik::LLM::HTTPClient.post_json(
+        "https://opencode.ai/inference/go/openai/v1/chat/completions",
+        payload: { stream: false },
+        http_factory: ->(_uri) { fake_http }
+      )
+    end
+
+    assert err.transient?, "HTTP 200 SSE on batch path must be classified as transient"
+  end
+
+  # Issue #1107: OpenAICompatibleProvider#complete assembles HTTP 200 SSE
+  # responses (text, thought, tool_calls, usage) from gateways like opencode.
+  def test_openai_compatible_complete_assembles_http_200_sse_response
+    sse_body = "#{[
+      'data: {"id":"c1","choices":[{"index":0,"delta":{"role":"assistant","content":"Hello "}}]}',
+      'data: {"id":"c1","choices":[{"index":0,"delta":{"content":"world!"}}]}',
+      'data: {"id":"c1","choices":[{"index":0,"delta":{"reasoning_content":"step 1"}}]}',
+      'data: {"id":"c1","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"read_file","arguments":"{\"path\":"}}]}}]}',
+      'data: {"id":"c1","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"a.rb\"}"}}]}}],"finish_reason":"tool_calls"}',
+      'data: {"id":"c1","choices":[],"usage":{"prompt_tokens":12,"completion_tokens":7}}',
+      'data: [DONE]'
+    ].join("\n\n")}\n\n"
+
+    fake_res = build_fake_http_response("200", sse_body, headers: { "content-type" => "text/event-stream" })
+    fake_http = Object.new
+    fake_http.define_singleton_method(:request) { |_req| fake_res }
+
+    provider = Rubik::LLM::OpenAICompatibleProvider.new(
+      endpoint: "https://opencode.ai/inference/go/openai/v1",
+      api_key: "sk-test",
+      model: "test-model"
+    )
+
+    response = Rubik::LLM::HTTPClient.stub(:with_pooled_connection, ->(_uri, **_kw, &blk) { blk.call(fake_http) }) do
+      provider.complete([{ role: "user", content: "hi" }])
+    end
+
+    assert_equal "Hello world!", response.text
+    assert_equal "step 1", response.thought
+    assert_equal 1, response.tool_calls.size
+    assert_equal "call_1", response.tool_calls[0]["id"]
+    assert_equal "read_file", response.tool_calls[0]["tool"]
+    assert_equal({ "path" => "a.rb" }, response.tool_calls[0]["args"])
+    assert_equal({ input_tokens: 12, output_tokens: 7 }, response.usage)
+  end
+
+  def test_openai_compatible_complete_treats_malformed_sse_as_transient
+    fake_res = build_fake_http_response("200", "data: {not json\n\n", headers: { "content-type" => "application/json" })
+    fake_http = Object.new
+    fake_http.define_singleton_method(:request) { |_req| fake_res }
+
+    provider = Rubik::LLM::OpenAICompatibleProvider.new(
+      endpoint: "https://opencode.ai/inference/go/openai/v1",
+      api_key: "sk-test",
+      model: "test-model"
+    )
+
+    err = assert_raises(Rubik::LLM::ClientError) do
+      Rubik::LLM::HTTPClient.stub(:with_pooled_connection, ->(_uri, **_kw, &blk) { blk.call(fake_http) }) do
+        provider.complete([{ role: "user", content: "hi" }])
+      end
+    end
+
+    assert err.transient?, "malformed SSE body on batch path must be classified as transient"
+  end
+
+  private
+
+  def build_fake_http_response(code, body, headers: {})
+    normalized = headers.transform_keys(&:downcase)
+    res = Object.new
+    res.define_singleton_method(:code) { code }
+    res.define_singleton_method(:body) { body }
+    res.define_singleton_method(:key?) { |k| normalized.key?(k.to_s.downcase) }
+    res.define_singleton_method(:[]) { |k| normalized[k.to_s.downcase] }
+    res
   end
 end

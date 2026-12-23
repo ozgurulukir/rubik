@@ -48,6 +48,19 @@ class TestSkillsPromptAndCommand < Minitest::Test
     assert_empty Rubik::Prompt::ContextBuilder.build_skills_xml([])
   end
 
+  def test_build_skills_xml_enforces_char_budget
+    many = (1..100).map do |i|
+      { name: "skill-#{format('%03d', i)}", description: "d" * 200, scope: :project }
+    end
+    xml = Rubik::Prompt::ContextBuilder.build_skills_xml(many, max_chars: 2_000)
+
+    assert_operator xml.length, :<=, 2_000
+    assert_includes xml, "<skills count=\"100\">"
+    assert_includes xml, "<truncated omitted="
+    assert_includes xml, "skill-001"
+    refute_includes xml, "skill-100"
+  end
+
   def test_system_prompt_carries_skills_section_via_services_view
     index = @shell.skill_manager.prompt_index
     services = Rubik::Prompt::Services.from_shell(@shell, root_dir: @project, skills_index: index)

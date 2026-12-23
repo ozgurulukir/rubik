@@ -100,6 +100,17 @@ class TestCommandAllowlist < Minitest::Test
     assert_equal "node .gitnexus/run.cjs", entry.dig("details", "allowlist_prefix")
   end
 
+  def test_allowlist_prefix_audit_survives_system_stack_error
+    boom = Object.new
+    def boom.allowlist_match_entry(_argv)
+      raise SystemStackError, "stack level too deep"
+    end
+    gate = @guard.instance_variable_get(:@command_gate)
+    gate.instance_variable_set(:@allowlist, boom)
+
+    assert_nil gate.send(:allowlist_prefix_for, ["node", ".gitnexus/run.cjs"])
+  end
+
   # Paket C: the blocked-command guidance must point at the correct,
   # operator-only command gate — not the directory fence. (The per-situation
   # variants only mention !allow-cmd; !allow-dir belongs to the sandbox-gate

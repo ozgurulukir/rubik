@@ -317,4 +317,15 @@ class TestSynthesisSecurity < Minitest::Test
 
     assert_equal 11, seen[:timeout]
   end
+
+  def test_synthesis_gate_rejects_excessive_ast_depth
+    audit = Rubik::Security::AuditLog.new(nil)
+    gate = Rubik::Security::SynthesisGate.new(audit: audit)
+    fake_node = Struct.new(:type, :children).new(:block, [])
+    error = assert_raises(Rubik::Security::BlockedWriteError) do
+      gate.synthesize_safety_check_node(fake_node, Rubik::Security::SynthesisGate::MAX_AST_DEPTH + 1)
+    end
+    assert_equal :ast_depth, error.capability
+    assert_includes error.message, "AST nesting depth"
+  end
 end

@@ -5,3 +5,5 @@ classification: READONLY
 strict: false
 global_options:
   --help: {overrides: READONLY}
+options:
+  --pre: {takes_value: true, overrides: DANGEROUS, risk: HIGH}

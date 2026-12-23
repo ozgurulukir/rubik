@@ -9,6 +9,7 @@ module Rubik
     module Classifier
       module Parsers
         class Bash
+          MAX_AST_DEPTH = 128
           HEREDOC_STRUCTURE_NODES = ["<<", "<<-", "heredoc_start", "heredoc_body", "heredoc_end"].freeze
           LIST_OPERATORS = ["&&", "||"].freeze
 
@@ -34,33 +35,36 @@ module Rubik
 
           private
 
-          def walk_node(node, expression, context:, operator_before:, pipeline_position: 0, pipeline_length: 1)
+          def walk_node(node, expression, context:, operator_before:, pipeline_position: 0, pipeline_length: 1, depth: 0)
+            raise SystemStackError, "bash AST nesting exceeded maximum depth (#{MAX_AST_DEPTH})" if depth > MAX_AST_DEPTH
+
             results = []
             case node.kind
             when "program"
-              results.concat(walk_children_as_list(node, expression, context: context))
+              results.concat(walk_children_as_list(node, expression, context: context, depth: depth + 1))
             when "list"
-              results.concat(walk_list_node(node, expression, context: context, operator_before: operator_before))
+              results.concat(walk_list_node(node, expression, context: context, operator_before: operator_before, depth: depth + 1))
             when "pipeline"
-              results.concat(walk_pipeline_node(node, expression, context: context, operator_before: operator_before))
+              results.concat(walk_pipeline_node(node, expression, context: context, operator_before: operator_before, depth: depth + 1))
             when "command"
               inv = BashExtractors.extract_command(
                 node, expression, context: context, operator_before: operator_before,
                                   pipeline_position: pipeline_position, pipeline_length: pipeline_length
               )
               results << inv if inv
-              results.concat(extract_nested_from_command_args(node, expression))
+              results.concat(extract_nested_from_command_args(node, expression, depth: depth + 1))
             when "redirected_statement"
               results.concat(walk_redirected_statement(
                                node, expression, context: context, operator_before: operator_before,
-                                                 pipeline_position: pipeline_position, pipeline_length: pipeline_length
+                                                 pipeline_position: pipeline_position, pipeline_length: pipeline_length,
+                                                 depth: depth + 1
                              ))
             when "subshell"
-              results.concat(walk_subshell(node, expression, context: "subshell", operator_before: operator_before))
+              results.concat(walk_subshell(node, expression, context: "subshell", operator_before: operator_before, depth: depth + 1))
             when "command_substitution"
-              results.concat(walk_compound_inner(node, expression, context: "command_substitution"))
+              results.concat(walk_compound_inner(node, expression, context: "command_substitution", depth: depth + 1))
             when "process_substitution"
-              results.concat(walk_compound_inner(node, expression, context: "process_substitution"))
+              results.concat(walk_compound_inner(node, expression, context: "process_substitution", depth: depth + 1))
             when "test_command"
               inv = BashExtractors.extract_test_command(
                 node, expression, context: context, operator_before: operator_before,
@@ -69,28 +73,30 @@ module Rubik
               results << inv if inv
               # `[ "$(rm -rf /)" ]` parses as one READONLY test builtin; the
               # substitution still executes. Walk it exactly like command args.
-              results.concat(extract_nested_from_command_args(node, expression))
+              results.concat(extract_nested_from_command_args(node, expression, depth: depth + 1))
             when "negated_command"
               BashExtractors.node_children(node).each do |child|
                 next if child.kind == "!"
 
                 results.concat(walk_node(
                                  child, expression, context: context, operator_before: operator_before,
-                                                    pipeline_position: pipeline_position, pipeline_length: pipeline_length
+                                                    pipeline_position: pipeline_position, pipeline_length: pipeline_length,
+                                                    depth: depth + 1
                                ))
               end
             else
               BashExtractors.node_children(node).each do |child|
                 results.concat(walk_node(
                                  child, expression, context: context, operator_before: operator_before,
-                                                    pipeline_position: pipeline_position, pipeline_length: pipeline_length
+                                                    pipeline_position: pipeline_position, pipeline_length: pipeline_length,
+                                                    depth: depth + 1
                                ))
               end
             end
             results
           end
 
-          def walk_children_as_list(node, expression, context:)
+          def walk_children_as_list(node, expression, context:, depth: 0)
             results = []
             operator_before = nil
             BashExtractors.node_children(node).each do |child|
@@ -103,13 +109,13 @@ module Rubik
                 end
                 next
               end
-              results.concat(walk_node(child, expression, context: context, operator_before: operator_before))
+              results.concat(walk_node(child, expression, context: context, operator_before: operator_before, depth: depth))
               operator_before = nil
             end
             results
           end
 
-          def walk_list_node(node, expression, context:, operator_before:)
+          def walk_list_node(node, expression, context:, operator_before:, depth: 0)
             results = []
             curr_op = operator_before
             BashExtractors.node_children(node).each do |child|
@@ -123,26 +129,27 @@ module Rubik
               elsif child.kind == "\n"
                 next
               end
-              results.concat(walk_node(child, expression, context: context, operator_before: curr_op))
+              results.concat(walk_node(child, expression, context: context, operator_before: curr_op, depth: depth))
               curr_op = nil
             end
             results
           end
 
-          def walk_pipeline_node(node, expression, context:, operator_before:)
+          def walk_pipeline_node(node, expression, context:, operator_before:, depth: 0)
             members = flatten_pipeline_members(node)
             results = []
             members.each_with_index do |cmd_node, i|
               op = (i.zero? ? operator_before : nil)
               results.concat(walk_node(
                                cmd_node, expression, context: context, operator_before: op,
-                                                     pipeline_position: i, pipeline_length: members.size
+                                                     pipeline_position: i, pipeline_length: members.size,
+                                                     depth: depth
                              ))
             end
             results
           end
 
-          def walk_redirected_statement(node, expression, context:, operator_before:, pipeline_position:, pipeline_length:)
+          def walk_redirected_statement(node, expression, context:, operator_before:, pipeline_position:, pipeline_length:, depth: 0)
             redirects = BashExtractors.extract_redirects_from_node(node, expression)
             body_node = BashExtractors.node_children(node).find do |child|
               !["file_redirect", "heredoc_redirect", "herestring_redirect"].include?(child.kind)
@@ -157,7 +164,8 @@ module Rubik
 
             inner = walk_node(
               body_node, expression, context: context, operator_before: operator_before,
-                                     pipeline_position: pipeline_position, pipeline_length: pipe_len
+                                     pipeline_position: pipeline_position, pipeline_length: pipe_len,
+                                     depth: depth
             )
 
             results = []
@@ -174,7 +182,7 @@ module Rubik
                              followers, expression, context: context,
                                                     pipeline_position: pipeline_position, pipeline_length: pipe_len
                            ))
-            results.concat(walk_redirect_target_substitutions(node, expression))
+            results.concat(walk_redirect_target_substitutions(node, expression, depth: depth))
             results
           end
 
@@ -183,46 +191,46 @@ module Rubik
           # substitutions exactly like command arguments — walk them so the
           # payload surfaces in the classifier result (issue #738). Heredoc
           # bodies stay data.
-          def walk_redirect_target_substitutions(node, expression)
+          def walk_redirect_target_substitutions(node, expression, depth: 0)
             results = []
             BashExtractors.node_children(node).each do |child|
               next unless ["file_redirect", "herestring_redirect"].include?(child.kind)
 
               results.concat(BashExtractors.find_nested_substitutions(child, expression) do |inner_node, ctx|
-                walk_compound_inner(inner_node, expression, context: ctx)
+                walk_compound_inner(inner_node, expression, context: ctx, depth: depth)
               end)
             end
             results
           end
 
-          def walk_subshell(node, expression, context:, operator_before:)
+          def walk_subshell(node, expression, context:, operator_before:, depth: 0)
             results = []
             BashExtractors.node_children(node).each do |child|
               next if ["(", ")"].include?(child.kind)
 
-              results.concat(walk_node(child, expression, context: context, operator_before: operator_before))
+              results.concat(walk_node(child, expression, context: context, operator_before: operator_before, depth: depth))
               operator_before = nil
             end
             results
           end
 
-          def walk_compound_inner(node, expression, context:)
+          def walk_compound_inner(node, expression, context:, depth: 0)
             results = []
             BashExtractors.node_children(node).each do |child|
               next if ["$(", ")", "<(", ">(", "`"].include?(child.kind)
 
-              results.concat(walk_node(child, expression, context: context, operator_before: nil))
+              results.concat(walk_node(child, expression, context: context, operator_before: nil, depth: depth))
             end
             results
           end
 
-          def extract_nested_from_command_args(node, expression)
+          def extract_nested_from_command_args(node, expression, depth: 0)
             results = []
             BashExtractors.node_children(node).each do |child|
               if child.kind == "command_name"
                 BashExtractors.node_children(child).each do |sub|
                   results.concat(BashExtractors.find_nested_substitutions(sub, expression) do |inner_node, ctx|
-                    walk_compound_inner(inner_node, expression, context: ctx)
+                    walk_compound_inner(inner_node, expression, context: ctx, depth: depth)
                   end)
                 end
               elsif ["heredoc_redirect", "variable_assignment"].include?(child.kind)

@@ -271,4 +271,14 @@ class TestGuardClassifierFailClosed < Minitest::Test
     assert_includes guidance, "could not be fully parsed"
     assert_includes guidance, '!allow-cmd add "echo "unbalanced"'
   end
+
+  def test_classifier_system_stack_error_fails_closed
+    stack_raiser = ->(*) { raise SystemStackError, "stack level too deep" }
+    Rubik::Security::Classifier.stub(:classify, stack_raiser) do
+      error = assert_raises(Rubik::Security::BlockedWriteError) do
+        @guard.verify_command_safety!("ls -la")
+      end
+      assert_equal :classifier_error, error.kind
+    end
+  end
 end

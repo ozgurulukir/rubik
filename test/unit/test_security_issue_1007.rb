@@ -156,14 +156,19 @@ class TestSecurityIssue1007 < Minitest::Test
     root = Dir.mktmpdir("rubik_1007_root")
     external = Dir.mktmpdir("rubik_1007_external")
     mounts = Rubik::Sandbox::Driver::Base.new(
-      allowed_dirs: [root, external], chdir: root, writable_dirs: []
+      allowed_dirs: [root, external], chdir: root, writable_dirs: [root]
     ).send(:allowed_dir_mounts)
     assert_includes mounts, "-v", "container drivers emit -v mount flags"
     assert_includes mounts, "#{root}:#{root}:rw", "working tree must stay writable"
     assert_includes mounts, "#{external}:#{external}:ro", "external root must be read-only"
 
+    ro_mounts = Rubik::Sandbox::Driver::Base.new(
+      allowed_dirs: [root, external], chdir: external, writable_dirs: [root]
+    ).send(:allowed_dir_mounts)
+    assert_includes ro_mounts, "#{external}:#{external}:ro", "chdir alone must not escalate an external ro root to rw"
+
     [Rubik::Sandbox::Driver::DockerDriver, Rubik::Sandbox::Driver::PodmanDriver].each do |klass|
-      driver = klass.new(allowed_dirs: [root, external], chdir: root, writable_dirs: [])
+      driver = klass.new(allowed_dirs: [root, external], chdir: root, writable_dirs: [root])
       assert_includes driver.send(:allowed_dir_mounts), "#{external}:#{external}:ro",
                       "#{klass} must use the shared ro mount policy"
     end
@@ -180,13 +185,13 @@ class TestSecurityIssue1007 < Minitest::Test
 
     [Rubik::Sandbox::Driver::Base, Rubik::Sandbox::Driver::DockerDriver,
      Rubik::Sandbox::Driver::PodmanDriver].each do |klass|
-      driver = klass.new(allowed_dirs: [root, nested, external], chdir: root, writable_dirs: [])
+      driver = klass.new(allowed_dirs: [root, nested, external], chdir: root, writable_dirs: [root])
       mounts = driver.send(:allowed_dir_mounts)
       assert_includes mounts, "#{nested}:#{nested}:rw", "#{klass} mounts a nested tree rw"
       assert_includes mounts, "#{external}:#{external}:ro", "#{klass} keeps external roots ro"
     end
 
-    bwrap = Rubik::Sandbox::Driver::BubblewrapDriver.new(allowed_dirs: [nested, external])
+    bwrap = Rubik::Sandbox::Driver::BubblewrapDriver.new(allowed_dirs: [nested, external], writable_dirs: [root])
     args = nil
     capture = lambda do |*argv, **_opts|
       args ||= argv

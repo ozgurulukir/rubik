@@ -111,4 +111,66 @@ class TestSkillsStorageRegistry < Minitest::Test
     end
     assert_equal ["alpha"], registry.all.map(&:name), "last install removed the temp skill"
   end
+
+  def test_untrusted_workspace_skips_project_skills_only
+    snapshot = snapshot_env("RUBIK_TRUST_WORKSPACE")
+    ENV.delete("RUBIK_TRUST_WORKSPACE")
+    write_skill(@project, "proj-skill")
+    write_skill(@home, "user-skill")
+    write_direct(@extra, "extra-skill")
+
+    result = storage.discover
+    assert_equal ["extra-skill", "user-skill"], result.skills.map(&:name).sort
+    assert(result.issues.any? { |i| i.field == :trust && i.warning? })
+  ensure
+    restore_env(snapshot)
+  end
+
+  def test_symlink_skill_directory_and_file_are_rejected
+    outside = Dir.mktmpdir("rubik_skills_outside")
+    outside_skill = write_direct(outside, "escaped-dir")
+    skills_root = File.join(@project, ".rubik", "skills")
+    FileUtils.mkdir_p(skills_root)
+    try_symlink(outside_skill, File.join(skills_root, "escaped-dir"))
+
+    linked_md_dir = File.join(skills_root, "escaped-file")
+    FileUtils.mkdir_p(linked_md_dir)
+    secret_md = File.join(outside, "SKILL.md")
+    File.write(secret_md, "---\nname: escaped-file\ndescription: d\n---\nsecret")
+    try_symlink(secret_md, File.join(linked_md_dir, "SKILL.md"))
+
+    result = storage.discover
+    assert_empty result.skills
+    symlink_errors = result.issues.count { |i| i.field == :symlink && i.error? }
+    assert_equal 2, symlink_errors
+  ensure
+    remove_temp_dir(outside) if outside
+  end
+
+  def test_oversized_skill_md_is_rejected
+    huge_body = "x" * (Rubik::Skills::Storage::MAX_SKILL_FILE_BYTES + 1)
+    write_skill(@project, "huge", body: "\n#{huge_body}")
+
+    result = storage.discover
+    assert_empty result.skills
+    assert(result.issues.any? { |i| i.field == :size && i.error? })
+  end
+
+  def test_auxiliary_files_reject_symlinks
+    skill_dir = write_skill(@project, "aux-test")
+    scripts_dir = File.join(skill_dir, "scripts")
+    FileUtils.mkdir_p(scripts_dir)
+    File.write(File.join(scripts_dir, "real.sh"), "echo ok\n")
+    outside = File.join(@extra, "outside.sh")
+    File.write(outside, "echo secret\n")
+    try_symlink(outside, File.join(scripts_dir, "linked.sh"))
+
+    refs_target = File.join(@extra, "refs")
+    FileUtils.mkdir_p(refs_target)
+    File.write(File.join(refs_target, "doc.md"), "secret")
+    try_symlink(refs_target, File.join(skill_dir, "references"))
+
+    skill = storage.discover.skills.first
+    assert_equal({ "scripts" => ["real.sh"] }, skill.auxiliary_files)
+  end
 end
