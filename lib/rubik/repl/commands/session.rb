@@ -105,7 +105,10 @@ module Rubik
               ctx.out.puts "=== Recorded Sessions (#{sessions.size}) ==="
               sessions.each_with_index do |s, idx|
                 mark = s[:path] == ctx.recorder.session_file ? " [CURRENT]" : ""
-                ctx.out.puts "  #{idx + 1}. #{s[:id]} (#{s[:scope]}) - #{s[:event_count]} events - Last: \"#{s[:last_prompt]}\"#{mark}"
+                safe_id = Rubik::UI::Capability.strip_ansi(s[:id].to_s)
+                safe_scope = Rubik::UI::Capability.strip_ansi(s[:scope].to_s)
+                safe_prompt = Rubik::UI::Capability.strip_ansi(s[:last_prompt].to_s)
+                ctx.out.puts "  #{idx + 1}. #{safe_id} (#{safe_scope}) - #{s[:event_count]} events - Last: \"#{safe_prompt}\"#{mark}"
               end
             end
           end
@@ -244,7 +247,9 @@ module Rubik
             prompt = Rubik::UI::Approvals.build_prompt(ctx)
             prompt.select("Select the session to resume:") do |menu|
               sessions.first(15).each do |s|
-                menu.choice "#{s[:id]} · #{s[:event_count]} events · \"#{s[:last_prompt].to_s[0, 40]}\"", s[:id]
+                safe_id = Rubik::UI::Capability.strip_ansi(s[:id].to_s)
+                safe_prompt = Rubik::UI::Capability.strip_ansi(s[:last_prompt].to_s)[0, 40]
+                menu.choice "#{safe_id} · #{s[:event_count]} events · \"#{safe_prompt}\"", s[:id]
               end
               menu.choice "← latest session (:latest)", :latest
             end

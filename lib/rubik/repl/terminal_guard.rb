@@ -1,13 +1,12 @@
 # frozen_string_literal: true
 
 require "monitor"
+require_relative "../ui/capability"
 
 module Rubik
   module REPL
-    # Guard protecting Reline input buffer and screen from asynchronous background notices (Plan 105).
-    # When Reline is actively reading, notices clear the current line (\r\e[2K), print cleanly,
-    # and call Reline.redisplay to restore the prompt and in-progress user input buffer.
-    # When idle, notices are output directly. Supports quiet inbox buffering.
+    # Guard protecting Reline input buffer and screen from async notices (Plan 105).
+    # When reading, clears the line, prints, and calls Reline.redisplay.
     class TerminalGuard
       include MonitorMixin
 
@@ -43,7 +42,7 @@ module Rubik
       def print_safe_notice(text, force: false)
         return false if text.nil? || text.to_s.empty?
 
-        clean_text = text.to_s.sub(/\A\n+/, "")
+        clean_text = Rubik::UI::Capability.strip_ansi(text.to_s).sub(/\A\n+/, "")
         buffered, reading = synchronize do
           if @quiet && !force
             @inbox << clean_text
@@ -149,7 +148,7 @@ module Rubik
         effective_reading = reading && synchronize { @reading }
         @write_monitor.synchronize do
           @output.print "\r\e[2K" if effective_reading
-          items.each { |item| @output.puts item }
+          items.each { |item| @output.puts Rubik::UI::Capability.strip_ansi(item.to_s) }
           redisplay_cleanly if effective_reading
           @output.flush if @output.respond_to?(:flush)
         end

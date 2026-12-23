@@ -37,7 +37,7 @@ module Rubik
         inner = [width - 4, 8].max
         # A model-authored title longer than the inner width used to overflow
         # the border (issue #700).
-        safe_title = title ? truncate_plain(theme, title.to_s, [inner - 2, 0].max) : nil
+        safe_title = title ? truncate_plain(theme, Capability.strip_ansi(title.to_s), [inner - 2, 0].max) : nil
         title_part = safe_title ? "#{g[:dash]} #{safe_title} " : ""
         # title_part begins after the two-cell corner+dash prefix; measure it
         # from that column so a tab inside the title lands on the real stop.
@@ -60,7 +60,7 @@ module Rubik
         inner = [width - 4, 8].max
         # A model-authored question can embed newlines; each becomes its own
         # row or the frame's right rail breaks (issue #700).
-        content = split_lines(lines).map { |l| truncate_plain(theme, l, inner) }
+        content = split_lines(lines).map { |l| truncate_plain(theme, Capability.strip_ansi(l.to_s), inner) }
 
         out = +""
         out << "#{top_border(theme, width: width, title: title)}\n"

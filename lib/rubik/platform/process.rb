@@ -233,6 +233,19 @@ module Rubik
         :unknown
       end
 
+      # /proc/<pid>/stat field 22 (starttime) is fixed for a process's whole
+      # lifetime, so it distinguishes the original child from a recycled PID.
+      # nil (no /proc, or an already-reaped pid) means there is no identity to
+      # compare — the liveness check remains the best available guard.
+      def process_identity(pid)
+        return nil unless pid&.positive?
+
+        stat = File.read("/proc/#{pid}/stat")
+        stat.rpartition(")")[2].to_s.split[19]
+      rescue StandardError
+        nil
+      end
+
       private
 
       # Deadline watchdog (issue #479): kill the tree from a separate thread
@@ -412,19 +425,6 @@ module Rubik
         true
       rescue StandardError
         false
-      end
-
-      # /proc/<pid>/stat field 22 (starttime) is fixed for a process's whole
-      # lifetime, so it distinguishes the original child from a recycled PID.
-      # nil (no /proc, or an already-reaped pid) means there is no identity to
-      # compare — the liveness check remains the best available guard.
-      def process_identity(pid)
-        return nil unless pid&.positive?
-
-        stat = File.read("/proc/#{pid}/stat")
-        stat.rpartition(")")[2].to_s.split[19]
-      rescue StandardError
-        nil
       end
 
       def identity_unchanged?(pid, identity)

@@ -331,6 +331,17 @@ class TestSecretStore < Minitest::Test
     assert_equal "  padded secret ", backend.read("providers.openai.api_key")
   end
 
+  # Issue #1137: test backend uses a memoized mktmpdir path, not a
+  # predictable PID filename directly inside Dir.tmpdir.
+  def test_file_backend_path_uses_memoized_mktmpdir
+    path1 = Rubik::Security::SecretStore.test_file_backend_path
+    path2 = Rubik::Security::SecretStore.test_file_backend_path
+
+    assert_equal path1, path2
+    assert_equal "secrets.yml", File.basename(path1)
+    assert File.basename(File.dirname(path1)).start_with?("rubik-test-secrets-")
+  end
+
   # Minimal in-memory stand-in for SecretStore.backend= injection.
   class MemoryBackend
     def initialize

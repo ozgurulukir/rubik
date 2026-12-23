@@ -243,7 +243,7 @@ def restore_env(snapshot)
   end
 end
 
-at_exit do
+Minitest.after_run do
   [[test_home_root, "rubik_test_home"], [created_test_root, "rubik_test_default_root"]].each do |dir, prefix|
     absolute = dir
     next unless dir && File.directory?(dir)

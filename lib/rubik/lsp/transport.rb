@@ -74,6 +74,7 @@ module Rubik
         @stdout = nil
         @stderr = nil
         @wait_thr = nil
+        @server_identity = nil
         @reader_thr = nil
         @stderr_drain = nil
         @reader_alive = false
@@ -91,6 +92,7 @@ module Rubik
       # caller's handshake rescue.
       def spawn(argv)
         @stdin, @stdout, @stderr, @wait_thr = Open3.popen3(sanitized_spawn_env, *argv, chdir: @root_dir)
+        @server_identity = Rubik::Platform.process_identity(@wait_thr.pid)
         # Binary mode: LSP framing is byte-exact. Text-mode pipes on Windows
         # translate CRLF→LF on read, so Content-Length counts and read(len)
         # disagree and the JSON body arrives truncated (the reader's old
@@ -190,7 +192,7 @@ module Rubik
         end
         return unless @wait_thr&.alive?
 
-        Rubik::Platform.kill_tree(@wait_thr.pid)
+        Rubik::Platform.kill_tree(@wait_thr.pid, identity: @server_identity)
         begin
           @wait_thr.join
         rescue StandardError

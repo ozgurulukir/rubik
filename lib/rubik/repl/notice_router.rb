@@ -108,7 +108,7 @@ module Rubik
       # bytes before the terminal write and mask embedded credentials, the
       # same hygiene handle_llm_client_error! applies to HTTP error bodies.
       def safe_notice_text(value)
-        Rubik::Security::Redactor.redact(Rubik::Platform.safe_utf8(value.to_s)).to_s
+        Rubik::UI::Capability.strip_ansi(Rubik::Security::Redactor.redact(Rubik::Platform.safe_utf8(value.to_s)).to_s)
       end
 
       def wire_subagent_events!

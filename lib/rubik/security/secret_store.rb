@@ -475,10 +475,19 @@ module Rubik
         FileBackend.new
       end
 
-      # Process-unique path so parallel test workers cannot observe each
-      # other's writes; stays under the OS tempdir, never the worktree.
+      TEST_BACKEND_MUTEX = Mutex.new
+
+      # Process-unique mktmpdir path so parallel test workers cannot observe
+      # each other's writes and no predictable file is left in the OS tempdir.
       def self.test_file_backend_path
-        File.join(Dir.tmpdir, "rubik-test-secrets-#{Process.pid}.yml")
+        TEST_BACKEND_MUTEX.synchronize do
+          @test_file_backend_path ||= begin
+            require "tmpdir"
+            dir = Dir.mktmpdir("rubik-test-secrets-")
+            at_exit { FileUtils.remove_entry(dir) if dir && File.directory?(dir) }
+            File.join(dir, "secrets.yml")
+          end
+        end
       end
 
       def self.backend_class_name(backend_obj)

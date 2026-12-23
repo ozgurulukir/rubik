@@ -80,7 +80,7 @@ class TestTaskManagerLifetimeIssue1010 < Minitest::Test
     manager = Rubik::Runtime::TaskManager.new
     failing = Rubik::Runtime::Task.new(id: "task-boom", pid: 123_456, status: :running)
     manager.instance_variable_get(:@tasks)["task-boom"] = failing
-    failing_kill = ->(_pid) { raise Errno::EPERM, "boom" }
+    failing_kill = ->(_pid, **_kwargs) { raise Errno::EPERM, "boom" }
 
     Rubik::Platform.stub(:kill_tree, failing_kill) do
       assert_raises(Errno::EPERM) { manager.dispose }
