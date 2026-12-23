@@ -16,7 +16,9 @@ class TestToolDeclarationCatalog < Minitest::Test
   ].freeze
 
   # type_registry.rb CODER_TOOLS; coder gained the execution toolbelt
-  # (run_command, manage_task) with the maestro-consistency plan 2026-10-02.
+  # (run_command, manage_task) with the maestro-consistency plan 2026-10-02,
+  # and later the four AST tools (search_symbols, get_outline,
+  # find_references, get_symbol) for parity with research.
   CODER_PARITY = [
     "apply_buffer", "ask_question", "find_references", "get_outline", "get_symbol", "git_status", "grep_search",
     "list_files", "lsp_diagnostics", "manage_task", "read_file", "replace_file_content", "run_command", "run_tests",

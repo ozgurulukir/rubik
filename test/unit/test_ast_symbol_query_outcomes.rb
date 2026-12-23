@@ -212,35 +212,144 @@ class TestASTSymbolQueryOutcomes < Minitest::Test
     search = Rubik::Tools::SearchSymbolsTool.new(@graph).execute(query: "warm_render")
     refute search.error? if search.respond_to?(:error?)
     assert_includes search, "warm_render"
-    assert_includes search, "[Warming: 2/5 files indexed"
+    assert_includes search, "[Warming: 2/5 files indexed; results may be incomplete.]"
 
     outline = Rubik::Tools::GetOutlineTool.new(@graph).execute(file_path: path)
     refute outline.error? if outline.respond_to?(:error?)
     assert_includes outline, "warm_render"
-    assert_includes outline, "[Warming: 2/5 files indexed"
+    assert_includes outline, "[Warming: 2/5 files indexed; results may be incomplete.]"
 
     references = Rubik::Tools::FindReferencesTool.new(@graph).execute(symbol_name: "warm_render")
     refute references.error? if references.respond_to?(:error?)
     assert_includes references, "warm_caller"
-    assert_includes references, "[Warming: 2/5 files indexed"
+    assert_includes references, "[Warming: 2/5 files indexed; results may be incomplete.]"
 
     definition = Rubik::Tools::GetSymbolTool.new(@graph).execute(symbol_name: "warm_render")
     refute definition.error? if definition.respond_to?(:error?)
     assert_includes definition, "Symbol: warm_render"
-    assert_includes definition, "[Warming: 2/5 files indexed"
+    assert_includes definition, "[Warming: 2/5 files indexed; results may be incomplete.]"
 
     missing = Rubik::Tools::SearchSymbolsTool.new(@graph).execute(query: "does_not_exist_xyz")
     assert missing.error?
-    assert_includes missing, "[Warming:"
+    assert_includes missing, "[Warming: 2/5 files indexed; results may be incomplete.]"
 
     uncalled = Rubik::Tools::FindReferencesTool.new(@graph).execute(symbol_name: "warm_uncalled")
     assert_includes uncalled, "No references"
-    assert_includes uncalled, "[Warming:"
+    assert_includes uncalled, "[Warming: 2/5 files indexed; results may be incomplete.]"
 
     @graph.finish_warmup(token)
     token = nil
     after = Rubik::Tools::SearchSymbolsTool.new(@graph).execute(query: "warm_render")
     refute_includes after, "[Warming:"
+  ensure
+    @graph.finish_warmup(token) if token
+  end
+
+  def test_ambiguous_and_not_found_outcomes_carry_warming_notice_while_warming
+    alpha_file = write_file("warm_alpha.rb", "def render; end\ndef alpha_caller; render; end\n")
+    beta_file = write_file("warm_beta.rb", "def render; end\ndef beta_caller; render; end\n")
+    [alpha_file, beta_file].each { |path| @graph.index_file(path) }
+
+    token = @graph.begin_warmup(total: 5)
+    @graph.update_warmup(token, indexed: 2, total: 5)
+    notice = "[Warming: 2/5 files indexed; results may be incomplete.]"
+    candidates = @graph.symbol_candidates("render")
+    assert_equal 2, candidates.length
+
+    references = Rubik::Tools::FindReferencesTool.new(@graph).execute(symbol_name: "render")
+    assert references.error?
+    assert_includes references, "Ambiguous symbol 'render'"
+    candidates.each { |key| assert_includes references, key }
+    assert_includes references, notice
+
+    definition = Rubik::Tools::GetSymbolTool.new(@graph).execute(symbol_name: "render")
+    assert definition.error?
+    assert_includes definition, "Ambiguous symbol 'render'"
+    candidates.each { |key| assert_includes definition, key }
+    assert_includes definition, notice
+
+    missing_definition = Rubik::Tools::GetSymbolTool.new(@graph).execute(symbol_name: "does_not_exist_xyz")
+    assert missing_definition.error?
+    assert_includes missing_definition, "does_not_exist_xyz"
+    assert_includes missing_definition, notice
+
+    smart_found = Rubik::Tools::SearchSymbolsTool.new(@graph).execute(query: "alpha_caller", smart_context: true)
+    refute smart_found.error? if smart_found.respond_to?(:error?)
+    assert_includes smart_found, "alpha_caller"
+    assert_includes smart_found, notice
+
+    smart_empty = Rubik::Tools::SearchSymbolsTool.new(@graph).execute(query: "does_not_exist_xyz", smart_context: true)
+    refute smart_empty.error? if smart_empty.respond_to?(:error?)
+    assert_includes smart_empty, "No smart context found for 'does_not_exist_xyz'."
+    assert_includes smart_empty, notice
+  ensure
+    @graph.finish_warmup(token) if token
+  end
+
+  def test_get_outline_lazily_extracts_unindexed_file_while_warming_on_empty_graph
+    path = write_file("lazy_warm.rb", "def lazy_render; end\ndef lazy_caller; lazy_render; end\n")
+
+    token = @graph.begin_warmup(total: 5)
+    @graph.update_warmup(token, indexed: 2, total: 5)
+    assert @graph.symbols.empty?
+
+    output = Rubik::Tools::GetOutlineTool.new(@graph).execute(file_path: path)
+    refute output.error? if output.respond_to?(:error?)
+    assert_includes output, "lazy_render"
+    assert_includes output, "[Warming: 2/5 files indexed; results may be incomplete.]"
+    refute_includes output, "AST index warming; retry"
+  ensure
+    @graph.finish_warmup(token) if token
+  end
+
+  def test_symbol_tools_serve_with_fallback_notice_when_warmup_total_is_nil
+    path = write_file("nil_total.rb", "def nil_total_render; end\n")
+    @graph.index_file(path)
+
+    token = @graph.begin_warmup
+
+    output = Rubik::Tools::SearchSymbolsTool.new(@graph).execute(query: "nil_total_render")
+    refute output.error? if output.respond_to?(:error?)
+    assert_includes output, "nil_total_render"
+    assert_includes output, "[Warming: results may be incomplete.]"
+    refute_includes output, "files indexed"
+  ensure
+    @graph.finish_warmup(token) if token
+  end
+
+  def test_get_outline_extraction_failed_takes_precedence_over_warming_block_on_empty_graph
+    path = write_file("failed_outline.rb", "")
+
+    token = @graph.begin_warmup(total: 5)
+    @graph.update_warmup(token, indexed: 2, total: 5)
+
+    failed = Rubik::AST::ExtractionResult.new(symbols: [], status: :failed, source: :none, detail: "bad parse")
+    output = Rubik::AST::Extractor.stub(:extract_result, failed) do
+      Rubik::Tools::GetOutlineTool.new(@graph).execute(file_path: path)
+    end
+
+    assert output.error?
+    assert_includes output, "Outline extraction failed for '#{path}'."
+    assert_includes output, "[Warming: 2/5 files indexed; results may be incomplete.]"
+    refute_includes output, "AST index warming; retry"
+  ensure
+    @graph.finish_warmup(token) if token
+  end
+
+  def test_with_warmup_notice_preserves_display_stub
+    path = write_file("display_warm.rb", "def display_render; end\n")
+    @graph.index_file(path)
+
+    token = @graph.begin_warmup(total: 5)
+    @graph.update_warmup(token, indexed: 2, total: 5)
+
+    output = Rubik::Tools::ToolOutput.display("full display body", stub: "short stub")
+    result = Rubik::Tools::SymbolToolSupport.with_warmup_notice(output, @graph)
+
+    assert result.user_display?
+    assert_equal "short stub", result.display_stub
+    assert_includes result, "full display body"
+    assert_includes result, "[Warming: 2/5 files indexed; results may be incomplete.]"
   ensure
     @graph.finish_warmup(token) if token
   end

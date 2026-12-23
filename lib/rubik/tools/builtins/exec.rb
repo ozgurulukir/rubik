@@ -276,6 +276,10 @@ module Rubik
         "diagnostics" => "lsp_diagnostics"
       }.freeze
 
+      # Derived from REDIRECT_MAP targets so a new AST redirect gets the warmup note.
+      AST_TOOL_NAMES = ["search_symbols", "get_outline", "find_references", "get_symbol"].freeze
+      AST_REDIRECT_COMMANDS = REDIRECT_MAP.select { |_cmd, tool| tool.split(" / ").any? { |name| AST_TOOL_NAMES.include?(name) } }.keys.freeze
+
       # Commands that terminate or erase the interactive session. Hard-blocked
       # for the agent regardless of audience metadata (Plan 53 D-3).
       SESSION_CONTROL_COMMANDS = ["quit", "exit", "clear", "reset"].freeze
@@ -324,8 +328,8 @@ module Rubik
         resolved_cmd = resolve_command_alias(base_cmd)
 
         if REDIRECT_MAP.key?(resolved_cmd)
-          ast_note = if ["symbols", "outline", "refs", "ast"].include?(resolved_cmd)
-                       " Native AST tools serve cached/partial results during index warmup (labeled '[Warming: ...]') instead of failing."
+          ast_note = if AST_REDIRECT_COMMANDS.include?(resolved_cmd)
+                       " Native AST tools serve cached/partial results during index warmup when a cached index is available (labeled '[Warming: ...]') instead of failing."
                      else
                        ""
                      end

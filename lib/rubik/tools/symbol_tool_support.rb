@@ -90,6 +90,8 @@ module Rubik
         text = "#{output}#{notice}"
         if output.respond_to?(:error?) && output.error?
           ToolOutput.error(text)
+        elsif output.respond_to?(:user_display?) && output.user_display?
+          ToolOutput.display(text, stub: output.display_stub)
         elsif output.is_a?(ToolOutput)
           ToolOutput.ok(text)
         else

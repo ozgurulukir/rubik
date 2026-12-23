@@ -183,6 +183,20 @@ class TestSubagentOrchestration < Minitest::Test
     assert_nil reg.get("invoke_subagent"), "invoke_subagent must be excluded from subagent"
   end
 
+  def test_coder_role_includes_all_four_ast_tools
+    inst = @supervisor.spawn(
+      type_name: "coder",
+      role: "Coder",
+      prompt: "Implement the change"
+    )
+    reg = inst.tool_registry
+    assert reg, "Scoped registry must be created for subagent"
+
+    ["search_symbols", "get_outline", "find_references", "get_symbol"].each do |name|
+      assert reg.get(name), "#{name} must be present in coder subagent"
+    end
+  end
+
   # show_file subagent yüzeylerinde de YAYINDA (kullanıcı kararı
   # 2026-09-30: subagent'lar depo içeriğini kendi bağlamlarına yükleyebilmeli
   # — dispatch_subagent_tool display taşıyıcısının ham String'ini alır, yani
