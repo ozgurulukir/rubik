@@ -118,7 +118,7 @@ module Rubik
             # is the entry .rb file and load_path is the directory for
             # $LOAD_PATH.
             plugin_meta = build_plugin_meta(result, scope)
-            if manager.load_plugin_file(plugin_meta, runtime_manager: ctx.runtime_manager)
+            if manager.load_plugin_file(plugin_meta, runtime_manager: ctx.runtime_manager, storage: storage)
               ctx.out.puts "🚀 Plugin #{result[:name]} loaded live."
             else
               ctx.out.puts "⚠️ Plugin #{result[:name]} file was copied but could not be loaded."

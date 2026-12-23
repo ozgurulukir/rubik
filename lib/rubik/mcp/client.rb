@@ -39,6 +39,34 @@ module Rubik
       def to_h
         { "content" => @content, "isError" => @is_error, "text" => @text }
       end
+
+      # Formats MCP content blocks into text, replacing non-text items (image,
+      # audio, resource, unknown) with bounded descriptors instead of dropping
+      # them or emitting raw base64 / Hash#inspect strings (issue #1156).
+      def self.format_content(content)
+        Array(content).map { |item| format_content_item(item) }.join("\n")
+      end
+
+      def self.format_content_item(item)
+        return item.to_s unless item.is_a?(Hash)
+
+        type = (item["type"] || item[:type]).to_s
+        return (item["text"] || item[:text]).to_s if type == "text"
+
+        embedded = item["resource"] || item[:resource]
+        source = embedded.is_a?(Hash) ? embedded : item
+        mime = item["mimeType"] || item[:mimeType] || source["mimeType"] || source[:mimeType]
+        uri = item["uri"] || item[:uri] || source["uri"] || source[:uri]
+        data = item["data"] || item[:data] || source["blob"] || source[:blob] || source["text"] || source[:text]
+
+        parts = []
+        parts << mime.to_s if mime && !mime.to_s.empty?
+        parts << "#{data.bytesize} bytes" if data.is_a?(String)
+        parts << uri.to_s[0, 200] if uri && !uri.to_s.empty?
+
+        label = type.empty? ? "content" : type
+        parts.empty? ? "[#{label}]" : "[#{label}: #{parts.join(', ')}]"
+      end
     end
 
     class Client
@@ -166,11 +194,7 @@ module Rubik
                     [{ "type" => "text", "text" => res.to_s }]
                   end
 
-        text = content.select { |c| c.is_a?(Hash) && (c["type"] == "text" || c[:type] == "text") }
-                      .map { |c| (c["text"] || c[:text]).to_s }
-                      .join("\n")
-
-        text = res.to_s if text.empty? && !res.nil?
+        text = ToolResult.format_content(content)
 
         ToolResult.new(content: content, is_error: is_error, text: text)
       end

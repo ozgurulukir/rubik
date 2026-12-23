@@ -99,26 +99,20 @@ module Rubik
       end
 
       def load_dropin_plugins(runtime_manager:, storage:)
-        plugins = storage.discover_plugins
-        plugins.each do |plugin_meta|
-          if plugin_meta[:scope]&.to_sym == :project && storage.respond_to?(:project_plugins_trusted?) && !storage.project_plugins_trusted?
-            @logger.warn("Skipping drop-in plugin '#{plugin_meta[:name]}': workspace is not trusted.")
-            next
-          end
-
+        storage.discover_plugins.each do |plugin_meta|
           content = File.exist?(plugin_meta[:path]) ? File.binread(plugin_meta[:path]) : nil
-          integrity = storage.verify_integrity(plugin_meta[:path], scope: plugin_meta[:scope], content: content)
-          if integrity == :rejected
-            @logger.warn("Skipping drop-in plugin '#{plugin_meta[:name]}' due to integrity check failure.")
-            next
-          end
+          next unless verify_plugin_access(plugin_meta, storage: storage, content: content, verb: "Skipping")
 
-          load_plugin_file(plugin_meta, runtime_manager: runtime_manager, content: content)
+          load_plugin_file(plugin_meta, runtime_manager: runtime_manager, content: content, verified: true)
         end
       end
 
-      def load_plugin_file(plugin_meta, runtime_manager:, content: nil)
+      def load_plugin_file(plugin_meta, runtime_manager:, content: nil, storage: nil, verified: false)
         name = plugin_meta[:name]
+        unless verified
+          content = File.binread(plugin_meta[:path]) if storage && content.nil? && File.exist?(plugin_meta[:path])
+          return false unless verify_plugin_access(plugin_meta, storage: storage, content: content, verb: "Refusing")
+        end
         component_name = "plugin_#{name}"
 
         # If plugin is already running, prepare the replacement first (issue #309).
@@ -180,11 +174,7 @@ module Rubik
         end
 
         content = File.exist?(target[:path]) ? File.binread(target[:path]) : nil
-        integrity = storage.verify_integrity(target[:path], scope: target[:scope], content: content)
-        if integrity == :rejected
-          @logger.error("Reload of drop-in plugin '#{name}' refused: integrity check failed; previous version kept")
-          return false
-        end
+        return false unless verify_plugin_access(target, storage: storage, content: content, verb: "Reload refused for")
 
         component_name = "plugin_#{name}"
         previous = Rubik::Plugin::Registry.get(name)
@@ -210,6 +200,21 @@ module Rubik
       end
 
       private
+
+      def verify_plugin_access(plugin_meta, storage:, content: nil, verb: "Skipping")
+        unless storage
+          @logger.warn("#{verb} drop-in plugin '#{plugin_meta[:name]}': storage verifier is required.")
+          return false
+        end
+        if plugin_meta[:scope]&.to_sym == :project && storage.respond_to?(:project_plugins_trusted?) && !storage.project_plugins_trusted?
+          @logger.warn("#{verb} drop-in plugin '#{plugin_meta[:name]}': workspace is not trusted.")
+          return false
+        end
+        return true unless storage.verify_integrity(plugin_meta[:path], scope: plugin_meta[:scope], content: content) == :rejected
+
+        @logger.warn("#{verb} drop-in plugin '#{plugin_meta[:name]}' due to integrity check failure.")
+        false
+      end
 
       # Prepare phase (issue #144): load the plugin file and validate the
       # definition WITHOUT touching any running component, so a rejected
@@ -265,11 +270,7 @@ module Rubik
       # existed) goes back into the registry; otherwise the failed load leaves
       # no trace.
       def rollback_prepared_definition(name, previous)
-        if previous
-          Rubik::Plugin::Registry.register(previous)
-        else
-          Rubik::Plugin::Registry.definitions.delete(name.to_s)
-        end
+        previous ? Rubik::Plugin::Registry.register(previous) : Rubik::Plugin::Registry.definitions.delete(name.to_s)
       end
 
       def cyclic_definition?(name, definition)
@@ -331,7 +332,6 @@ module Rubik
         @load_path_refs[path] += 1
       end
 
-      # Only drop from $LOAD_PATH when the last sibling reference releases.
       def release_load_path(path)
         return unless path
 

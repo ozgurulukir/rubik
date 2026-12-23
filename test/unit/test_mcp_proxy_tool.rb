@@ -173,4 +173,22 @@ class TestMcpProxyTool < Minitest::Test
     assert_equal "object", tool.params_schema["type"]
     assert_equal({}, tool.params_schema["properties"])
   end
+
+  def test_hash_content_formats_non_text_items_without_base64
+    mock = Object.new
+    mock.define_singleton_method(:call_tool) do |_name, _args|
+      {
+        "content" => [
+          { "type" => "text", "text" => "caption" },
+          { "type" => "image", "data" => "QUJD", "mimeType" => "image/png" }
+        ],
+        "isError" => false
+      }
+    end
+    tool = Rubik::MCP::ProxyTool.new(server_name: "test", tool_def: { "name" => "snap" }, client: mock)
+    res = tool.execute({})
+    assert_equal :ok, res.status
+    assert_equal "caption\n[image: image/png, 4 bytes]", res.output
+    refute_includes res.output, "QUJD"
+  end
 end

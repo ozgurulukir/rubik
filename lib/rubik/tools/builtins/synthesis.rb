@@ -6,6 +6,7 @@ require "timeout"
 require_relative "../base"
 require_relative "../output"
 require_relative "../preflight_runner"
+require_relative "../schema_validator"
 require_relative "../../llm/provider_key"
 require_relative "../../log"
 require_relative "../../runtime/context"
@@ -364,13 +365,13 @@ module Rubik
 
       private
 
-      # Returns a params schema Hash, or a ToolOutput.error describing the problem.
+      # Returns a validated params schema Hash, or a ToolOutput.error describing the problem.
       def parse_params_schema(raw_schema)
         return { type: "object", properties: {} } if raw_schema.nil? || (raw_schema.is_a?(String) && raw_schema.strip.empty?)
-        return raw_schema if raw_schema.is_a?(Hash)
 
-        parsed = JSON.parse(raw_schema.to_s)
-        parsed.is_a?(Hash) ? parsed : ToolOutput.error("params_schema must be a valid JSON object schema (got #{parsed.class})")
+        schema = raw_schema.is_a?(Hash) ? raw_schema : JSON.parse(raw_schema.to_s)
+        err = SchemaValidator.validate(schema)
+        err ? ToolOutput.error(err) : schema
       rescue JSON::ParserError => e
         ToolOutput.error("Invalid params_schema JSON: #{e.message}")
       end

@@ -38,7 +38,7 @@ class TestPluginDslAndLifecycle < Minitest::Test
   def test_dsl_and_lifecycle
     # Simulate loading plugin file
     meta = { name: "dummy_plugin", path: @tmp_plugin_path, load_path: Dir.pwd }
-    @manager.load_plugin_file(meta, runtime_manager: @runtime)
+    @manager.load_plugin_file(meta, runtime_manager: @runtime, verified: true)
 
     fiber = @runtime.fibers["plugin_dummy_plugin"]
     refute_nil fiber
@@ -71,7 +71,7 @@ class TestPluginDslAndLifecycle < Minitest::Test
     RUBY
 
     meta = { name: "legacy_tools_plugin", path: @tmp_plugin_path, load_path: Dir.pwd }
-    @manager.load_plugin_file(meta, runtime_manager: @runtime)
+    @manager.load_plugin_file(meta, runtime_manager: @runtime, verified: true)
 
     fiber = @runtime.fibers["plugin_legacy_tools_plugin"]
     refute_nil fiber
@@ -93,14 +93,14 @@ class TestPluginDslAndLifecycle < Minitest::Test
 
   def test_dsl_stores_requires_and_defaults_to_empty
     meta = { name: "dummy_plugin", path: @tmp_plugin_path, load_path: Dir.pwd }
-    @manager.load_plugin_file(meta, runtime_manager: @runtime)
+    @manager.load_plugin_file(meta, runtime_manager: @runtime, verified: true)
     assert_equal [], Rubik::Plugin::Registry.get("dummy_plugin").requires
 
     write_plugin("req_plugin", <<~RUBY)
       Rubik.plugin(:req_plugin, requires: ["tool_registry", :shell]) { |_ctx| true }
     RUBY
     @manager.load_plugin_file({ name: "req_plugin", path: File.join(Dir.pwd, "req_plugin.rb"), load_path: Dir.pwd },
-                              runtime_manager: @runtime)
+                              runtime_manager: @runtime, verified: true)
     definition = Rubik::Plugin::Registry.get("req_plugin")
     refute_nil definition
     assert_equal ["tool_registry", :shell], definition.requires
@@ -111,13 +111,13 @@ class TestPluginDslAndLifecycle < Minitest::Test
   def test_cyclic_requires_rejects_second_plugin_load
     @manager.load_plugin_file(
       write_plugin("plug_a", "Rubik.plugin(:plug_a, requires: ['plug_b']) { |_ctx| true }"),
-      runtime_manager: @runtime
+      runtime_manager: @runtime, verified: true
     )
     assert @runtime.fibers["plugin_plug_a"], "plugin A must register (cycle not yet closed)"
 
     result = @manager.load_plugin_file(
       write_plugin("plug_b", "Rubik.plugin(:plug_b, requires: ['plug_a']) { |_ctx| true }"),
-      runtime_manager: @runtime
+      runtime_manager: @runtime, verified: true
     )
 
     refute result, "closing the requires: cycle must reject the load"
@@ -128,11 +128,11 @@ class TestPluginDslAndLifecycle < Minitest::Test
   def test_acyclic_requires_chain_and_external_coeffects_load_fine
     @manager.load_plugin_file(
       write_plugin("plug_leaf", "Rubik.plugin(:plug_leaf) { |_ctx| true }"),
-      runtime_manager: @runtime
+      runtime_manager: @runtime, verified: true
     )
     @manager.load_plugin_file(
       write_plugin("plug_mid", "Rubik.plugin(:plug_mid, requires: ['plug_leaf', :shell]) { |_ctx| true }"),
-      runtime_manager: @runtime
+      runtime_manager: @runtime, verified: true
     )
 
     assert @runtime.fibers["plugin_plug_leaf"]
@@ -142,7 +142,7 @@ class TestPluginDslAndLifecycle < Minitest::Test
   def test_direct_self_cycle_rejected
     result = @manager.load_plugin_file(
       write_plugin("plug_self", "Rubik.plugin(:plug_self, requires: ['plug_self']) { |_ctx| true }"),
-      runtime_manager: @runtime
+      runtime_manager: @runtime, verified: true
     )
 
     refute result, "a self-referential requires: must be rejected"

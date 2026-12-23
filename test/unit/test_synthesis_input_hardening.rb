@@ -99,4 +99,56 @@ class TestSynthesisInputHardening < Minitest::Test
 
     assert_equal true, result[:is_multi]
   end
+
+  def test_synthesize_tool_rejects_non_object_params_schema
+    tool = Rubik::Tools::SynthesizeToolTool.new(nil, @overlay, @guard)
+
+    hash_res = tool.execute("name" => "bad_type", "description" => "d", "code" => "->(a) { 1 }",
+                            "params_schema" => { "type" => "array", "items" => { "type" => "string" } })
+    assert_predicate hash_res, :error?
+    assert_includes hash_res, "must be 'object'"
+
+    json_res = tool.execute("name" => "bad_type_json", "description" => "d", "code" => "->(a) { 1 }",
+                            "params_schema" => '{"type":"string"}')
+    assert_predicate json_res, :error?
+    assert_includes json_res, "must be 'object'"
+  end
+
+  def test_synthesize_tool_rejects_ref_in_params_schema
+    tool = Rubik::Tools::SynthesizeToolTool.new(nil, @overlay, @guard)
+
+    res = tool.execute("name" => "ref_tool", "description" => "d", "code" => "->(a) { 1 }",
+                       "params_schema" => { "type" => "object", "properties" => { "x" => { "$ref" => "#/defs/x" } } })
+    assert_predicate res, :error?
+    assert_includes res, "$ref"
+  end
+
+  def test_synthesize_tool_rejects_deeply_nested_params_schema
+    tool = Rubik::Tools::SynthesizeToolTool.new(nil, @overlay, @guard)
+    deep = { "type" => "string" }
+    15.times { deep = { "type" => "object", "properties" => { "a" => deep } } }
+
+    res = tool.execute("name" => "deep_tool", "description" => "d", "code" => "->(a) { 1 }",
+                       "params_schema" => deep)
+    assert_predicate res, :error?
+    assert_includes res, "nesting depth"
+  end
+
+  def test_synthesize_tool_rejects_oversized_params_schema
+    tool = Rubik::Tools::SynthesizeToolTool.new(nil, @overlay, @guard)
+    props = (1..3000).to_h { |i| ["field_#{i}", { "type" => "string", "description" => "val #{i}" }] }
+
+    res = tool.execute("name" => "huge_tool", "description" => "d", "code" => "->(a) { 1 }",
+                       "params_schema" => { "type" => "object", "properties" => props })
+    assert_predicate res, :error?
+    assert_includes res, "maximum size"
+  end
+
+  def test_synthesize_tool_accepts_valid_object_params_schema
+    tool = Rubik::Tools::SynthesizeToolTool.new(nil, @overlay, @guard)
+
+    res = tool.execute("name" => "ok_schema", "description" => "d", "code" => "->(a) { a }",
+                       "params_schema" => { type: "object", properties: { q: { type: "string" } } })
+    refute_includes res.to_s, "params_schema"
+  end
 end
