@@ -785,12 +785,16 @@ class TestPlatform < Minitest::Test
   # every spawn path strips the superset (MY_REDIS_URL included).
   def test_credential_env_pattern_covers_url_suffix_shapes
     ["MY_REDIS_URL", "FOO_REDIS_URL", "MY_DATABASE_URL", "MY_CONNECTION_URL", "OPENAI_API_KEY",
-     "MY_PASSWD", "AWS_CREDENTIALS", "DATABASE_URL", "GITHUB_PAT"].each do |key|
+     "MY_PASSWD", "AWS_CREDENTIALS", "DATABASE_URL", "GITHUB_PAT",
+     "DB_PASS", "HTTP_AUTH", "SESSION_ID", "API_BEARER", "SENTRY_DSN",
+     "DB_CONNECTION_STRING", "SSH_AUTH_SOCK", "KUBECONFIG", "DOCKER_AUTH_CONFIG"].each do |key|
       assert Rubik::Platform::CREDENTIAL_ENV_PATTERN.match?(key),
              "#{key} must be recognized as credential-shaped"
     end
-    refute Rubik::Platform::CREDENTIAL_ENV_PATTERN.match?("TOKENIZER_MODEL")
-    refute Rubik::Platform::CREDENTIAL_ENV_PATTERN.match?("PATH")
+    ["TOKENIZER_MODEL", "PATH", "AUTHOR", "BYPASS", "PASSPORT"].each do |key|
+      refute Rubik::Platform::CREDENTIAL_ENV_PATTERN.match?(key),
+             "#{key} must not be classified as credential-shaped"
+    end
   end
 
   def test_atomic_write_never_clobbers_live_target_when_rename_fails
