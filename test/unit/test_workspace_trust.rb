@@ -81,6 +81,54 @@ class TestWorkspaceTrust < Minitest::Test
     end
   end
 
+  def test_script_mode_requires_workspace_trust
+    root = File.expand_path("../..", __dir__)
+
+    Dir.mktmpdir("rubik_trust_script") do |dir|
+      script = File.join(dir, "script.txt")
+      File.write(script, "!quit\n")
+      preload = File.join(dir, "deny_trust.rb")
+      File.write(preload, <<~RUBY)
+        require "rubik/cli/workspace_trust"
+        class Rubik::CLI::WorkspaceTrust
+          def self.authorize!(**) = false
+        end
+      RUBY
+      _out, _err, status = Open3.capture3(
+        RbConfig.ruby, "-I#{File.join(root, 'lib')}", "-r#{preload}", "bin/rubik", "--script", script, chdir: root
+      )
+
+      assert_equal 1, status.exitstatus, "--script must not bypass workspace trust"
+    end
+  end
+
+  def test_missing_script_exits_before_shell_boot
+    root = File.expand_path("../..", __dir__)
+
+    Dir.mktmpdir("rubik_missing_script") do |dir|
+      missing = File.join(dir, "does_not_exist.txt")
+      preload = File.join(dir, "guard_shell.rb")
+      File.write(preload, <<~RUBY)
+        require "rubik/cli/workspace_trust"
+        require "rubik/repl/shell"
+        class Rubik::CLI::WorkspaceTrust
+          def self.authorize!(**) = true
+        end
+        class Rubik::REPL::Shell
+          def initialize(*)
+            raise "Shell.new must not run for a missing script"
+          end
+        end
+      RUBY
+      _out, err, status = Open3.capture3(
+        RbConfig.ruby, "-I#{File.join(root, 'lib')}", "-r#{preload}", "bin/rubik", "--script", missing, chdir: root
+      )
+
+      assert_equal 1, status.exitstatus
+      assert_includes err, "Script file not found"
+    end
+  end
+
   private
 
   def authorize(choice:, interactive: true)

@@ -7,6 +7,10 @@ global_options:
   --help: {overrides: READONLY}
 options:
   -delete: {overrides: DANGEROUS}
+  -fprint: {takes_value: true, overrides: DANGEROUS}
+  -fprintf: {takes_value: true, overrides: DANGEROUS}
+  -fls: {takes_value: true, overrides: DANGEROUS}
+  -fprint0: {takes_value: true, overrides: DANGEROUS}
   -exec:
     delegates_to:
       mode: terminated_argv
