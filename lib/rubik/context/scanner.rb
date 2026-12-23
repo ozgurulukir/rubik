@@ -139,9 +139,26 @@ module Rubik
         entry_for(rel_path, full_path, {}, force_hash: true)
       end
 
+      # Single-file probe used by Index#update_file. Callers may pass a path
+      # relative to @root_dir OR an absolute path/key under an additional root
+      # (e.g. `!context add /tmp/extra/foo.rb`). Resolve it against the scan
+      # roots before applying ignore rules, so a primary-root pattern like
+      # "tmp/**" never prunes a legitimate external-root file.
       def ignored_path?(rel_path)
-        rel = rel_path.to_s.tr("\\", "/").delete_prefix("./")
-        rules = rules_for(@root_dir)
+        expanded = Rubik::Platform.expand_path(rel_path.to_s.tr("\\", "/"), @root_dir)
+        # Most specific containing root wins, matching scan_root's per-root
+        # rules (an additional root nested under @root_dir is scanned with its
+        # own .gitignore, and its entries overwrite the primary walk).
+        root = [@root_dir, *@additional_roots].select do |candidate|
+          Rubik::Platform.path_under?(expanded, candidate)
+        end.max_by(&:length)
+        # Paths outside every scan root (e.g. allowed_external_dirs added via
+        # `!context add`) are governed by the caller's containment check, not
+        # by the primary root's ignore table.
+        return false unless root
+
+        rel = Pathname.new(expanded).relative_path_from(Pathname.new(root)).to_s.tr("\\", "/")
+        rules = rules_for(root)
         parts = rel.split("/")
         dir_parts = parts[0...-1]
         return true if !dir_parts.empty? && ancestor_pruned?(dir_parts, rules)

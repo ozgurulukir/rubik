@@ -168,6 +168,35 @@ class TestContextScanner < Minitest::Test
                     "dir symlinks must not be followed (root escape / cycles)"
   end
 
+  def test_ignored_path_resolves_absolute_paths_against_containing_root
+    external_dir = Dir.mktmpdir("rubik_scan_extra")
+    File.write(File.join(external_dir, "foo.rb"), "def foo; end")
+    File.write(File.join(external_dir, ".gitignore"), "secret.rb\n")
+    File.write(File.join(external_dir, "secret.rb"), "def secret; end")
+
+    scanner = Rubik::Context::Scanner.new(root_dir: @temp_dir, additional_roots: [external_dir])
+
+    refute scanner.ignored_path?(File.join(external_dir, "foo.rb")),
+           "primary-root tmp/** must not prune a file under an additional root"
+    assert scanner.ignored_path?(File.join(external_dir, "secret.rb")),
+           "the containing root's own .gitignore still applies"
+    assert scanner.ignored_path?("app.log")
+  ensure
+    FileUtils.remove_entry(external_dir) if external_dir && File.exist?(external_dir)
+  end
+
+  def test_ignored_path_uses_nested_additional_root_rules
+    nested = File.join(@temp_dir, "vendor")
+    FileUtils.mkdir_p(nested)
+    File.write(File.join(nested, "foo.rb"), "def foo; end")
+
+    scanner = Rubik::Context::Scanner.new(root_dir: @temp_dir, additional_roots: [nested], native: "off")
+
+    assert_includes scanner.scan.keys, "vendor/foo.rb"
+    refute scanner.ignored_path?("vendor/foo.rb"),
+           "nested additional root must not inherit the primary root's vendor/** prune"
+  end
+
   def test_update_file_then_incremental_scan_reports_no_modification
     index = Rubik::Context::Index.new(root_dir: @temp_dir)
     index.full_scan
