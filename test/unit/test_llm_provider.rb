@@ -749,4 +749,36 @@ class TestLLMProvider < Minitest::Test
       assert_equal "Hello\nfrom blocks", res.text
     end
   end
+
+  # Issue #1155: Anthropic and OpenAI-compatible providers honor
+  # opts[:max_output_tokens] as a fallback while preserving explicit keys.
+  def test_anthropic_and_openai_compatible_honor_max_output_tokens_with_precedence
+    anthropic = Rubik::LLM::AnthropicProvider.new(api_key: "sk-ant-test")
+    assert_equal 4096, anthropic.send(:build_payload, "claude-sonnet-4-20250514", [], nil, { max_output_tokens: 4096 })[:max_tokens]
+    assert_equal 2048, anthropic.send(:build_payload, "claude-sonnet-4-20250514", [], nil, { max_tokens: 2048, max_output_tokens: 4096 })[:max_tokens]
+    assert_equal 1024, anthropic.send(:build_payload, "claude-sonnet-4-20250514", [], nil, {})[:max_tokens]
+
+    non_reasoning_caps = Rubik::LLM::Capabilities.new(
+      profile_id: "deepseek", reasoning: :none, token_param: "max_tokens"
+    )
+    oai = Rubik::LLM::OpenAICompatibleProvider.new(
+      endpoint: "https://api.deepseek.com", api_key: "sk-test", model: "deepseek-chat", capabilities: non_reasoning_caps
+    )
+    assert_equal 4096, oai.send(:build_payload, "deepseek-chat", [], { max_output_tokens: 4096 }, capabilities: non_reasoning_caps)[:max_tokens]
+    assert_equal 2048, oai.send(:build_payload, "deepseek-chat", [], { max_tokens: 2048, max_output_tokens: 4096 },
+                                capabilities: non_reasoning_caps)[:max_tokens]
+    assert_equal 1024, oai.send(:build_payload, "deepseek-chat", [], { max_completion_tokens: 1024, max_output_tokens: 4096 },
+                                capabilities: non_reasoning_caps)[:max_completion_tokens]
+    refute oai.send(:build_payload, "deepseek-chat", [], {}, capabilities: non_reasoning_caps).key?(:max_tokens)
+    refute oai.send(:build_payload, "deepseek-chat", [], { max_output_tokens: nil }, capabilities: non_reasoning_caps).key?(:max_tokens)
+
+    reasoning_caps = Rubik::LLM::Capabilities.new(
+      profile_id: "openai", reasoning: :effort, token_param: "max_completion_tokens"
+    )
+    assert_equal 4096, oai.send(:build_payload, "o3", [], { max_output_tokens: 4096 }, capabilities: reasoning_caps)[:max_completion_tokens]
+    assert_equal 2048, oai.send(:build_payload, "o3", [], { max_tokens: 2048, max_output_tokens: 4096 },
+                                capabilities: reasoning_caps)[:max_completion_tokens]
+    assert_equal 1024, oai.send(:build_payload, "o3", [], { max_completion_tokens: 1024, max_output_tokens: 4096 },
+                                capabilities: reasoning_caps)[:max_completion_tokens]
+  end
 end

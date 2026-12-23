@@ -194,7 +194,10 @@ module Rubik
           formatted_tools = @formatter.format_tools(opts[:tools])
           payload[:tools] = formatted_tools unless formatted_tools.empty?
         end
-        payload[:tool_choice] = responses_tool_choice(opts[:tool_choice]) if opts.key?(:tool_choice) && caps.tool_choice && !opts[:tool_choice].nil?
+        if opts.key?(:tool_choice) && !opts[:tool_choice].nil?
+          normalized_choice = responses_tool_choice(opts[:tool_choice])
+          payload[:tool_choice] = normalized_choice if caps.tool_choice && payload[:tools] && !payload[:tools].empty?
+        end
         payload[:parallel_tool_calls] = (opts[:parallel_tool_calls] == true) if opts.key?(:parallel_tool_calls) && caps.parallel_tool_calls
 
         tokens = opts[:max_output_tokens] || opts[:max_tokens] || opts[:max_completion_tokens]
@@ -216,12 +219,21 @@ module Rubik
         payload
       end
 
+      # Validate and normalize tool_choice to the OpenAI Responses wire shape.
+      # Anything other than auto|required|none or a hash with a non-empty :name
+      # raises ClientError so invalid values flow through failover instead of
+      # escaping as raw TypeError or emitting permanent 400s.
       def responses_tool_choice(choice)
-        return choice.to_s if choice.is_a?(String) || choice.is_a?(Symbol)
+        return choice.to_s if (choice.is_a?(String) || choice.is_a?(Symbol)) && ["auto", "required", "none"].include?(choice.to_s)
 
-        name = choice[:name] || choice["name"] || choice[:function] || choice["function"]
-        name = name[:name] || name["name"] if name.is_a?(Hash)
-        { "type" => "function", "name" => name.to_s }
+        if choice.is_a?(Hash)
+          name = choice[:name] || choice["name"] || choice[:function] || choice["function"]
+          name = name[:name] || name["name"] if name.is_a?(Hash)
+          return { "type" => "function", "name" => name.to_s } unless name.nil? || name.to_s.strip.empty?
+        end
+
+        raise ClientError, "Cannot use tool_choice #{choice.inspect} because it is not a supported value. " \
+                           "To fix, pass 'auto', 'required', 'none', or a hash with a non-empty :name (e.g. {name: 'calc'})."
       end
     end
   end

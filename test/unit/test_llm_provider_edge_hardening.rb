@@ -190,6 +190,59 @@ class TestLLMProviderEdgeHardening < Minitest::Test
     refute error.transient?
   end
 
+  # Issue #1155: empty or truncated SSE error/response.failed frames must
+  # raise ClientError instead of being silently dropped as partial success.
+  def test_responses_formatter_surfaces_empty_and_truncated_sse_error_events
+    formatter = ResponsesFormatter.new
+
+    [
+      { type: "error", data: "" },
+      { type: "response.failed", data: "   " },
+      { type: "error", data: '{"error":{"mes' },
+      { type: "response.failed", data: '{"response":{"error":' }
+    ].each do |event|
+      err = assert_raises(ClientError) { formatter.parse_stream_event(event) }
+      assert_includes err.message, "OpenAI Responses error"
+      refute err.transient?
+    end
+
+    transient_err = assert_raises(ClientError) do
+      formatter.parse_stream_event(type: "error", data: "service unavailable")
+    end
+    assert transient_err.transient?
+  end
+
+  # Issue #1155: stream_chat surfaces an empty SSE error frame after partial
+  # text instead of succeeding with partial output.
+  def test_responses_stream_chat_raises_client_error_on_empty_sse_error_event
+    require "rubik/llm/openai_responses"
+    require "rubik/llm/sse_parser"
+
+    primary = OpenAIResponsesProvider.new(
+      name: "responses", endpoint: "https://api.openai.com/v1/responses",
+      model: "gpt-5", api_key: "test-key"
+    )
+    fallback = FakeProvider.new(nil)
+    decorator = FailoverProvider.new(
+      primary: primary, primary_key: "primary",
+      fallbacks: [["fallback", fallback]],
+      circuit_breaker: CircuitBreaker.new
+    )
+
+    stub = lambda do |_url, **_kwargs, &on_event|
+      on_event.call(type: "response.output_text.delta", data: '{"output_index":0,"delta":"partial"}')
+      on_event.call(type: "error", data: "")
+    end
+    seen = []
+    err = assert_raises(ClientError) do
+      Rubik::LLM::HTTPClient.stub(:post_stream_json, stub) do
+        decorator.stream_chat([{ role: "user", content: "hi" }]) { |chunk| seen << chunk }
+      end
+    end
+    assert_equal "partial", seen.map(&:text_delta).compact.join
+    assert_includes err.message, "empty error event"
+  end
+
   # ---------- #910: failover behavior ----------
 
   class FakeProvider < Rubik::LLM::BaseProvider

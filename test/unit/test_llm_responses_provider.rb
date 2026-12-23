@@ -524,4 +524,53 @@ class TestLLMResponsesProvider < Minitest::Test
     assert_equal 1, items_empty.size
     assert_equal "function_call", items_empty[0]["type"]
   end
+
+  # Issue #1155: tool_choice must be validated to match sibling dialects and
+  # omitted when no tools are present.
+  def test_build_payload_validates_tool_choice_and_gates_on_tools
+    provider = build_provider
+    tools = [{ name: "calc", description: "Calculate", parameters: { type: "object", properties: {} } }]
+
+    ["auto", "required", "none"].each do |choice|
+      payload = provider.send(:build_payload, "gpt-5", [], { tools: tools, tool_choice: choice }, capabilities: provider.capabilities)
+      assert_equal choice, payload[:tool_choice]
+    end
+    assert_equal "auto", provider.send(:build_payload, "gpt-5", [], { tools: tools, tool_choice: :auto }, capabilities: provider.capabilities)[:tool_choice]
+    assert_equal({ "type" => "function", "name" => "calc" },
+                 provider.send(:build_payload, "gpt-5", [], { tools: tools, tool_choice: { name: "calc" } }, capabilities: provider.capabilities)[:tool_choice])
+    assert_equal({ "type" => "function", "name" => "calc" },
+                 provider.send(:build_payload, "gpt-5", [], { tools: tools, tool_choice: { "function" => { "name" => "calc" } } },
+                               capabilities: provider.capabilities)[:tool_choice])
+
+    no_tools_payload = provider.send(:build_payload, "gpt-5", [], { tool_choice: "required" }, capabilities: provider.capabilities)
+    refute no_tools_payload.key?(:tool_choice), "tool_choice must be omitted when no tools are present"
+
+    [42, [1, 2], {}, { name: "   " }, "bogus", :bogus].each do |bad|
+      err = assert_raises(Rubik::LLM::ClientError) do
+        provider.send(:build_payload, "gpt-5", [], { tools: tools, tool_choice: bad }, capabilities: provider.capabilities)
+      end
+      assert_includes err.message, "tool_choice"
+    end
+  end
+
+  # Issue #1155: invalid tool_choice raises ClientError through FailoverProvider
+  # instead of escaping as a raw TypeError.
+  def test_invalid_tool_choice_raises_client_error_through_failover_provider
+    require "rubik/llm/failover_provider"
+    require "rubik/llm/circuit_breaker"
+
+    primary = build_provider
+    fallback = build_provider
+    decorator = Rubik::LLM::FailoverProvider.new(
+      primary: primary, primary_key: "primary",
+      fallbacks: [["fallback", fallback]],
+      circuit_breaker: Rubik::LLM::CircuitBreaker.new
+    )
+    tools = [{ name: "calc", description: "Calculate", parameters: { type: "object", properties: {} } }]
+
+    err = assert_raises(Rubik::LLM::ClientError) do
+      decorator.complete([{ role: "user", content: "hi" }], tools: tools, tool_choice: 42)
+    end
+    assert_includes err.message, "tool_choice"
+  end
 end
