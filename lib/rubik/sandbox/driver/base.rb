@@ -87,7 +87,7 @@ module Rubik
           }
         end
 
-        # Bind allowed dirs; only the working tree and granted roots are writable.
+        # Bind allowed dirs; only explicitly granted roots are writable.
         # Legacy callers without chdir keep rw mounts by contract.
         def allowed_dir_mounts
           writable = writable_dirs
@@ -102,11 +102,10 @@ module Rubik
           end.flatten
         end
 
+        # Only explicitly granted writable roots are writable; chdir alone
+        # never escalates a read-only grant to rw (issue #1129).
         def writable_dirs
-          explicit = Array(@options[:writable_dirs]).map { |dir| File.expand_path(dir.to_s) }
-          root = @options[:chdir]
-          explicit << File.expand_path(root.to_s) unless root.nil?
-          explicit.uniq
+          Array(@options[:writable_dirs]).map { |dir| File.expand_path(dir.to_s) }.uniq
         end
 
         # One mount-mode decision for every driver, case- and separator-aware.
@@ -114,6 +113,11 @@ module Rubik
           writable_dirs.any? do |root|
             Rubik::Platform.path_equal?(dir, root) || Rubik::Platform.path_under?(dir, root)
           end
+        end
+
+        # Mount mode for the workspace/chdir directory.
+        def workspace_mount_mode(workspace, writable = writable_dirs)
+          writable_mount?(workspace, writable) ? "rw" : "ro"
         end
       end
     end

@@ -197,6 +197,34 @@ class TestSandboxDockerHardening < Minitest::Test
     FileUtils.remove_entry(allowed) if allowed && File.directory?(allowed)
   end
 
+  def test_docker_and_podman_mount_ro_grant_read_only_when_used_as_chdir
+    ro_dir = Dir.mktmpdir("rubik_ro_chdir")
+    [Rubik::Sandbox::Driver::DockerDriver, Rubik::Sandbox::Driver::PodmanDriver].each do |klass|
+      driver = klass.new(allowed_dirs: [@temp_dir, ro_dir], chdir: @temp_dir, writable_dirs: [@temp_dir])
+
+      ro_args = capture_run_args(driver, "touch pwned.txt", chdir: ro_dir)
+      assert_includes ro_args, "#{File.expand_path(ro_dir)}:/workspace:ro", "#{klass} must mount ro chdir read-only"
+      assert_includes ro_args, "#{File.expand_path(ro_dir)}:#{File.expand_path(ro_dir)}:ro"
+
+      rw_args = capture_run_args(driver, "echo ok", chdir: @temp_dir)
+      assert_includes rw_args, "#{File.expand_path(@temp_dir)}:/workspace:rw", "#{klass} must mount writable workspace rw"
+    end
+  ensure
+    remove_temp_dir(ro_dir) if ro_dir
+  end
+
+  def capture_run_args(driver, cmd, chdir:)
+    captured_args = nil
+    mock_thr = Struct.new(:value, :pid).new(Struct.new(:exitstatus, :signaled?).new(0, false), 777)
+    Open3.stub :popen3, lambda { |*args, &block|
+      captured_args = args
+      block.call(StringIO.new, StringIO.new("ok"), StringIO.new, mock_thr)
+    } do
+      driver.run(cmd, chdir: chdir)
+    end
+    captured_args
+  end
+
   def test_container_drivers_reverify_command_safety_internally
     driver = Rubik::Sandbox::Driver::DockerDriver.new
 
