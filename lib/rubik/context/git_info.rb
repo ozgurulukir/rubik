@@ -22,6 +22,7 @@ module Rubik
       # and retryable, while an auth failure is terminal and needs the user
       # (issue #848 review).
       NO_PR_PATTERN = /no pull requests? found/i
+      HEAD_BRANCH_PREFIX = "ref: refs/heads/"
       AUTH_PATTERN = /\b(?:auth|login)\b|not logged in|gh auth login/i
       RATE_LIMIT_PATTERN = /rate limit|secondary rate|abuse detection/i
       MAX_ERROR_DETAIL = 200
@@ -48,11 +49,7 @@ module Rubik
         content = Rubik::Platform.read_text(head_file).strip
         return nil if content.empty?
 
-        if content.start_with?("ref: refs/heads/")
-          content.sub("ref: refs/heads/", "")
-        else
-          content[0..6]
-        end
+        content.start_with?(HEAD_BRANCH_PREFIX) ? content.delete_prefix(HEAD_BRANCH_PREFIX) : nil
       rescue SystemCallError, ArgumentError
         # ArgumentError: expand_path over hostile .git-file content (NUL, bad tilde)
         nil
@@ -115,6 +112,7 @@ module Rubik
 
         branch_name = branch.to_s.strip
         return { available: false, reason: "detached HEAD (no branch to look up)" } if branch_name.empty? || branch_name.start_with?("(") || detached_head?
+        return { available: false, reason: "invalid branch name: #{branch_name}" } if branch_name.start_with?("-")
 
         # Cap the budget here as well as in the tool: a direct caller can pass
         # an arbitrary retries value and otherwise spawn unbounded gh calls.
@@ -202,7 +200,7 @@ module Rubik
         head_file = File.join(dir, "HEAD")
         return false unless File.exist?(head_file)
 
-        !Rubik::Platform.read_text(head_file).strip.start_with?("ref:")
+        !Rubik::Platform.read_text(head_file).strip.start_with?(HEAD_BRANCH_PREFIX)
       rescue SystemCallError, ArgumentError
         false
       end

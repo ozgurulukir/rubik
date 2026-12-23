@@ -30,7 +30,46 @@ class TestGitInfo < Minitest::Test
     assert_equal "main", git_info.active_branch
 
     File.write(File.join(git_dir, "HEAD"), "1234567890abcdef\n")
-    assert_equal "1234567", git_info.active_branch
+    assert_nil git_info.active_branch
+  end
+
+  def test_non_branch_head_refs_return_nil_and_are_treated_as_detached
+    calls = []
+    gh = lambda do |args|
+      calls << args
+      [JSON.generate({ "mergeable" => "MERGEABLE" }), 0]
+    end
+    git_dir = File.join(@temp_dir, ".git")
+    FileUtils.mkdir_p(git_dir)
+    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
+
+    ["ref: refs/tags/v1.0.0\n", "ref: refs/remotes/origin/main\n"].each do |ref|
+      File.write(File.join(git_dir, "HEAD"), ref)
+      assert_nil git_info.active_branch, "non-branch HEAD ref #{ref.strip} must return nil"
+      assert git_info.send(:detached_head?), "non-branch HEAD ref #{ref.strip} must be treated as detached"
+      result = git_info.remote_pr_status
+      refute result[:available]
+    end
+
+    assert_empty calls, "non-branch HEAD refs must never be passed to gh pr view"
+  end
+
+  def test_remote_pr_status_rejects_option_shaped_branch_name
+    calls = []
+    gh = lambda do |args|
+      calls << args
+      [JSON.generate({ "mergeable" => "MERGEABLE" }), 0]
+    end
+    git_dir = File.join(@temp_dir, ".git")
+    FileUtils.mkdir_p(git_dir)
+    File.write(File.join(git_dir, "HEAD"), "ref: refs/heads/-evil\n")
+    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
+
+    assert_equal "-evil", git_info.active_branch
+    result = git_info.remote_pr_status
+    refute result[:available]
+    assert_includes result[:reason], "invalid branch name"
+    assert_empty calls, "option-shaped branch names must never be passed to gh pr view"
   end
 
   def test_active_branch_in_linked_worktree

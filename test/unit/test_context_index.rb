@@ -31,6 +31,64 @@ class TestContextIndex < Minitest::Test
     assert updated, "update_file should return true when file content changed"
   end
 
+  def test_update_file_ignores_paths_matching_ignore_rules
+    FileUtils.mkdir_p(File.join(@temp_dir, "vendor"))
+    File.write(File.join(@temp_dir, "vendor", "lib.rb"), "def vendored; end")
+
+    File.write(File.join(@temp_dir, ".gitignore"), "generated/\n*.tmp\n")
+    FileUtils.mkdir_p(File.join(@temp_dir, "generated"))
+    File.write(File.join(@temp_dir, "generated", "out.rb"), "def gen; end")
+    File.write(File.join(@temp_dir, "scratch.tmp"), "temp")
+
+    @index.full_scan
+    assert_equal false, @index.update_file("vendor/lib.rb")
+    assert_equal false, @index.update_file("generated/out.rb")
+    assert_equal false, @index.update_file("scratch.tmp")
+    refute_includes @index.files.keys, "vendor/lib.rb"
+    refute_includes @index.files.keys, "generated/out.rb"
+    refute_includes @index.files.keys, "scratch.tmp"
+  end
+
+  def test_update_file_removes_stale_entry_when_path_becomes_ignored
+    File.write(File.join(@temp_dir, "temp_target.rb"), "def target; end")
+    @index.full_scan
+    assert_includes @index.files.keys, "temp_target.rb"
+
+    File.write(File.join(@temp_dir, ".gitignore"), "temp_target.rb\n")
+    assert_equal false, @index.update_file("temp_target.rb")
+    refute_includes @index.files.keys, "temp_target.rb"
+  end
+
+  def test_update_file_accepts_absolute_path_under_additional_root
+    external_dir = Dir.mktmpdir("rubik_extra")
+    external_file = File.join(external_dir, "foo.rb")
+    File.write(external_file, "def external; end")
+
+    index = Rubik::Context::Index.new(root_dir: @temp_dir, additional_roots: [external_dir])
+    index.full_scan
+
+    assert index.update_file(external_file),
+           "primary-root tmp/** must not prune an absolute path under an additional root"
+    assert_equal "ruby", index.files[external_file][:language]
+  ensure
+    FileUtils.remove_entry(external_dir) if external_dir && File.exist?(external_dir)
+  end
+
+  def test_update_file_accepts_absolute_path_under_allowed_external_dir
+    # allowed_external_dirs are intentionally excluded from additional_roots
+    # (Zero-AST / Zero-Scanner); `!context add` still passes their absolute
+    # path to update_file.
+    external_dir = Dir.mktmpdir("rubik_allowed")
+    external_file = File.join(external_dir, "foo.rb")
+    File.write(external_file, "def allowed; end")
+
+    assert @index.update_file(external_file),
+           "an authorized external path outside all scan roots must not inherit primary-root ignores"
+    assert_equal "ruby", @index.files[external_file][:language]
+  ensure
+    FileUtils.remove_entry(external_dir) if external_dir && File.exist?(external_dir)
+  end
+
   def test_git_info_mock
     mock_runner = lambda do |cmd|
       if cmd.include?("status")
