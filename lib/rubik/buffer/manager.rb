@@ -19,6 +19,7 @@ require_relative "../security/guard"
 module Rubik
   module Buffer
     class InvalidPathError < Rubik::Error; end
+    class FileTooLargeError < Rubik::Error; end
 
     # Mid-run apply failure with the partial-progress report (issue #146):
     # the buffer is NOT a multi-file transaction — entries already written
@@ -41,6 +42,8 @@ module Rubik
     end
 
     class Manager
+      MAX_FILE_BYTES = 10 * 1024 * 1024
+
       attr_reader :root_dir, :dirty_files, :additional_roots, :rw_roots, :allowed_external_dirs, :rw_allowed_dirs,
                   :guard, :last_conflicts, :last_skipped, :last_scope_skipped
       attr_accessor :allow_external_writes, :config, :snapshot_store, :staging_scope
@@ -306,6 +309,7 @@ module Rubik
 
       def write(path, content, reset_baseline: false)
         raise ArgumentError, "Buffer content must be a String, got #{content.class}" unless content.is_a?(String)
+        raise FileTooLargeError, "Cannot write '#{path}': content exceeds the #{MAX_FILE_BYTES}-byte limit (#{content.bytesize} bytes)." if content.bytesize > MAX_FILE_BYTES
 
         @monitor.synchronize do
           rel_path = sanitize_path(path, for_write: true)
@@ -669,7 +673,10 @@ module Rubik
       # ASCII-8BIT instead of being scrubbed away, so distinct binary files
       # hash differently and apply byte-identically (issue #628).
       def read_file_content(full_path)
-        raw = File.binread(full_path)
+        size = File.size(full_path)
+        raise FileTooLargeError, "Cannot read '#{full_path}': file exceeds the #{MAX_FILE_BYTES}-byte limit (#{size} bytes)." if size > MAX_FILE_BYTES
+
+        raw = File.binread(full_path, MAX_FILE_BYTES) || +"".b
         text = raw.dup.force_encoding(Encoding::UTF_8)
         text.valid_encoding? ? text : raw
       end

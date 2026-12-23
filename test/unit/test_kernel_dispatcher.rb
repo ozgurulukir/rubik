@@ -301,4 +301,48 @@ class TestKernelDispatcher < Minitest::Test
   ensure
     disp&.stop
   end
+
+  def test_subscriber_interrupt_is_isolated_and_worker_stays_alive
+    received_second = []
+    @dispatcher.subscribe(:interrupt_event) { raise Interrupt, "listener interrupt" }
+    @dispatcher.subscribe(:interrupt_event) { |payload| received_second << payload[:val] }
+
+    @dispatcher.post(:interrupt_event, val: 7)
+    assert @dispatcher.sync_drain
+
+    assert @dispatcher.alive?, "Worker thread must survive Interrupt from a subscriber"
+    assert_equal [7], received_second
+    err_records = @dmesg.tail(10, level: :err, subsystem: :kernel)
+    assert(err_records.any? { |rec| rec.message.include?("Interrupt: listener interrupt") })
+  end
+
+  def test_sync_drain_returns_false_when_worker_dead
+    @dispatcher.worker_thread.kill
+    @dispatcher.worker_thread.join
+
+    refute @dispatcher.sync_drain(0.2), "sync_drain must return false when worker thread is dead"
+  end
+
+  def test_stop_clears_worker_and_closes_queue_even_if_join_raises
+    worker = @dispatcher.worker_thread
+    queue = @dispatcher.instance_variable_get(:@queue)
+    worker.define_singleton_method(:join) { |_timeout| ::Kernel.raise Interrupt, "join interrupted" }
+
+    assert_raises(Interrupt) { @dispatcher.stop(0.2) }
+    assert_nil @dispatcher.worker_thread
+    assert queue.closed?
+  ensure
+    worker&.kill if worker&.alive?
+  end
+
+  def test_unit_sync_state_rescues_concurrent_state_error
+    unit = Rubik::Kernel::Unit.new(id: "u-race", type: :task, state: :active)
+    unit.define_singleton_method(:underlying_state) { :completed }
+    unit.define_singleton_method(:transition_to!) do |_new_state, reason: nil| # rubocop:disable Lint/UnusedBlockArgument
+      @state = :reaped
+      raise Rubik::Kernel::Unit::StateError, "Terminal :reaped cannot transition to :completed"
+    end
+
+    assert_equal :reaped, unit.sync_state!
+  end
 end

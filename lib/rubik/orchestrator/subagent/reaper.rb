@@ -72,11 +72,12 @@ module Rubik
         # the monitor on purpose: the redeploy plane shares this monitor
         # exactly so an archive cannot interleave a redeployable? check
         # (reuse.rb buffer_for_redeploy) — that invariant is not negotiable.
-        def reap_finished!(force: false)
+        def reap_finished!(force: false, only_ids: nil)
           grace = reap_grace_seconds
           candidates = @monitor.synchronize do
             @instances.values.select do |inst|
               next unless inst.respond_to?(:terminal_and_settled?) && inst.terminal_and_settled?
+              next if only_ids && !only_ids.include?(inst.id)
 
               force || (grace && inst.ended_at && Time.now - inst.ended_at >= grace)
             end

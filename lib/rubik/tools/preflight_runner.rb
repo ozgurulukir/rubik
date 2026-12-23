@@ -4,8 +4,10 @@ require "json"
 require "rbconfig"
 require "stringio"
 require "timeout"
+require "tmpdir"
 
 require_relative "../log"
+require_relative "../platform"
 require_relative "../security/errors"
 require_relative "../runtime/synthesized_tool_context"
 
@@ -22,6 +24,7 @@ module Rubik
     # the in-process Timeout path.
     module PreflightRunner
       DEFAULT_TIMEOUT = 5
+      MAX_OUTPUT_BYTES = 1024 * 1024
 
       # Child evaluator: reads {code:, args:, mode:} from stdin, calls the
       # handler, prints a single JSON verdict line. Single-quoted heredoc —
@@ -272,7 +275,8 @@ module Rubik
         rd_in = wr_in = rd_out = wr_out = nil
         rd_in, wr_in = IO.pipe
         rd_out, wr_out = IO.pipe
-        pid = Process.spawn(RbConfig.ruby, "-e", CHILD_SCRIPT, in: rd_in, out: wr_out, err: File::NULL)
+        pid = Process.spawn(Rubik::Platform.credential_free_env, RbConfig.ruby, "-e", CHILD_SCRIPT,
+                            in: rd_in, out: wr_out, err: File::NULL, chdir: Dir.tmpdir)
         pid_identity = Rubik::Platform.process_identity(pid)
         rd_in.close
         wr_out.close
@@ -296,6 +300,10 @@ module Rubik
           next if chunk == :wait_readable
 
           output << chunk
+          if output.bytesize > MAX_OUTPUT_BYTES
+            kill_child(pid, identity: pid_identity)
+            return "output exceeded #{MAX_OUTPUT_BYTES}-byte limit (subprocess killed)"
+          end
         end
         begin
           Process.wait(pid)

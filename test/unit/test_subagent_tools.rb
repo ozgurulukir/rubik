@@ -443,6 +443,12 @@ class TestSubagentTools < Minitest::Test
     assert_includes res.to_s, "reached its lifetime step limit (100)"
   end
 
+  def test_manage_subagents_risk_is_execute_and_allowed_for_maestro
+    decl = Rubik::Tools::ManageSubagentsTool::DECLARATION
+    assert_equal :execute, decl.risk
+    assert_equal false, decl.maestro_blocked
+  end
+
   # =========================================================================
   # 4. DefineSubagentTool
   # =========================================================================

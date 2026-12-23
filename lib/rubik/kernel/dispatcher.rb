@@ -90,7 +90,8 @@ module Rubik
       end
 
       def sync_drain(timeout = 2.0)
-        return true if !worker_alive? || Thread.current == @worker_thread
+        return true if Thread.current == @worker_thread
+        return false unless worker_alive?
 
         barrier = Barrier.new(Thread::Queue.new)
         return false unless @drains.register(barrier)
@@ -129,11 +130,14 @@ module Rubik
         abandon_undelivered(timeout) if abandoned
 
         if @worker_thread && Thread.current != @worker_thread
-          @queue.push(STOP_MARKER)
-          @worker_thread.join(timeout)
-          @worker_thread.kill if @worker_thread.alive?
-          @worker_thread = nil
-          @queue.close
+          begin
+            @queue.push(STOP_MARKER)
+            @worker_thread.join(timeout)
+            @worker_thread.kill if @worker_thread.alive?
+          ensure
+            @worker_thread = nil
+            @queue.close
+          end
         end
         !abandoned
       end

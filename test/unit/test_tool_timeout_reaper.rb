@@ -188,6 +188,47 @@ class TestToolTimeoutReaper < Minitest::Test
     assert_empty TOOL_TIMEOUT.pending_kills
   end
 
+  def test_abandoned_workers_without_grace_are_bounded_and_oldest_evicted
+    workers = []
+    cap = TOOL_TIMEOUT::MAX_ABANDONED_WORKERS
+
+    (cap + 2).times do |i|
+      t = Thread.new { sleep 10 }
+      t.name = "abandoned-#{i}"
+      workers << t
+      TOOL_TIMEOUT.track_abandoned_worker(t, tool_name: "tool-#{i}")
+    end
+
+    assert_equal cap, TOOL_TIMEOUT.abandoned_workers.size
+    assert wait_until(2) { !workers[0].alive? && !workers[1].alive? },
+           "oldest abandoned workers beyond MAX_ABANDONED_WORKERS must be killed"
+    assert workers.last.alive?, "most recent abandoned worker stays tracked"
+  ensure
+    workers&.each(&:kill)
+    wait_until(2) { workers.to_a.none?(&:alive?) }
+    TOOL_TIMEOUT.abandoned_workers # prune dead
+  end
+
+  def test_reaper_wakes_early_for_newly_inserted_earlier_deadline
+    slow = Thread.new { sleep 10 }
+    fast = Thread.new { sleep 10 }
+
+    TOOL_TIMEOUT.register_for_kill(slow, tool_name: "slow_reap", budget: 0.05, grace: 1.5)
+    assert wait_until(1) { TOOL_TIMEOUT.reaper_alive? }
+
+    t0 = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    TOOL_TIMEOUT.register_for_kill(fast, tool_name: "fast_reap", budget: 0.05, grace: 0.05)
+
+    assert wait_until(1.0) { !fast.alive? }, "reaper must wake via condvar for the earlier deadline"
+    elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - t0
+    assert_operator elapsed, :<, 1.0, "reaper must not sleep for the 1.5s slow deadline before reaping fast"
+    assert slow.alive?, "slow worker must remain alive until its own deadline"
+  ensure
+    slow&.kill
+    fast&.kill
+    wait_until(2.5) { TOOL_TIMEOUT.pending_kills.empty? && !TOOL_TIMEOUT.reaper_alive? }
+  end
+
   private
 
   # Runs a tool whose body loops forever, lets the budget abandon it, and

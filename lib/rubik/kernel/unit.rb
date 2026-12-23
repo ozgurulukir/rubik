@@ -8,8 +8,7 @@ module Rubik
   module Kernel
     # Kernel execution unit representing an asynchronous computation (Plan 104).
     class Unit
-      # Unified taxonomy (issue #448): subclasses Rubik::StateError so a
-      # caller can rescue any guarded-transition tripwire with one class.
+      # Unified taxonomy (issue #448): subclasses Rubik::StateError.
       class StateError < Rubik::StateError; end
 
       VALID_TYPES = [:subagent, :process, :task, :service].freeze
@@ -17,9 +16,7 @@ module Rubik
       TERMINAL_STATES = [:completed, :failed, :reaped].freeze
       PAUSED_STATES = [:paused_error, :waiting_budget, :budget_exhausted].freeze
 
-      # Dmesg severity by TARGET state (bug-llm-timeout-observability): a
-      # stalled unit must surface in `dmesg(level: "err")` — error pauses and
-      # failures are err, budget parks are warn, everything else stays info.
+      # Dmesg severity by TARGET state (error pauses/failures -> err, budget parks -> warn).
       TRANSITION_SEVERITIES = { paused_error: :err, failed: :err, waiting_budget: :warn, budget_exhausted: :warn }.freeze
 
       attr_reader :id, :type, :state, :context, :facility_id, :created_at, :started_at, :finished_at, :reason
@@ -81,6 +78,8 @@ module Rubik
 
         new_st = underlying_state
         transition_to!(new_st, reason: underlying_reason) if new_st && new_st != @state
+        @state
+      rescue StateError
         @state
       end
 

@@ -45,7 +45,7 @@ Her araç açık bir risk seviyesine (`:read`, `:write`, `:execute`) ve Elm-tarz
 | **`repair_runtime_service`** | `fix_service`, `repair_lsp`, `repair_runner`, `repair_runtime` | `:execute` | Hatalı veya bekleyen bir fiberi yeniden başlatır / tamir eder. |
 | **`ask_question`** | `ask`, `question` | `:read` | Yapılandırılmış seçimli soru sorar: ana ajanda insan operatöre TTY kartı, alt ajanda maestro süpervizörüne (cevap gelene kadar bloklar). |
 | **`invoke_subagent`** | `spawn_subagent`, `start_subagent` | `:execute` | İzole alt bağlam ve kısıtlı araç setiyle asenkron alt ajan başlatır. |
-| **`manage_subagents`** | `subagents_status`, `subagent_list` | `:read` | Aktif alt ajanları yönetir, bekler (`wait`), inceler (`status`/`transcript`/`result`), bütçe uzatır (`extend_budget`), bağlam-koruyucu yeniden görevlendirir (`redeploy`), tasfiye eder (`reap`) veya sonlandırır (`kill`/`kill_all`). |
+| **`manage_subagents`** | `subagents_status`, `subagent_list` | `:execute` | Aktif alt ajanları yönetir, bekler (`wait`), inceler (`status`/`transcript`/`result`), bütçe uzatır (`extend_budget`), bağlam-koruyucu yeniden görevlendirir (`redeploy`), tasfiye eder (`reap`) veya sonlandırır (`kill`/`kill_all`). |
 | **`send_message`** | `msg_agent`, `tell_subagent` | `:execute` | Çalışan veya beklemedeki bir alt ajanın gelen kutusuna (`inbox`) yönlendirme mesajı gönderir. |
 | **`define_subagent`** | `register_subagent_type`, `create_subagent_type` | `:execute` | Özel sistem istemi, araç izinleri ve rolleriyle dinamik alt ajan arketipi tanımlar. |
 | **`dmesg`** | `kernel_log`, `kernel_dmesg` | `:read` | Çekirdek monotonik olay halkasını (telemetri, alt ajan bildirimleri, teşhis, hatalar) okur ve filtreler. |
@@ -177,7 +177,6 @@ Her araç açık bir risk seviyesine (`:read`, `:write`, `:execute`) ve Elm-tarz
   - `code` *(string, required)*: `->(args) { ... }` biçiminde Ruby kodu.
   - `params_schema` *(object, optional)*: JSON Schema parametre tanımı.
   - `scope` *(string, optional)*: `session`, `project` veya `global`.
-  - `risk` *(string, optional)*: `read`, `write` veya `execute`.
   - `test_args` *(object, optional)*: Çalışma zamanı ön-doğrulaması (`pre-flight`) için örnek parametreler (JSON'a çevrilebilir olmalıdır).
     Araç sentezinde çalışma zamanı ön-doğrulaması **zorunludur**; `test_args` verilmediğinde varsayılan `{}` argümanları ile izole alt süreçte
     (`PreflightRunner`) koşturulur. 5 saniyelik zarfı aşan veya hata fırlatan kod toolbelt'e eklenmez ve reddedilir.

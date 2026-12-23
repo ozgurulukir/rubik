@@ -369,6 +369,80 @@ class TestConfigSchemaValidation < Minitest::Test
     FileUtils.remove_entry(temp_home)
   end
 
+  def test_issue_1116_schema_definitions_for_timeouts_breaker_and_nullable_async_flags
+    defs = Rubik::Config::Schema::DEFINITIONS
+    assert_equal({ type: :integer, min: 1 }, defs["tools.circuit_breaker.threshold"])
+    assert_equal({ type: :float, min: 0.0 }, defs["tools.circuit_breaker.cooldown_seconds"])
+    assert_equal({ type: :float, min: 0.0 }, defs["subagents.question_timeout"])
+    assert_equal({ type: :float, min: 0.0 }, defs["subagents.error_wait_timeout"])
+    assert_equal({ type: :float, min: 0.0 }, defs["subagents.budget_wait_timeout"])
+    assert_equal({ type: :boolean, nullable: true }, defs["ast.async_warm"])
+    assert_equal({ type: :boolean, nullable: true }, defs["mcp.async_load"])
+
+    assert Rubik::Config::Schema.validate_value!("ast.async_warm", nil, strict: true)
+    assert Rubik::Config::Schema.validate_value!("mcp.async_load", nil, strict: true)
+    refute Rubik::Config::Schema.validate_value!("tools.circuit_breaker.threshold", 0, strict: false)
+    refute Rubik::Config::Schema.validate_value!("subagents.question_timeout", -1, strict: false)
+  end
+
+  def test_sanitize_file_layer_uses_inferred_specs_for_non_definition_defaults
+    temp_dir = Dir.mktmpdir
+    temp_home = Dir.mktmpdir
+    config_path = File.join(temp_home, ".rubik", "config.yml")
+    FileUtils.mkdir_p(File.dirname(config_path))
+    File.binwrite(config_path, <<~YAML)
+      context:
+        max_tokens: "not-an-int"
+      tools:
+        circuit_breaker:
+          threshold: "bad"
+          cooldown_seconds: -5
+      subagents:
+        question_timeout: "oops"
+      ast:
+        async_warm: "maybe"
+    YAML
+
+    config = Rubik::Config.new(root_dir: temp_dir, home_dir: temp_home)
+    assert_equal 32_768, config.fetch("context.max_tokens")
+    assert_equal 5, config.fetch("tools.circuit_breaker.threshold")
+    assert_equal 60, config.fetch("tools.circuit_breaker.cooldown_seconds")
+    assert_equal 300, config.fetch("subagents.question_timeout")
+    assert_nil config.fetch("ast.async_warm")
+    assert(config.warnings.any? { |w| w.include?("context.max_tokens") })
+    assert(config.warnings.any? { |w| w.include?("tools.circuit_breaker.threshold") })
+    assert(config.warnings.any? { |w| w.include?("ast.async_warm") })
+  ensure
+    FileUtils.remove_entry(temp_dir)
+    FileUtils.remove_entry(temp_home)
+  end
+
+  def test_sanitize_file_layer_keeps_structured_lsp_command_and_blocks_explicit_spec_hash_plant
+    temp_dir = Dir.mktmpdir
+    temp_home = Dir.mktmpdir
+    config_path = File.join(temp_dir, ".rubik", "config.yml")
+    command = { "executable" => "/bin/ruby", "args" => ["server.rb"] }
+    FileUtils.mkdir_p(File.dirname(config_path))
+    File.binwrite(config_path, YAML.dump(
+                                 "lsp" => { "servers" => { "ruby" => command } },
+                                 "ui" => { "banner" => { "x" => 1 } },
+                                 "context" => { "max_tokens" => "not-an-int" }
+                               ))
+
+    config = Rubik::Config.new(root_dir: temp_dir, home_dir: temp_home)
+
+    assert_equal command, config.fetch("lsp.servers.ruby"),
+                 "structured LSP commands are polymorphic values, not scalar strings"
+    refute(config.warnings.any? { |w| w.include?("lsp.servers.ruby") })
+    assert_equal true, config.fetch("ui.banner"), "Hash at an explicitly spec'd scalar leaf must be rejected"
+    assert(config.warnings.any? { |w| w.include?("Ignoring invalid 'ui.banner'") && w.include?("Hash") })
+    assert_equal 32_768, config.fetch("context.max_tokens"), "inferred scalar validation must still apply"
+    assert(config.warnings.any? { |w| w.include?("context.max_tokens") })
+  ensure
+    FileUtils.remove_entry(temp_dir)
+    FileUtils.remove_entry(temp_home)
+  end
+
   private
 
   def walk_boolean_defaults(node, prefix = "", &block)

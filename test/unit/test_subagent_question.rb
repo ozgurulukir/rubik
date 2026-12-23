@@ -355,4 +355,14 @@ class TestSubagentQuestion < Minitest::Test
     assert_includes xml, "BLOCKED until you reply"
     assert_includes xml, "ask_question"
   end
+
+  def test_question_timeout_defensively_coerces_invalid_values
+    inst = new_instance
+    inst.instance_variable_set(:@config, { "subagents" => { "question_timeout" => "not-a-number" } })
+    assert_equal Rubik::Orchestrator::Subagent::Questioner::DEFAULT_QUESTION_TIMEOUT, inst.question_timeout
+    assert_equal Rubik::Orchestrator::Subagent::Questioner::DEFAULT_QUESTION_TIMEOUT, inst.question_timeout("bad")
+    assert_equal Rubik::Orchestrator::Subagent::Questioner::DEFAULT_QUESTION_TIMEOUT, inst.question_timeout(true)
+    assert_equal Rubik::Orchestrator::Subagent::Questioner::DEFAULT_QUESTION_TIMEOUT, inst.question_timeout(Float::INFINITY)
+    assert_equal 12.5, inst.question_timeout("12.5")
+  end
 end

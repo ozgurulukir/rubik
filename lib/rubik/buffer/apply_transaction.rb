@@ -137,7 +137,27 @@ module Rubik
         content = overlay.buffer[rel_path]
 
         begin
+          dir = File.dirname(full_path)
+          FileUtils.mkdir_p(dir) unless File.directory?(dir)
+
+          # Post-mkdir realpath re-verification narrows the symlink-swap
+          # TOCTOU window immediately before the atomic write (issue #1119).
+          recheck_kind, = @disk_policy.containment_root(full_path)
+          unless recheck_kind
+            @event_bus&.emit(:buffer_containment_blocked, path: rel_path)
+            raise apply_failure(
+              "Write blocked: '#{rel_path}' resolves outside all allowed roots after directory creation " \
+              "(possible symlink swap since buffering). Re-verify the workspace and retry.",
+              kind: :containment_blocked, applied: applied_paths, failed: rel_path,
+              pending: pending_after(keys_to_apply, index), conflicts: conflicts, skipped: skipped
+            )
+          end
+          authorize_write!(rel_path, index: index, keys_to_apply: keys_to_apply,
+                                     applied_paths: applied_paths, conflicts: conflicts, skipped: skipped)
+
           Rubik::Platform.atomic_write(full_path, content)
+        rescue ApplyFailedError
+          raise
         rescue StandardError => e
           raise apply_failure(
             "Apply failed for '#{rel_path}': #{e.class}: #{e.message}; " \

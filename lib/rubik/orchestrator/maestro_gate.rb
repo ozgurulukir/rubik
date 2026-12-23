@@ -23,9 +23,18 @@ module Rubik
       # salt-okunur keşif, storage, ask_question ve finish serbest.
       # manage_task action-bazlıdır: start = run_command eşdeğeri arka plan
       # shell'i; list/status/logs/send_input/kill orkestrasyon komşusu olarak
-      # serbest kalır.
-      def maestro_gate_blocks?(canonical_name, tool_args = {})
-        return false unless Rubik::Tools::Catalog.maestro_blocked?(canonical_name)
+      # serbest kalır. Dinamik/MCP/overlay araçlar Catalog'da bulunmadığında
+      # tool.declaration üzerinden değerlendirilir: maestro_blocked nil ise
+      # :write/:execute risk sınıfı fail-closed (engelli) kabul edilir.
+      def maestro_gate_blocks?(canonical_name, tool_args = {}, tool: nil)
+        blocked = if Rubik::Tools::Catalog.maestro_blocked?(canonical_name)
+                    true
+                  elsif tool.respond_to?(:declaration) && (decl = tool.declaration)
+                    decl.maestro_blocked.nil? ? [:write, :execute].include?(decl.risk) : decl.maestro_blocked == true
+                  else
+                    false
+                  end
+        return false unless blocked
         return false if canonical_name == "manage_task" &&
                         !["start"].include?((tool_args["action"] || tool_args[:action]).to_s.downcase.strip)
 

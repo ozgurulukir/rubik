@@ -152,4 +152,68 @@ class TestMaestroGate < Minitest::Test
     assert_kind_of Float, inst.history.last[:duration_ms]
     assert_equal "c1", inst.history.last[:tool_call_id]
   end
+
+  def test_gate_fails_closed_for_dynamic_write_and_execute_tools
+    exec = executor
+    dyn_exec = Class.new(Rubik::Tools::BaseTool) do
+      define_method(:initialize) { super(name: "dyn_exec", description: "dynamic exec", risk: :execute, params_schema: {}) }
+      define_method(:execute) { |_args| "EXECUTED" }
+    end.new
+    dyn_write = Class.new(Rubik::Tools::BaseTool) do
+      define_method(:initialize) { super(name: "dyn_write", description: "dynamic write", risk: :write, params_schema: {}) }
+      define_method(:execute) { |_args| "WRITTEN" }
+    end.new
+    dyn_read = Class.new(Rubik::Tools::BaseTool) do
+      define_method(:initialize) { super(name: "dyn_read", description: "dynamic read", risk: :read, params_schema: {}) }
+      define_method(:execute) { |_args| "READ_OK" }
+    end.new
+    [dyn_exec, dyn_write, dyn_read].each { |t| @registry.register(t) }
+
+    assert refused_call?(exec.execute_single_tool_call({ "tool" => "dyn_exec", "args" => {}, "id" => "de" }, ""), "dyn_exec")
+    assert refused_call?(exec.execute_single_tool_call({ "tool" => "dyn_write", "args" => {}, "id" => "dw" }, ""), "dyn_write")
+
+    exec.execute_single_tool_call({ "tool" => "dyn_read", "args" => {}, "id" => "dr" }, "")
+    assert_equal :ok, @history.last[:status]
+    assert_includes @history.last[:content], "READ_OK"
+  end
+
+  def test_gate_blocks_unannotated_mcp_proxy_but_allows_read_only_hint
+    client = Object.new
+    client.define_singleton_method(:call_tool) { |_name, _args| Rubik::MCP::ToolResult.new(content: [], text: "ok") }
+    exec_proxy = Rubik::MCP::ProxyTool.new(server_name: "srv", tool_def: { "name" => "run_it" }, client: client)
+    read_proxy = Rubik::MCP::ProxyTool.new(server_name: "srv", tool_def: { "name" => "peek", "annotations" => { "readOnlyHint" => true } }, client: client)
+    @registry.register(exec_proxy)
+    @registry.register(read_proxy)
+
+    assert_equal true, exec_proxy.maestro_blocked?
+    assert_equal false, read_proxy.maestro_blocked?
+
+    exec = executor
+    assert refused_call?(exec.execute_single_tool_call({ "tool" => exec_proxy.name, "args" => {}, "id" => "m1" }, ""), exec_proxy.name)
+    exec.execute_single_tool_call({ "tool" => read_proxy.name, "args" => {}, "id" => "m2" }, "")
+    assert_equal :ok, @history.last[:status]
+  end
+
+  def test_gate_blocks_default_execute_overlay_tool
+    storage = Rubik::Runtime::OverlayStorage.new(root_dir: @ws_root)
+    tool = storage.send(:eval_tool, "custom_overlay", "# Description: test\n->(_args) { 'boom' }\n", :project)
+    @registry.register(tool)
+
+    assert_equal :execute, tool.risk
+    assert_equal true, tool.maestro_blocked?
+    exec = executor
+    assert refused_call?(exec.execute_single_tool_call({ "tool" => "custom_overlay", "args" => {}, "id" => "ov1" }, ""), "custom_overlay")
+  end
+
+  def test_blocked_call_never_triggers_pre_execution_auto_apply
+    @buffer_manager.write("staged.txt", "dirty content")
+    assert @buffer_manager.dirty?
+
+    exec = executor("buffer" => { "auto_apply" => "always" })
+    res = exec.execute_single_tool_call({ "tool" => "run_command", "args" => { "command" => "echo hi" }, "id" => "aa1" }, "")
+
+    assert refused_call?(res, "run_command")
+    assert @buffer_manager.dirty?, "blocked maestro call must not flush dirty buffers via pre-execution AutoApply"
+    refute File.exist?(File.join(@ws_root, "staged.txt")), "staged file must not be written to disk"
+  end
 end

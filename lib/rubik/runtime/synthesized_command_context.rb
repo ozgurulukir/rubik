@@ -62,13 +62,24 @@ module Rubik
         return nil if blocked?(key)
 
         if @coeffects.is_a?(Hash)
-          @coeffects[key] || @coeffects[name] || @coeffects[name.to_s] || @coeffects[name.to_sym]
+          if @coeffects.key?(key) then @coeffects[key]
+          elsif @coeffects.key?(name) then @coeffects[name]
+          elsif @coeffects.key?(name.to_s) then @coeffects[name.to_s]
+          elsif @coeffects.key?(name.to_sym) then @coeffects[name.to_sym]
+          end
         elsif @coeffects.respond_to?(:get)
           @coeffects.get(key)
         elsif @coeffects.respond_to?(:resolve)
           @coeffects.resolve(key)
         elsif @coeffects.respond_to?(:[])
-          @coeffects[key] || @coeffects[name]
+          if @coeffects.respond_to?(:key?)
+            if @coeffects.key?(key) then @coeffects[key]
+            elsif @coeffects.key?(name) then @coeffects[name]
+            end
+          else
+            val_k = @coeffects[key]
+            val_k.nil? ? @coeffects[name] : val_k
+          end
         end
       end
     end

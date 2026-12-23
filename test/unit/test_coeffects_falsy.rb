@@ -73,4 +73,38 @@ class TestCoeffectsFalsy < Minitest::Test
       @ctx.require(:absent)
     end
   end
+
+  def test_synthesized_tool_context_hash_preserves_false_coeffect
+    ctx = Rubik::Runtime::SynthesizedToolContext.new({ "flag" => false, :sym_flag => false })
+
+    assert_equal false, ctx.get("flag")
+    assert_equal false, ctx.get(:flag, true)
+    assert ctx.has?("flag")
+    assert_equal false, ctx.require("flag")
+    assert_equal false, ctx.get("sym_flag")
+    assert ctx.has?("sym_flag")
+    refute ctx.has?("missing")
+  end
+
+  def test_synthesized_command_context_hash_preserves_false_coeffect
+    ctx = Rubik::Runtime::SynthesizedCommandContext.new(coeffects: { "flag" => false, :sym_flag => false })
+
+    assert_equal false, ctx.coeffect("flag")
+    assert_equal false, ctx.coeffect("sym_flag")
+    assert_nil ctx.coeffect("missing")
+  end
+
+  def test_synthesized_contexts_key_probe_for_duck_typed_hash
+    store = Object.new
+    data = { "flag" => false }
+    store.define_singleton_method(:key?) { |k| data.key?(k) }
+    store.define_singleton_method(:[]) { |k| data[k] }
+
+    tool_ctx = Rubik::Runtime::SynthesizedToolContext.new(store)
+    cmd_ctx = Rubik::Runtime::SynthesizedCommandContext.new(coeffects: store)
+
+    assert_equal false, tool_ctx.get("flag", true)
+    assert tool_ctx.has?("flag")
+    assert_equal false, cmd_ctx.coeffect("flag")
+  end
 end

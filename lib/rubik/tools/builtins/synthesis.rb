@@ -173,8 +173,6 @@ module Rubik
             description: { type: "string", description: "Clear explanation of what the tool does for model selection" },
             scope: { type: "string", enum: ["session", "project", "global"],
                      description: "Storage scope: session (in-memory only), project (.rubik/tools), global (~/.rubik/tools)" },
-            risk: { type: "string", enum: ["read", "write", "execute"], default: "execute",
-                    description: "Risk level of tool (optional; read/write/execute, default: execute)" },
             params_schema: {
               type: "object",
               description: "JSON Schema definition of the tool parameters (provide properties/required when the tool " \
@@ -235,8 +233,9 @@ module Rubik
         name = (args["name"] || args[:name]).to_s.strip.downcase.gsub(/[^a-z0-9_]/, "_")
         description = (args["description"] || args[:description] || "Custom native tool").to_s.strip
         scope = (args["scope"] || args[:scope] || "session").to_s.downcase.to_sym
-        risk = (args["risk"] || args[:risk] || "execute").to_s.downcase.to_sym
-        return ToolOutput.error("Invalid risk '#{risk}' — must be one of: read, write, execute.") unless [:read, :write, :execute].include?(risk)
+        # Synthesized tools execute arbitrary Ruby handlers, so ignore any
+        # model-supplied risk and hardcode :execute (issue #1117).
+        risk = :execute
 
         raw_schema = args["params_schema"] || args[:params_schema]
         schema_or_error = parse_params_schema(raw_schema)

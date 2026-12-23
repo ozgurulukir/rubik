@@ -93,11 +93,22 @@ module Rubik
                 res = @context.get(name) if res.nil? && name.to_s != key
                 res
               elsif @context.is_a?(Hash)
-                @context[key] || @context[name] || @context[name.to_s] || @context[name.to_sym]
+                if @context.key?(key) then @context[key]
+                elsif @context.key?(name) then @context[name]
+                elsif @context.key?(name.to_s) then @context[name.to_s]
+                elsif @context.key?(name.to_sym) then @context[name.to_sym]
+                end
               elsif @context.respond_to?(:resolve)
                 @context.resolve(key)
               elsif @context.respond_to?(:[])
-                @context[key] || @context[name]
+                if @context.respond_to?(:key?)
+                  if @context.key?(key) then @context[key]
+                  elsif @context.key?(name) then @context[name]
+                  end
+                else
+                  val_k = @context[key]
+                  val_k.nil? ? @context[name] : val_k
+                end
               end
 
         val.nil? ? default : val

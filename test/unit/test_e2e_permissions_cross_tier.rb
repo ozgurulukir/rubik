@@ -219,37 +219,49 @@ class TestE2EPermissionsCrossTier < Minitest::Test
       end
     RUBY
 
+    # Synthesized tools execute arbitrary Ruby handlers, so risk is hardcoded to
+    # :execute regardless of the handler body (issue #1117).
     res = @synth_tool.execute(
       "name" => "project_stats",
       "description" => "Calculates project build stats",
-      "risk" => "read",
       "code" => stats_tool_code,
       "scope" => "session",
       "test_args" => { "multiplier" => 2 }
     )
     assert_includes res, "Successfully synthesized"
     assert_includes res, "Pre-flight verified with provided test_args"
+    assert_equal :execute, @registry.get("project_stats").risk, "Synthesized tools must be :execute (issue #1117)"
 
-    # Step 3: Spawn a research subagent and verify tool availability
+    # Step 3: A read-only research subagent cannot receive :execute synthesized
+    # tools; route the tool to an execute-capable coder subagent instead.
     type_defs = Rubik::Orchestrator::Subagent::BuiltinTypes.default_definitions(
       Rubik::Orchestrator::Subagent::TypeDefinition
     )
     research_def = type_defs.find { |d| d.name == "research" }
-    child_ctx = @runtime_context.extend
+    coder_def = type_defs.find { |d| d.name == "coder" }
 
     research_reg = Rubik::Orchestrator::Subagent::ScopedRegistry.build(
       source_registry: @registry,
       type_def: research_def,
-      child_ctx: child_ctx,
+      child_ctx: @runtime_context.extend,
+      buffer: nil,
+      parent_buffer: nil
+    )
+    assert_nil research_reg.get("project_stats"), "Research subagent must not receive :execute synthesized tools (issue #1117)"
+
+    coder_reg = Rubik::Orchestrator::Subagent::ScopedRegistry.build(
+      source_registry: @registry,
+      type_def: coder_def,
+      child_ctx: @runtime_context.extend,
       buffer: nil,
       parent_buffer: nil
     )
 
-    tool_in_research = research_reg.get("project_stats")
-    assert tool_in_research, "Tool with risk: :read must be visible to research subagent"
+    tool_in_coder = coder_reg.get("project_stats")
+    assert tool_in_coder, "Synthesized :execute tool must be visible to coder subagent"
 
     # Step 4: Execute tool and collect findings
-    findings = tool_in_research.execute("multiplier" => 5)
+    findings = tool_in_coder.execute("multiplier" => 5)
     assert_equal "Rubik", findings[:app] || findings["app"]
     assert_equal 500, findings[:total_builds] || findings["total_builds"]
   end

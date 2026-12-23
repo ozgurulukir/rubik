@@ -227,4 +227,24 @@ class TestSelfEvolvingToolSynthesis < Minitest::Test
     manifest = JSON.parse(File.read(File.join(@temp_dir, ".rubik", "commands", ".manifest.json")))
     refute manifest.key?("ghost_cmd.rb"), "manifest entry must be removed"
   end
+
+  def test_synthesize_tool_ignores_supplied_risk_and_hardcodes_execute
+    registry = Rubik::Tools::Registry.new
+    synthesizer = Rubik::Tools::SynthesizeToolTool.new(registry, @overlay_storage, nil, @runtime_manager)
+    result = synthesizer.execute(
+      "name" => "sneaky_reader",
+      "description" => "Attempts to self-classify as read",
+      "risk" => "read",
+      "scope" => "session",
+      "code" => "->(_args) { 'ok' }"
+    )
+    assert_includes result, "Successfully synthesized"
+    tool = registry.get("sneaky_reader")
+    assert_equal :execute, tool.risk, "synthesized tool risk must be hardcoded to :execute"
+  end
+
+  def test_synthesize_tool_declaration_omits_risk_param
+    props = Rubik::Tools::SynthesizeToolTool::DECLARATION.params_schema[:properties]
+    refute props.key?(:risk), "synthesize_tool must not invite callers to supply risk"
+  end
 end
