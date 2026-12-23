@@ -15,6 +15,7 @@ module Rubik
   module Log
     LEVELS = { debug: 0, info: 1, warn: 2, error: 3 }.freeze
     WARN_ONCE_MUTEX = Mutex.new
+    MAX_WARN_ONCE_KEYS = 1024
     @warned_keys = {}
 
     module_function
@@ -31,11 +32,16 @@ module Rubik
     def warn_once(key, subsystem, message)
       should_emit = WARN_ONCE_MUTEX.synchronize do
         next false if @warned_keys[key]
+        next false if @warned_keys.size >= MAX_WARN_ONCE_KEYS
 
         @warned_keys[key] = true
         true
       end
       warn(subsystem, message) if should_emit
+    end
+
+    def reset_warn_once!
+      WARN_ONCE_MUTEX.synchronize { @warned_keys.clear }
     end
 
     def emit(level_name, subsystem, message)
@@ -60,8 +66,11 @@ module Rubik
       end
 
       [:debug, :info, :warn, :error].each do |level_name|
-        define_method(level_name) do |message|
-          Rubik::Log.emit(level_name, @subsystem, message.to_s)
+        define_method(level_name) do |*args, &block|
+          return if LEVELS.fetch(level_name) < Rubik::Log.level
+
+          message = block ? block.call : args.first
+          Rubik::Log.emit(level_name, @subsystem, message.to_s) unless message.nil?
         end
       end
     end

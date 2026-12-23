@@ -37,6 +37,9 @@ subcommands:
   run:
     classification: LOCAL_EFFECTS
     strict: false
+  exec:
+    classification: DANGEROUS
+    strict: false
   test:
     classification: LOCAL_EFFECTS
     strict: false

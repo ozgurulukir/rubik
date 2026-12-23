@@ -8,6 +8,7 @@ require_relative "message_shapes"
 require_relative "profiles"
 require_relative "provider_key"
 require_relative "content_blocks"
+require_relative "chunk_assembler"
 require "json"
 
 module Rubik
@@ -228,6 +229,7 @@ module Rubik
           timeout: timeout,
           open_timeout: open_timeout,
           on_retry: opts[:on_retry],
+          on_sse_events: method(:assemble_sse_response),
           **HTTPClient.retry_opts_from(opts)
         )
 
@@ -277,6 +279,43 @@ module Rubik
       end
 
       private
+
+      # Issue #1107: reconstruct an OpenAI completion payload hash from SSE
+      # events when a gateway ignores stream: false on an HTTP 200 response.
+      # Returns nil if no event yielded a valid chunk so HTTPClient treats the
+      # malformed SSE body as a transient ClientError.
+      def assemble_sse_response(events)
+        assembler = Chunk::Assembler.new
+        any_chunk = false
+        events.each do |event|
+          chunk = @formatter.parse_stream_event(event)
+          next if chunk.nil?
+
+          assembler.push(chunk)
+          any_chunk = true
+        end
+        return nil unless any_chunk
+
+        response = assembler.finish(streamed: false)
+        message = { "content" => response.text }
+        message["reasoning_content"] = response.thought if response.thought && !response.thought.empty?
+        unless response.tool_calls.empty?
+          message["tool_calls"] = response.tool_calls.map do |tc|
+            args = tc["malformed_args"] || Rubik::Platform.safe_json_generate(tc["args"] || {})
+            {
+              "id" => tc["id"],
+              "type" => "function",
+              "function" => { "name" => tc["tool"], "arguments" => args }
+            }
+          end
+        end
+        usage = {}
+        if response.usage.is_a?(Hash)
+          usage["prompt_tokens"] = response.usage[:input_tokens] if response.usage.key?(:input_tokens)
+          usage["completion_tokens"] = response.usage[:output_tokens] if response.usage.key?(:output_tokens)
+        end
+        { "choices" => [{ "message" => message }], "usage" => usage }
+      end
 
       def build_headers(opts = {})
         resolved_key = opts[:api_key] || @api_key || (ENV.fetch(@api_key_env, nil) if @api_key_env)

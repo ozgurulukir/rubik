@@ -10,3 +10,6 @@ options:
   --dry-run: {overrides: READONLY, aliases: [-n]}
   --delete: {overrides: DANGEROUS}
   --list-only: {overrides: READONLY}
+  -e: {takes_value: true, overrides: DANGEROUS, risk: HIGH}
+  --rsh: {takes_value: true, overrides: DANGEROUS, risk: HIGH, aliases: [-e]}
+  --rsync-path: {takes_value: true, overrides: DANGEROUS, risk: HIGH}

@@ -101,6 +101,11 @@ module Rubik
       def load_dropin_plugins(runtime_manager:, storage:)
         plugins = storage.discover_plugins
         plugins.each do |plugin_meta|
+          if plugin_meta[:scope]&.to_sym == :project && storage.respond_to?(:project_plugins_trusted?) && !storage.project_plugins_trusted?
+            @logger.warn("Skipping drop-in plugin '#{plugin_meta[:name]}': workspace is not trusted.")
+            next
+          end
+
           content = File.exist?(plugin_meta[:path]) ? File.binread(plugin_meta[:path]) : nil
           integrity = storage.verify_integrity(plugin_meta[:path], scope: plugin_meta[:scope], content: content)
           if integrity == :rejected
@@ -285,19 +290,13 @@ module Rubik
       # Pending fibers own none, and reactivation acquires a fresh claim.
       def register_plugin_component(name, definition, plugin_meta, runtime_manager:)
         load_path = plugin_meta[:load_path]
-        runtime_manager.register_component(
-          "plugin_#{name}",
-          inject: definition.inject, requires: definition.requires
-        ) do |ctx|
+        runtime_manager.register_component("plugin_#{name}", inject: definition.inject, requires: definition.requires) do |ctx|
           claim_load_path(load_path)
           ctx.on_dispose do
             release_load_path(load_path)
             @registered_plugins.delete(name)
           end
-
-          # Execute factory block
           definition.factory_block&.call(ctx)
-
           @registered_plugins << name unless @registered_plugins.include?(name)
           true
         end
@@ -332,9 +331,7 @@ module Rubik
         @load_path_refs[path] += 1
       end
 
-      # Decrement load_path reference count; only remove from $LOAD_PATH
-      # when no plugin still holds a reference to prevent pulling the rug
-      # out from under sibling plugins sharing the same directory.
+      # Only drop from $LOAD_PATH when the last sibling reference releases.
       def release_load_path(path)
         return unless path
 

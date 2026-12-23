@@ -55,7 +55,6 @@ When the model needs an AST complexity analysis tool, it issues a `synthesize_to
     "name": "ast_cyclomatic_complexity",
     "description": "Calculates cyclomatic complexity for all Ruby methods in a file",
     "scope": "project",
-    "risk": "read",
     "params_schema": {
       "type": "object",
       "properties": {
@@ -70,6 +69,10 @@ When the model needs an AST complexity analysis tool, it issues a `synthesize_to
 ```
 
 **Result:** The `ast_cyclomatic_complexity` tool is injected into the `@tool_registry` instantly. On the next step, the model can call the tool as a local function via `ast_cyclomatic_complexity(path: 'lib/rubik/config.rb')`.
+
+Synthesized tools execute arbitrary Ruby handlers, so their risk is hardcoded to `:execute`
+(issue #1117). Read-only `research` subagents cannot receive them; use an
+execute-capable archetype such as `coder`.
 
 ---
 

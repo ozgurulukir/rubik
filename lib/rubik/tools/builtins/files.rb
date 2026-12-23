@@ -43,8 +43,7 @@ module Rubik
 
       def execute(args = {})
         path = param(args, :path, type: :stripped_string)
-        # rubik:// sevk tek yerde: UriResolver (bilinmeyen şema/gramer reddi
-        # nil döndürür ve buffer düzlemine düşer — bugünkü düşüş sözleşmesi).
+        # rubik:// dispatch lives solely in UriResolver (unknown scheme/grammar returns nil and falls through to buffer).
         virt = UriResolver.resolve(path, ctx: @runtime_context, buffer_manager: @buffer_manager)
         return virt unless virt.nil?
 
@@ -125,15 +124,11 @@ module Rubik
         return ToolOutput.error("Error: `content` exceeds the #{MAX_CONTENT_BYTES}-byte limit.") if content.bytesize > MAX_CONTENT_BYTES
         return ToolOutput.error(BaseTool.invalid_path_error(path)) unless Rubik::Buffer::PathValidator.valid?(path)
 
-        # Containment is delegated to Buffer::Manager#sanitize_path — the single
-        # write contract (additional roots, --rw grants, symlinks; issue #721).
+        # Containment delegated to Buffer::Manager#sanitize_path (additional roots, --rw grants, symlinks; issue #721).
 
-        # NB: reset_baseline defaults to false on purpose. The buffer only
-        # replaces the tracked baseline for files that have no baseline yet
-        # (new files). Passing reset_baseline: true here would overwrite the
-        # original baseline of an ALREADY-loaded file, defeating undo and
-        # conflict restoration — the buffer could never restore the file's
-        # true original state after a full overwrite.
+        # reset_baseline defaults to false: only files with no baseline yet (new
+        # files) get their baseline replaced. Passing true would overwrite the
+        # original baseline of loaded files, defeating undo and conflict restore.
         @buffer_manager.write(path, content)
         "Successfully wrote to in-memory buffer: #{path}"
       rescue Rubik::Buffer::FileTooLargeError => e
@@ -191,17 +186,13 @@ module Rubik
         filter, error = BaseTool.normalize_path_filter(path_filter, @root_dir, additional_roots: BaseTool.additional_traversal_roots(idx))
         return ToolOutput.error(BaseTool.traversal_blocked_message(path_filter, @root_dir, idx)) if error
 
-        # Tools never scan: an empty index answers honestly instead of
-        # triggering a synchronous full_scan inside the tool call.
+        # Tools never scan: an empty index answers honestly instead of full_scan.
         return ToolOutput.error(INDEX_NOT_READY_MESSAGE) if idx.files.empty?
 
         files = idx.files
-        # A no-match/ignored verdict from a PARTIAL index is the dangerous
-        # case — the file may exist but the aborted walk never saw it — so
-        # every answer below carries the disclosure.
+        # A no-match from a PARTIAL index is dangerous: the file may exist but the aborted walk never saw it.
         partial_note = IndexMessages.note_for(idx)
-        # Path-filtered list drives the B9 explanation: an extension miss in
-        # an INDEXED directory must read "no such files here", not "ignored".
+        # Path-filtered list drives B9: an extension miss in an indexed dir is "no such files", not "ignored".
         path_filtered = filter.empty? ? files.keys : files.keys.select { |f| f == filter || f.start_with?("#{filter}/") }
         file_list = ext_filter && !ext_filter.empty? ? path_filtered.select { |f| f.end_with?(ext_filter) } : path_filtered
 
@@ -223,10 +214,8 @@ module Rubik
         note ? "#{message}#{note}" : message
       end
 
-      # Session review B9: `list_files(path: 'lib')` answered "No matching
-      # files" for a directory that exists — the context index prunes ignore
-      # rules (.gitignore, DEFAULT_IGNORES) silently. Say so and hand the
-      # escape hatch instead of letting the model doubt the directory.
+      # Session review B9: `list_files(path: 'lib')` answered "No matching files"
+      # for a directory pruned by .gitignore / DEFAULT_IGNORES; name the cause and the escape hatch.
       def existing_but_unindexed?(root_dir, filter)
         return false if filter.to_s.empty?
 
@@ -299,8 +288,7 @@ module Rubik
         eol = first_ending == "\r\n" ? "\r\n" : "\n"
         norm_target = target.to_s.gsub("\r\n", "\n")
         norm_replacement = replacement.to_s.gsub("\r\n", "\n")
-        # Only the replaced text adopts the file's line ending; every other
-        # byte (including mixed CRLF/LF lines) is carried over verbatim.
+        # Only the replaced text adopts the file's line ending; other bytes (incl. mixed CRLF/LF) stay verbatim.
         insert_text = norm_replacement.gsub("\n") { eol }
 
         if start_line || end_line

@@ -10,6 +10,8 @@ options:
   --output: {takes_value: true, overrides: EXTERNAL_EFFECTS, aliases: [-o]}
   -O: {overrides: EXTERNAL_EFFECTS}
   --remote-name: {overrides: EXTERNAL_EFFECTS, aliases: [-O]}
+  -J: {overrides: LOCAL_EFFECTS}
+  --remote-header-name: {overrides: LOCAL_EFFECTS, aliases: [-J]}
   -T: {takes_value: true, overrides: EXTERNAL_EFFECTS}
   --upload-file: {takes_value: true, overrides: EXTERNAL_EFFECTS, aliases: [-T]}
   -X: {takes_value: true}

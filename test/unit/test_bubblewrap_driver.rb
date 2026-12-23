@@ -20,7 +20,7 @@ class TestBubblewrapDriver < Minitest::Test
   end
 
   def test_bubblewrap_driver_argument_construction_isolated
-    driver = Rubik::Sandbox::Driver::BubblewrapDriver.new(allowed_dirs: [@temp_dir])
+    driver = Rubik::Sandbox::Driver::BubblewrapDriver.new(allowed_dirs: [@temp_dir], writable_dirs: [@temp_dir])
 
     captured_args = capture_bwrap_args(driver, "echo 'hello bwrap'", chdir: @temp_dir, allow_network: false)
 
@@ -146,6 +146,26 @@ class TestBubblewrapDriver < Minitest::Test
            "bwrap cannot enforce memory/CPU ceilings and must not silently ignore them"
     assert Rubik::Sandbox::Driver::DockerDriver.new.supports_resource_limits?
     assert Rubik::Sandbox::Driver::PodmanDriver.new.supports_resource_limits?
+  end
+
+  def test_bubblewrap_mounts_ro_grant_read_only_even_when_used_as_chdir
+    ro_dir = Dir.mktmpdir("rubik_bwrap_ro")
+    driver = Rubik::Sandbox::Driver::BubblewrapDriver.new(
+      allowed_dirs: [@temp_dir, ro_dir],
+      chdir: @temp_dir,
+      writable_dirs: [@temp_dir]
+    )
+
+    ro_args = capture_bwrap_args(driver, "touch pwned.txt", chdir: ro_dir)
+    ro_sources = bind_sources(ro_args, "--ro-bind")
+    rw_sources = bind_sources(ro_args, "--bind")
+    assert_includes ro_sources, File.expand_path(ro_dir), "ro grant used as chdir must be mounted with --ro-bind"
+    refute_includes rw_sources, File.expand_path(ro_dir), "ro grant used as chdir must never be mounted with --bind"
+
+    rw_args = capture_bwrap_args(driver, "echo ok", chdir: @temp_dir)
+    assert_includes bind_sources(rw_args, "--bind"), File.expand_path(@temp_dir), "writable workspace must stay --bind"
+  ensure
+    remove_temp_dir(ro_dir) if ro_dir
   end
 
   def test_bubblewrap_does_not_expose_host_home_directory

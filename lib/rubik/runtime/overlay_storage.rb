@@ -332,7 +332,8 @@ module Rubik
           runtime_ctx = runtime_context || @runtime_context || (runtime_mgr&.context if runtime_mgr.respond_to?(:context)) || Rubik::Runtime::Context.new
           Class.new(Rubik::Tools::BaseTool) do
             define_method(:initialize) do
-              super(name: name, description: "#{description} [#{scope}]", risk: risk, params_schema: schema)
+              super(name: name, description: "#{description} [#{scope}]", risk: risk,
+                    maestro_blocked: [:write, :execute].include?(risk), params_schema: schema)
               @handler = evaluated
               @runtime_context = runtime_ctx
             end

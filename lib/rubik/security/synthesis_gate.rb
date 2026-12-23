@@ -213,6 +213,8 @@ module Rubik
         end
       end
 
+      MAX_AST_DEPTH = 128
+
       def initialize(audit:)
         @audit = audit
       end
@@ -248,8 +250,10 @@ module Rubik
       end
 
       # Recursively walk the AST, refusing if any disallowed construct is encountered.
-      def synthesize_safety_check_node(node)
+      def synthesize_safety_check_node(node, depth = 0)
         return true unless node.respond_to?(:type)
+
+        reject_unsafe(node, "AST nesting depth > #{MAX_AST_DEPTH}", capability: :ast_depth) if depth > MAX_AST_DEPTH
 
         type = node.type.to_s.downcase.to_sym
         reject_unsafe(node, "node type :#{type}", capability: self.class.capability_for(type)) if FORBIDDEN_SYNTHESIS_NODES.include?(type)
@@ -290,7 +294,7 @@ module Rubik
         end
 
         node.children.compact.each do |c|
-          synthesize_safety_check_node(c) if c.respond_to?(:type)
+          synthesize_safety_check_node(c, depth + 1) if c.respond_to?(:type)
         end
         true
       end

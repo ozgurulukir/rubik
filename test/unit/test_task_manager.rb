@@ -439,7 +439,7 @@ class TestTaskManager < Minitest::Test
   # =========================================================================
 
   def stub_task_spawn(manager)
-    manager.define_singleton_method(:open_task_pipes) do |_cmd, _chdir, _ctx|
+    manager.define_singleton_method(:open_task_pipes) do |_cmd, _chdir, _ctx, **_kwargs|
       rs, ws = IO.pipe
       ws.close
       ro, wo = IO.pipe

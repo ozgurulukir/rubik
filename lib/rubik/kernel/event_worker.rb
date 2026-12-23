@@ -29,7 +29,9 @@ module Rubik
           ensure
             @delivered.call
           end
-        rescue StandardError => e
+        rescue SystemExit, NoMemoryError
+          raise
+        rescue ::Exception => e # rubocop:disable Lint/RescueException -- keep kworker alive on listener/dispatch faults
           @logger&.error("Dispatcher worker error: #{e.class}: #{e.message}")
         end
       ensure
@@ -45,7 +47,9 @@ module Rubik
 
       def invoke_listener(listener, event)
         listener.arity.zero? ? listener.call : listener.call(event.payload)
-      rescue StandardError => e
+      rescue SystemExit, NoMemoryError
+        raise
+      rescue ::Exception => e # rubocop:disable Lint/RescueException -- isolate subscriber faults including non-StandardError
         safe_msg = Rubik::Security::Redactor.redact(e.message.to_s)
         begin
           @dmesg&.log(:kernel, :err, "Subscriber error on #{event.name}: #{e.class}: #{safe_msg}")

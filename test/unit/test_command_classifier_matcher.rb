@@ -107,6 +107,55 @@ class TestCommandClassifierMatcher < Minitest::Test
     assert_includes inner.classification_reason, "elevated by delegation floor to dangerous"
     assert_includes inner.classification_reason, "ls"
   end
+
+  def test_unknown_subcommand_with_nil_base_classification_defaults_to_unknown
+    ["docker bogus-subcmd", "npm bogus-subcmd"].each do |cmd|
+      res = match(cmd)
+      assert_equal :unknown, res.classification, "expected :unknown for #{cmd}"
+      assert_equal :high, res.risk, "expected :high risk for #{cmd}"
+    end
+  end
+
+  def test_docker_nested_subcommands_and_npm_exec
+    assert_equal :dangerous, match("docker container run alpine").classification
+    assert_equal :dangerous, match("docker container exec c sh").classification
+    assert_equal :dangerous, match("docker container rm c").classification
+    assert_equal :readonly, match("docker container ls").classification
+    assert_equal :dangerous, match("docker image rm alpine").classification
+    assert_equal :readonly, match("docker image ls").classification
+    assert_equal :dangerous, match("docker context rm myctx").classification
+    assert_equal :readonly, match("docker context ls").classification
+    assert_equal :dangerous, match("npm exec evil-pkg").classification
+  end
+
+  def test_write_and_exec_options_on_readonly_and_external_commands
+    ["-fprint", "-fprintf", "-fls", "-fprint0"].each do |opt|
+      res = match("find . #{opt} /tmp/out")
+      assert_equal :dangerous, res.classification, "expected :dangerous for find #{opt}"
+    end
+
+    assert_equal :dangerous, match("rg --pre sh needle").classification
+    assert_equal :local_effects, match("git log --output=/tmp/out").classification
+    assert_equal :local_effects, match("git show --output=/tmp/out HEAD").classification
+    assert_equal :local_effects, match("git diff --output=/tmp/out").classification
+    assert_equal :local_effects, match("git blame --output=/tmp/out file.rb").classification
+    assert_equal :dangerous, match("git grep --open-files-in-pager=sh needle").classification
+    assert_equal :dangerous, match("git grep -O sh needle").classification
+    assert_equal :dangerous, match("scp -o ProxyCommand=sh a b").classification
+    assert_equal :dangerous, match("scp -F /tmp/ssh_config a b").classification
+    assert_equal :dangerous, match("rsync -e sh a b").classification
+    assert_equal :dangerous, match("rsync --rsh=sh a b").classification
+    assert_equal :dangerous, match("rsync --rsync-path=sh a b").classification
+    assert_equal :local_effects, match("curl -J https://example.com").classification
+  end
+
+  def test_deep_delegation_nesting_stops_at_max_depth
+    invs, warns = Parser.parse("ls")
+    res = Matcher.match_command(invs[0], @db, warns, depth: Matcher::MAX_MATCH_DEPTH + 1)
+    assert_equal :unknown, res.classification
+    assert_equal :high, res.risk
+    assert_includes res.classification_reason, "maximum depth"
+  end
 end
 
 # ── Issue #55 field report: guard-policy parity ──────────────────────────

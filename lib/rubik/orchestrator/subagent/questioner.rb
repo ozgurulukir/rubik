@@ -117,11 +117,22 @@ module Rubik
         end
 
         def question_timeout(override = nil)
-          return override.to_f if override&.to_f&.positive?
+          ov = parse_positive_timeout(override)
+          return ov if ov
 
-          Rubik::Storage::Layout.config_get(@config, "subagents.question_timeout", DEFAULT_QUESTION_TIMEOUT) ||
-            DEFAULT_QUESTION_TIMEOUT
+          raw = Rubik::Storage::Layout.config_get(@config, "subagents.question_timeout", DEFAULT_QUESTION_TIMEOUT)
+          parse_positive_timeout(raw) || DEFAULT_QUESTION_TIMEOUT
         end
+
+        def parse_positive_timeout(raw)
+          return nil if raw.nil? || raw == true || raw == false
+
+          val = Float(raw)
+          val.finite? && val.positive? ? val : nil
+        rescue ArgumentError, TypeError
+          nil
+        end
+        private :parse_positive_timeout
 
         # Emitter-side signal (mirror of Supervisor#notify_wait!): the
         # broadcast happens outside the caller's critical section, and a

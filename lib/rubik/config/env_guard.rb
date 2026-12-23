@@ -54,35 +54,39 @@ module Rubik
       # and a Hash planted at a schema-typed leaf (issue #772): the scalar
       # case was dropped here, but a Hash recursed with no schema and
       # survived sanitization, crashing boot in the strict validation.
-      def sanitize_file_layer!(layer, warnings, schema = DEFAULT_CONFIG, prefix = "")
+      def sanitize_file_layer!(layer, warnings, schema = DEFAULT_CONFIG, prefix = "", root_schema = schema)
         return layer unless layer.is_a?(Hash)
 
         layer.each_key do |key|
           full = prefix.empty? ? key.to_s : "#{prefix}.#{key}"
           val = layer[key]
           section = schema.is_a?(Hash) ? schema[key.to_s] : nil
+          spec = EnvLoader.inferred_spec(full, root_schema)
+          explicit_spec = Schema.spec_for(full)
 
           if section.is_a?(Hash) && !section.empty? && !val.is_a?(Hash)
             warnings << "[CONFIG] Ignoring invalid '#{full}': expected a configuration section (Hash), got #{val.class}."
             layer.delete(key)
-          elsif val.is_a?(Hash) && Schema::DEFINITIONS.key?(full) && Schema::DEFINITIONS[full][:type] != :hash
-            # :hash-typed leaves (llm.headers) legitimately hold a Hash; the
-            # #772 Hash-plant guard applies only to scalar/array-typed leaves.
-            warnings << "[CONFIG] Ignoring invalid '#{full}': expected a #{Schema::DEFINITIONS[full][:type]} value, got a Hash; " \
+          elsif val.is_a?(Hash) && explicit_spec && explicit_spec[:type] != :hash
+            # :hash-typed leaves (llm.headers) legitimately hold a Hash, and
+            # default-inferred types (lsp.servers.*) are not schema authority:
+            # the #772 Hash-plant guard applies only to explicitly spec'd
+            # scalar/array leaves, while inferred specs still validate scalars.
+            warnings << "[CONFIG] Ignoring invalid '#{full}': expected a #{explicit_spec[:type]} value, got a Hash; " \
                         "using the configured default instead."
             layer.delete(key)
           elsif val.is_a?(Hash)
-            sanitize_file_layer!(val, warnings, section, full)
-          elsif Schema::DEFINITIONS.key?(full) && Schema::DEFINITIONS[full][:type] == :enum && val.is_a?(String) &&
+            sanitize_file_layer!(val, warnings, section, full, root_schema)
+          elsif spec && spec[:type] == :enum && val.is_a?(String) &&
                 (normalized_enum = Rubik::LLM::ToolCallId.trim_unicode_whitespace(val)&.downcase) &&
-                Schema::DEFINITIONS[full][:allowed].include?(normalized_enum)
+                spec[:allowed].include?(normalized_enum)
             # Issue #997: validate_value! accepts NBSP-padded enum values,
             # so a padded file-layer value would survive verbatim and
             # never match the canonical spelling downstream. Normalize
             # in place when the trimmed/downcased form is allowed; other
             # values fall through to the warning+delete branch below.
             layer[key] = normalized_enum
-          elsif Schema::DEFINITIONS.key?(full) && !validate_typed_value!(full, val, strict: false)
+          elsif spec && !Schema.validate_value!(full, val, strict: false, spec: spec)
             warnings << "[CONFIG] Ignoring invalid value '#{full}=#{val.inspect}'; using the configured default instead."
             layer.delete(key)
           end

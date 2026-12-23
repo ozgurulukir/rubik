@@ -149,8 +149,8 @@ module Rubik
         # This spawn is the async/interactive shape — stdin stays open for
         # send_input, readers stream chomped lines into the per-task
         # RingBuffer, completion is watched by a dedicated thread.
-        stdin, stdout, stderr, wait_thr = open_task_pipes(cmd_str, chdir, target_ctx)
-        task = build_running_task(task_id, cmd_str, stdin, wait_thr, ring_buf, target_ctx)
+        stdin, stdout, stderr, wait_thr = open_task_pipes(cmd_str, chdir, target_ctx, owned_scope: owned_scope)
+        task = build_running_task(task_id, cmd_str, stdin, wait_thr, ring_buf, target_ctx, owned_scope: owned_scope)
 
         # Register before wiring: kill/kill_all/at_exit and the on_dispose
         # inverse need the handle. Ids are monotonic, so the inverse is exact.
@@ -163,7 +163,7 @@ module Rubik
           effective_init = resolve_init(target_ctx)
           effective_init&.register(Rubik::Kernel::ProcessUnit.new(task, task_manager: self, context: target_ctx))
         rescue StandardError => e
-          rollback_failed_start(target_ctx, task.id, e)
+          rollback_failed_start(target_ctx, task.id, e, owned_scope: owned_scope)
           raise e
         end
 
@@ -260,11 +260,11 @@ module Rubik
       # Open the child's stdio pipes; a spawn failure rolls back the fresh
       # per-task context (nothing was spawned, so there is no process to
       # kill) and re-raises the original error.
-      def open_task_pipes(cmd_str, chdir, target_ctx)
+      def open_task_pipes(cmd_str, chdir, target_ctx, owned_scope: false)
         stdin, stdout, stderr, wait_thr = Open3.popen3(Rubik::Platform.credential_free_env, cmd_str, chdir: chdir)
         [stdin, stdout, stderr, wait_thr]
       rescue StandardError => e
-        rollback_failed_start(target_ctx, nil, e)
+        rollback_failed_start(target_ctx, nil, e, owned_scope: owned_scope)
         raise e
       end
 
@@ -272,7 +272,7 @@ module Rubik
       # (kill, kill_all, at_exit) can reach the child yet. Any failure in
       # this window must kill the spawned process directly before rolling
       # back the context, or the child leaks as an unmanaged orphan.
-      def build_running_task(task_id, cmd_str, stdin, wait_thr, ring_buf, target_ctx)
+      def build_running_task(task_id, cmd_str, stdin, wait_thr, ring_buf, target_ctx, owned_scope: false)
         stdin.binmode if stdin.respond_to?(:binmode)
         stdin.sync = true if stdin.respond_to?(:sync=)
         Task.new(
@@ -287,7 +287,7 @@ module Rubik
           Rubik::Log.warn(:runtime, "failed to kill orphaned task child #{wait_thr.pid}: " \
                                     "#{kill_error.class}: #{kill_error.message}")
         end
-        rollback_failed_start(target_ctx, nil, e)
+        rollback_failed_start(target_ctx, nil, e, owned_scope: owned_scope)
         raise e
       end
 
@@ -323,8 +323,10 @@ module Rubik
       # already spawned, dispose the per-task scope, and re-raise the
       # ORIGINAL error — a rollback failure is reported (Log.warn), never
       # allowed to mask what the caller should actually debug.
-      def rollback_failed_start(target_ctx, task_id, original)
+      def rollback_failed_start(target_ctx, task_id, original, owned_scope: false)
         kill(task_id) if task_id
+        return unless owned_scope
+
         begin
           target_ctx.dispose if target_ctx.respond_to?(:dispose)
         rescue StandardError => e

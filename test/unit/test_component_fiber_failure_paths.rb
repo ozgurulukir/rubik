@@ -97,4 +97,27 @@ class TestComponentFiberFailurePaths < Minitest::Test
     assert_equal [:exit_cleaned], @inverses_run, "partial inverses must execute upon SystemExit during activation"
     assert_equal 0, @ctx.disposable_count, "child sub-context must be pruned from parent context accumulator"
   end
+
+  def test_deactivate_detaches_state_before_disposing_sub_context
+    observed = {}
+    fiber = Rubik::Runtime::ComponentFiber.new(name: "detach-first") do |sub_ctx|
+      sub_ctx.on_dispose do
+        observed[:state] = fiber.state
+        observed[:instance] = fiber.instance
+        observed[:sub_context] = fiber.sub_context
+        raise Interrupt, "ctrl-c during deactivate"
+      end
+      Object.new
+    end
+
+    assert fiber.activate!(@ctx)
+    assert_raises(Interrupt) { fiber.deactivate! }
+
+    assert_equal :pending, observed[:state], "state must be :pending before sub_ctx.dispose runs"
+    assert_nil observed[:instance], "instance must be cleared before sub_ctx.dispose runs"
+    assert_nil observed[:sub_context], "sub_context must be detached before sub_ctx.dispose runs"
+    assert_equal :pending, fiber.state
+    assert_nil fiber.instance
+    assert_nil fiber.sub_context
+  end
 end
