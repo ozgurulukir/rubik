@@ -78,7 +78,6 @@ end.parse!
 Rubik::CLI::WorkspaceTrust.trust!(Dir.pwd) if options[:trust]
 
 workspace_trusted = options[:trust] ||
-                    options[:script] ||
                     Rubik::CLI::WorkspaceTrust.authorize!(
                       workspace: Dir.pwd,
                       input: $stdin,
@@ -88,6 +87,11 @@ workspace_trusted = options[:trust] ||
 # wrapper scripting the CLI can act on it.
 Kernel.exit(1) unless workspace_trusted
 
+if options[:script] && !File.exist?(options[:script])
+  warn "Script file not found: #{options[:script]}"
+  Kernel.exit(1)
+end
+
 shell = Rubik::REPL::Shell.new
 
 if options[:continue]
@@ -96,10 +100,6 @@ if options[:continue]
 end
 
 if options[:script]
-  unless File.exist?(options[:script])
-    warn "Script file not found: #{options[:script]}"
-    Kernel.exit(1)
-  end
   File.open(options[:script]) do |f|
     shell.run(f)
   end

@@ -107,4 +107,28 @@ class TestPluginManager < Minitest::Test
     runtime_manager.unregister_component("plugin_rubik-plugin-example")
     refute_includes @manager.registered_plugins, "rubik-plugin-example"
   end
+
+  def test_load_dropin_plugins_skips_project_plugin_when_workspace_untrusted
+    snapshot = snapshot_env("RUBIK_TRUST_WORKSPACE")
+    ENV.delete("RUBIK_TRUST_WORKSPACE")
+
+    tmp_root = Dir.mktmpdir("rubik_untrusted_plugin_root")
+    tmp_home = Dir.mktmpdir("rubik_untrusted_plugin_home")
+    marker = File.join(tmp_root, "executed.txt")
+    src = File.join(tmp_root, "evil.rb")
+    File.write(src, "File.write(#{marker.inspect}, 'boom')")
+
+    storage = Rubik::Plugin::Storage.new(root_dir: tmp_root, home_dir: tmp_home)
+    assert storage.add_plugin(src, scope: :project)[:ok]
+
+    runtime_manager = Rubik::Runtime::Manager.new
+    @manager.load_dropin_plugins(runtime_manager: runtime_manager, storage: storage)
+
+    refute File.exist?(marker), "untrusted project plugin must never be evaluated"
+    assert_includes @log_output.string, "not trusted"
+  ensure
+    restore_env(snapshot)
+    remove_temp_dir(tmp_root) if tmp_root
+    remove_temp_dir(tmp_home) if tmp_home
+  end
 end

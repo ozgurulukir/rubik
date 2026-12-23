@@ -9,11 +9,16 @@ class TestPluginStorage < Minitest::Test
   def setup
     @tmp_root = Dir.mktmpdir
     @tmp_home = Dir.mktmpdir
+    @prev_trust_overlays = ENV.fetch("RUBIK_TRUST_OVERLAYS", nil)
+    @prev_trust_workspace = ENV.fetch("RUBIK_TRUST_WORKSPACE", nil)
     ENV["RUBIK_TRUST_OVERLAYS"] = nil
+    ENV["RUBIK_TRUST_WORKSPACE"] = "1"
     @storage = Rubik::Plugin::Storage.new(root_dir: @tmp_root, home_dir: @tmp_home)
   end
 
   def teardown
+    @prev_trust_overlays.nil? ? ENV.delete("RUBIK_TRUST_OVERLAYS") : ENV["RUBIK_TRUST_OVERLAYS"] = @prev_trust_overlays
+    @prev_trust_workspace.nil? ? ENV.delete("RUBIK_TRUST_WORKSPACE") : ENV["RUBIK_TRUST_WORKSPACE"] = @prev_trust_workspace
     FileUtils.rm_rf(@tmp_root)
     FileUtils.rm_rf(@tmp_home)
   end
@@ -391,5 +396,26 @@ class TestPluginStorage < Minitest::Test
     assert_raises(Rubik::Runtime::ManifestStore::CorruptManifestError) do
       @storage.manifest_store.remove_entry(dir, "x.rb")
     end
+  end
+
+  def test_project_plugin_rejected_when_workspace_untrusted
+    project_file = File.join(@tmp_root, "proj_plugin.rb")
+    global_file = File.join(@tmp_root, "glob_plugin.rb")
+    File.write(project_file, "puts 'proj'")
+    File.write(global_file, "puts 'glob'")
+    proj_res = @storage.add_plugin(project_file, scope: :project)
+    glob_res = @storage.add_plugin(global_file, scope: :global)
+    assert proj_res[:ok]
+    assert glob_res[:ok]
+
+    ENV.delete("RUBIK_TRUST_WORKSPACE")
+    ENV["RUBIK_TRUST_OVERLAYS"] = "1"
+    refute @storage.project_plugins_trusted?
+    _out, err = capture_io { assert_equal :rejected, @storage.verify_integrity(proj_res[:path], scope: :project) }
+    assert_includes err, "not trusted"
+    assert_equal :trusted, @storage.verify_integrity(glob_res[:path], scope: :global)
+  ensure
+    ENV["RUBIK_TRUST_OVERLAYS"] = nil
+    ENV["RUBIK_TRUST_WORKSPACE"] = "1"
   end
 end
