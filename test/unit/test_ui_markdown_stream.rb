@@ -212,4 +212,31 @@ class TestUIMarkdownStream < Minitest::Test
     assert_includes plain, "│ - x"
     refute_includes plain, "● x"
   end
+
+  # Issue #1118: newline-free streams flush at MAX_PENDING_BYTES while
+  # preserving @in_fence and @bold_open state.
+  def test_max_pending_bytes_flushes_and_preserves_fence_state
+    stream = Rubik::UI::MarkdownStream.new(color_theme, enabled: true)
+    out = []
+    stream.push("```\n") { |seg| out << seg }
+    big_chunk = "x" * Rubik::UI::MarkdownStream::MAX_PENDING_BYTES
+    stream.push(big_chunk) { |seg| out << seg }
+    assert_equal 2, out.size, "oversized newline-free chunk should flush immediately"
+    assert_includes Rubik::UI::Capability.strip_ansi(out.last), "│ xxx"
+
+    stream.push("after\n```\n") { |seg| out << seg }
+    assert_includes Rubik::UI::Capability.strip_ansi(out[2]), "│ after"
+  end
+
+  def test_max_pending_bytes_flushes_and_preserves_bold_state
+    stream = Rubik::UI::MarkdownStream.new(color_theme, enabled: true)
+    out = []
+    big_chunk = "**#{'a' * Rubik::UI::MarkdownStream::MAX_PENDING_BYTES}"
+    stream.push(big_chunk) { |seg| out << seg }
+    assert_equal 1, out.size
+    assert_includes out.first, "\e[1m"
+
+    stream.push("tail**\n") { |seg| out << seg }
+    assert_includes out.last, "\e[1m"
+  end
 end

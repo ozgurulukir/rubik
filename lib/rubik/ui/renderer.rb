@@ -62,8 +62,11 @@ module Rubik
         # (kolu yok → nil) götürür ve stub yalan olurdu.
         return render_user_output(step_info) if type == :user_output
 
-        # Raw debug lines come verbatim from the legacy formatter.
-        return @legacy.format(step_info) if level >= Rubik::REPL::StepFormatter::LEVEL_DEBUG
+        # Raw debug lines come verbatim from the legacy formatter (ANSI stripped).
+        if level >= Rubik::REPL::StepFormatter::LEVEL_DEBUG
+          raw = @legacy.format(step_info)
+          return raw.is_a?(String) ? Rubik::UI::Capability.strip_ansi(raw) : raw
+        end
 
         case type
         when :thinking then render_thinking(step_info)
@@ -193,13 +196,14 @@ module Rubik
         legacy_line = @legacy.format(step_info)
         return nil if legacy_line.nil? || legacy_line.empty?
 
+        clean = Rubik::UI::Capability.strip_ansi(legacy_line).strip
         styled = case step_info[:type]&.to_sym
                  when :step_warning, :emergency_compact, :llm_retry
-                   @theme.paint(legacy_line.strip, :warn)
+                   @theme.paint(clean, :warn)
                  when :auto_apply, :finish
-                   @theme.paint(legacy_line.strip, :success)
+                   @theme.paint(clean, :success)
                  else
-                   legacy_line.strip
+                   clean
                  end
         "  #{styled}"
       end

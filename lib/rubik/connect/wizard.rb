@@ -412,13 +412,15 @@ module Rubik
           by_id = catalog_models.to_h { |m| [m[:id], m] }
           live_entries = plan[:live_models].map { |id| by_id[id.to_s] || { id: id.to_s, context_limit: nil, tool_call: nil } }
           live_entries.each do |m|
-            label = m[:context_limit] ? "#{m[:id]} · #{compact_ctx(m[:context_limit])}#{' · tools' if m[:tool_call]}" : m[:id]
+            safe_id = Rubik::UI::Capability.strip_ansi(m[:id].to_s)
+            label = m[:context_limit] ? "#{safe_id} · #{compact_ctx(m[:context_limit])}#{' · tools' if m[:tool_call]}" : safe_id
             lookup[label] = m
           end
           recommended = ModelsDev.default_model(live_entries.select { |m| m[:context_limit] }) || live_entries.first
         else
           catalog_models.each do |m|
-            label = "#{m[:id]} · #{compact_ctx(m[:context_limit])}#{' · tools' if m[:tool_call]}"
+            safe_id = Rubik::UI::Capability.strip_ansi(m[:id].to_s)
+            label = "#{safe_id} · #{compact_ctx(m[:context_limit])}#{' · tools' if m[:tool_call]}"
             lookup[label] = m
           end
           recommended = ModelsDev.default_model(catalog_models)

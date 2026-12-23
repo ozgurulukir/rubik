@@ -27,6 +27,7 @@ module Rubik
         hint = default_answer.start_with?("y") ? "Y/n" : "y/N"
         prompt = build_prompt(shell)
 
+        shell.input.iflush if shell.input.respond_to?(:iflush)
         answer = prompt.keypress("#{question} #{theme.paint("[#{hint}]", :dim)} ")
         normalize_answer(answer, default_answer)
       rescue Interrupt

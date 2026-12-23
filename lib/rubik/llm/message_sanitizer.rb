@@ -31,6 +31,7 @@ module Rubik
 
       def normalize(messages)
         merged = []
+        run_acc = nil
         seen_output_ids = {}
         seen_call_ids = {}
         MessageShapes.history_rows(messages).each do |msg|
@@ -66,11 +67,15 @@ module Rubik
 
           prev = merged.last
           if mergeable?(prev, role, msg)
-            merge_into!(prev, msg)
+            run_acc ||= build_run_acc(prev)
+            merge_into!(prev, msg, run_acc)
           else
+            finalize_run!(prev, run_acc) if run_acc
+            run_acc = nil
             merged << msg.dup
           end
         end
+        finalize_run!(merged.last, run_acc) if run_acc
         merged
       end
 
@@ -149,7 +154,39 @@ module Rubik
         true
       end
 
-      def merge_into!(prev, msg)
+      def build_run_acc(prev)
+        content_key = Prompt::ConversationRows.content_key_of(prev)
+        first = prev[content_key]
+        if first.is_a?(Array)
+          { content_key: content_key, mode: :blocks, buf: ContentBlocks.to_blocks(first), tc_key: nil, tc_buf: nil }
+        else
+          first_str = first.to_s
+          buf = first_str.strip.empty? ? [] : [first_str]
+          { content_key: content_key, mode: :string, buf: buf, tc_key: nil, tc_buf: nil }
+        end
+      end
+
+      def finalize_run!(prev, acc)
+        return unless prev && acc
+
+        prev[acc[:content_key]] = acc[:mode] == :blocks ? acc[:buf] : acc[:buf].join("\n\n")
+        prev[acc[:tc_key]] = acc[:tc_buf] if acc[:tc_buf]
+      end
+
+      def merge_into!(prev, msg, acc = nil)
+        if acc
+          append_content!(acc, Prompt::ConversationRows.content_of(msg))
+          tcs = msg[:tool_calls] || msg["tool_calls"]
+          return if tcs.nil? || (tcs.is_a?(Array) && tcs.empty?)
+
+          unless acc[:tc_buf]
+            acc[:tc_key] = Prompt::ConversationRows.resolve_key(prev, :tool_calls)
+            acc[:tc_buf] = Array(prev[acc[:tc_key]] || []).dup
+          end
+          acc[:tc_buf].concat(Array(tcs))
+          return
+        end
+
         content_key = Prompt::ConversationRows.content_key_of(prev)
         prev[content_key] = join_content(prev[content_key], Prompt::ConversationRows.content_of(msg))
 
@@ -166,6 +203,19 @@ module Rubik
           Rubik::Log.warn(:llm, "message merge failed (#{e.class}: #{e.message}); tool_calls/content may be dropped")
         end
         nil
+      end
+
+      def append_content!(acc, second)
+        if acc[:mode] == :blocks
+          acc[:buf].concat(ContentBlocks.to_blocks(second))
+        elsif second.is_a?(Array)
+          acc[:mode] = :blocks
+          acc[:buf] = ContentBlocks.to_blocks(acc[:buf].join("\n\n"))
+          acc[:buf].concat(ContentBlocks.to_blocks(second))
+        else
+          second_str = second.to_s
+          acc[:buf] << second_str unless second_str.strip.empty?
+        end
       end
 
       def rejection_detail(msg)

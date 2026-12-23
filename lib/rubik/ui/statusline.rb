@@ -23,8 +23,8 @@ module Rubik
         routed = current_route(shell)
         units_str = units_segment(shell)
         values = {
-          "project" => File.basename(shell.buffer_manager&.root_dir || Dir.pwd),
-          "branch" => shell.detect_git_branch || "-",
+          "project" => Capability.strip_ansi(File.basename(shell.buffer_manager&.root_dir || Dir.pwd)),
+          "branch" => Capability.strip_ansi((shell.detect_git_branch || "-").to_s),
           "model" => model_label(routed),
           "ctx" => context_usage(shell, routed),
           "dirty" => dirty_segment(shell, theme),

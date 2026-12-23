@@ -15,7 +15,7 @@ module Rubik
         return if diff_text.to_s.empty?
 
         require_relative "../security/redactor" unless defined?(Rubik::Security::Redactor)
-        clean_diff = Rubik::Security::Redactor.redact(diff_text.to_s)
+        clean_diff = Capability.strip_ansi(Rubik::Security::Redactor.redact(diff_text.to_s))
 
         if theme.color?
           shell.output.puts colorize(clean_diff, theme)
@@ -50,6 +50,7 @@ module Rubik
       # keypress uses the same raw-mode path as every other UI surface.
       def offer_actions(shell, theme)
         prompt = Approvals.build_prompt(shell)
+        shell.input.iflush if shell.input.respond_to?(:iflush)
         key = prompt.keypress(theme.paint("  a: apply (!apply) · q or enter: exit ", :dim))
         apply_all(shell) if key.to_s.strip.downcase == "a"
       rescue Interrupt

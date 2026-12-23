@@ -189,13 +189,14 @@ module Rubik
 
           cap_reached = false
           Open3.popen3(*argv, chdir: root_dir, err: File::NULL) do |stdin, stdout, _stderr, waiter|
+            pid_identity = Rubik::Platform.process_identity(waiter.pid)
             stdin.close
             stdout.each_line do |raw|
               cap_reached = yield raw.chomp
               break if cap_reached
             end
             begin
-              Rubik::Platform.kill_tree(waiter.pid) if cap_reached
+              Rubik::Platform.kill_tree(waiter.pid, identity: pid_identity) if cap_reached
             rescue StandardError => e
               Rubik::Log.warn(:tools, "failed to kill capped search process #{waiter.pid}: #{e.class}: #{e.message}")
             end

@@ -19,29 +19,13 @@ module Rubik
         return default_answer unless interactive_input?
 
         # Fast single-key approval on color-capable TTYs (UI::Approvals);
-        # plain terminals keep the classic Reline line prompt.
-        return Rubik::UI::Approvals.keypress_yes_no(self, prompt, default: default_answer, theme: @ui_theme) if @ui_theme&.color?
+        # plain terminals keep the classic Reline line prompt. Both paths
+        # run under with_collecting + with_reading so reactive wakes cannot
+        # auto-answer a pending confirmation prompt (#754, #1118).
+        return run_guarded_prompt { Rubik::UI::Approvals.keypress_yes_no(self, prompt, default: default_answer, theme: @ui_theme) } if @ui_theme&.color?
 
         hint = default_answer.start_with?("y") ? "[Y/n]" : "[y/N]"
-        # #684: route even the plain-terminal fallback through the guard so a
-        # background notice arriving mid-prompt clears the line and redisplays
-        # it instead of landing before the cursor.
-        # Issue #754: reading + empty buffer is exactly what safe_wakeup!
-        # treats as idle — a wake landing on the y/n prompt injected an Enter
-        # and auto-answered the spurious default (the !plan approval,
-        # !plugin delete and the boot wizard ask all default "n": a spurious
-        # decline). The confirmation is a collecting state (paste-collection
-        # semantics): the wake waits for the next regular prompt.
-        reader = -> { @reline.readline("#{prompt} #{hint}: ", false) }
-        answer = if @terminal_guard.respond_to?(:with_reading)
-                   if @terminal_guard.respond_to?(:with_collecting)
-                     @terminal_guard.with_collecting { @terminal_guard.with_reading(&reader) }
-                   else
-                     @terminal_guard.with_reading(&reader)
-                   end
-                 else
-                   reader.call
-                 end
+        answer = run_guarded_prompt { @reline.readline("#{prompt} #{hint}: ", false) }
         answer = default_answer if answer.nil? # EOF (Ctrl+D/Ctrl+Z) -> default
         # Issue #985: NBSP-padded "yes" counts, invalid counts as blank
         # ("" -> default below, fail-closed) instead of raising.
@@ -51,6 +35,18 @@ module Rubik
         Rubik::REPL::InterruptHandler.restore_console_after_interrupt
         @output.puts "^C"
         default_answer
+      end
+
+      def run_guarded_prompt(&reader)
+        if @terminal_guard.respond_to?(:with_reading)
+          if @terminal_guard.respond_to?(:with_collecting)
+            @terminal_guard.with_collecting { @terminal_guard.with_reading(&reader) }
+          else
+            @terminal_guard.with_reading(&reader)
+          end
+        else
+          reader.call
+        end
       end
 
       # True only when the Shell is attached to a live interactive console.

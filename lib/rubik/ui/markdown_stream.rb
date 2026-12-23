@@ -30,6 +30,9 @@ module Rubik
       # Markdown thematic break (horizontal rule): three or more of the same
       # marker, optionally space-separated. Never an emphasis span.
       THEMATIC_BREAK_RE = /\A\s*([-*_])(?:\s*\1){2,}\s*\z/
+      # Soft pending-buffer bound so a newline-free stream cannot grow
+      # @pending unboundedly while preserving @in_fence / @bold_open state.
+      MAX_PENDING_BYTES = 8 * 1024
 
       def initialize(theme, enabled: true)
         @theme = theme
@@ -52,6 +55,11 @@ module Rubik
 
           yield render_segment(line)
         end
+        return unless @pending.bytesize >= MAX_PENDING_BYTES
+
+        chunk = @pending
+        @pending = +""
+        yield render_segment(chunk) unless suppress_leading_blank?(chunk)
       end
 
       # Flushes the buffered tail at end-of-stream. Yields the final segment

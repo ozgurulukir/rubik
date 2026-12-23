@@ -13,6 +13,7 @@ module Rubik
       MASK_PATTERNS = Rubik::Security::Redactor::PATTERNS
 
       MAX_RECENT_EVENTS = 500
+      MAX_SESSION_FILE_BYTES = 32 * 1024 * 1024
 
       attr_reader :session_file, :events
 
@@ -24,8 +25,9 @@ module Rubik
         File.basename(@session_file.to_s, ".jsonl")
       end
 
-      def initialize(sessions_dir: nil, session_name: nil, root_dir: Dir.pwd, home_dir: ENV.fetch("HOME", nil)) # rubocop:disable Lint/UnusedMethodArgument -- arayüz kwarg'i korunuyor
+      def initialize(sessions_dir: nil, session_name: nil, root_dir: Dir.pwd, home_dir: ENV.fetch("HOME", nil), max_file_bytes: MAX_SESSION_FILE_BYTES) # rubocop:disable Lint/UnusedMethodArgument -- arayüz kwarg'i korunuyor
         @sessions_dir = sessions_dir || File.join(root_dir, ".rubik", "sessions")
+        @max_file_bytes = max_file_bytes
         begin
           FileUtils.mkdir_p(@sessions_dir)
         rescue SystemCallError => e
@@ -166,6 +168,7 @@ module Rubik
       # constructor already degrades on mkdir failure, so recording does too.
       # The event stays in @events; flush/save is where durability is reported.
       def write_event(event)
+        rotate_if_oversized!
         File.open(@session_file, "a", 0o600) do |f|
           begin
             f.chmod(0o600)
@@ -182,6 +185,21 @@ module Rubik
           Rubik::Log.warn(:session, "[Session] cannot record to #{@session_file} (#{e.class}: #{e.message}); keeping events in memory")
         end
         nil
+      end
+
+      def rotate_if_oversized!
+        return unless @max_file_bytes&.positive? && File.exist?(@session_file)
+        return unless File.size(@session_file) >= @max_file_bytes
+
+        backup = "#{@session_file}.1"
+        File.rename(@session_file, backup)
+        begin
+          File.chmod(0o600, backup)
+        rescue SystemCallError
+          nil
+        end
+      rescue SystemCallError => e
+        Rubik::Log.debug(:session, "could not rotate session file #{@session_file}: #{e.class}: #{e.message}")
       end
 
       # Binary-tagged lines are "valid" for any byte, so re-tag as UTF-8

@@ -348,4 +348,27 @@ class TestMessageSanitizer < Minitest::Test
   ensure
     ENV["RUBIK_DEBUG"] = old
   end
+
+  # Issue #1136: consecutive same-role merges accumulate linearly and keep
+  # exact join semantics for strings, block arrays, and mixed content.
+  def test_linear_merge_of_many_same_role_messages
+    msgs = Array.new(200) { |i| { role: "user", content: "part-#{i}" } }
+    out = Rubik::LLM::MessageSanitizer.normalize(msgs)
+    assert_equal 1, out.size
+    expected = Array.new(200) { |i| "part-#{i}" }.join("\n\n")
+    assert_equal expected, out[0][:content]
+  end
+
+  def test_linear_merge_string_then_block_array_preserves_order
+    msgs = [
+      { role: "user", content: "alpha" },
+      { role: "user", content: "beta" },
+      { role: "user", content: [{ "type" => "text", "text" => "gamma" }] }
+    ]
+    out = Rubik::LLM::MessageSanitizer.normalize(msgs)
+    assert_equal 1, out.size
+    assert_kind_of Array, out[0][:content]
+    texts = out[0][:content].map { |b| b["text"] }
+    assert_equal ["alpha\n\nbeta", "gamma"], texts
+  end
 end

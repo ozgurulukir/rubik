@@ -63,7 +63,7 @@ module Rubik
     # Managed child process representation with lifecycle status and buffers.
     Task = Struct.new(
       :id, :command, :pid, :started_at, :ended_at, :status, :exit_code,
-      :ring_buffer, :stdin_io, :wait_thread, :collector_threads,
+      :ring_buffer, :stdin_io, :wait_thread, :collector_threads, :pid_identity,
       keyword_init: true
     ) do
       def running?
@@ -224,7 +224,7 @@ module Rubik
             rescue IOError
               nil
             end
-            Rubik::Platform.kill_tree(task.pid) if task.pid
+            Rubik::Platform.kill_tree(task.pid, identity: task.pid_identity) if task.pid
           end
           TaskRetention.prune!(@tasks)
           true
@@ -273,16 +273,17 @@ module Rubik
       # this window must kill the spawned process directly before rolling
       # back the context, or the child leaks as an unmanaged orphan.
       def build_running_task(task_id, cmd_str, stdin, wait_thr, ring_buf, target_ctx)
+        pid_identity = Rubik::Platform.process_identity(wait_thr.pid)
         stdin.binmode if stdin.respond_to?(:binmode)
         stdin.sync = true if stdin.respond_to?(:sync=)
         Task.new(
-          id: task_id, command: cmd_str, pid: wait_thr.pid, started_at: Time.now,
-          ended_at: nil, status: :running, exit_code: nil, ring_buffer: ring_buf,
-          stdin_io: stdin, wait_thread: wait_thr, collector_threads: []
+          id: task_id, command: cmd_str, pid: wait_thr.pid, pid_identity: pid_identity,
+          started_at: Time.now, ended_at: nil, status: :running, exit_code: nil,
+          ring_buffer: ring_buf, stdin_io: stdin, wait_thread: wait_thr, collector_threads: []
         )
       rescue StandardError => e
         begin
-          Rubik::Platform.kill_tree(wait_thr.pid)
+          Rubik::Platform.kill_tree(wait_thr.pid, identity: pid_identity)
         rescue StandardError => kill_error
           Rubik::Log.warn(:runtime, "failed to kill orphaned task child #{wait_thr.pid}: " \
                                     "#{kill_error.class}: #{kill_error.message}")

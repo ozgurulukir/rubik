@@ -99,4 +99,25 @@ class TestSessionRecorder < Minitest::Test
     @recorder.flush
     assert_equal 1, File.readlines(@recorder.session_file).size
   end
+
+  # Issue #1136: size-based rotation keeps a .1 backup and owner-only mode.
+  def test_write_event_rotates_when_exceeding_max_file_bytes
+    recorder = Rubik::Session::Recorder.new(
+      sessions_dir: @temp_dir,
+      session_name: "rotate.jsonl",
+      max_file_bytes: 120
+    )
+    recorder.record("input", "a" * 150)
+    recorder.record("input", "after-rotate")
+
+    backup = "#{recorder.session_file}.1"
+    assert File.exist?(backup), "expected rotated backup file #{backup}"
+    assert_includes File.read(backup), "a" * 150
+    assert_includes File.read(recorder.session_file), "after-rotate"
+    refute_includes File.read(recorder.session_file), "a" * 150
+    return if Gem.win_platform?
+
+    assert_equal 0o600, File.stat(backup).mode & 0o777
+    assert_equal 0o600, File.stat(recorder.session_file).mode & 0o777
+  end
 end

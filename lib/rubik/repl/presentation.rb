@@ -94,7 +94,7 @@ module Rubik
       end
 
       def prompt
-        project_name = File.basename(Dir.pwd)
+        project_name = Rubik::UI::Capability.strip_ansi(File.basename(Dir.pwd))
         git_branch = detect_git_branch
         branch_part = git_branch ? " [#{git_branch}]" : ""
         show_indicator = Rubik::Storage::Layout.config_get(@config, "buffer.prompt_indicator", true)
@@ -121,11 +121,12 @@ module Rubik
         content = Rubik::Platform.read_text(head_file).strip
         return nil if content.empty?
 
-        if content.start_with?("ref: refs/heads/")
-          content.sub("ref: refs/heads/", "")
-        else
-          content[0..6]
-        end
+        branch = if content.start_with?("ref: refs/heads/")
+                   content.sub("ref: refs/heads/", "")
+                 else
+                   content[0..6]
+                 end
+        Rubik::UI::Capability.strip_ansi(branch.to_s)
       rescue Errno::ENOENT, Errno::EACCES, ArgumentError
         nil
       end

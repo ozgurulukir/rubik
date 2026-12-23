@@ -31,7 +31,7 @@ module Rubik
 
         render_card(question, multi: false)
         p = build_prompt
-        choices = options.uniq.dup
+        choices = options.map { |opt| Capability.strip_ansi(opt.to_s) }.uniq
         choices << "Other (write-in response)" if allow_custom
 
         answer = p.select("Select an option:", choices, filter: true, per_page: 10)
@@ -60,7 +60,7 @@ module Rubik
         render_card(question, multi: true)
         p = build_prompt
         answers = p.multi_select("Select options (Space: toggle, Enter: confirm):",
-                                 options.uniq, filter: true, per_page: 10)
+                                 options.map { |opt| Capability.strip_ansi(opt.to_s) }.uniq, filter: true, per_page: 10)
         # An empty confirmation means no selection, not the first option (#559).
         answers
       rescue Interrupt, StandardError

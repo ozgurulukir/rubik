@@ -273,6 +273,7 @@ module Rubik
         rd_in, wr_in = IO.pipe
         rd_out, wr_out = IO.pipe
         pid = Process.spawn(RbConfig.ruby, "-e", CHILD_SCRIPT, in: rd_in, out: wr_out, err: File::NULL)
+        pid_identity = Rubik::Platform.process_identity(pid)
         rd_in.close
         wr_out.close
         wr_in.write(payload)
@@ -283,7 +284,7 @@ module Rubik
         loop do
           remaining = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
           if remaining <= 0
-            kill_child(pid)
+            kill_child(pid, identity: pid_identity)
             return "execution timed out after #{timeout} seconds (subprocess killed)"
           end
           # wait_readable returning false (deadline slice elapsed) must NOT
@@ -307,7 +308,7 @@ module Rubik
         # caller re-executes the same code in this process), so the
         # infrastructure failure must never vanish without a trace.
         Rubik::Log.warn(:tools, "[Preflight] subprocess verification failed (#{e.class}: #{e.message}); falling back to in-process")
-        kill_child(pid) if defined?(pid) && pid
+        kill_child(pid, identity: defined?(pid_identity) ? pid_identity : nil) if defined?(pid) && pid
         :spawn_failed
       ensure
         [rd_in, wr_in, rd_out, wr_out].each do |io|
@@ -317,11 +318,11 @@ module Rubik
         end
       end
 
-      def kill_child(pid)
+      def kill_child(pid, identity: nil)
         # kill_tree (not a bare KILL): handler code under verification may
         # have spawned subprocesses that a direct-child-only kill would
         # orphan (issue #597).
-        Rubik::Platform.kill_tree(pid)
+        Rubik::Platform.kill_tree(pid, identity: identity)
         Process.wait(pid)
       rescue StandardError
         nil
