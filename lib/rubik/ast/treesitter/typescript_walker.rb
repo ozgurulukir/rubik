@@ -9,7 +9,10 @@ module Rubik
         private
 
         def walk_children(node, symbols, current_class = nil, depth: 0)
-          return if depth > 50
+          if depth > 50
+            @truncated = true
+            return
+          end
 
           (0...node.named_child_count).each do |i|
             child = node.named_child(i)
@@ -126,7 +129,10 @@ module Rubik
         end
 
         def walk_function(node, symbols, current_class = nil, depth: 0)
-          return if depth > 50
+          if depth > 50
+            @truncated = true
+            return
+          end
 
           name_node = node.child_by_field_name("name")
           return unless name_node

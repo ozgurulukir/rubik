@@ -561,10 +561,9 @@ module Rubik
           published_version = params["version"]
 
           @document_mutex.synchronize do
-            # A publish arriving after didClose must not resurrect the
-            # document's diagnostics (issue #697): a closed file's errors
-            # would otherwise be rendered as current in the system prompt.
-            next if @document_store.closed?(norm_path)
+            # Ignore diagnostics for never-opened or closed documents (issues
+            # #697, #1133) so unrelated/stale files never leak into the prompt.
+            next unless @document_store.open?(norm_path)
 
             @document_store.record_diagnostics(norm_path, diags, published_version)
           end

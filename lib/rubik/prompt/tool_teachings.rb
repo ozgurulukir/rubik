@@ -66,7 +66,8 @@ module Rubik
           "a deterministic receipt and never blocks. Goal/task statements, decisions and recent context are " \
           "always preserved; deterministic compaction remains the emergency safety net.",
         "search_symbols" => "Prefer `search_symbols` over `grep_search`/`read_file` for symbol/structure questions: pass `query` (partial ok; qualified " \
-                            "`Class#method` disambiguates), optionally `smart_context` for body plus deps/call context; warmup results may be partial (`[Warming: ...]`).",
+                            "`Class#method` disambiguates), optionally `smart_context` for body plus deps/call context; " \
+                            "warmup results may be partial (`[Warming: ...]` counts pending delta files, not total repo files).",
         "get_outline" => "Prefer `get_outline` over `read_file` when only structure is needed: pass `file_path` for classes/methods/line ranges without reading the whole file.",
         "find_references" => "Prefer `find_references` over `grep_search` for call sites/callers: pass `symbol_name`, " \
                              "using a qualified `Class#method` key when ambiguous (e.g. `Calculator#total`).",

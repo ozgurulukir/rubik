@@ -9,12 +9,17 @@ module Rubik
       class BaseWalker
         include BodyLoader
 
-        attr_reader :file_path, :code
+        attr_reader :file_path, :code, :truncated
 
         def initialize(file_path, code)
           @file_path = file_path
           @code = code || ""
           @lines = nil
+          @truncated = false
+        end
+
+        def truncated?
+          @truncated
         end
 
         def lines

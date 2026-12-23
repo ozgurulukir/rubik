@@ -265,6 +265,11 @@ class TestLSPClient < Minitest::Test
 
   def test_path_normalization_for_diagnostics
     client = Rubik::LSP::Client.new("ruby", root_dir: "C:/project")
+    norm_path = client.send(:normalized_document_path, "C:/project/lib/app.rb")
+    client.instance_variable_get(:@document_mutex).synchronize do
+      client.instance_variable_get(:@document_store).stage_version(norm_path, "", 1)
+    end
+
     diag_data = [{ "message" => "syntax error", "severity" => 1 }]
     msg = {
       "method" => "textDocument/publishDiagnostics",
@@ -280,6 +285,17 @@ class TestLSPClient < Minitest::Test
     # Relative path lookup
     assert_equal diag_data, client.diagnostics_for("lib/app.rb")
     assert_equal diag_data, client.diagnostics_for('lib\app.rb')
+
+    # Diagnostics for a never-opened document are ignored (issue #1133)
+    unopened_msg = {
+      "method" => "textDocument/publishDiagnostics",
+      "params" => {
+        "uri" => "file:///C:/project/lib/other.rb",
+        "diagnostics" => [{ "message" => "unrelated error", "severity" => 1 }]
+      }
+    }
+    client.send(:handle_incoming_message, unopened_msg)
+    assert_empty client.diagnostics_for("lib/other.rb")
   end
 
   def test_initialize_timeout_default_exceeds_legacy_five_seconds

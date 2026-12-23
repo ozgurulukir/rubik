@@ -278,4 +278,64 @@ class TestAstFallbackScanner < Minitest::Test
                  "keywords inside a regex with \\/ must stay blanked for end-matching"
     assert_equal [1, 6], [sym(symbols, "Slashy").line_start, sym(symbols, "Slashy").line_end]
   end
+
+  def test_while_until_for_with_do_do_not_double_count_openers
+    src = <<~RUBY
+      class Loops
+        def run(items)
+          while true do
+            break
+          end
+          until false do
+            break
+          end
+          for item in items do
+            item
+          end
+        end
+      end
+    RUBY
+    symbols = fallback_symbols(src)
+    assert_equal [2, 12], [sym(symbols, "Loops#run").line_start, sym(symbols, "Loops#run").line_end]
+    assert_equal [1, 13], [sym(symbols, "Loops").line_start, sym(symbols, "Loops").line_end]
+  end
+
+  def test_parenthesized_endless_def_consumes_no_end
+    src = <<~RUBY
+      class Mathy
+        def wrap(x) = (x + 1)
+        def normal(x)
+          x
+        end
+      end
+    RUBY
+    symbols = fallback_symbols(src)
+    assert_equal [2, 2], [sym(symbols, "Mathy#wrap").line_start, sym(symbols, "Mathy#wrap").line_end]
+    assert_equal [3, 5], [sym(symbols, "Mathy#normal").line_start, sym(symbols, "Mathy#normal").line_end]
+  end
+
+  def test_class_self_singleton_scope_in_fallback
+    src = <<~RUBY
+      class Foo
+        class << self
+          def build
+            1
+          end
+        end
+
+        def self.create
+          2
+        end
+
+        def call
+          3
+        end
+      end
+    RUBY
+    symbols = fallback_symbols(src)
+    assert_nil sym(symbols, "Foo::"), "class << self must not emit a bogus Foo:: class symbol"
+    assert sym(symbols, "Foo.build"), "methods inside class << self must be scoped as Foo.build"
+    assert sym(symbols, "Foo.create"), "def self.create must be scoped as Foo.create"
+    assert sym(symbols, "Foo#call"), "instance methods after class << self must remain Foo#call"
+  end
 end

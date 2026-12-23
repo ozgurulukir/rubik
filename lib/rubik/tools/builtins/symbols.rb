@@ -115,12 +115,14 @@ module Rubik
         graph = ast_graph
         return ToolOutput.error("AST graph is not available. Run '!context scan' to build the symbol index.") unless graph
 
+        snapshot = SymbolToolSupport.warmup_snapshot(graph)
+        return snapshot[:blocking_output] if snapshot[:state] == :failed && snapshot[:blocking_output]
+
         outline = graph.outline_for(path)
         status = graph.extraction_status(path) if graph.respond_to?(:extraction_status)
-        return SymbolToolSupport.with_warmup_notice(ToolOutput.error("Outline extraction failed for '#{path}'."), graph) if status == :failed
+        return SymbolToolSupport.apply_warmup_notice(ToolOutput.error("Outline extraction failed for '#{path}'."), snapshot[:notice]) if status == :failed
 
-        blocking = SymbolToolSupport.warmup_output(graph)
-        return blocking if blocking
+        return snapshot[:blocking_output] if snapshot[:blocking_output] && !SymbolToolSupport.graph_has_symbols?(graph)
 
         result = if status == :partial
                    "#{outline}\n[Partial extraction: some symbols may be missing.]"
@@ -129,7 +131,7 @@ module Rubik
                  else
                    outline
                  end
-        SymbolToolSupport.with_warmup_notice(result, graph)
+        SymbolToolSupport.apply_warmup_notice(result, snapshot[:notice])
       end
     end
 

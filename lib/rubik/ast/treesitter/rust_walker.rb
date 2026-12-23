@@ -9,7 +9,10 @@ module Rubik
         private
 
         def walk_children(node, symbols, impl_type = nil, depth: 0)
-          return if depth > 50
+          if depth > 50
+            @truncated = true
+            return
+          end
 
           (0...node.named_child_count).each do |i|
             child = node.named_child(i)
@@ -27,7 +30,7 @@ module Rubik
             when "impl_item"
               walk_impl(child, symbols, depth: depth + 1)
             when "function_item"
-              walk_function(child, symbols, impl_type)
+              walk_function(child, symbols, impl_type, depth: depth + 1)
             when "use_declaration"
               walk_use(child, symbols)
             else
@@ -118,7 +121,7 @@ module Rubik
           walk_children(body, symbols, impl_name, depth: depth + 1) if body
         end
 
-        def walk_function(node, symbols, impl_type)
+        def walk_function(node, symbols, impl_type, depth: 0)
           name_node = node.child_by_field_name("name")
           return unless name_node
 
@@ -135,6 +138,8 @@ module Rubik
             signature: sig.empty? ? "fn #{fn_name}()" : sig,
             calls: calls
           )
+
+          walk_children(body, symbols, impl_type, depth: depth + 1) if body
         end
 
         def walk_use(node, symbols)

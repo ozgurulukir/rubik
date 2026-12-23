@@ -210,6 +210,8 @@ module Rubik
     end
 
     class LSPHoverTool < BaseLSPTool
+      # Intentionally research-only (pinned by CODER_PARITY in test_tool_declaration_catalog.rb, issue #1111)
+      # to keep the :coder toolbelt and prompt token footprint compact.
       DECLARATION = Declaration.new(
         name: "lsp_hover", aliases: ["get_hover", "hover"],
         description: "Get compiler-level type signature, docstring, and symbol details at a specific line and character position via LSP",

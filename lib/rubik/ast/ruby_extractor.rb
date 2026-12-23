@@ -219,25 +219,29 @@ module Rubik
       end
 
       def extract_via_fallback(symbols)
-        # Scope stack of [qualified_name, end_line] pairs (issue #600):
-        # entries pop once the scanner moves past their matching `end`, so
-        # top-level defs after a class body are no longer misattributed and
-        # nested `module M; class C` yields `M::C` prefixes.
+        # Scope stack of { name:, end_line:, singleton: } frames (issues #600,
+        # #1132): entries pop once the scanner moves past their matching `end`,
+        # nested `module M; class C` yields `M::C`, and `class << self` switches
+        # method scoping to singleton (`.`) without emitting a bogus `Foo::`.
         scopes = []
         i = 0
 
         while i < code_lines.size
           line_num = i + 1
-          scopes.reject! { |(_, end_line)| line_num > end_line }
+          scopes.reject! { |frame| line_num > frame[:end_line] }
 
           stripped = code_lines[i].strip
 
-          if stripped.start_with?("class ") || stripped.start_with?("module ")
+          if stripped.match?(/\Aclass\s+<</)
+            end_line = find_matching_end(i)
+            scopes << { name: nil, end_line: end_line, singleton: true }
+          elsif stripped.start_with?("class ") || stripped.start_with?("module ")
             kind = stripped.start_with?("class ") ? :class : :module
             name = stripped.split(/\s+/)[1].to_s.split("<").first.to_s.strip
-            qualified_name = scopes.empty? ? name : "#{scopes.last[0]}::#{name}"
+            owner = fallback_scope_name(scopes)
+            qualified_name = owner ? "#{owner}::#{name}" : name
             end_line = find_matching_end(i)
-            scopes << [qualified_name, end_line]
+            scopes << { name: name, end_line: end_line, singleton: false }
 
             symbols << Symbol.new(
               name: qualified_name,
@@ -249,7 +253,7 @@ module Rubik
             )
           elsif stripped.start_with?("def ")
             method_name = stripped.sub(/^def\s+/, "").split(/[(\s;]/).first.strip
-            full_name = scopes.empty? ? method_name : "#{scopes.last[0]}##{method_name}"
+            full_name = fallback_method_name(method_name, scopes)
             end_line = find_matching_end(i)
             calls_src = lines[(line_num - 1)..(end_line - 1)]&.join.to_s
             calls = []
@@ -283,6 +287,24 @@ module Rubik
         end
       end
 
+      def fallback_scope_name(scopes)
+        names = scopes.reject { |frame| frame[:singleton] }.filter_map { |frame| frame[:name] }
+        names.empty? ? nil : names.join("::")
+      end
+
+      def fallback_method_name(method_name, scopes)
+        owner = fallback_scope_name(scopes)
+        return method_name unless owner
+
+        if method_name.start_with?("self.")
+          "#{owner}.#{method_name.delete_prefix('self.')}"
+        elsif scopes.any? { |frame| frame[:singleton] }
+          "#{owner}.#{method_name}"
+        else
+          "#{owner}##{method_name}"
+        end
+      end
+
       def find_matching_end(start_idx)
         depth = 0
         (start_idx..(code_lines.size - 1)).each do |idx|
@@ -305,17 +327,21 @@ module Rubik
         count -= 1 if endless_def?(line)
         count += 1 if line.match?(/\A\s*(?:if|unless|while|until)\b/)
         count += line.scan(/[=;]\s*(?:if|unless|while|until)\b/).size
+        # `while cond do` / `until cond do` / `for x in y do` share a single
+        # closing `end` rather than two (issue #1132).
+        count -= line.scan(/\b(?:while|until|for)\b[^;\n]*\bdo\b/).size
         count
       end
 
-      # `def name = body` and `def name(x) = body` consume no end. Setter defs
-      # (`def name=(v)`) do, so a `=` immediately followed by `(` is excluded.
+      # `def name = body`, `def name(x) = body`, and `def name = (expr)` consume
+      # no end. Setter defs (`def name=(v)`) do consume an end, so a `=` with no
+      # leading space followed by `(` is excluded (issue #1132).
       def endless_def?(line)
         m = line.match(/\A\s*def\s+[\w.]+(?:\([^)]*\))?/)
         return false unless m
 
         rest = line[m[0].size..].to_s
-        rest.match?(/\A\s*=\s*\S/) && !rest.match?(/\A\s*=\s*\(/)
+        rest.match?(/\A\s*=\s*\S/) && !rest.match?(/\A=\s*\(/)
       end
     end
   end

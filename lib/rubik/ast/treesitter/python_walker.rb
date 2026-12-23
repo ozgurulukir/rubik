@@ -11,7 +11,10 @@ module Rubik
         private
 
         def walk_children(node, symbols, current_class = nil, depth: 0)
-          return if depth > 50
+          if depth > 50
+            @truncated = true
+            return
+          end
 
           (0...node.named_child_count).each do |i|
             child = node.named_child(i)
@@ -19,7 +22,7 @@ module Rubik
             when "class_definition"
               walk_class(child, symbols, depth: depth + 1, scope: current_class)
             when "function_definition"
-              walk_function(child, symbols, current_class)
+              walk_function(child, symbols, current_class, depth: depth + 1)
             when "import_statement", "import_from_statement"
               walk_import(child, symbols)
             else
@@ -49,7 +52,7 @@ module Rubik
           walk_children(body, symbols, qualified_name, depth: depth + 1) if body
         end
 
-        def walk_function(node, symbols, current_class)
+        def walk_function(node, symbols, current_class, depth: 0)
           name_node = node.child_by_field_name("name")
           return unless name_node
 
@@ -69,6 +72,8 @@ module Rubik
             calls: calls,
             docstring: docstring
           )
+
+          walk_children(body, symbols, full_name, depth: depth + 1) if body
         end
 
         def walk_import(node, symbols)

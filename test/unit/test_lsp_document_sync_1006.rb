@@ -219,6 +219,22 @@ class TestLspDocumentSync1006 < Minitest::Test
     assert_equal "done", refreshed.output
   end
 
+  def test_diagnostics_for_never_opened_document_are_ignored
+    path = File.join(@tmp, "never_opened.rb")
+    uri = Rubik::Platform.to_file_uri(path)
+    msg = {
+      "method" => "textDocument/publishDiagnostics",
+      "params" => {
+        "uri" => uri,
+        "diagnostics" => [{ "message" => "phantom error" }]
+      }
+    }
+
+    @client.send(:handle_incoming_message, msg)
+    snapshot = @client.diagnostics_snapshot_for(path)
+    assert_empty snapshot[:diagnostics]
+  end
+
   private
 
   def refresh_feedback(tracked:, auto_diagnostics: true)

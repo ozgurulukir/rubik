@@ -51,6 +51,10 @@ module Rubik
         end
       end
 
+      def body_loader?
+        !@body_loader.nil?
+      end
+
       def body_available?
         return true if @body || @body_loader || @shared_body_source
         return false if @file.nil? || !File.exist?(@file)
@@ -74,6 +78,7 @@ module Rubik
       def self.read_source_range(file, l_start, l_end)
         return nil unless file && l_start && l_start >= 1 && File.exist?(file)
 
+        l_end ||= l_start
         selected = []
         File.foreach(file).with_index(1) do |line, line_no|
           next if line_no < l_start

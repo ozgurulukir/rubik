@@ -61,6 +61,15 @@ module Rubik
         end
       end
 
+      # Lightweight size and emptiness checks without duplicating symbol hashes (issue #1109).
+      def symbol_count
+        @mutex.synchronize { @symbols.size }
+      end
+
+      def symbols_empty?
+        @mutex.synchronize { @symbols.empty? && @qualified_symbols.empty? }
+      end
+
       def file_symbols
         @mutex.synchronize do
           @file_symbols.each_with_object(Hash.new { |hash, path| hash[path] = [] }) do |(file_path, symbols), snapshot|
