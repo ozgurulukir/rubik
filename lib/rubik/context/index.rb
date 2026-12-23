@@ -128,7 +128,7 @@ module Rubik
 
       def update_file(rel_path)
         full_path = File.expand_path(rel_path, @root_dir)
-        unless File.file?(full_path)
+        if !File.file?(full_path) || ignored_by_scanner?(rel_path)
           return @mutex.synchronize do
             @files.delete(rel_path)
             @symlinked_paths = nil
@@ -168,6 +168,10 @@ module Rubik
       # clean scan.
       def scanner_report
         @scanner.respond_to?(:last_scan_report) ? @scanner.last_scan_report : nil
+      end
+
+      def ignored_by_scanner?(rel_path)
+        @scanner.respond_to?(:ignored_path?) && @scanner.ignored_path?(rel_path)
       end
 
       # Copies the scanner's completeness verdict under the same lock that

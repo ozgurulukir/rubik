@@ -50,6 +50,7 @@ module Rubik
         "build.zig" => "zig",
         "package.json" => "javascript"
       }.freeze
+      BUILD_SIGNATURES_DOWNCASE = BUILD_SIGNATURES.transform_keys(&:downcase).freeze
 
       # The "is this path in scope?" dialect (default ignores, prunable
       # subtree patterns, hard-prune roots, glob->regex translation, the
@@ -138,6 +139,16 @@ module Rubik
         entry_for(rel_path, full_path, {}, force_hash: true)
       end
 
+      def ignored_path?(rel_path)
+        rel = rel_path.to_s.tr("\\", "/").delete_prefix("./")
+        rules = rules_for(@root_dir)
+        parts = rel.split("/")
+        dir_parts = parts[0...-1]
+        return true if !dir_parts.empty? && ancestor_pruned?(dir_parts, rules)
+
+        rules.ignore_file?(rel) || !rules.include_file?(rel)
+      end
+
       private
 
       # Records one dropped-data event. The first few reasons suffice for
@@ -160,8 +171,8 @@ module Rubik
       # between scans — is the deliberate tradeoff the git model makes.
       def entry_for(rel_path, full_path, previous, stat: nil, force_hash: false)
         stat ||= File.stat(full_path)
-        ext = File.extname(full_path)
-        lang = EXTENSION_MAP[ext] || BUILD_SIGNATURES[File.basename(full_path)]
+        ext = File.extname(full_path).downcase
+        lang = EXTENSION_MAP[ext] || BUILD_SIGNATURES_DOWNCASE[File.basename(full_path).downcase]
         mtime_us = mtime_micros(stat)
 
         prev = previous.is_a?(Hash) ? previous[rel_path] : nil
@@ -260,6 +271,10 @@ module Rubik
       # the Scanner side so IgnoreRules#prune_dir? takes plain components.
       def prune_dir?(rel, rules)
         rules.prune_dir?(rel.split("/"))
+      end
+
+      def ancestor_pruned?(dir_parts, rules)
+        (1..dir_parts.length).any? { |len| rules.prune_dir?(dir_parts[0, len]) }
       end
 
       # One IgnoreRules value object per scan root: the root's .gitignore is

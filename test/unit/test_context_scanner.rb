@@ -38,6 +38,21 @@ class TestContextScanner < Minitest::Test
     assert_includes langs, "zig"
   end
 
+  def test_matches_extensions_and_build_files_case_insensitively
+    File.write(File.join(@temp_dir, "UPPER.RB"), "puts :hi")
+    File.write(File.join(@temp_dir, "SCRIPT.PY"), "print(1)")
+    File.write(File.join(@temp_dir, "gemfile"), "source 'https://rubygems.org'")
+    File.write(File.join(@temp_dir, "MAKEFILE"), "all:")
+
+    scanner = Rubik::Context::Scanner.new(root_dir: @temp_dir)
+    files = scanner.scan
+
+    assert_equal "ruby", files["UPPER.RB"][:language]
+    assert_equal "python", files["SCRIPT.PY"][:language]
+    assert_equal "ruby", files["gemfile"][:language]
+    assert_equal "c", files["MAKEFILE"][:language]
+  end
+
   def test_ignores_rubik_internal_directory_and_detects_html
     FileUtils.mkdir_p(File.join(@temp_dir, ".rubik", "sessions"))
     File.write(File.join(@temp_dir, ".rubik", "sessions", "session_123.jsonl"), "{}")
