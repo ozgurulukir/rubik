@@ -61,7 +61,7 @@ module Rubik
       # into shared directories. Never overwrites and never nests the legacy
       # directory inside the canonical one. Used by LegacyMigration.
       def merge_legacy_tree(from, to)
-        return if File.symlink?(from)
+        return if File.symlink?(from) || File.symlink?(to)
 
         unless File.exist?(to)
           return if contains_symlink?(from)

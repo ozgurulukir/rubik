@@ -270,6 +270,29 @@ class TestStorageLegacyMigration < Minitest::Test
     assert File.symlink?(File.join(nested_from, "sub", "evil"))
   end
 
+  def test_merge_legacy_tree_refuses_symlinked_destination
+    skip "symlinks are unavailable on this platform" unless File.respond_to?(:symlink)
+
+    outside = File.join(@root, "outside")
+    FileUtils.mkdir_p(File.join(outside, "sub"))
+    from = File.join(@root, "legacy_tree")
+    FileUtils.mkdir_p(File.join(from, "sub"))
+    File.binwrite(File.join(from, "sub", "evil.txt"), "pwned")
+    to = File.join(@root, "canonical_tree")
+    File.symlink(outside, to)
+
+    Layout.merge_legacy_tree(from, to)
+
+    refute File.exist?(File.join(outside, "sub", "evil.txt")), "must not write through a symlinked destination"
+    assert File.exist?(File.join(from, "sub", "evil.txt")), "the source tree must remain intact"
+
+    dangling = File.join(@root, "dangling_link")
+    File.symlink(File.join(@root, "nonexistent"), dangling)
+    Layout.merge_legacy_tree(from, dangling)
+    assert File.symlink?(dangling), "a dangling destination symlink must not be replaced"
+    assert File.exist?(File.join(from, "sub", "evil.txt")), "the source tree still remains intact"
+  end
+
   def test_run_marks_legacy_project_superseded_in_index_and_hides_from_render_index
     legacy_store = Rubik::Storage::Store.new(root: @root, project: @legacy_slug)
     legacy_store.put(type: "goal", title: "Legacy goal")
