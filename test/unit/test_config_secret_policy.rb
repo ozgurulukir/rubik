@@ -34,7 +34,7 @@ class TestConfigSecretPolicy < Minitest::Test
     # and no project config file was created.
     assert_nil @config.fetch("providers.openai.api_key")
     assert_empty @backend.saved
-    refute File.exist?(File.join(@temp_root, ".rubik", "config.yml"))
+    refute_path_exists File.join(@temp_root, ".rubik", "config.yml")
   end
 
   def test_global_plaintext_is_routed_to_the_store
@@ -43,10 +43,12 @@ class TestConfigSecretPolicy < Minitest::Test
     assert res[:ok]
     assert res[:secret][:stored]
     ref = @config.fetch("providers.openai.api_key")
+
     assert_equal "rubik-secret:providers.openai.api_key", ref
     assert_equal FAKE, @backend.read("providers.openai.api_key")
 
     disk = File.read(File.join(@temp_home, ".rubik", "config.yml"))
+
     refute_includes disk, FAKE
     assert_includes disk, "rubik-secret:"
   end
@@ -76,6 +78,7 @@ class TestConfigSecretPolicy < Minitest::Test
 
     assert res[:ok]
     ref = @config.fetch("providers.anthropic.api_key")
+
     assert_equal "rubik-secret:providers.anthropic.api_key", ref
     # The rest of the spec survives untouched.
     assert_equal "anthropic", @config.fetch("providers.anthropic.type")
@@ -154,11 +157,13 @@ class TestConfigSecretPolicy < Minitest::Test
                     "plaintext secret leaked into a captured event payload"
     refute_includes dmesg.formatted, secret, "plaintext secret leaked into dmesg"
     redacted = Rubik::Config::SecretPolicy::REDACTED_VALUE
+
     assert(captured.any? { |p| p[:key] == "providers.leaky.api_key" && p[:value] == redacted })
     assert(captured.any? { |p| p[:key] == "providers.leaky.api_key" && p[:old_val] == redacted })
 
     # Non-secret config events must keep their real values.
     @config.set("ui.verbosity", "verbose", persist: nil)
+
     assert_equal "verbose", captured.last[:value]
   ensure
     bus&.stop
@@ -177,6 +182,7 @@ class TestConfigSecretPolicy < Minitest::Test
     _out, err = capture_io { @config.set("providers.secure.api_key", secret, persist: nil) }
 
     redacted = Rubik::Config::SecretPolicy::REDACTED_VALUE
+
     assert_equal [redacted], errors
     refute_includes dmesg.formatted, secret
     refute_includes err, secret
@@ -193,6 +199,7 @@ class TestConfigSecretPolicy < Minitest::Test
     assert res[:ok]
     refute res[:secret][:stored]
     disk = File.read(File.join(@temp_root, ".rubik", "config.yml"))
+
     assert_includes disk, FAKE
   end
 
@@ -265,6 +272,7 @@ class TestConfigSecretPolicy < Minitest::Test
 
   def test_deleting_secret_path_also_drops_stored_secret
     @config.set("providers.openai.api_key", FAKE, persist: :global)
+
     assert_equal FAKE, @backend.read("providers.openai.api_key")
 
     res = @config.delete("providers.openai.api_key", persist: :global)
@@ -308,7 +316,7 @@ class TestConfigSecretPolicy < Minitest::Test
       []
     )
 
-    assert_equal true, resolved.dig("security", "allow_project_secrets")
+    assert(resolved.dig("security", "allow_project_secrets"))
   end
 
   def test_listener_error_on_non_secret_key_redacts_nested_secrets
@@ -345,17 +353,154 @@ class TestConfigSecretPolicy < Minitest::Test
     assert_nil @config.fetch("providers.first.api_key")
     assert_nil @config.fetch("providers.second.api_key")
     config_file = File.join(@temp_home, ".rubik", "config.yml")
-    refute File.exist?(config_file), "no plaintext leaf may be persisted after a partial store failure"
+
+    refute_path_exists config_file, "no plaintext leaf may be persisted after a partial store failure"
+  end
+
+  def test_partial_secret_store_failure_restores_prior_keyring_value
+    prior = "sk-prior-existing-value"
+    first_new = "sk-first-replacement-value"
+    second_new = "sk-second-replacement-value"
+    backend = ControlledBackend.new(fail_writes: ["providers.second.api_key"])
+    Rubik::Security::SecretStore.backend = backend
+
+    assert @config.set("providers.first.api_key", prior, persist: :global)[:ok]
+    prior_ref = @config.fetch("providers.first.api_key")
+
+    spec = {
+      "first" => { "type" => "openai_compatible", "endpoint" => "https://one.test/v1", "api_key" => first_new },
+      "second" => { "type" => "openai_compatible", "endpoint" => "https://two.test/v1", "api_key" => second_new }
+    }
+    res = nil
+    _out, err = capture_io { res = @config.set("providers", spec, persist: :global) }
+
+    refute res[:ok]
+    assert_equal :policy_blocked, res[:reason]
+    assert_includes res[:error], "rolled back providers.first.api_key"
+    # The prior keyring value survives so the persisted config pointer still resolves.
+    assert_equal prior, backend.read("providers.first.api_key")
+    assert_equal prior_ref, @config.fetch("providers.first.api_key")
+    assert_equal prior, Rubik::Security::SecretStore.resolve(@config.fetch("providers.first.api_key"))
+    assert_nil @config.fetch("providers.second.api_key")
+    assert_nil backend.read("providers.second.api_key")
+    disk = File.read(File.join(@temp_home, ".rubik", "config.yml"))
+
+    assert_includes disk, prior_ref
+    [prior, first_new, second_new].each do |secret|
+      refute_includes disk, secret
+      refute_includes err, secret
+    end
+    refute_includes err, "OS secret store unavailable"
+  end
+
+  def test_secret_fetch_error_rolls_back_prior_value_and_blocks_plaintext_fallback
+    prior = "sk-prior-existing-value"
+    backend = ControlledBackend.new(fail_reads: ["providers.second.api_key"])
+    Rubik::Security::SecretStore.backend = backend
+
+    assert @config.set("providers.first.api_key", prior, persist: :global)[:ok]
+    prior_ref = @config.fetch("providers.first.api_key")
+
+    spec = {
+      "first" => { "type" => "openai_compatible", "endpoint" => "https://one.test/v1", "api_key" => "sk-first-new-value" },
+      "second" => { "type" => "openai_compatible", "endpoint" => "https://two.test/v1", "api_key" => "sk-second-new-value" }
+    }
+    res = nil
+    _out, err = capture_io { res = @config.set("providers", spec, persist: :global) }
+
+    refute res[:ok]
+    assert_equal :policy_blocked, res[:reason]
+    assert_includes res[:error], "rolled back providers.first.api_key"
+    assert_equal prior, backend.read("providers.first.api_key")
+    assert_equal prior_ref, @config.fetch("providers.first.api_key")
+    refute_includes err, "OS secret store unavailable"
+    refute_includes err, prior
+  end
+
+  def test_rollback_restore_failure_is_logged_and_does_not_abort_remaining_rollbacks
+    prior_one = "sk-prior-one-value"
+    prior_two = "sk-prior-two-value"
+    backend = ControlledBackend.new(
+      fail_writes: ["providers.third.api_key"],
+      fail_restores: ["providers.second.api_key"]
+    )
+    Rubik::Security::SecretStore.backend = backend
+
+    assert @config.set("providers.first.api_key", prior_one, persist: :global)[:ok]
+    assert @config.set("providers.second.api_key", prior_two, persist: :global)[:ok]
+
+    spec = {
+      "first" => { "api_key" => "sk-first-new-value" },
+      "second" => { "api_key" => "sk-second-new-value" },
+      "third" => { "api_key" => "sk-third-new-value" }
+    }
+    res = nil
+    _out, err = capture_io { res = @config.set("providers", spec, persist: :global) }
+
+    refute res[:ok]
+    assert_equal :policy_blocked, res[:reason]
+    assert_includes err, "secret rollback failed for providers.second.api_key"
+    # The failing restore is logged without leaking any secret value, and
+    # rollback still restores the remaining prior value in reverse order.
+    # A failed restore leaves that one key at its newly written value;
+    # best-effort rollback never aborts the other keys.
+    assert_equal prior_one, backend.read("providers.first.api_key")
+    assert_equal "sk-second-new-value", backend.read("providers.second.api_key")
+    assert_nil backend.read("providers.third.api_key")
+    [prior_one, prior_two, "sk-first-new-value", "sk-second-new-value", "sk-third-new-value"].each do |secret|
+      refute_includes err, secret
+    end
   end
 
   def test_remove_provider_deletes_stored_keyring_secret
     res = @config.set("providers.openai.api_key", "sk-test-secret", persist: :global)
+
     assert res[:ok]
     assert_equal "sk-test-secret", @backend.read("providers.openai.api_key")
 
     del_res = @config.remove_provider("openai", persist: :global)
+
     assert del_res[:ok]
     assert_nil @backend.read("providers.openai.api_key")
+  end
+
+  # In-memory backend with per-name read/write failures. #fail_restores
+  # applies only once a write failure has occurred, so a rollback's restore
+  # can fail deterministically while setup and initial writes still succeed.
+  class ControlledBackend
+    def initialize(fail_writes: [], fail_reads: [], fail_restores: [])
+      @saved = {}
+      @fail_writes = fail_writes
+      @fail_reads = fail_reads
+      @fail_restores = fail_restores
+      @rollback_active = false
+    end
+
+    def read(name)
+      if @fail_reads.include?(name)
+        @rollback_active = true
+        raise Rubik::Security::SecretStore::Error, "read failed for #{name}"
+      end
+
+      @saved[name]
+    end
+
+    def write(name, value)
+      if @fail_writes.include?(name)
+        @rollback_active = true
+        raise Rubik::Security::SecretStore::Error, "write failed for #{name}"
+      end
+      raise Rubik::Security::SecretStore::Error, "restore failed for #{name}" if @rollback_active && @fail_restores.include?(name)
+
+      @saved[name] = value
+    end
+
+    def delete(name)
+      @saved.delete(name)
+      true
+    end
+
+    attr_reader :saved
   end
 
   FailOnSecondWriteBackend = Class.new do

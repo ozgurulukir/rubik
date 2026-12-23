@@ -113,10 +113,15 @@ module Rubik
         rewritten = deep_dup(typed_val)
         stored = []
         raw.each do |path, val|
+          name = secret_name(path, scope)
           store_error = nil
+          prior = nil
           ref = nil
           begin
-            ref = Rubik::Security::SecretStore.set(secret_name(path, scope), val)
+            # Snapshot before overwriting so a later failure can restore the
+            # exact keyring state the persisted config pointers still expect.
+            prior = Rubik::Security::SecretStore.fetch(name)
+            ref = Rubik::Security::SecretStore.set(name, val)
           rescue Rubik::Security::SecretStore::Error => e
             store_error = e
           end
@@ -145,9 +150,10 @@ module Rubik
           else
             rewritten = ref
           end
-          stored << path
+          stored << [path, prior]
         end
-        { typed_val: rewritten, info: { stored: true, backend: Rubik::Security::SecretStore.backend_name, names: stored } }
+        names = stored.map(&:first)
+        { typed_val: rewritten, info: { stored: true, backend: Rubik::Security::SecretStore.backend_name, names: names } }
       end
 
       # Boot-time honesty: surface plaintext keys already sitting in the
@@ -243,17 +249,30 @@ module Rubik
           "security.allow_project_secrets = true."
       end
 
-      def rollback_stored_secrets(paths, scope)
-        paths.reverse_each do |path|
-          Rubik::Security::SecretStore.delete(secret_name(path, scope))
-        rescue Rubik::Security::SecretStore::Error => e
-          Rubik::Log.warn(:config, "secret rollback failed for #{secret_name(path, scope)} (#{e.class}: #{e.message})")
+      # Restores the keyring to its exact pre-write state in reverse order:
+      # write back the snapshotted prior value, or delete when none existed
+      # so existing config pointers keep resolving. Best-effort per key — a
+      # failing restore is logged without secret values and never aborts the
+      # remaining rollbacks (issue #1170).
+      def rollback_stored_secrets(entries, scope)
+        entries.reverse_each do |path, prior|
+          name = secret_name(path, scope)
+          begin
+            if prior.nil?
+              Rubik::Security::SecretStore.delete(name)
+            else
+              Rubik::Security::SecretStore.set(name, prior)
+            end
+          rescue Rubik::Security::SecretStore::Error => e
+            Rubik::Log.warn(:config, "secret rollback failed for #{name} (#{e.class}: #{e.message})")
+          end
         end
       end
 
       def partial_secret_store_error(stored, error)
+        paths = stored.map(&:first).join(", ")
         "refusing to persist partial secret write after OS secret store failed (#{error.message}); " \
-          "rolled back #{stored.join(', ')} and made no plaintext fallback."
+          "rolled back #{paths} and made no plaintext fallback."
       end
 
       def warn_secret_store_fallback(error, scope)
