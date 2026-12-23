@@ -118,6 +118,10 @@ module Rubik
       # preview by default; the verbatim body is opt-in via RUBIK_DEBUG.
       MAX_ERROR_BODY_CHARS = 512
 
+      # Issue #1124: bound error-body byte accumulation while draining the
+      # socket so oversized non-2xx responses cannot grow memory unboundedly.
+      MAX_ERROR_BODY_DRAIN_BYTES = 64 * 1024
+
       # Retry knobs that may be supplied per call (resolved from llm.* config
       # by the orchestrator seams) and forwarded to post_json. Only keys that
       # are explicitly present are forwarded: passing nil would break the
@@ -232,11 +236,11 @@ module Rubik
       def self.perform_post_request(uri, headers, payload, timeout:, open_timeout:, http_factory:)
         if http_factory
           http = http_factory.call(uri)
-          req = build_post_request(uri, headers, payload)
+          req = build_post_request(uri, headers, payload, accept: "application/json")
           http.request(req)
         else
           with_pooled_connection(uri, timeout: timeout, open_timeout: open_timeout) do |http|
-            req = build_post_request(uri, headers, payload)
+            req = build_post_request(uri, headers, payload, accept: "application/json")
             http.request(req)
           end
         end
@@ -287,7 +291,33 @@ module Rubik
       # Exhausted 5xx is transport-class (provider outage) → transient;
       # a 4xx is content/auth/moderation → permanent. One raise point
       # for both, the flag decided by status (issue #106).
-      def self.parse_json_response(res, uri:, status:)
+      def self.sse_response?(res, body)
+        content_type = header_value(res, "content-type").to_s.downcase
+        return true if content_type.include?("text/event-stream")
+
+        head = Rubik::Platform.safe_utf8(body.to_s.byteslice(0, 256)).to_s.lstrip
+        head.start_with?("data:", "event:")
+      end
+
+      # Issue #1107: some gateways (e.g. opencode) answer HTTP 200 with SSE
+      # framing even when stream: false was requested. Parse the events via
+      # SSEParser; when the caller provides an assembler callback, reconstruct
+      # the response hash, otherwise classify as transient so retry/failover
+      # can recover cleanly.
+      def self.handle_sse_response(res, uri:, status:, on_sse_events:)
+        parser = SSEParser.new
+        events = parser.feed(res.body)
+        events.concat(parser.flush)
+        assembled = on_sse_events.call(events) if on_sse_events && !events.empty?
+        return assembled unless assembled.nil?
+
+        raise ClientError.new(
+          "Unexpected SSE response from #{uri.host} (HTTP #{status})",
+          transient: true, request_id: request_id_for(res)
+        )
+      end
+
+      def self.parse_json_response(res, uri:, status:, on_sse_events: nil)
         unless status >= 200 && status < 300
           raise ClientError.new(
             "HTTP Request failed with code #{res.code}: #{error_body_detail(res.body)}",
@@ -298,6 +328,8 @@ module Rubik
         begin
           JSON.parse(res.body)
         rescue JSON::ParserError => e
+          return handle_sse_response(res, uri: uri, status: status, on_sse_events: on_sse_events) if sse_response?(res, res.body)
+
           raise ClientError.new(
             "Invalid JSON response from #{uri.host} (HTTP #{status}): #{e.message}",
             request_id: request_id_for(res)
@@ -307,7 +339,8 @@ module Rubik
 
       def self.post_json(url_str, headers: {}, payload: {}, timeout: 30, open_timeout: 10,
                          max_retries: 2, max_429_retries: 5, backoff_base: 0.2, max_wall_clock: 120,
-                         rate_limit_max_delay: RATE_LIMIT_MAX_DELAY_S, on_retry: nil, http_factory: nil)
+                         rate_limit_max_delay: RATE_LIMIT_MAX_DELAY_S, on_retry: nil, on_sse_events: nil,
+                         http_factory: nil)
         uri = parse_and_validate_uri(url_str)
         start_time = Process.clock_gettime(Process::CLOCK_MONOTONIC)
         retries = 0
@@ -338,7 +371,7 @@ module Rubik
             end
           end
 
-          return parse_json_response(res, uri: uri, status: status)
+          return parse_json_response(res, uri: uri, status: status, on_sse_events: on_sse_events)
         rescue ClientError
           raise
         rescue Net::ReadTimeout
@@ -503,12 +536,25 @@ module Rubik
             status_code = response.code.to_i
 
             unless status_code >= 200 && status_code < 300
-              # Drain the body so the connection can be released. In block
-              # form res.body is a Net::ReadAdapter sink, so the drained
-              # chunks are the real body (fresh-eye R7).
-              body_chunks = []
-              response.read_body { |chunk| body_chunks << chunk }
-              body = body_chunks.join
+              # Drain the body so the connection can be released, while
+              # bounding retained bytes (issue #1124). In block form res.body
+              # is a Net::ReadAdapter sink, so the drained bytes are the real
+              # body (fresh-eye R7).
+              body_buf = String.new(encoding: Encoding::ASCII_8BIT)
+              truncated = false
+              response.read_body do |chunk|
+                next if truncated || chunk.nil?
+
+                bytes = chunk.to_s.b
+                remaining = MAX_ERROR_BODY_DRAIN_BYTES - body_buf.bytesize
+                if bytes.bytesize <= remaining
+                  body_buf << bytes
+                else
+                  body_buf << bytes.byteslice(0, remaining) if remaining.positive?
+                  truncated = true
+                end
+              end
+              body = body_buf
 
               # Retry only while literally no event reached the consumer.
               raise RetryStreamRequest.new(response, body, status_code) if state[:events].zero? && (status_code == 429 || status_code >= 500)

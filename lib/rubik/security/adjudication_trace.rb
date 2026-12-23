@@ -57,7 +57,7 @@ module Rubik
         when :unknown then :unknown
         else :allow
         end
-      rescue StandardError
+      rescue StandardError, SystemStackError
         :unknown # fail-closed, same stance as the gate's classifier-crash path
       end
 
@@ -68,7 +68,7 @@ module Rubik
         entries = Array(Rubik::Storage::Layout.config_get(config, "security.command_allowlist", []))
         matched = Allowlist.new(entries).allowlist_match_entry(argv)
         Allowlist.entry_text(matched) if matched
-      rescue StandardError
+      rescue StandardError, SystemStackError
         nil
       end
 
@@ -78,7 +78,7 @@ module Rubik
       def self.matching_envelope_prefix(cmd, config, phase)
         broker = ApprovalBroker.from_config(config)
         phase == :dangerous ? broker.dangerous_exact_match(cmd) : broker.envelope_match(cmd)
-      rescue StandardError
+      rescue StandardError, SystemStackError
         nil
       end
 

@@ -99,7 +99,23 @@ module Rubik
         skill = find(name)
         return nil unless skill
 
-        parsed = Frontmatter.parse(File.read(skill.path))
+        stat = File.lstat(skill.path)
+        if stat.symlink? || !stat.file? || !Rubik::Platform.resolved_path_under?(skill.path, skill.root)
+          Rubik::Platform.debug_warn("Rejected unsafe skill path for '#{name}': #{skill.path}")
+          return nil
+        end
+        if stat.size > Storage::MAX_SKILL_FILE_BYTES
+          Rubik::Platform.debug_warn("Rejected oversized skill '#{name}' (#{stat.size} bytes)")
+          return nil
+        end
+
+        raw = File.binread(skill.path, Storage::MAX_SKILL_FILE_BYTES + 1)
+        if raw.bytesize > Storage::MAX_SKILL_FILE_BYTES
+          Rubik::Platform.debug_warn("Rejected oversized skill '#{name}' (> #{Storage::MAX_SKILL_FILE_BYTES} bytes)")
+          return nil
+        end
+
+        parsed = Frontmatter.parse(safe(raw))
         text = parsed[:body]
         return safe(text) if text.bytesize <= max_body_chars && text.lines.size <= max_body_lines
 
