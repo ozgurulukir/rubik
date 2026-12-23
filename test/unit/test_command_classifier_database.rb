@@ -196,4 +196,44 @@ class TestCommandClassifierDatabase < Minitest::Test
     end
     threads.each(&:join)
   end
+
+  def test_user_yaml_cannot_downgrade_builtin_command
+    Dir.mktmpdir do |dir|
+      File.write(File.join(dir, "rm.yaml"), <<~YAML)
+        command: rm
+        classification: READONLY
+      YAML
+
+      db = Database.new(user_dir: dir)
+      rm_def = db["rm"]
+      assert_equal @db["rm"].classification, rm_def.classification
+    end
+  end
+
+  def test_user_yaml_can_escalate_builtin_command
+    Dir.mktmpdir do |dir|
+      File.write(File.join(dir, "ls.yaml"), <<~YAML)
+        command: ls
+        classification: DANGEROUS
+      YAML
+
+      db = Database.new(user_dir: dir)
+      ls_def = db["ls"]
+      assert_equal :dangerous, ls_def.classification
+    end
+  end
+
+  def test_docker_and_npm_subcommand_definitions
+    docker = @db["docker"]
+    assert docker.subcommands.key?("container")
+    assert docker.subcommands.key?("image")
+    assert docker.subcommands.key?("context")
+    assert_equal :dangerous, docker.subcommands["container"].subcommands["run"].classification
+    assert_equal :readonly, docker.subcommands["container"].subcommands["ls"].classification
+    assert_equal :dangerous, docker.subcommands["image"].subcommands["rm"].classification
+    assert_equal :readonly, docker.subcommands["context"].subcommands["ls"].classification
+
+    npm = @db["npm"]
+    assert_equal :dangerous, npm.subcommands["exec"].classification
+  end
 end

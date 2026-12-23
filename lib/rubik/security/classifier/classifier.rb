@@ -648,6 +648,8 @@ module Rubik
           path_abs = safe_expand_path(path)
           Rubik::Platform.path_under?(Rubik::Platform.normalize_path(path_abs),
                                       Rubik::Platform.normalize_path(home_abs))
+        rescue SystemStackError
+          true
         rescue StandardError
           false
         end

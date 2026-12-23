@@ -2,6 +2,7 @@
 
 require "monitor"
 require "yaml"
+require_relative "../../log"
 require_relative "models"
 require_relative "pwsh_rules"
 
@@ -33,18 +34,22 @@ module Rubik
           @builtin_dir = builtin_dir || self.class.default_commands_dir
           @user_dir = user_dir || (File.directory?(self.class.user_commands_dir) ? self.class.user_commands_dir : nil)
           @files = {}
+          @builtin_files = {}
+          @user_files = {}
           @cache = {}
 
-          index_dir(@builtin_dir) if @builtin_dir && File.directory?(@builtin_dir)
-          index_dir(@user_dir) if @user_dir && File.directory?(@user_dir)
+          index_dir(@builtin_dir, target: @builtin_files) if @builtin_dir && File.directory?(@builtin_dir)
+          index_dir(@user_dir, target: @user_files) if @user_dir && File.directory?(@user_dir)
         end
 
         def reload!
           synchronize do
             @files.clear
+            @builtin_files.clear
+            @user_files.clear
             @cache.clear
-            index_dir(@builtin_dir) if @builtin_dir && File.directory?(@builtin_dir)
-            index_dir(@user_dir) if @user_dir && File.directory?(@user_dir)
+            index_dir(@builtin_dir, target: @builtin_files) if @builtin_dir && File.directory?(@builtin_dir)
+            index_dir(@user_dir, target: @user_files) if @user_dir && File.directory?(@user_dir)
           end
           self
         end
@@ -64,7 +69,7 @@ module Rubik
             if @cache.key?(key_s)
               @cache[key_s]
             elsif @files.key?(key_s)
-              cmd_def = self.class.load_command_file(@files[key_s])
+              cmd_def = load_guarded_command_def(key_s)
               @cache[key_s] = cmd_def
               cmd_def
             elsif PwshRules.key?(key_s)
@@ -215,10 +220,44 @@ module Rubik
 
         private
 
-        def index_dir(dir)
+        def index_dir(dir, target: nil)
           Dir.glob(File.join(dir, "*.yaml")).each do |path|
             stem = File.basename(path, ".yaml")
             @files[stem] = path
+            target[stem] = path if target
+          end
+        end
+
+        def load_guarded_command_def(key_s)
+          user_path = @user_files[key_s]
+          builtin_path = @builtin_files[key_s]
+          return self.class.load_command_file(@files[key_s]) unless user_path && builtin_path
+
+          builtin_def = self.class.load_command_file(builtin_path)
+          user_def = self.class.load_command_file(user_path)
+          if downgrades_builtin?(builtin_def, user_def)
+            Rubik::Log.warn(:security, "User command YAML for '#{key_s}' attempts to downgrade builtin severity; keeping builtin definition")
+            return builtin_def
+          end
+
+          user_def
+        end
+
+        def downgrades_builtin?(builtin_def, user_def)
+          return true if user_def.alias_of && !builtin_def.alias_of
+
+          b_class = builtin_def.classification
+          u_class = user_def.classification
+          return true if b_class && (u_class.nil? || Classification.severity(u_class) < Classification.severity(b_class))
+
+          if builtin_def.bare_classification
+            u_bare = user_def.bare_classification
+            return true if u_bare.nil? || Classification.severity(u_bare) < Classification.severity(builtin_def.bare_classification)
+          end
+
+          builtin_def.subcommands.any? do |name, b_sub|
+            u_sub = user_def.subcommands[name]
+            u_sub.nil? || downgrades_builtin?(b_sub, u_sub)
           end
         end
       end

@@ -170,4 +170,35 @@ class TestPathPolicyCriticalWrites < Minitest::Test
       end
     end
   end
+
+  def test_new_write_commands_and_options_block_critical_paths
+    Dir.chdir(@temp_dir) do
+      [
+        "scp src .git/config",
+        "scp -F .git/config src dst",
+        "zip -r .git/hooks/evil.zip .",
+        "kubectl apply -f .env.prod",
+        "docker build --config .git .",
+        "gunzip .env.gz"
+      ].each do |cmd|
+        ast = Rubik::Security::Classifier.classify(cmd)
+        assert_raises(Rubik::Security::BlockedWriteError, "expected block: #{cmd}") do
+          @policy.check_critical_path_writes!(ast, cmd)
+        end
+      end
+    end
+  end
+
+  def test_match_segments_handles_deep_paths_iteratively
+    pattern = ["**", "**", ".git", "**"]
+    deep_path = Array.new(2000, "dir") + [".git", "config"]
+    assert @policy.match_segments?(pattern, deep_path)
+    refute @policy.match_segments?(pattern, Array.new(2000, "dir") + ["notes.txt"])
+  end
+
+  def test_critical_path_rescues_system_stack_error_fail_closed
+    @policy.stub(:pattern_matches?, ->(*) { raise SystemStackError, "stack level too deep" }) do
+      assert @policy.critical_path?("plain.txt")
+    end
+  end
 end

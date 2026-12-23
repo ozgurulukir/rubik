@@ -28,7 +28,8 @@ module Rubik
 
       # Commands whose positional arguments name write targets (issue #671).
       WRITE_COMMANDS = [
-        "cp", "mv", "tee", "touch", "ln", "install", "rm", "mkdir", "rsync", "dd", "chmod", "chown", "git"
+        "cp", "mv", "tee", "touch", "ln", "install", "rm", "mkdir", "rsync", "dd", "chmod", "chown", "git",
+        "scp", "zip", "kubectl", "docker", "gunzip"
       ].freeze
 
       # git positionals are write targets only for subcommands that create or
@@ -42,11 +43,15 @@ module Rubik
         "cp" => ["-t", "--target-directory"],
         "mv" => ["-t", "--target-directory"],
         "tar" => ["-C", "--directory", "-f", "--file"],
-        "curl" => ["-o", "--output"],
+        "curl" => ["-o", "--output", "--output-dir"],
         "wget" => ["-O", "--output-document"],
         "sort" => ["-o", "--output"],
         "unzip" => ["-d"],
-        "git" => ["--separate-git-dir", "--file"]
+        "zip" => ["-b", "--temp-path"],
+        "scp" => ["-F", "-o"],
+        "kubectl" => ["-f", "--filename", "-o", "--output"],
+        "docker" => ["-o", "--output", "--config"],
+        "git" => ["--separate-git-dir", "--file", "--output"]
       }.freeze
 
       def initialize(audit:, custom_patterns: [])
@@ -129,6 +134,8 @@ module Rubik
           segments = candidate.split("/").reject(&:empty?)
           @critical_patterns.any? { |pattern| pattern_matches?(pattern.to_s.tr("\\", "/"), segments) }
         end
+      rescue SystemStackError
+        true
       end
 
       # Bash strips unquoted backslashes before the kernel sees the path, so
@@ -148,32 +155,34 @@ module Rubik
         pattern_segments = pattern.split("/").reject(&:empty?)
         return false if pattern_segments.empty? || segments.empty?
 
-        memo = {}
-        (0...segments.size).any? { |start| match_segments?(pattern_segments, segments[start..], memo) }
+        (0...segments.size).any? { |start| match_segments?(pattern_segments, segments, start_idx: start) }
       end
 
-      # Memoized on (pattern, remaining path) so a `**` restart never
-      # re-evaluates the same suffix for every starting position.
-      def match_segments?(pattern_segments, path_segments, memo = {})
-        key = [pattern_segments, path_segments]
-        return memo[key] if memo.key?(key)
+      # Iterative dynamic programming with integer indices: eliminates both
+      # quadratic array slicing and SystemStackError on deeply nested paths.
+      def match_segments?(pattern_segments, path_segments, _memo = nil, start_idx: 0)
+        p_len = pattern_segments.length
+        s_len = path_segments.length
+        dp = Array.new(s_len + 1, false)
+        dp[s_len] = true
 
-        memo[key] = match_segments_once(pattern_segments, path_segments, memo)
-      end
-
-      def match_segments_once(pattern_segments, path_segments, memo)
-        return path_segments.empty? if pattern_segments.empty?
-
-        head = pattern_segments.first
-        tail = pattern_segments[1..]
-        if head == "**"
-          return match_segments?(tail, path_segments, memo) ||
-                 (!path_segments.empty? && match_segments?(pattern_segments, path_segments[1..], memo))
+        (p_len - 1).downto(0) do |i|
+          pat = pattern_segments[i]
+          next_dp = Array.new(s_len + 1, false)
+          if pat == "**"
+            next_dp[s_len] = dp[s_len]
+            (s_len - 1).downto(start_idx) do |j|
+              next_dp[j] = dp[j] || next_dp[j + 1]
+            end
+          else
+            (s_len - 1).downto(start_idx) do |j|
+              next_dp[j] = dp[j + 1] && File.fnmatch?(pat, path_segments[j], File::FNM_DOTMATCH | File::FNM_CASEFOLD)
+            end
+          end
+          dp = next_dp
         end
-        return false if path_segments.empty?
-        return false unless File.fnmatch?(head, path_segments.first, File::FNM_DOTMATCH | File::FNM_CASEFOLD)
 
-        match_segments?(tail, path_segments[1..], memo)
+        dp[start_idx]
       end
 
       # Values of write-target options in either `--opt=value`, `--opt value`
