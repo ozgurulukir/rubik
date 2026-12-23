@@ -292,10 +292,11 @@ SimpleCov merge all three suites into the final report. For local gap
 analysis, snapshot `coverage/.resultset.json` after each suite and union the
 snapshots yourself (one suite per `RUBIK_COVERAGE_SUITE` value).
 
-The CI lint step is a bare `bundle exec rubocop` — repo-wide (`lib/`, `test/`,
-`dev/`, `Rakefile`, `rubik.gemspec`; 953 target files, zero offenses). There is
-no separate scope to maintain: any new offense anywhere fails the push CI, so
-the debt cannot quietly regrow.
+The CI lint step is a bare `bundle exec rubocop` covering `lib/`, `test/`,
+`Rakefile`, and `rubik.gemspec` (zero offenses). `dev/**/*` is currently
+excluded in `.rubocop.yml` so standalone diagnostic and benchmark scripts can
+evolve separately from the library/test lint gate. Any new offense in the
+linted scope fails CI, so the debt cannot quietly regrow.
 
 ---
 

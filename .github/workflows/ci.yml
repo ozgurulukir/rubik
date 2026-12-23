@@ -9,8 +9,9 @@ name: CI
 #   instead of on every PR commit.
 # The `plan` job emits the test matrix (gate vs full) and the docs-only flag.
 # Branch protection requires `lint` + `CI gate`: the aggregate gate job always
-# reports, so docs-only/draft PRs (test skipped) are not blocked by a missing
-# `Test (...)` context, while any lint/test failure still fails the gate.
+# reports, so docs-only/draft PRs (test/performance/runtime-validation skipped)
+# are not blocked by a missing context, while any failure in lint, test, or
+# main-push performance/runtime-validation jobs still fails the gate.
 #
 # G17: coverage is enabled on the Ubuntu 4.0 run and published as an artifact.
 # The slow-file exclusion that hid the Plan 111 MCP fixture regression for two
@@ -223,13 +224,13 @@ jobs:
           if-no-files-found: ignore
 
   # Aggregate PR gate required by branch protection. The test job is skipped
-  # for docs-only diffs and draft PRs, so its `Test (...)` context never
-  # reports on those PRs and would block them forever; this job always runs
-  # and treats a skipped test as pass only in those cases. Any failure or
-  # cancellation in plan/lint/test fails the gate.
+  # for docs-only diffs and draft PRs, and performance/runtime-validation are
+  # push-to-main-only; this job always runs and treats those skipped jobs as
+  # pass only when expected. Any failure or cancellation in plan/lint/test/
+  # performance/runtime-validation fails the gate.
   gate:
     name: CI gate
-    needs: [plan, lint, test]
+    needs: [plan, lint, test, performance, runtime-validation]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -239,17 +240,22 @@ jobs:
           PLAN_RESULT: ${{ needs.plan.result }}
           LINT_RESULT: ${{ needs.lint.result }}
           TEST_RESULT: ${{ needs.test.result }}
+          PERFORMANCE_RESULT: ${{ needs.performance.result }}
+          RUNTIME_VALIDATION_RESULT: ${{ needs.runtime-validation.result }}
         run: |
           fail=0
           check() {
             case "$2" in
               success) echo "$1: success" ;;
               skipped)
-                if [ "$1" = "test" ]; then
-                  echo "$1: skipped (docs-only diff or draft PR); treating as pass"
-                else
-                  echo "$1: skipped unexpectedly"; fail=1
-                fi
+                case "$1" in
+                  test|performance|runtime-validation)
+                    echo "$1: skipped (docs-only diff, draft PR, or push-only job); treating as pass"
+                    ;;
+                  *)
+                    echo "$1: skipped unexpectedly"; fail=1
+                    ;;
+                esac
                 ;;
               *) echo "$1: $2"; fail=1 ;;
             esac
@@ -257,6 +263,8 @@ jobs:
           check plan "$PLAN_RESULT"
           check lint "$LINT_RESULT"
           check test "$TEST_RESULT"
+          check performance "$PERFORMANCE_RESULT"
+          check runtime-validation "$RUNTIME_VALIDATION_RESULT"
           exit "$fail"
 
   performance:

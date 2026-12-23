@@ -47,24 +47,55 @@ def run_file(file, timeout)
   rd.binmode
   pid = Process.spawn(RbConfig.ruby, "-Ilib", "-Itest", file, [:out, :err] => wr)
   wr.close
+  state_mu = Mutex.new
+  alive = true
+  reaped = false
+  stop_q = Queue.new
   killer = Thread.new do
-    sleep timeout
-    begin
-      Process.kill("KILL", pid)
-    rescue StandardError
-      nil
+    slept = stop_q.pop(timeout: timeout)
+    next unless slept.nil?
+
+    state_mu.synchronize do
+      next unless alive
+
+      begin
+        Process.kill("KILL", pid)
+      rescue Errno::ESRCH, Errno::EPERM
+        nil
+      end
     end
   end
   output = rd.read.to_s.dup.force_encoding(Encoding::UTF_8).scrub
+  state_mu.synchronize { alive = false }
   Process.wait(pid)
-  killer.kill
+  reaped = true
   code = $CHILD_STATUS.exitstatus
   timed_out = code.nil? || code == 137 || code == 1_024 # KILL on posix/win
   [code, output, timed_out]
 rescue StandardError => e
   [-1, "PROBE_ERROR: #{e.class}: #{e.message}", false]
 ensure
-  rd&.close
+  if pid && !reaped
+    state_mu&.synchronize do
+      if alive
+        alive = false
+        begin
+          Process.kill("KILL", pid)
+        rescue Errno::ESRCH, Errno::EPERM
+          nil
+        end
+      end
+    end
+    begin
+      Process.wait(pid)
+    rescue Errno::ECHILD
+      nil
+    end
+  end
+  stop_q&.push(:stop)
+  killer&.join
+  wr&.close unless wr.nil? || wr.closed?
+  rd&.close unless rd.nil? || rd.closed?
 end
 
 todo.each do |file|

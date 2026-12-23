@@ -11,23 +11,39 @@ module Rubik
       module_function
 
       EXTENSIONS = [".rb", ".rb", ".rb", ".ts", ".py", ".rs", ".go"].freeze
+      MARKER_FILE = ".rubik_synth_repo"
 
       # @return [Integer] number of files written
-      def generate(root_dir, count: 200)
-        FileUtils.rm_rf(root_dir)
-        FileUtils.mkdir_p(root_dir)
+      def generate(root_dir, count: 200, force: false)
+        target = File.expand_path(root_dir)
+        guard_target!(target, force: force)
+        FileUtils.rm_rf(target) if File.exist?(target) || File.symlink?(target)
+        FileUtils.mkdir_p(target)
+        File.write(File.join(target, MARKER_FILE), "rubik synthetic benchmark repository\n")
 
         count.times do |idx|
-          dir = File.join(root_dir, format("src/mod_%03d", idx % 20))
+          dir = File.join(target, format("src/mod_%03d", idx % 20))
           FileUtils.mkdir_p(dir)
           ext = EXTENSIONS[idx % EXTENSIONS.size]
           marker = (idx % 50).zero? ? "needle_rare_marker" : "ordinary_#{idx}"
           File.write(File.join(dir, "worker_#{idx}#{ext}"), source(idx, marker))
         end
 
-        File.write(File.join(root_dir, ".gitignore"), "node_modules/\ntmp/\n*.log\n")
-        init_git(root_dir)
+        File.write(File.join(target, ".gitignore"), "node_modules/\ntmp/\n*.log\n")
+        init_git(target)
         count
+      end
+
+      def guard_target!(target, force:)
+        raise ArgumentError, "Cannot overwrite filesystem root #{target}. To fix, pass a dedicated subdirectory." if File.dirname(target) == target
+        return unless File.exist?(target) || File.symlink?(target)
+        return if File.directory?(target) && !File.symlink?(target) && Dir.empty?(target)
+        return if File.directory?(target) && !File.symlink?(target) && File.file?(File.join(target, MARKER_FILE))
+        return if force
+
+        raise ArgumentError,
+              "Cannot overwrite existing path #{target} because it is not an empty directory or marked synthetic repo (#{MARKER_FILE}). " \
+              "To fix, pass a new/empty directory or force: true (--force)."
       end
 
       # Best-effort `git init` so the GitLister fast path is exercised; a
