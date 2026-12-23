@@ -21,18 +21,26 @@ subcommands:
   log:
     classification: READONLY
     strict: false
+    options:
+      --output: {overrides: LOCAL_EFFECTS, takes_value: true}
   show:
     classification: READONLY
     strict: false
+    options:
+      --output: {overrides: LOCAL_EFFECTS, takes_value: true}
   diff:
     classification: READONLY
     strict: false
+    options:
+      --output: {overrides: LOCAL_EFFECTS, takes_value: true}
   diff-tree:
     classification: READONLY
     strict: false
   blame:
     classification: READONLY
     strict: false
+    options:
+      --output: {overrides: LOCAL_EFFECTS, takes_value: true}
   shortlog:
     classification: READONLY
     strict: false
@@ -76,6 +84,9 @@ subcommands:
   grep:
     classification: READONLY
     strict: false
+    options:
+      --open-files-in-pager: {overrides: DANGEROUS, takes_value: true, risk: HIGH}
+      -O: {overrides: DANGEROUS, takes_value: true, risk: HIGH, aliases: [--open-files-in-pager]}
   range-diff:
     classification: READONLY
     strict: false

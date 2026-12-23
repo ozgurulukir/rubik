@@ -175,3 +175,123 @@ subcommands:
         classification: DANGEROUS
       prune:
         classification: DANGEROUS
+  container:
+    subcommands:
+      ls:
+        classification: READONLY
+        strict: false
+      list:
+        classification: READONLY
+        strict: false
+      inspect:
+        classification: READONLY
+        strict: false
+      logs:
+        classification: READONLY
+        strict: false
+      top:
+        classification: READONLY
+        strict: false
+      port:
+        classification: READONLY
+        strict: false
+      diff:
+        classification: READONLY
+        strict: false
+      stats:
+        classification: READONLY
+        strict: false
+      run:
+        classification: DANGEROUS
+        strict: false
+      exec:
+        classification: DANGEROUS
+        strict: false
+      rm:
+        classification: DANGEROUS
+        strict: false
+      kill:
+        classification: DANGEROUS
+        strict: false
+      prune:
+        classification: DANGEROUS
+        strict: false
+      create:
+        classification: EXTERNAL_EFFECTS
+        strict: false
+      start:
+        classification: EXTERNAL_EFFECTS
+      stop:
+        classification: EXTERNAL_EFFECTS
+      restart:
+        classification: EXTERNAL_EFFECTS
+      cp:
+        classification: EXTERNAL_EFFECTS
+  image:
+    subcommands:
+      ls:
+        classification: READONLY
+        strict: false
+      list:
+        classification: READONLY
+        strict: false
+      inspect:
+        classification: READONLY
+        strict: false
+      history:
+        classification: READONLY
+        strict: false
+      build:
+        classification: LOCAL_EFFECTS
+        risk: LOW
+        strict: false
+      pull:
+        classification: LOCAL_EFFECTS
+        risk: LOW
+        strict: false
+      push:
+        classification: EXTERNAL_EFFECTS
+        strict: false
+      tag:
+        classification: EXTERNAL_EFFECTS
+      rm:
+        classification: DANGEROUS
+        strict: false
+      rmi:
+        classification: DANGEROUS
+        strict: false
+      prune:
+        classification: DANGEROUS
+        strict: false
+  context:
+    subcommands:
+      ls:
+        classification: READONLY
+        strict: false
+      list:
+        classification: READONLY
+        strict: false
+      inspect:
+        classification: READONLY
+        strict: false
+      show:
+        classification: READONLY
+        strict: false
+      create:
+        classification: EXTERNAL_EFFECTS
+        strict: false
+      update:
+        classification: EXTERNAL_EFFECTS
+        strict: false
+      use:
+        classification: EXTERNAL_EFFECTS
+        strict: false
+      export:
+        classification: EXTERNAL_EFFECTS
+        strict: false
+      import:
+        classification: EXTERNAL_EFFECTS
+        strict: false
+      rm:
+        classification: DANGEROUS
+        strict: false

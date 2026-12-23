@@ -14,6 +14,8 @@ module Rubik
         BUILTIN_DANGEROUS_CMDS = ["source", "."].freeze
         STDIN_TARGET_TOKENS = ["-", "/dev/stdin", "/dev/fd/0"].freeze
 
+        MAX_MATCH_DEPTH = 32
+
         def self.real_script_target?(positionals)
           effective = positionals.reject { |t| t == "--" }
           return false if effective.empty?
@@ -21,12 +23,20 @@ module Rubik
           !STDIN_TARGET_TOKENS.include?(effective.first)
         end
 
-        def self.match_command(invocation, database, parse_warnings = nil, shell: nil)
+        def self.match_command(invocation, database, parse_warnings = nil, shell: nil, depth: 0)
           argv = invocation.argv
           if argv.nil? || argv.empty?
             return CommandResult.new(
               command: [], argv: [], classification: Classification::UNKNOWN,
               risk: Risk::HIGH, matched_rule: nil, inner_commands: []
+            )
+          end
+
+          if depth > MAX_MATCH_DEPTH
+            return CommandResult.new(
+              command: [argv[0]], argv: argv.dup, classification: Classification::UNKNOWN,
+              risk: Risk::HIGH, matched_rule: nil, inner_commands: [],
+              classification_reason: "delegation nesting exceeded maximum depth (#{MAX_MATCH_DEPTH})"
             )
           end
 
@@ -95,7 +105,7 @@ module Rubik
 
           # Step 6: Delegation
           inner_commands, del_count = handle_delegations(
-            matched_def, rem_pos, o_dels, database, argv, parse_warnings, shell: shell
+            matched_def, rem_pos, o_dels, database, argv, parse_warnings, shell: shell, depth: depth
           )
 
           final_class, final_risk, final_reason = apply_inner_results(
@@ -130,7 +140,7 @@ module Rubik
           base_class = if matched_def.bare_classification && !has_target && all_overrides.empty?
                          matched_def.bare_classification
                        else
-                         matched_def.classification || Classification::READONLY
+                         matched_def.classification || Classification::UNKNOWN
                        end
           base_risk = matched_def.risk || Delegation.default_risk(base_class)
           risk_set = !matched_def.risk.nil?
@@ -217,7 +227,7 @@ module Rubik
           [agg_c, agg_r]
         end
 
-        def self.handle_delegations(matched_def, rem_pos, o_dels, database, argv, parse_warnings, shell: nil)
+        def self.handle_delegations(matched_def, rem_pos, o_dels, database, argv, parse_warnings, shell: nil, depth: 0)
           inners = []
           cmd_inners = 0
 
@@ -227,7 +237,7 @@ module Rubik
             res = Delegation.handle_delegation(
               delegation_pos, matched_def.delegates_to, database, argv,
               matched_def, parse_warnings, shell: shell
-            ) { |inv, db, w| match_command(inv, db, w, shell: shell) }
+            ) { |inv, db, w| match_command(inv, db, w, shell: shell, depth: depth + 1) }
             cmd_inners = res.size
             inners.concat(res)
           end
@@ -235,7 +245,7 @@ module Rubik
           o_dels.each do |opt_name, del_config, del_tokens|
             inners.concat(Delegation.handle_option_delegation(
               opt_name, del_config, del_tokens, database, parse_warnings
-            ) { |inv, db, w| match_command(inv, db, w, shell: shell) })
+            ) { |inv, db, w| match_command(inv, db, w, shell: shell, depth: depth + 1) })
           end
 
           [inners, cmd_inners]
