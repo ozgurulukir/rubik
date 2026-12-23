@@ -75,7 +75,13 @@ Set to `"1"` by `test/test_helper.rb:35`. Production semantics are mixed:
 
 ### NO_COLOR / CLICOLOR_FORCE precedence
 
-Resolution order in `UI::Capability.resolve_mode` (`ui/capability.rb:99-115`): `RUBIK_TEST=1` → `NO_COLOR` (any non-empty value) → `CLICOLOR_FORCE=1` → config `ui.color: always|never` → `TERM=dumb` (case-insensitive) → non-TTY → Windows VT probe. **`NO_COLOR` wins over `CLICOLOR_FORCE`** (checked first). `NO_COLOR` accepts any non-empty value; `CLICOLOR_FORCE` must be exactly `"1"`, other values are ignored. The `bin/rubik` CLI flags `--no-color` / `--color` work by setting these variables (`bin/rubik:70,74`).
+Resolution order in `UI::Capability.resolve_mode` (`ui/capability.rb:99-115`): `RUBIK_TEST=1` →
+`NO_COLOR` (any non-empty value) → `CLICOLOR_FORCE=1` → config `ui.color: always|never` →
+`TERM=dumb` (case-insensitive) → non-TTY → Windows VT probe. **`NO_COLOR` wins over
+`CLICOLOR_FORCE`** (checked first). `NO_COLOR` accepts any non-empty value; `CLICOLOR_FORCE`
+must be exactly `"1"`, other values are ignored. The `bin/rubik` CLI flags `--no-color` /
+`--color` work by setting these variables (`bin/rubik:70,74`). `--color` also deletes any
+inherited `NO_COLOR` (`bin/rubik:74`), so an inherited `NO_COLOR` cannot suppress forced color.
 
 ### TEMP / TMP / TMPDIR
 

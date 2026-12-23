@@ -55,7 +55,7 @@ module Rubik
 
             multiline_buffer = result[:buffer]
             heredoc_delimiter = result[:delimiter]
-            last_line_at = result[:last_line_at]
+            last_line_at = result[:last_line_at] if result.key?(:last_line_at)
           end
         end
         completed = true
@@ -139,10 +139,10 @@ module Rubik
       rescue Interrupt
         @output.puts "^C"
         Rubik::REPL::InterruptHandler.restore_console_after_interrupt
-        { stop: false, buffer: [], delimiter: nil }
+        { stop: false, buffer: [], delimiter: nil, last_line_at: last_line_at }
       rescue StandardError => e
         @output.puts "[REPL Error] #{e.class}: #{e.message}"
-        { stop: false, buffer: [], delimiter: nil }
+        { stop: false, buffer: [], delimiter: nil, last_line_at: last_line_at }
       end
 
       # Shared tail of read_and_process_line: history, reactive wake and

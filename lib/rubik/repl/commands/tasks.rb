@@ -107,7 +107,14 @@ module Rubik
 
           tail = 50
           tail_idx = rest.index("--tail") || rest.index("-n")
-          tail = rest[tail_idx + 1].to_i if tail_idx && rest[tail_idx + 1]
+          if tail_idx
+            raw_tail = rest[tail_idx + 1]
+            unless raw_tail.is_a?(String) && raw_tail.valid_encoding? && raw_tail.match?(/\A[1-9]\d*\z/)
+              ctx.out.puts "Invalid --tail value: #{raw_tail.inspect}. Expected a positive integer. Usage: !tasks logs <task_id> [--tail N]"
+              return
+            end
+            tail = raw_tail.to_i
+          end
 
           task = task_mgr.get(task_id)
           unless task

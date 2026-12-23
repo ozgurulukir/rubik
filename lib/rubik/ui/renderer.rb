@@ -33,7 +33,7 @@ module Rubik
     class Renderer
       LEVEL_QUIET = Rubik::REPL::StepFormatter::LEVEL_QUIET
 
-      attr_reader :spinner, :theme
+      attr_reader :output, :spinner, :theme
 
       def initialize(output:, config: nil, verbosity: nil, max_steps: nil, theme: nil)
         @config = config

@@ -47,4 +47,25 @@ class TestReplPresentationGitBranch < Minitest::Test
 
     assert_equal "1234567", host.detect_git_branch
   end
+
+  def test_refresh_ui_preserves_prior_renderer_output_over_capture_stringio
+    require_relative "test_ui_capability"
+    home_dir = Dir.mktmpdir("rubik_pres_home")
+    config = Rubik::Config.new(root_dir: @temp_dir, home_dir: home_dir)
+    real_out = FakeTTYIO.new
+    shell = Rubik::REPL::Shell.new(config: config, output: real_out, root_dir: @temp_dir)
+
+    capture = StringIO.new
+    shell.instance_variable_set(:@output, capture)
+    shell.refresh_ui!
+    assert_same real_out, shell.ui_renderer.output, "refresh_ui! must not bind renderer to transient StringIO"
+
+    tee_capture = Rubik::REPL::TeeIO.new(StringIO.new)
+    shell.instance_variable_set(:@output, tee_capture)
+    shell.refresh_ui!
+    assert_same real_out, shell.ui_renderer.output, "refresh_ui! must not bind renderer to capture-only TeeIO"
+  ensure
+    shell&.stop
+    remove_temp_dir(home_dir) if home_dir
+  end
 end

@@ -71,6 +71,7 @@ OptionParser.new do |opts|
   end
 
   opts.on("--color", "Force ANSI colors even when output is piped") do
+    ENV.delete("NO_COLOR")
     ENV["CLICOLOR_FORCE"] = "1"
   end
 end.parse!

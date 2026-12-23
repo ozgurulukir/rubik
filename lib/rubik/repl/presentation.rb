@@ -24,6 +24,12 @@ module Rubik
           # (the original stream) instead of the transient capture wrapper.
           real_output = @output.targets.first || @output
         end
+        # Transient command-capture buffers are non-TTY StringIOs; retain the
+        # prior renderer output so spinners/output do not bind to them.
+        if defined?(StringIO) && real_output.is_a?(StringIO) && !real_output.tty?
+          prior_output = @ui_renderer&.output
+          real_output = prior_output if prior_output
+        end
         @ui_renderer = Rubik::UI::RenderService.register(@runtime_manager, shell: self, output: real_output)
         @ui_theme = @ui_renderer&.theme
         @terminal_guard.quiet = Rubik::Storage::Layout.config_get(@config, "ui.quiet_notices", false) == true if @terminal_guard

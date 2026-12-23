@@ -151,6 +151,20 @@ class TestSkillsPromptAndCommand < Minitest::Test
     assert_includes @out.string, "Unknown skill 'ghost'"
   end
 
+  def test_skill_normalizes_nbsp_and_uppercase_subcommands
+    @out.truncate(0)
+    @out.rewind
+    @shell.execute_input("!skill \"\u00A0LIST\u00A0\"")
+    assert_includes @out.string, "commit-helper"
+    refute_includes @out.string, "Unknown subcommand"
+
+    @out.truncate(0)
+    @out.rewind
+    @shell.execute_input("!skill \"\u00A0SHOW\u00A0\" commit-helper")
+    assert_includes @out.string, "# Commit Helper"
+    refute_includes @out.string, "Unknown subcommand"
+  end
+
   # --- Compaction: a loaded skill body survives intermediate-result pruning ---
 
   def test_compactor_preserves_skill_tool_results
