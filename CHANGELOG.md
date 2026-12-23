@@ -6,6 +6,79 @@ commits, 2026-08-23 → 2026-10-09, see `git log`).
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.22.0] - 2026-12-24
+
+The hardening minor: `ruby-lsp` becomes the default Ruby language server, AST
+symbol tools are exposed to coder subagents and serve cached results during
+warmup, and a broad safety pass closes classifier downgrades, path-policy and
+ReDoS gaps, SSE/buffer unbounded growth, secret-rollback inconsistencies, and
+Windows/UI edge cases. Dev scripts are now covered by repo-wide lint.
+
+### Added
+
+- **ruby-lsp default:** `ruby-lsp` is the default language server for Ruby
+  (3.4+), with `--stdio` auto-appended only for servers that require it;
+  `typeprof` and `solargraph` remain as discovery fallbacks and configured
+  overrides (#1099).
+- **AST tools for coder:** the four AST symbol tools are declared for coder
+  subagents and serve cached/partial results during background warmup with an
+  explicit `[Warming: N/M files indexed]` notice, failing closed only on an
+  empty graph or failed warmup. Prompt declarations, teachables, TOOLS.md
+  schemas, and a `<ast_status>` section are aligned (PRs #1147, #1149).
+- **Full-repo lint:** 49 pre-existing offenses across `dev/` are cleaned up and
+  the `dev/**/*` RuboCop exclusion is removed so CI lint covers the whole repo
+  (#1171, #1172).
+
+### Changed
+
+- **Prompt cache stability:** the AST status fingerprint tracks warmup state
+  and graph presence only, so per-file warmup progress no longer busts provider
+  prompt caches; <ast_status> counts require non-negative Integers (#1153).
+- **Fail-closed ordering:** MaestroGate runs before pre-execution AutoApply so
+  blocked root calls never flush dirty buffers, and `nil maestro_blocked` on
+  write/execute tools fails closed (#1114).
+
+### Fixed
+
+- **Security & trust:** nil classifications default to `UNKNOWN`, builtin
+  severities cannot be downgraded by user YAML, `match_all` defaults fail
+  closed, multiline veto envelopes are rejected, and `PIPE_TO_INTERPRETER`
+  covers flag-bearing intermediaries. PathPolicy handles bundled short-flag
+  and ANSI-C-escaped write targets, `match_segments?` is iterative with depth
+  guards, and bundled ANSI-C regex branches are disjoint. Project plugins and
+  skills require workspace trust; skill symlink escapes, SKILL.md reads, and
+  the skills XML section are bounded (PRs #1143, #1151, #1157, #1169).
+- **Secrets & redaction:** multi-leaf secret writes restore prior keyring
+  values on rollback and block plaintext fallback; the redactor covers bare
+  JWTs, unterminated private keys, URL passwords up to the final `@`, and
+  multi-word colon assignments; credential env detection and failover option
+  stripping are widened (#1129, #1130, #1170).
+- **LLM & SSE:** SSEParser handles all blank-line separators and bounds
+  buffers, HTTPClient drains error bodies and parses HTTP 200 SSE responses,
+  Responses/Anthropic formatters track delta output indices and data-only
+  events, and `max_output_tokens` plus Responses `tool_choice` validation are
+  honored (#1107, #1122–#1125).
+- **Storage & buffer safety:** `Store#put` commits rows before meta and
+  refuses symlinked legacy merge destinations; JSON parser errors are redacted
+  before truncation; write/read byte caps (10 MB) and streamed paging prevent
+  unbounded buffers; scratch roots, recovery paths, and preflight subprocesses
+  are contained and bounded (#1113, #1119–#1121, #1158).
+- **AST, LSP & context:** cache digests are pinned on load, `SystemCallError`
+  and depth truncation are handled without dropping whole snapshots, tree-sitter
+  extractors and the brace scanner are corrected, and LSP framing, timeouts,
+  external-root diagnostics, and strict `Content-Length` validation are
+  hardened (#1108–#1112, #1131–#1133, #1152, #1154). `ignored_path?` now uses
+  the containing scan root (#1153).
+- **Orchestrator, REPL & UI:** config schema coercion and clamps, circuit
+  breaker rebuild on config change, subagent overflow sweeps, runtime dispose
+  and interrupt consistency, `warn_once` caps, ANSI escape stripping at UI
+  boundaries, `--color` precedence, paste-burst and command parsing fixes, and
+  session rotation/cleanup order (#1114–#1118, #1126, #1136–#1140, #1159).
+- **Windows & dev:** `bin/rubik.ps1` propagates `$LASTEXITCODE`, backup
+  rotation clears stale `.1` files, kill_tree receives spawn-time PID identity,
+  CI gate includes performance/runtime-validation, and dev harnesses guard
+  destructive deletes and zero denominators (#1137–#1139, #1160).
+
 ## [0.21.1] - 2026-12-22
 
 The load-order patch: standalone requires no longer trip over runtime,
@@ -2688,7 +2761,8 @@ installation section.
 - Context: serialized index mutations, snapshot-outside-lock reconcile,
   streaming-first truncation.
 
-[Unreleased]: https://github.com/ozgurulukir/rubik/compare/v0.21.1...HEAD
+[Unreleased]: https://github.com/ozgurulukir/rubik/compare/v0.22.0...HEAD
+[0.22.0]: https://github.com/ozgurulukir/rubik/compare/v0.21.1...v0.22.0
 [0.21.1]: https://github.com/ozgurulukir/rubik/compare/v0.21.0...v0.21.1
 [0.21.0]: https://github.com/ozgurulukir/rubik/compare/v0.20.2...v0.21.0
 [0.20.2]: https://github.com/ozgurulukir/rubik/compare/v0.20.1...v0.20.2
