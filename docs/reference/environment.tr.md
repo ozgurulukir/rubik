@@ -78,7 +78,14 @@ Alt sisteme göre okuma noktaları (tümü `if ENV["RUBIK_DEBUG"]`):
 
 ### NO_COLOR / CLICOLOR_FORCE önceliği
 
-Çözümleme sırası `UI::Capability.resolve_mode` içinde (`ui/capability.rb:71-85`): `RUBIK_TEST=1` → `NO_COLOR` (boş olmayan herhangi bir değer) → `CLICOLOR_FORCE=1` → config `ui.color: always|never` → `TERM=dumb` (büyük/küçük harf duyarsız) → TTY olmayan → Windows VT algılaması. **`NO_COLOR`, `CLICOLOR_FORCE`'u yener** (önce denetlenir). `NO_COLOR` boş olmayan herhangi bir değeri kabul eder; `CLICOLOR_FORCE` tam olarak `"1"` olmalıdır, diğer değerler yok sayılır. `bin/rubik` CLI bayrakları `--no-color` / `--color`, bu değişkenleri ayarlayarak çalışır (`bin/rubik:55,59`).
+Çözümleme sırası `UI::Capability.resolve_mode` içinde (`ui/capability.rb:71-85`): `RUBIK_TEST=1` →
+`NO_COLOR` (boş olmayan herhangi bir değer) → `CLICOLOR_FORCE=1` → config `ui.color: always|never` →
+`TERM=dumb` (büyük/küçük harf duyarsız) → TTY olmayan → Windows VT algılaması. **`NO_COLOR`,
+`CLICOLOR_FORCE`'u yener** (önce denetlenir). `NO_COLOR` boş olmayan herhangi bir değeri kabul eder;
+`CLICOLOR_FORCE` tam olarak `"1"` olmalıdır, diğer değerler yok sayılır. `bin/rubik` CLI bayrakları
+`--no-color` / `--color`, bu değişkenleri ayarlayarak çalışır (`bin/rubik:55,59`). `--color` ayrıca
+devralınan herhangi bir `NO_COLOR`'ı siler (`bin/rubik:74`), böylece devralınan bir `NO_COLOR`
+zorlanan rengi engelleyemez.
 
 ### TEMP / TMP / TMPDIR
 

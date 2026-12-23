@@ -265,6 +265,32 @@ class TestPasteSupport < Minitest::Test
     end
   end
 
+  def test_fast_burst_after_interrupt_or_error_joins_into_one_turn
+    # Issue #1159 acceptance: rescuing Interrupt/StandardError must preserve
+    # last_line_at so a rapid paste burst right after the error still joins.
+    [Interrupt, StandardError].each do |error|
+      executed = []
+      @shell.define_singleton_method(:execute_input) { |text| executed << text }
+      clock = [0.0, 0.005, 0.010, 0.020, 0.030, 0.040, 999.0]
+      lines = ["", "def foo", "  1 + 1", "end", "\x04", "exit"]
+      @shell.define_singleton_method(:paste_clock) { clock.shift || 999.0 }
+      @shell.define_singleton_method(:paste_burst_eligible?) { true }
+      calls = 0
+      Reline.stub(:readline, lambda { |_prompt, _add_hist|
+        calls += 1
+        raise error, "boom" if calls == 2
+
+        lines.shift
+      }) do
+        @shell.run_interactive
+      end
+
+      turns = executed.reject { |t| t.strip.empty? }
+      assert_equal ["def foo\n  1 + 1\nend"], turns,
+                   "#{error} must not break the following burst: #{executed.inspect}"
+    end
+  end
+
   def test_run_interactive_keeps_last_line_at_when_result_omits_key
     seen = []
     calls = 0
