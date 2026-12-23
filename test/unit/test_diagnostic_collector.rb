@@ -195,4 +195,43 @@ class TestDiagnosticCollector < Minitest::Test
     assert_equal 1, added.size
     assert added.first.is_a?(Rubik::Diagnostics::Entry)
   end
+
+  def test_allowed_external_root_diagnostic_strips_root_and_preserves_snippet_access
+    primary = Dir.mktmpdir("rubik_diag_primary")
+    ext = Dir.mktmpdir("rubik_diag_ext")
+    ext_file = File.join(ext, "scratch.rb")
+    File.binwrite(ext_file, "line1 = 1\nbad_call()\nline3 = 3\n")
+
+    collector = Rubik::Diagnostics::Collector.new(root_dir: primary, allowed_external_dirs: [ext])
+    added = collector.add_lsp_diagnostics(ext_file, [lsp_item(1, "undefined method bad_call")])
+
+    assert_equal 1, added.size
+    entry = added.first
+    assert_equal "scratch.rb", entry.file
+    assert_equal File.expand_path(ext), entry.source_root
+
+    snippet = entry.format_prompt_snippet(nil, primary)
+    assert_includes snippet, "<diagnostic_snippet>"
+    assert_includes snippet, "=> 2: bad_call()"
+  ensure
+    remove_temp_dir(primary) if primary
+    remove_temp_dir(ext) if ext
+  end
+
+  def test_same_relative_filename_in_primary_and_external_root_do_not_collide
+    primary = Dir.mktmpdir("rubik_diag_primary_dup")
+    ext = Dir.mktmpdir("rubik_diag_ext_dup")
+    primary_file = File.join(primary, "shared.rb")
+    ext_file = File.join(ext, "shared.rb")
+
+    collector = Rubik::Diagnostics::Collector.new(root_dir: primary, allowed_external_dirs: [ext])
+    collector.add_lsp_diagnostics(primary_file, [lsp_item(0, "primary error")])
+    collector.add_lsp_diagnostics(ext_file, [lsp_item(0, "external error")])
+
+    assert_equal 2, collector.count
+    assert_equal ["external error", "primary error"], collector.entries.map(&:message).sort
+  ensure
+    remove_temp_dir(primary) if primary
+    remove_temp_dir(ext) if ext
+  end
 end

@@ -103,6 +103,42 @@ class TestAdapterTestRunnerFallback < Minitest::Test
     assert_equal ["cargo nextest run"], runs, "no alternative candidate means no retry"
   end
 
+  def test_binary_not_found_stderr_falls_back_to_next_candidate
+    enoent = {
+      ok: false, exit_code: 127, stdout: "",
+      stderr: "Binary not found: No such file or directory - cargo-nextest",
+      output: "Binary not found: No such file or directory - cargo-nextest", duration: 0.01
+    }
+    runs = []
+    with_runner_stub(["cargo nextest run", "cargo test"], runner: lambda { |cmd|
+      runs << cmd
+      (cmd.start_with?("cargo nextest") ? enoent : CARGO_PASS).dup
+    }) do
+      res = @adapter.run_tests("/tmp/whatever")
+      assert res[:ok]
+      assert_includes res[:output], "[Test runner fallback]"
+    end
+    assert_equal ["cargo nextest run", "cargo test"], runs
+  end
+
+  def test_binary_not_found_with_stdout_does_not_fall_back
+    noisy_failure = {
+      ok: false, exit_code: 1, stdout: "1 run, 1 failure",
+      stderr: "Binary not found: mentioned by test output",
+      output: "1 run, 1 failure\nBinary not found: mentioned by test output", duration: 0.1
+    }
+    runs = []
+    with_runner_stub(["cargo nextest run", "cargo test"], runner: lambda { |cmd|
+      runs << cmd
+      noisy_failure
+    }) do
+      res = @adapter.run_tests("/tmp/whatever")
+      refute res[:ok]
+      refute_includes res[:output], "[Test runner fallback]"
+    end
+    assert_equal ["cargo nextest run"], runs
+  end
+
   private
 
   # Deterministic adapter environment: the adapter itself is "installed",

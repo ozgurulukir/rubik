@@ -70,7 +70,7 @@ module Rubik
             next if e.category == :unknown && e.message == output.to_s.strip &&
                     SUCCESSFUL_RUN_PATTERN.match?(output.to_s)
 
-            rel_file = normalize_rel_path(e.file)
+            rel_file, source_root = resolve_entry_path(e.file)
             next if rel_file.nil? # outside every authorized root — not this workspace's source
 
             @entries << Entry.new(
@@ -81,7 +81,8 @@ module Rubik
               code: e.code,
               message: e.message,
               category: e.category,
-              raw_text: e.raw_text
+              raw_text: e.raw_text,
+              source_root: source_root
             )
           end
           evict_oldest_beyond_cap
@@ -97,11 +98,11 @@ module Rubik
       def add_lsp_diagnostics(file_path, lsp_diags)
         # An empty harvest is meaningful: it clears the file's old errors.
         # Replacing the slice (even with nothing) must not be skipped (issue #698).
-        rel_file = normalize_rel_path(file_path)
+        rel_file, source_root = resolve_entry_path(file_path)
         return [] if rel_file.nil? # outside every authorized root — discard harvest
 
         @mutex.synchronize do
-          @entries.reject! { |e| e.file == rel_file }
+          @entries.reject! { |e| e.file == rel_file && e.source_root == source_root }
           added = []
           Array(lsp_diags).each do |d|
             next unless d.is_a?(Hash)
@@ -122,7 +123,8 @@ module Rubik
               code: lsp_field(d, "code"),
               message: lsp_field(d, "message").to_s.strip,
               category: cat,
-              raw_text: d.to_s
+              raw_text: d.to_s,
+              source_root: source_root
             )
           end
           @entries.concat(added)
@@ -234,7 +236,7 @@ module Rubik
         @mutex.synchronize do
           deduped = {}
           @entries.each do |e|
-            key = [e.file, e.line, e.col, e.message]
+            key = [e.source_root, e.file, e.line, e.col, e.message]
             existing = deduped[key]
             deduped[key] = e if existing.nil? || SEVERITY_ORDER.fetch(e.severity, 4) < SEVERITY_ORDER.fetch(existing.severity, 4)
           end
@@ -267,27 +269,27 @@ module Rubik
       end
 
       def normalize_rel_path(path)
+        resolve_entry_path(path)&.first
+      end
+
+      def resolve_entry_path(path)
         return nil if path.nil? || path.to_s.empty?
 
         norm_path = path.to_s.tr("\\", "/")
         # Relative paths are workspace-relative by construction; a ".." segment
         # would let a malformed payload name a host file outside the root.
         return nil if relative_path?(norm_path) && norm_path.split("/").include?("..")
-        return nil unless within_allowed_root?(norm_path)
+        return [norm_path, nil] if relative_path?(norm_path)
 
-        norm_root = @root_dir.to_s.tr("\\", "/")
+        matched_root = Rubik::Buffer::PathValidator.containing_root(norm_path, @allowed_roots)
+        return nil unless matched_root
+
+        norm_root = matched_root.to_s.tr("\\", "/")
         pattern = %r{^#{Regexp.escape(norm_root)}/}
         pattern = Regexp.new(pattern.source, Regexp::IGNORECASE) if Rubik::Platform.windows? || norm_root.match?(%r{\A[a-zA-Z]:/})
-        norm_path.sub(pattern, "")
-      end
-
-      # Relative compiler paths are workspace-relative by construction;
-      # absolute paths must resolve under one of the authorized roots (the
-      # same PathValidator predicate Buffer::Manager#sanitize_path uses).
-      def within_allowed_root?(norm_path)
-        return true unless norm_path.start_with?("/") || norm_path.match?(%r{\A[a-zA-Z]:/})
-
-        Rubik::Buffer::PathValidator.contained_under_roots?(norm_path, @allowed_roots)
+        rel_path = norm_path.sub(pattern, "")
+        source_root = norm_root == @root_dir.to_s.tr("\\", "/") ? nil : matched_root
+        [rel_path, source_root]
       end
     end
   end

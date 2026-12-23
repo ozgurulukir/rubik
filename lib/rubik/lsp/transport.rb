@@ -356,7 +356,19 @@ module Rubik
                 stripped = header_line.strip
                 break if stripped.empty?
 
-                content_length = stripped.split(":", 2).last.strip.to_i if stripped.downcase.start_with?("content-length:")
+                next unless stripped.downcase.start_with?("content-length:")
+
+                if content_length
+                  record_reader_failure("LSP server sent duplicate Content-Length header")
+                  break
+                end
+
+                raw_length = stripped.split(":", 2).last.strip
+                unless raw_length.match?(/\A\d+\z/)
+                  record_reader_failure("LSP server sent invalid Content-Length: #{raw_length.inspect} (must be digits only)")
+                  break
+                end
+                content_length = raw_length.to_i
               end
 
               break if content_length.nil? || @reader_failure
@@ -365,10 +377,8 @@ module Rubik
               # Content-Length means corrupt framing — fail the reader
               # instead of parking on an unbounded blocking read.
               if content_length <= 0 || content_length > MAX_FRAME_SIZE
-                @mutex.synchronize do
-                  @reader_failure = "LSP server sent invalid Content-Length: #{content_length} " \
-                                    "(must be > 0 and <= #{MAX_FRAME_SIZE})"
-                end
+                record_reader_failure("LSP server sent invalid Content-Length: #{content_length} " \
+                                      "(must be > 0 and <= #{MAX_FRAME_SIZE})")
                 break
               end
 
@@ -482,6 +492,9 @@ module Rubik
           end
 
           body << chunk
+          # Treat body_read_timeout as an inactivity deadline so slow,
+          # continuously streaming frames succeed while true stalls time out.
+          deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + body_read_timeout
         end
 
         body.bytesize == length ? body : nil

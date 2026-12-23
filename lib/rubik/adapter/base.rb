@@ -50,7 +50,7 @@ module Rubik
       # 101 with "error: no such command: `nextest`" on STDERR and no test
       # output). Stderr-only + empty stdout keeps a genuine failing suite
       # that merely prints the phrase from triggering the fallback.
-      MISSING_RUNNER_PATTERN = /\bno such (?:command|subcommand)\b/i
+      MISSING_RUNNER_PATTERN = /(?:\bno such (?:command|subcommand)\b|\A\s*binary not found:)/i
 
       def run_tests(root_dir, path: nil, timeout: nil)
         return unavailable_result unless available?

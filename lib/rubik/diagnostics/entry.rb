@@ -5,9 +5,9 @@ module Rubik
     class Entry
       CATEGORIES = [:syntax, :type, :undefined_ref, :memory_safety, :test_failure, :lint, :unknown].freeze
 
-      attr_reader :file, :line, :col, :severity, :code, :message, :category, :raw_text
+      attr_reader :file, :line, :col, :severity, :code, :message, :category, :raw_text, :source_root
 
-      def initialize(file: nil, line: nil, col: nil, severity: :error, code: nil, message: "", category: :unknown, raw_text: "")
+      def initialize(file: nil, line: nil, col: nil, severity: :error, code: nil, message: "", category: :unknown, raw_text: "", source_root: nil)
         @file = file
         @line = line&.to_i
         @col = col&.to_i
@@ -16,6 +16,7 @@ module Rubik
         @message = message.to_s.strip
         @category = CATEGORIES.include?(category.to_sym) ? category.to_sym : :unknown
         @raw_text = raw_text
+        @source_root = source_root
       end
 
       def to_h
@@ -39,10 +40,11 @@ module Rubik
         lines << "Diagnostic [#{@category.upcase}]: #{@message}"
         lines << "File: #{@file}:#{@line}:#{@col}" if @file && @line
 
-        source_path = confined_source_path(root_dir)
+        effective_root = @source_root || root_dir
+        source_path = confined_source_path(effective_root)
         file_content_str = if buffer_manager && @file && source_path
-                             buffer_manager.read(@file)
-                           elsif source_path && Rubik::Platform.resolved_path_under?(source_path, root_dir) &&
+                             buffer_manager.read(@source_root ? source_path : @file)
+                           elsif source_path && Rubik::Platform.resolved_path_under?(source_path, effective_root) &&
                                  File.file?(source_path) && File.size(source_path) <= MAX_SNIPPET_BYTES
                              File.read(source_path)
                            end
