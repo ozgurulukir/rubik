@@ -277,6 +277,29 @@ class TestWorkspaceApproval < Minitest::Test
     assert_includes @out.string, "Blocked: 'node' is a broad"
   end
 
+  def test_prefix_add_treats_system_stack_error_as_broad
+    crashing = Object.new
+    def crashing.classify(_token)
+      raise SystemStackError, "stack level too deep"
+    end
+    approval, config, = build_prefix_approval(classifier: crashing)
+    approval.add(["node"], :session)
+
+    assert_empty config.stored
+    assert_includes @out.string, "Blocked: 'node' is a broad"
+  end
+
+  def test_broker_add_survives_system_stack_error_from_classifier
+    crashing = Object.new
+    def crashing.classify(_token)
+      raise SystemStackError, "stack level too deep"
+    end
+    approval, config, = build_broker_approval(classifier: crashing)
+    approval.add(["node", "script.cjs"], :session)
+
+    assert config.stored.key?("security.auto_approve")
+  end
+
   def test_prefix_add_blocks_catastrophic_pattern
     approval, config, = build_prefix_approval(guard: FakeGuard.new(blocked: "rm -rf"))
     approval.add(["rm", "-rf", "/"], :session)
@@ -290,9 +313,9 @@ class TestWorkspaceApproval < Minitest::Test
   # the veto runs (blocking even a benign entry) with an operator-facing
   # diagnostic instead of the allowlist twin's old NoMethodError crash or
   # the broker twin's old silent fail-open skip.
-  def build_broker_approval(config: FakeConfig.new, guard: FakeGuard.new)
+  def build_broker_approval(config: FakeConfig.new, guard: FakeGuard.new, classifier: Rubik::Security::Classifier)
     approval = Rubik::REPL::Commands::BrokerEnvelopeApproval.new(
-      config: config, out: @out, guard: guard
+      config: config, out: @out, guard: guard, classifier: classifier
     )
     [approval, config]
   end

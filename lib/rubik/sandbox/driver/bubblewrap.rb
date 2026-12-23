@@ -72,13 +72,13 @@ module Rubik
           bwrap_cmd.push("--dev", "/dev")
           bwrap_cmd.push("--proc", "/proc")
           bwrap_cmd.push("--tmpfs", tmpfs_dest)
-          bwrap_cmd.push("--bind", workspace, workspace)
 
-          # Only the working tree and granted roots are writable.
-          writable = Array(@options[:writable_dirs]).map { |d| File.expand_path(d.to_s) }
-          writable << workspace
-          writable << @options[:chdir] if @options[:chdir] && @options[:chdir] != Dir.pwd
-          writable.map! { |d| File.expand_path(d.to_s) }.uniq!
+          # Only explicitly granted roots are writable; chdir alone never
+          # escalates a read-only grant to rw (issue #1129).
+          writable = writable_dirs
+          workspace_flag = writable_mount?(workspace, writable) ? "--bind" : "--ro-bind"
+          bwrap_cmd.push(workspace_flag, workspace, workspace)
+
           if @options[:allowed_dirs]
             Array(@options[:allowed_dirs]).each do |dir|
               expanded = File.expand_path(dir.to_s)

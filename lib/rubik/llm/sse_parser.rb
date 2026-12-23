@@ -12,7 +12,7 @@ module Rubik
     # the entire line is the `data`. Incomplete events are held in the
     # internal buffer until the next feed.
     class SSEParser
-      SSE_EVENT_SEP = /\r\n\r\n|\n\n|\r\n\n|\n\r\n|\r\r/
+      SSE_EVENT_SEP = /\r\n\r\n|\r\n\n|\n\r\n|\r\n\r|\n\n|\n\r|\r\r/
       SSE_EVENT_SEP_BIN = Regexp.new(SSE_EVENT_SEP.source.b, Regexp::NOENCODING)
       SSE_TERMINATOR = "\n\n"
       NDJSON_TERMINATOR = "\n"
@@ -38,6 +38,11 @@ module Rubik
       # byteslicing a keepalive stream can leave a partial line that would
       # otherwise look like a plain body.
       RAW_HEAD_BYTES = 4096
+
+      # Matches any line that is neither blank nor an SSE comment (`: ...`).
+      # Checked on @buffer only after it crosses MAX_RAW_BODY_BYTES so
+      # keepalive-only streams without blank lines stay capped cleanly.
+      NON_COMMENT_LINE_BIN = Regexp.new('(?:\A|[\r\n])[ \t]*(?![:\r\n])[^\r\n]'.b, Regexp::NOENCODING)
 
       def initialize(terminator: SSE_TERMINATOR)
         @terminator = terminator
@@ -65,7 +70,9 @@ module Rubik
           cap = plain_body?(@raw_body_head) ? MAX_PLAIN_BODY_BYTES : MAX_RAW_BODY_BYTES
           @raw_body = @raw_body.byteslice(-cap, cap) if @raw_body.bytesize > cap
         end
-        drain_complete_events(final: false)
+        events = drain_complete_events(final: false)
+        cap_buffer!
+        events
       end
 
       # Flush any trailing event (no trailing terminator) and reset.
@@ -134,6 +141,24 @@ module Rubik
           end
         end
         events
+      end
+
+      # Issue #1124: bound @buffer so keepalive-only streams without blank
+      # lines (e.g. `: ping\n`) or runaway unterminated payloads cannot grow
+      # memory without bound. Keepalive-only buffers cap at MAX_RAW_BODY_BYTES
+      # (trimmed to a line boundary so partial comments do not masquerade as
+      # content); buffers carrying event/data/plain lines cap at
+      # MAX_PLAIN_BODY_BYTES so genuine large tool-call payloads still parse.
+      def cap_buffer!
+        return if @buffer.bytesize <= MAX_RAW_BODY_BYTES
+
+        if @sse_mode && !@buffer.match?(NON_COMMENT_LINE_BIN)
+          @buffer = @buffer.byteslice(-MAX_RAW_BODY_BYTES, MAX_RAW_BODY_BYTES)
+          nl = @buffer.index("\n".b) || @buffer.index("\r".b)
+          @buffer = nl ? (@buffer.byteslice((nl + 1)..-1) || String.new(encoding: Encoding::ASCII_8BIT)) : String.new(encoding: Encoding::ASCII_8BIT)
+        elsif @buffer.bytesize > MAX_PLAIN_BODY_BYTES
+          @buffer = @buffer.byteslice(-MAX_PLAIN_BODY_BYTES, MAX_PLAIN_BODY_BYTES)
+        end
       end
 
       # True when the raw body holds at least one line that is neither blank

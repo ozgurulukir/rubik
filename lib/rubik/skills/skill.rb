@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "../platform"
+
 module Rubik
   module Skills
     # Immutable metadata record for one discovered skill (agentskills.io).
@@ -22,7 +24,13 @@ module Rubik
       def auxiliary_files
         AUXILIARY_DIRS.filter_map do |sub|
           target = File.join(root, sub)
-          [sub, Dir.children(target).sort] if Dir.exist?(target)
+          next unless File.exist?(target) && !File.lstat(target).symlink? && File.directory?(target)
+          next unless Rubik::Platform.resolved_path_under?(target, root)
+
+          entries = Dir.children(target).sort.reject do |entry|
+            File.lstat(File.join(target, entry)).symlink?
+          end
+          [sub, entries]
         end.to_h
       rescue StandardError => e
         Rubik::Platform.debug_warn("Failed to list auxiliary files for '#{name}': #{e.message}")

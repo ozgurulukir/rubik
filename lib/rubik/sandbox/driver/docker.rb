@@ -30,6 +30,7 @@ module Rubik
 
           image = @options[:image] || DEFAULT_IMAGE
           workspace = File.expand_path(chdir)
+          workspace_mode = workspace_mount_mode(workspace)
           container_name = "rubik-box-#{SecureRandom.hex(6)}"
 
           docker_args = [
@@ -37,7 +38,7 @@ module Rubik
             "--name", container_name,
             *CONTAINER_HARDENING_FLAGS,
             "-w", "/workspace",
-            "-v", "#{workspace}:/workspace:rw",
+            "-v", "#{workspace}:/workspace:#{workspace_mode}",
             *allowed_dir_mounts,
             "--memory", "#{memory_limit_mb}m",
             "--cpus", cpus.to_s,

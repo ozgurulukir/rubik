@@ -238,6 +238,57 @@ class TestRedactor < Minitest::Test
     assert_equal "password=***MASKED*** \xDE\xAD\xBE\xEF".b, result
   end
 
+  def test_redacts_bare_jwts
+    jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkFsaWNlIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
+    assert_equal "***MASKED***", Rubik::Security::Redactor.redact(jwt)
+    assert_equal "token=***MASKED***", Rubik::Security::Redactor.redact("token=#{jwt}")
+    assert_match Rubik::Security::Redactor::QUICK_CHECK_REGEX, jwt
+  end
+
+  def test_redacts_unterminated_private_key_blocks
+    truncated = "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQ"
+    assert_equal "***MASKED***", Rubik::Security::Redactor.redact(truncated)
+    assert_equal "prefix\n***MASKED***", Rubik::Security::Redactor.redact("prefix\n#{truncated}")
+  end
+
+  def test_redacts_multiword_unquoted_colon_assignments_without_leaking_next_line
+    assert_equal "password: ***MASKED***", Rubik::Security::Redactor.redact("password: my secret phrase")
+    assert_equal "password: ***MASKED***\nusername: alice",
+                 Rubik::Security::Redactor.redact("password: my secret phrase\nusername: alice")
+    assert_equal "note: see password: ***MASKED***",
+                 Rubik::Security::Redactor.redact("note: see password: my secret phrase")
+    assert_equal "password:\nusername: alice",
+                 Rubik::Security::Redactor.redact("password:\nusername: alice")
+    assert_equal "passphrase: ***MASKED***",
+                 Rubik::Security::Redactor.redact("passphrase: correct horse battery staple")
+  end
+
+  def test_redacts_url_passwords_containing_at_signs
+    url = "postgres://user:p@ssw0rd@db.example.com:5432/app"
+    assert_equal "postgres://user:***MASKED***@db.example.com:5432/app",
+                 Rubik::Security::Redactor.redact(url)
+    redis_url = "redis://:p@ss:1@cache.internal:6379/0"
+    assert_equal "redis://:***MASKED***@cache.internal:6379/0",
+                 Rubik::Security::Redactor.redact(redis_url)
+    # Must not treat @ in URL path as a credential
+    assert_equal "https://example.com:8080/users/@alice",
+                 Rubik::Security::Redactor.redact("https://example.com:8080/users/@alice")
+  end
+
+  def test_redacts_extended_secret_words_without_false_positives
+    assert_equal "passphrase: ***MASKED***", Rubik::Security::Redactor.redact("passphrase: hunter2secret")
+    assert_equal "pass=***MASKED***", Rubik::Security::Redactor.redact("pass=hunter2")
+    assert_equal "db_pass: ***MASKED***", Rubik::Security::Redactor.redact("db_pass: hunter2")
+    assert_equal "pwd=***MASKED***", Rubik::Security::Redactor.redact("pwd=hunter2")
+    assert_equal "mnemonic: ***MASKED***", Rubik::Security::Redactor.redact("mnemonic: alpha beta gamma")
+    assert_equal "seed: ***MASKED***", Rubik::Security::Redactor.redact("seed: word1 word2 word3")
+
+    assert_equal "bypass: true", Rubik::Security::Redactor.redact("bypass: true")
+    assert_equal "passed: 12", Rubik::Security::Redactor.redact("passed: 12")
+    assert_equal "passport=abc", Rubik::Security::Redactor.redact("passport=abc")
+    assert_equal "author: ozgur", Rubik::Security::Redactor.redact("author: ozgur")
+  end
+
   def test_redact_does_not_mutate_caller_binary_string
     input = "plain stdout \xDE\xAD".b
     result = Rubik::Security::Redactor.redact(input)
