@@ -8,6 +8,7 @@ require "time"
 require_relative "../platform"
 require_relative "../log"
 require_relative "../runtime/manifest_store"
+require_relative "../security/workspace_trust_store"
 require_relative "install_transaction"
 require_relative "package_inventory"
 
@@ -22,13 +23,8 @@ module Rubik
         ensure_directories
       end
 
-      def project_plugins_dir
-        File.join(@root_dir, ".rubik", "plugins")
-      end
-
-      def global_plugins_dir
-        File.join(@home_dir, ".rubik", "plugins")
-      end
+      def project_plugins_dir = File.join(@root_dir, ".rubik", "plugins")
+      def global_plugins_dir = File.join(@home_dir, ".rubik", "plugins")
 
       def ensure_directories
         [project_plugins_dir, global_plugins_dir].each do |dir|
@@ -45,24 +41,23 @@ module Rubik
         @manifest_store ||= Runtime::ManifestStore.new
       end
 
-      def manifest_path(dir)
-        manifest_store.manifest_path(dir)
-      end
-
-      def load_manifest(dir)
-        manifest_store.load_manifest(dir)
-      end
-
-      def save_manifest(dir, manifest)
-        manifest_store.save_manifest(dir, manifest)
-      end
+      def manifest_path(dir) = manifest_store.manifest_path(dir)
+      def load_manifest(dir) = manifest_store.load_manifest(dir)
+      def save_manifest(dir, manifest) = manifest_store.save_manifest(dir, manifest)
 
       def record_hash(path, scope: :project)
         dir = scope.to_sym == :global ? global_plugins_dir : project_plugins_dir
         manifest_store.record_hash(dir, File.basename(path), PackageInventory.file_hash(path), scope: scope)
       end
 
+      def project_plugins_trusted? = Rubik::Security::WorkspaceTrustStore.trusted?(@root_dir)
+
       def verify_integrity(path, scope: :project, content: nil)
+        if scope.to_sym == :project && !project_plugins_trusted?
+          Rubik::Log.warn(:plugin, "[SECURITY] Refusing project plugin '#{File.basename(path)}': workspace '#{@root_dir}' is not trusted.")
+          return :rejected
+        end
+
         return :trusted if manifest_store.trust_mode?
 
         dir = scope.to_sym == :global ? global_plugins_dir : project_plugins_dir

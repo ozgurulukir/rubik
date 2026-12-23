@@ -31,6 +31,10 @@ module Rubik
       # inflate a message several-fold, so a per-message cap alone is not
       # enough (issue #771).
       MAX_DIAGNOSTICS_SECTION_CHARS = 24_000
+      # Aggregate ceiling for the whole <skills> index block so a large set of
+      # skills or verbose descriptions cannot crowd out the rest of the system
+      # prompt (issue #1135).
+      MAX_SKILLS_SECTION_CHARS = 12_000
 
       def self.find_protocol_files(root_dir = Dir.pwd)
         Rubik::Context::RepoContextReader.new(root_dir: root_dir).find_protocol_files
@@ -191,19 +195,37 @@ module Rubik
 
       # Level-1 progressive disclosure (agentskills.io): name + description
       # (+ scope) only; the `skill` tool fetches the full SKILL.md on demand.
-      def self.build_skills_xml(skills_index = nil)
+      def self.build_skills_xml(skills_index = nil, max_chars: MAX_SKILLS_SECTION_CHARS)
         return "" if skills_index.nil? || skills_index.empty?
 
         esc = Rubik::Platform.method(:xml_escape)
-        tags = skills_index.sort_by { |s| s[:name].to_s }.map do |s|
-          "  <skill name=\"#{esc.call(s[:name])}\" scope=\"#{esc.call(s[:scope].to_s)}\">#{esc.call(s[:description])}</skill>"
-        end.join("\n")
-        <<~XML.strip
-          <skills count="#{skills_index.size}">
-          #{Doctrine.skills_preamble}
-          #{tags}
-          </skills>
-        XML
+        sorted = skills_index.sort_by { |s| s[:name].to_s }
+        header = "<skills count=\"#{sorted.size}\">\n#{Doctrine.skills_preamble}\n"
+        footer = "\n</skills>"
+        notice_reserve = 96
+        budget = max_chars - header.length - footer.length
+
+        tags = []
+        used = 0
+        omitted = 0
+
+        sorted.each_with_index do |s, idx|
+          tag = "  <skill name=\"#{esc.call(s[:name])}\" scope=\"#{esc.call(s[:scope].to_s)}\">#{esc.call(s[:description])}</skill>"
+          cost = tag.length + (tags.empty? ? 0 : 1)
+          remaining_after = sorted.size - idx - 1
+          needed = cost + (remaining_after.positive? ? notice_reserve : 0)
+
+          if used + needed > budget
+            omitted = sorted.size - idx
+            break
+          end
+
+          tags << tag
+          used += cost
+        end
+
+        tags << "  <truncated omitted=\"#{omitted}\">#{omitted} more skill(s) omitted (prompt budget).</truncated>" if omitted.positive?
+        "#{header}#{tags.join("\n")}#{footer}"
       end
 
       def self.build_subagents_xml(type_registry = nil, active_tools: nil)
