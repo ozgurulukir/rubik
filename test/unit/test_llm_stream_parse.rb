@@ -148,6 +148,39 @@ class TestLLMStreamParse < Minitest::Test
     assert_equal "", chunk.tool_use_delta.first["arguments_delta"]
   end
 
+  # Issue #1123: array delta content projects to plain text instead of Ruby inspect.
+  def test_openai_array_delta_content_projects_to_plain_text
+    data = JSON.dump("choices" => [{
+                       "delta" => {
+                         "content" => [
+                           { "type" => "text", "text" => "Hello" },
+                           { "type" => "text", "text" => "world" }
+                         ]
+                       }
+                     }])
+    chunk = Rubik::LLM::OpenAIFormatter.parse_stream_event(type: "message", data: data)
+    assert_equal "Hello\nworld", chunk.text_delta
+  end
+
+  # Issue #1123: indexless tool calls enumerate sequentially so they do not collide on slot 0.
+  def test_openai_indexless_tool_calls_do_not_collide
+    data = JSON.dump("choices" => [{
+                       "delta" => {
+                         "tool_calls" => [
+                           { "id" => "call_a", "function" => { "name" => "read_a", "arguments" => '{"a":1}' } },
+                           { "id" => "call_b", "function" => { "name" => "read_b", "arguments" => '{"b":2}' } }
+                         ]
+                       }
+                     }])
+    chunk = Rubik::LLM::OpenAIFormatter.parse_stream_event(type: "message", data: data)
+    assert_equal([0, 1], chunk.tool_use_delta.map { |d| d["index"] })
+
+    res = Rubik::LLM::ChunkAssembler.build([chunk])
+    assert_equal 2, res.tool_calls.size
+    assert_equal({ "id" => "call_a", "tool" => "read_a", "args" => { "a" => 1 } }, res.tool_calls[0])
+    assert_equal({ "id" => "call_b", "tool" => "read_b", "args" => { "b" => 2 } }, res.tool_calls[1])
+  end
+
   def test_openai_malformed_json_returns_nil
     chunk = Rubik::LLM::OpenAIFormatter.parse_stream_event(type: "message", data: "{not json")
     assert_nil chunk
@@ -266,6 +299,28 @@ class TestLLMStreamParse < Minitest::Test
       Rubik::LLM::AnthropicFormatter.parse_stream_event(type: "error", data: JSON.dump("error" => "boom"))
     end
     assert_includes error.message, "boom"
+  end
+
+  # Issue #1122: data-only SSE gateways send event type "message" and carry
+  # the real Anthropic event kind in JSON parsed["type"].
+  def test_anthropic_data_only_sse_events_dispatch_on_parsed_type
+    text_chunk = Rubik::LLM::AnthropicFormatter.parse_stream_event(
+      type: "message",
+      data: JSON.dump("type" => "content_block_delta", "index" => 0,
+                      "delta" => { "type" => "text_delta", "text" => "hello" })
+    )
+    assert_equal "hello", text_chunk.text_delta
+
+    assert_nil Rubik::LLM::AnthropicFormatter.parse_stream_event(
+      type: "message", data: JSON.dump("type" => "ping")
+    )
+
+    err = assert_raises(Rubik::LLM::ClientError) do
+      Rubik::LLM::AnthropicFormatter.parse_stream_event(
+        type: "message", data: JSON.dump("type" => "error", "error" => { "message" => "overloaded" })
+      )
+    end
+    assert_includes err.message, "overloaded"
   end
 
   # ---------- OllamaFormatter (NDJSON) ----------

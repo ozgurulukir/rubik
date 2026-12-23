@@ -193,6 +193,33 @@ class TestLLMFailover < Minitest::Test
     assert_equal "gpt-5", opts[:model], "per-attempt dup must leave the caller's opts untouched"
   end
 
+  # Issue #1125: fallback attempts must not inherit primary endpoint, key,
+  # capabilities, or headers (symbol or string keys).
+  def test_fallback_attempt_drops_primary_credentials_and_endpoint
+    decorator, primary, fallback, = build(:transient)
+    opts = {
+      endpoint: "https://primary.example/v1",
+      "endpoint" => "https://primary-str.example/v1",
+      api_key: "sk-primary-secret",
+      "api_key" => "sk-primary-str-secret",
+      capabilities: :primary_caps,
+      "capabilities" => :primary_str_caps,
+      headers: { "Authorization" => "Bearer sk-primary-secret" },
+      "headers" => { "x-api-key" => "sk-primary-str-secret" },
+      temperature: 0.2
+    }
+    decorator.complete([{ role: "user", content: "hi" }], opts)
+
+    assert_equal "https://primary.example/v1", primary.received_opts.first[:endpoint]
+    fallback_opts = fallback.received_opts.first
+    [:endpoint, :api_key, :capabilities, :headers].each do |key|
+      refute fallback_opts.key?(key), "primary #{key.inspect} must not leak into fallback"
+      refute fallback_opts.key?(key.to_s), "primary #{key.to_s.inspect} must not leak into fallback"
+    end
+    assert_equal 0.2, fallback_opts[:temperature]
+    assert_equal "sk-primary-secret", opts[:api_key], "caller opts must remain untouched"
+  end
+
   # Issue #1008: the primary's :max_completion_tokens is re-expressed under
   # the target provider's declared wire name, for every supported spelling.
   def test_fallback_normalizes_output_limit_to_target_token_param

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "json"
+require_relative "../security/redactor"
 
 module Rubik
   module LLM
@@ -53,8 +54,9 @@ module Rubik
               Rubik::Log.warn(:llm, "suspected-second-call callback failed: #{e.message}") if defined?(Rubik::Log)
             end
           elsif defined?(Rubik::Log)
+            redacted = Rubik::Security::Redactor.redact(fragment.to_s)
             Rubik::Log.warn(:llm, "suspected second tool call merged at same stream index (tool=#{tool}); " \
-                                  "arguments fragment: #{fragment.to_s[0, 200]}")
+                                  "arguments fragment: #{redacted[0, 200]}")
           end
         end
 

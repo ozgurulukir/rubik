@@ -138,6 +138,32 @@ class TestChunkAssembler < Minitest::Test
     assert_empty events
   end
 
+  # Issue #1125: default warn log redacts secrets before truncating at 200 chars.
+  def test_suspected_second_call_log_redacts_secrets_before_truncating
+    secret = "sk-ant-secretvalue1234567890abcdefghij"
+    padding = "x" * 165
+    chunks = [
+      Rubik::LLM::Chunk.new(tool_use_delta: { "index" => 0, "id" => "a1", "name" => "read_file", "arguments_delta" => '{"a":1}' }),
+      Rubik::LLM::Chunk.new(
+        tool_use_delta: {
+          "index" => 0, "id" => "b2", "name" => "write_file",
+          "arguments_delta" => "{\"note\":\"#{padding}\",\"api_key\":\"#{secret}\"}"
+        }
+      )
+    ]
+
+    warnings = []
+    Rubik::Log.stub(:warn, ->(channel, msg) { warnings << [channel, msg] }) do
+      Rubik::LLM::ChunkAssembler.build(chunks)
+    end
+
+    assert_equal 1, warnings.size
+    msg = warnings.first.last
+    refute_includes msg, "sk-ant-"
+    refute_includes msg, "secretvalue"
+    assert_includes msg, "***MASKED***"
+  end
+
   # Issue #878 edge: BaseProvider#complete, predicate'i Assembler'a taşır.
   # Adsız/generic provider dönen id'yi birleştirir (1 call); adı "internlm"
   # ya da "lmdeploy" olan provider aynı index'i yeni call sayıp böler (2 call).
