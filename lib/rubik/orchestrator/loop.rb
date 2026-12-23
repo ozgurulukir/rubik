@@ -310,15 +310,11 @@ module Rubik
           graph = Rubik::Coeffects.get(@runtime_manager&.context, Rubik::Coeffects::AST_GRAPH)
           if graph
             status = graph.respond_to?(:warmup_status) ? graph.warmup_status : nil
-            syms = graph.respond_to?(:symbols) ? graph.symbols : nil
-            size = syms.respond_to?(:size) ? syms.size : nil
-            ast_fp = if status.is_a?(Hash)
-                       [status[:state] || status["state"], size, status[:indexed] || status["indexed"], status[:total] || status["total"]]
-                     else
-                       [nil, size, nil, nil]
-                     end
+            state = status.is_a?(Hash) ? (status[:state] || status["state"]) : nil
+            ast_fp = state ? state.to_s : "present"
           end
-        rescue StandardError
+        rescue StandardError => e
+          Rubik::Log.warn(:orchestrator, "AST status fingerprint failed (#{e.class}: #{e.message}); treating AST state as unchanged")
           ast_fp = nil
         end
         [tools, skills, subagents, dirty, lsp_diags, ast_fp].hash

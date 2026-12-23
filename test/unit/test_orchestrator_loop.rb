@@ -334,6 +334,33 @@ class TestOrchestratorLoop < Minitest::Test
     assert_includes system_prompt, "custom_dynamic_tool"
   end
 
+  def test_prompt_fingerprint_ignores_ast_count_changes_but_tracks_state_transitions
+    fake_graph = Object.new
+    fake_graph.define_singleton_method(:warmup_status) { @warmup_status }
+    fake_graph.define_singleton_method(:symbols) { @symbols }
+    fake_graph.instance_variable_set(:@warmup_status, { state: :warming, indexed: 1, total: 5 })
+    fake_graph.instance_variable_set(:@symbols, [:a])
+
+    ctx = Rubik::Runtime::Context.new
+    ctx.provide(Rubik::Coeffects::AST_GRAPH, fake_graph)
+    runtime_manager = Struct.new(:context).new(ctx)
+    mock_shell = Struct.new(:buffer_manager, :snapshot_store, :context_index, :lsp_manager, :config, :runtime_manager, :commands).new(
+      @buffer_manager, nil, nil, nil, {}, runtime_manager, nil
+    )
+    loop_inst = create_loop(shell: mock_shell)
+
+    warming_fp = loop_inst.send(:prompt_state_fingerprint)
+
+    fake_graph.instance_variable_set(:@warmup_status, { state: :warming, indexed: 4, total: 9 })
+    fake_graph.instance_variable_set(:@symbols, [:a, :b, :c])
+    assert_equal warming_fp, loop_inst.send(:prompt_state_fingerprint),
+                 "AST count changes during warmup must not bust the prompt fingerprint"
+
+    fake_graph.instance_variable_set(:@warmup_status, { state: :ready, indexed: 4, total: 9 })
+    refute_equal warming_fp, loop_inst.send(:prompt_state_fingerprint),
+                 "a warming-to-ready transition must change the prompt fingerprint"
+  end
+
   # --- Batch Error Recovery & Context Compaction ---
 
   def test_execute_batch_request_recovers_on_context_overflow_exception

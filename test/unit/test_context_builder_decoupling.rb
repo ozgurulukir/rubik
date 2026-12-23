@@ -181,6 +181,24 @@ class TestContextBuilderDecoupling < Minitest::Test
     refute_includes prompt, "<ast_status"
   end
 
+  def test_ast_status_drops_negative_and_float_counts
+    graph = Object.new
+    graph.define_singleton_method(:symbols) { [:a] }
+    graph.define_singleton_method(:warmup_status) { { state: :warming, indexed: -3, total: 2.5 } }
+
+    services = Rubik::Prompt::Services.new(ast_graph: graph)
+    prompt = Rubik::Prompt::ContextBuilder.build_system_context(services: services)
+    assert_includes prompt, "<ast_status state=\"warming\" symbols=\"1\""
+    refute_includes prompt, "indexed="
+    refute_includes prompt, "total="
+
+    weird_symbols = Object.new
+    weird_symbols.define_singleton_method(:size) { -3 }
+    graph.define_singleton_method(:symbols) { weird_symbols }
+    prompt = Rubik::Prompt::ContextBuilder.build_system_context(services: services)
+    assert_includes prompt, "symbols=\"0\""
+  end
+
   def test_reader_less_shell_degrades_to_omitted_lsp_section
     shell = Object.new
     shell.define_singleton_method(:config) { {} }

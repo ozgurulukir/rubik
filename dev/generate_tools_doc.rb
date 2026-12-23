@@ -87,7 +87,7 @@ lines.each do |line|
   if (m = line.match(/\A#### `([a-z0-9_]+)`/))
     current_section = m[1]
     detail_sections[current_section] = []
-  elsif line.start_with?("### ")
+  elsif line.match?(/\A\#{2,3} /)
     current_section = nil
   elsif current_section && (m = line.match(/\A  - `([a-z0-9_]+)` \*\(([^)]*)\)/))
     detail_sections[current_section] << [m[1], m[2]]

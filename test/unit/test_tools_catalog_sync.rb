@@ -104,7 +104,7 @@ class TestToolsCatalogSync < Minitest::Test
       if (m = line.match(/\A#### `([a-z0-9_]+)`/))
         current = m[1]
         sections[current] = []
-      elsif line.start_with?("### ")
+      elsif line.match?(/\A\#{2,3} /)
         current = nil
       elsif current && (m = line.match(/\A  - `([a-z0-9_]+)` \*\(([^)]*)\)/))
         sections[current] << [m[1], m[2]]

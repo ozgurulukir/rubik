@@ -342,6 +342,7 @@ module Rubik
 
         symbols = ast_graph.respond_to?(:symbols) ? ast_graph.symbols : nil
         count = symbols.respond_to?(:size) ? symbols.size : 0
+        count = 0 unless count.is_a?(Integer) && count >= 0
         status = ast_graph.respond_to?(:warmup_status) ? ast_graph.warmup_status : nil
         state_value = nil
         indexed = nil
@@ -354,8 +355,8 @@ module Rubik
         state = ["ready", "warming", "failed"].include?(state_value.to_s) ? state_value.to_s : "ready"
         esc = Rubik::Platform.method(:xml_escape)
         attrs = ["state=\"#{esc.call(state)}\"", "symbols=\"#{esc.call(count.to_s)}\""]
-        attrs << "indexed=\"#{esc.call(indexed.to_s)}\"" if indexed.is_a?(Numeric)
-        attrs << "total=\"#{esc.call(total.to_s)}\"" if total.is_a?(Numeric)
+        attrs << "indexed=\"#{esc.call(indexed.to_s)}\"" if indexed.is_a?(Integer) && indexed >= 0
+        attrs << "total=\"#{esc.call(total.to_s)}\"" if total.is_a?(Integer) && total >= 0
         "<ast_status #{attrs.join(' ')} />"
       rescue StandardError => e
         Rubik::Log.warn(:context, "build_ast_status_xml failed: #{e.class}: #{e.message}")
