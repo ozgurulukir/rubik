@@ -218,6 +218,24 @@ class TestDiagnosticCollector < Minitest::Test
     remove_temp_dir(ext) if ext
   end
 
+  def test_external_root_snippet_falls_back_when_buffer_manager_lacks_the_grant
+    primary = Dir.mktmpdir("rubik_diag_primary_buf")
+    ext = Dir.mktmpdir("rubik_diag_ext_buf")
+    ext_file = File.join(ext, "scratch.rb")
+    File.binwrite(ext_file, "line1 = 1\nbad_call()\nline3 = 3\n")
+
+    collector = Rubik::Diagnostics::Collector.new(root_dir: primary, allowed_external_dirs: [ext])
+    entry = collector.add_lsp_diagnostics(ext_file, [lsp_item(1, "undefined method bad_call")]).first
+    buffer_manager = Rubik::Buffer::Manager.new(root_dir: primary)
+
+    snippet = entry.format_prompt_snippet(nil, primary, buffer_manager)
+    assert_includes snippet, "<diagnostic_snippet>"
+    assert_includes snippet, "=> 2: bad_call()"
+  ensure
+    remove_temp_dir(primary) if primary
+    remove_temp_dir(ext) if ext
+  end
+
   def test_same_relative_filename_in_primary_and_external_root_do_not_collide
     primary = Dir.mktmpdir("rubik_diag_primary_dup")
     ext = Dir.mktmpdir("rubik_diag_ext_dup")

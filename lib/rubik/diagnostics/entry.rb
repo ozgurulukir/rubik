@@ -42,12 +42,18 @@ module Rubik
 
         effective_root = @source_root || root_dir
         source_path = confined_source_path(effective_root)
-        file_content_str = if buffer_manager && @file && source_path
-                             buffer_manager.read(@source_root ? source_path : @file)
-                           elsif source_path && Rubik::Platform.resolved_path_under?(source_path, effective_root) &&
-                                 File.file?(source_path) && File.size(source_path) <= MAX_SNIPPET_BYTES
-                             File.read(source_path)
-                           end
+        file_content_str = begin
+          buffer_manager.read(@source_root ? source_path : @file) if buffer_manager && @file && source_path
+        rescue Rubik::Buffer::InvalidPathError
+          # An external source_root may be authorized for diagnostics but not
+          # granted to this buffer manager; fall back to the guarded disk read.
+          nil
+        end
+        file_content_str ||= if source_path &&
+                                Rubik::Platform.resolved_path_under?(source_path, effective_root) &&
+                                File.file?(source_path) && File.size(source_path) <= MAX_SNIPPET_BYTES
+                               File.read(source_path)
+                             end
 
         if file_content_str && @line
           file_lines = file_content_str.to_s[0, MAX_SNIPPET_BYTES].lines
