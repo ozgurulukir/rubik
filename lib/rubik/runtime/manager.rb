@@ -66,15 +66,10 @@ module Rubik
           @retry_gate.clear(fiber.name) # explicit re-registration resets the retry budget
           old
         end
-        # Dispose OUTSIDE the monitor: inverses may re-enter the manager (§3.2).
-        if previous && !previous.equal?(fiber)
-          begin
-            previous.dispose!
-          rescue StandardError => e
-            Rubik::Log.warn(:runtime, "replaced fiber '#{previous.name}' dispose failed: #{e.class}: #{e.message}")
-          end
-        end
+        deferred_signal = dispose_replaced_fiber(previous, fiber)
         reconcile_fiber(fiber)
+        raise deferred_signal if deferred_signal
+
         fiber
       end
 
@@ -101,7 +96,11 @@ module Rubik
       # reactivated on-demand.
       def unprovide(service_name)
         key = service_name.to_s.downcase
-        @monitor.synchronize { @context.unprovide(key) }
+        @monitor.synchronize do
+          return if @disposed || @disposing
+
+          @context.unprovide(key)
+        end
         reconcile_all(changed_service: key)
         nil # idempotent no-op returns nil (unprovide has no meaningful return)
       end
@@ -162,10 +161,8 @@ module Rubik
         end
         dmesg&.log(:runtime, :err, msg) if dmesg.respond_to?(:log)
 
-        err = StandardError.new(msg)
-        @monitor.synchronize do
-          cycle_fibers.each { |cf| cf.mark_failed!(err) if cf.respond_to?(:mark_failed!) }
-        end
+        deferred_signal = mark_cycled_fibers_failed(cycle_fibers, StandardError.new(msg))
+        raise deferred_signal if deferred_signal
       end
 
       def reconcile_fiber(fiber, changed_service: nil)

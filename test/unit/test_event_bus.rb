@@ -60,6 +60,21 @@ class TestEventBus < Minitest::Test
   ensure
     bus&.stop
   end
+
+  def test_emit_skips_drain_when_post_returns_false
+    drain_called = false
+    fake_dispatcher = Object.new
+    fake_dispatcher.define_singleton_method(:post) { |*_args, **_kwargs| false }
+    fake_dispatcher.define_singleton_method(:sync_drain) do |_timeout|
+      drain_called = true
+      true
+    end
+    fake_dispatcher.define_singleton_method(:stop) { |_timeout = 2.0| true }
+
+    bus = Rubik::EventBus.new(dispatcher: fake_dispatcher)
+    refute bus.emit(:after_stop, value: 1)
+    refute drain_called, "emit must not call drain! when post returns false"
+  end
 end
 
 # The default logger kwarg must route through Rubik::Log (level filter +
