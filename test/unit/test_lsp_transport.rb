@@ -262,4 +262,42 @@ class TestLSPTransport < Minitest::Test
     assert_match(/mid-body/, @transport.instance_variable_get(:@reader_failure))
     refute @transport.alive?
   end
+
+  def test_slow_continuous_body_read_resets_inactivity_deadline
+    @transport.instance_variable_set(:@running, true)
+    @transport.instance_variable_get(:@pending_requests)[42] = 0.0
+    body = JSON.dump(jsonrpc: "2.0", id: 42, result: { "streamed" => true, "pad" => "x" * 16 })
+    chunks = body.scan(/.{1,16}/m)
+
+    @transport.stub(:body_read_timeout, 0.15) do
+      @transport.start_reader_thread
+      writer = Thread.new do
+        @from_server_w.write("Content-Length: #{body.bytesize}\r\n\r\n")
+        @from_server_w.flush
+        chunks.each do |chunk|
+          sleep 0.05
+          @from_server_w.write(chunk)
+          @from_server_w.flush
+        end
+      end
+
+      msg = @transport.wait_for_response(42, timeout: 2)
+      writer.join
+      assert_equal({ "streamed" => true, "pad" => "x" * 16 }, msg)
+    end
+  end
+
+  def test_content_length_with_garbage_suffix_fails_reader
+    assert_reader_failed_for_frame(
+      "Content-Length: 10abc\r\n\r\n0123456789",
+      /invalid Content-Length: "10abc"/
+    )
+  end
+
+  def test_duplicate_content_length_header_fails_reader
+    assert_reader_failed_for_frame(
+      "Content-Length: 5\r\nContent-Length: 5\r\n\r\nhello",
+      /duplicate Content-Length header/
+    )
+  end
 end
