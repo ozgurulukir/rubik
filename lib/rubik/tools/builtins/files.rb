@@ -43,8 +43,7 @@ module Rubik
 
       def execute(args = {})
         path = param(args, :path, type: :stripped_string)
-        # rubik:// sevk tek yerde: UriResolver (bilinmeyen şema/gramer reddi
-        # nil döndürür ve buffer düzlemine düşer — bugünkü düşüş sözleşmesi).
+        # rubik:// dispatch lives solely in UriResolver (unknown scheme/grammar returns nil and falls through to buffer).
         virt = UriResolver.resolve(path, ctx: @runtime_context, buffer_manager: @buffer_manager)
         return virt unless virt.nil?
 
@@ -65,15 +64,22 @@ module Rubik
 
         offset = param(args, :offset, type: :integer)
         limit = param(args, :limit, type: :integer)
-        lines = content.lines
-        return "[empty file (0 lines)]" if lines.empty?
+        return "[empty file (0 lines)]" if content.empty?
 
         start_idx = [offset, 1].max - 1
-        slice = limit.positive? ? (lines[start_idx, limit] || []) : (lines[start_idx..] || [])
-        return ToolOutput.error("No content at offset #{offset} (file has #{lines.length} lines).") if slice.empty?
+        end_idx = limit.positive? ? start_idx + limit : nil
+        slice = []
+        total = 0
+        content.each_line do |line|
+          slice << line if total >= start_idx && (end_idx.nil? || total < end_idx)
+          total += 1
+        end
+        return ToolOutput.error("No content at offset #{offset} (file has #{total} lines).") if slice.empty?
 
         numbered = slice.each_with_index.map { |line, idx| "#{start_idx + idx + 1}: #{line}" }.join
-        offset > 1 || limit.positive? ? "[lines #{start_idx + 1}-#{start_idx + slice.length} of #{lines.length} total]\n#{numbered}" : numbered
+        offset > 1 || limit.positive? ? "[lines #{start_idx + 1}-#{start_idx + slice.length} of #{total} total]\n#{numbered}" : numbered
+      rescue Rubik::Buffer::FileTooLargeError => e
+        ToolOutput.error("Error: #{e.message}")
       rescue Errno::EACCES => e
         ToolOutput.error(DiagnosticReporter.render_permission_denied(path, operation: "read", reason: e.message))
       rescue SystemCallError, ArgumentError => e
@@ -118,17 +124,15 @@ module Rubik
         return ToolOutput.error("Error: `content` exceeds the #{MAX_CONTENT_BYTES}-byte limit.") if content.bytesize > MAX_CONTENT_BYTES
         return ToolOutput.error(BaseTool.invalid_path_error(path)) unless Rubik::Buffer::PathValidator.valid?(path)
 
-        # Containment is delegated to Buffer::Manager#sanitize_path — the single
-        # write contract (additional roots, --rw grants, symlinks; issue #721).
+        # Containment delegated to Buffer::Manager#sanitize_path (additional roots, --rw grants, symlinks; issue #721).
 
-        # NB: reset_baseline defaults to false on purpose. The buffer only
-        # replaces the tracked baseline for files that have no baseline yet
-        # (new files). Passing reset_baseline: true here would overwrite the
-        # original baseline of an ALREADY-loaded file, defeating undo and
-        # conflict restoration — the buffer could never restore the file's
-        # true original state after a full overwrite.
+        # reset_baseline defaults to false: only files with no baseline yet (new
+        # files) get their baseline replaced. Passing true would overwrite the
+        # original baseline of loaded files, defeating undo and conflict restore.
         @buffer_manager.write(path, content)
         "Successfully wrote to in-memory buffer: #{path}"
+      rescue Rubik::Buffer::FileTooLargeError => e
+        ToolOutput.error("Error: #{e.message}")
       rescue Errno::EACCES => e
         ToolOutput.error(DiagnosticReporter.render_permission_denied(path, operation: "write", reason: e.message))
       rescue SystemCallError => e
@@ -182,17 +186,13 @@ module Rubik
         filter, error = BaseTool.normalize_path_filter(path_filter, @root_dir, additional_roots: BaseTool.additional_traversal_roots(idx))
         return ToolOutput.error(BaseTool.traversal_blocked_message(path_filter, @root_dir, idx)) if error
 
-        # Tools never scan: an empty index answers honestly instead of
-        # triggering a synchronous full_scan inside the tool call.
+        # Tools never scan: an empty index answers honestly instead of full_scan.
         return ToolOutput.error(INDEX_NOT_READY_MESSAGE) if idx.files.empty?
 
         files = idx.files
-        # A no-match/ignored verdict from a PARTIAL index is the dangerous
-        # case — the file may exist but the aborted walk never saw it — so
-        # every answer below carries the disclosure.
+        # A no-match from a PARTIAL index is dangerous: the file may exist but the aborted walk never saw it.
         partial_note = IndexMessages.note_for(idx)
-        # Path-filtered list drives the B9 explanation: an extension miss in
-        # an INDEXED directory must read "no such files here", not "ignored".
+        # Path-filtered list drives B9: an extension miss in an indexed dir is "no such files", not "ignored".
         path_filtered = filter.empty? ? files.keys : files.keys.select { |f| f == filter || f.start_with?("#{filter}/") }
         file_list = ext_filter && !ext_filter.empty? ? path_filtered.select { |f| f.end_with?(ext_filter) } : path_filtered
 
@@ -214,10 +214,8 @@ module Rubik
         note ? "#{message}#{note}" : message
       end
 
-      # Session review B9: `list_files(path: 'lib')` answered "No matching
-      # files" for a directory that exists — the context index prunes ignore
-      # rules (.gitignore, DEFAULT_IGNORES) silently. Say so and hand the
-      # escape hatch instead of letting the model doubt the directory.
+      # Session review B9: `list_files(path: 'lib')` answered "No matching files"
+      # for a directory pruned by .gitignore / DEFAULT_IGNORES; name the cause and the escape hatch.
       def existing_but_unindexed?(root_dir, filter)
         return false if filter.to_s.empty?
 
@@ -264,8 +262,10 @@ module Rubik
         path = param(args, :path, type: :stripped_string)
         target = param(args, :target_content, :old_content, :old_str, :target)
         replacement = param(args, :replacement_content, :new_content, :new_str, :replacement)
-        start_line = param(args, :start_line)
-        end_line = param(args, :end_line)
+        start_line = param(args, :start_line, type: :integer)
+        end_line = param(args, :end_line, type: :integer)
+        start_line = nil unless start_line.positive?
+        end_line = nil unless end_line.positive?
         allow_multiple = param(args, :allow_multiple, type: :flag)
 
         return ToolOutput.error("Error: `path` parameter is required.") if path.empty?
@@ -275,6 +275,9 @@ module Rubik
         return ToolOutput.error("Error: `target_content` parameter is required.") if target.nil?
         return ToolOutput.error("Error: `target_content` cannot be empty.") if target.to_s.empty?
         return ToolOutput.error("Error: `replacement_content` parameter is required.") if replacement.nil?
+        if replacement.to_s.bytesize > WriteFileTool::MAX_CONTENT_BYTES
+          return ToolOutput.error("Error: `replacement_content` exceeds the #{WriteFileTool::MAX_CONTENT_BYTES}-byte limit.")
+        end
 
         content = @buffer_manager.read(path)
         return ToolOutput.error(BaseTool.file_not_found_message(@buffer_manager, path)) unless content
@@ -285,8 +288,7 @@ module Rubik
         eol = first_ending == "\r\n" ? "\r\n" : "\n"
         norm_target = target.to_s.gsub("\r\n", "\n")
         norm_replacement = replacement.to_s.gsub("\r\n", "\n")
-        # Only the replaced text adopts the file's line ending; every other
-        # byte (including mixed CRLF/LF lines) is carried over verbatim.
+        # Only the replaced text adopts the file's line ending; other bytes (incl. mixed CRLF/LF) stay verbatim.
         insert_text = norm_replacement.gsub("\n") { eol }
 
         if start_line || end_line
@@ -294,6 +296,8 @@ module Rubik
         else
           perform_full_replace(path, raw_file, norm_file, raw_index, norm_target, insert_text, norm_replacement, allow_multiple)
         end
+      rescue Rubik::Buffer::FileTooLargeError => e
+        ToolOutput.error("Error: #{e.message}")
       rescue Errno::EACCES => e
         ToolOutput.error(DiagnosticReporter.render_permission_denied(path, operation: "write", reason: e.message))
       rescue SystemCallError, ArgumentError => e
@@ -305,8 +309,8 @@ module Rubik
       private
 
       def perform_scoped_replace(path, raw_file, norm_file, raw_index, norm_target, insert_text, start_line, end_line, allow_multiple)
-        s_line = [start_line.to_i, 1].max
-        e_line = end_line ? end_line.to_i : norm_file.lines.size
+        s_line = start_line || 1
+        e_line = end_line || norm_file.lines.size
         s_line, e_line = e_line, s_line if s_line > e_line
 
         lines = norm_file.lines
@@ -333,6 +337,7 @@ module Rubik
         end
 
         final_content = Rubik::Tools::LineEndingPreserver.replace_in_range(raw_file, norm_file, raw_index, range_start, range_end, norm_target, insert_text, allow_multiple)
+        return ToolOutput.error("Error: resulting content exceeds the #{WriteFileTool::MAX_CONTENT_BYTES}-byte limit.") if final_content.bytesize > WriteFileTool::MAX_CONTENT_BYTES
 
         @buffer_manager.write(path, final_content)
         "Successfully replaced content in in-memory buffer: #{path} (scoped to lines #{s_line}..#{e_line})"
@@ -355,6 +360,8 @@ module Rubik
         end
 
         final_content = Rubik::Tools::LineEndingPreserver.replace_in_range(raw_file, norm_file, raw_index, 0, norm_file.length, norm_target, insert_text, allow_multiple)
+        return ToolOutput.error("Error: resulting content exceeds the #{WriteFileTool::MAX_CONTENT_BYTES}-byte limit.") if final_content.bytesize > WriteFileTool::MAX_CONTENT_BYTES
+
         first_occ_idx = norm_file.index(norm_target)
         first_occ_line = first_occ_idx ? (norm_file[0...first_occ_idx].count("\n") + 1) : 1
         rep_lines_size = norm_replacement.lines.size

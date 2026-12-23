@@ -57,7 +57,6 @@ Model bir AST karmaşıklık analizi aracına ihtiyaç duyduğunda şu JSON yük
     "name": "ast_cyclomatic_complexity",
     "description": "Calculates cyclomatic complexity for all Ruby methods in a file",
     "scope": "project",
-    "risk": "read",
     "params_schema": {
       "type": "object",
       "properties": {
@@ -72,6 +71,10 @@ Model bir AST karmaşıklık analizi aracına ihtiyaç duyduğunda şu JSON yük
 ```
 
 **Sonuç:** `ast_cyclomatic_complexity` aracı anında `@tool_registry` içine eklenir. Model bir sonraki adımda `ast_cyclomatic_complexity(path: 'lib/rubik/config.rb')` şeklinde aracı yerel fonksiyon olarak çağırabilir.
+
+Sentezlenen araçlar keyfi Ruby işleyicileri çalıştırdığından riskleri `:execute`
+olarak sabitlenir (#1117). Salt-okunur `research` alt ajanları bu araçları
+alamaz; `coder` gibi yürütme yetkili bir arketip kullanılmalıdır.
 
 ---
 

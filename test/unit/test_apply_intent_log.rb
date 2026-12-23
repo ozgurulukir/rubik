@@ -173,7 +173,35 @@ class TestApplyIntentLog < Minitest::Test
     refute store.send(:safe_recovery_path?, "rubik:", @root)
     refute store.send(:safe_recovery_path?, "C:rubik:/storage/x", @root)
     refute store.send(:safe_recovery_path?, " rubik:/storage/x", @root)
+    refute store.send(:safe_recovery_path?, ".env", @root)
+    refute store.send(:safe_recovery_path?, ".git/config", @root)
     assert store.send(:safe_recovery_path?, "a.rb", @root)
+  end
+
+  def test_apply_transaction_rechecks_containment_after_mkdir
+    skip "symlinks are unavailable on this platform" if Rubik::Platform.windows?
+
+    outside = Dir.mktmpdir("rubik_toctou_outside")
+    begin
+      @manager.write("sub/target.rb", "payload")
+      sub_dir = File.join(@root, "sub")
+      original_mkdir = FileUtils.method(:mkdir_p)
+      swapped = false
+      FileUtils.stub(:mkdir_p, lambda { |path, *args, **kwargs|
+        if !swapped && File.expand_path(path) == File.expand_path(sub_dir)
+          swapped = true
+          File.symlink(outside, sub_dir)
+        else
+          original_mkdir.call(path, *args, **kwargs)
+        end
+      }) do
+        err = assert_raises(Rubik::Buffer::ApplyFailedError) { @manager.apply! }
+        assert_equal :containment_blocked, err.kind
+      end
+      refute File.exist?(File.join(outside, "target.rb"))
+    ensure
+      remove_temp_dir(outside)
+    end
   end
 
   def test_missing_snapshot_id_is_not_recovered

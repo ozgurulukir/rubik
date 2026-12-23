@@ -47,8 +47,15 @@ class TestToolsCatalogSync < Minitest::Test
         tokens = desc.split(",").map(&:strip)
         property = properties[param_name.to_sym] || properties[param_name]
         schema_type = property && (property[:type] || property["type"])
-        assert schema_type && tokens[0].to_s.start_with?(schema_type),
-               "TOOLS.md detail section '#{name}' param '#{param_name}' type '#{tokens[0]}' drifted from schema type '#{schema_type}'"
+        one_of = property && (property[:oneOf] || property["oneOf"])
+        if one_of && !schema_type
+          branch_types = one_of.filter_map { |branch| branch[:type] || branch["type"] }
+          assert branch_types.any? && branch_types.any? { |t| tokens[0].to_s.include?(t) },
+                 "TOOLS.md detail section '#{name}' param '#{param_name}' type '#{tokens[0]}' drifted from schema oneOf types #{branch_types.inspect}"
+        else
+          assert schema_type && tokens[0].to_s.start_with?(schema_type),
+                 "TOOLS.md detail section '#{name}' param '#{param_name}' type '#{tokens[0]}' drifted from schema type '#{schema_type}'"
+        end
         expected = required.include?(param_name) ? "required" : "optional"
         assert_equal expected, tokens[1],
                      "TOOLS.md detail section '#{name}' param '#{param_name}' required flag drifted from the schema"
@@ -63,6 +70,15 @@ class TestToolsCatalogSync < Minitest::Test
     end
     search_params = sections.fetch("search_symbols").map { |param_name, _desc| param_name }
     refute_includes search_params, "kind", "search_symbols detail section must not document the stale `kind` param"
+  end
+
+  def test_one_of_schema_without_scalar_type_is_supported
+    declaration = Rubik::Tools::Catalog["repair_runtime_service"]
+    property = declaration.params_schema.dig(:properties, :proposed_command)
+    assert property, "repair_runtime_service must declare proposed_command"
+    assert_nil property[:type], "proposed_command remains polymorphic (no scalar :type)"
+    branch_types = property[:oneOf].filter_map { |branch| branch[:type] || branch["type"] }
+    assert_equal ["string", "object", "array"], branch_types
   end
 
   def test_docs_report_the_actual_builtin_tool_count

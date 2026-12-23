@@ -174,7 +174,7 @@ module Rubik
                      "'redeploy' is the default way to give a finished subagent a follow-up task with its context preserved. " \
                      "Status reports provider-gate occupancy so a queued task is distinguishable from an idle one. " \
                      "Subagents run in background; avoid 'wait' unless strictly blocking.",
-        risk: :read,
+        risk: :execute, maestro_blocked: false, # orchestration plane (TOOLS.md maestro policy)
         params_schema: {
           type: "object",
           properties: {

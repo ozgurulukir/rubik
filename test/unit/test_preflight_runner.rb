@@ -135,4 +135,25 @@ class TestPreflightRunner < Minitest::Test
     res = Rubik::Tools::PreflightRunner.run('->(args) { print "hello "; puts "world"; 42 }', {}, mode: :tool, guard: guard)
     assert_nil res, "Handler writing to stdout must succeed preflight without verdict parsing errors"
   end
+
+  def test_subprocess_output_exceeding_byte_cap_is_killed
+    payload = JSON.dump(code: "->(_args) { chunk = 'x' * 65_536; 40.times { STDOUT.write(chunk) } }", args: {}, mode: "tool")
+    res = Rubik::Tools::PreflightRunner.run_subprocess(payload, 10)
+    assert_kind_of String, res
+    assert_includes res, "output exceeded"
+  end
+
+  def test_subprocess_uses_credential_free_env_and_tmpdir_chdir
+    snapshot = snapshot_env("OPENAI_API_KEY")
+    ENV["OPENAI_API_KEY"] = "sk-test-secret-should-not-leak"
+    begin
+      expected_cwd = File.realpath(Dir.tmpdir)
+      code = "->(_args) { raise 'leaked key' if ENV['OPENAI_API_KEY']; raise 'bad cwd' unless File.realpath(Dir.pwd) == #{expected_cwd.inspect} }"
+      payload = JSON.dump(code: code, args: {}, mode: "tool")
+      res = Rubik::Tools::PreflightRunner.run_subprocess(payload, 10)
+      assert_nil res, "expected credential-free env and tmpdir chdir, got: #{res}"
+    ensure
+      restore_env(snapshot)
+    end
+  end
 end
