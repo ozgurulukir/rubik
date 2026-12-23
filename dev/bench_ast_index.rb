@@ -25,7 +25,7 @@ build_t = Benchmark.realtime do
     # benchmark keeps going on individual parse failures
   end
 end
-puts format("index build          %8.1f ms (%d symbols)", build_t * 1000, graph.symbols.size)
+puts format("index build          %<ms>8.1f ms (%<symbols>d symbols)", ms: build_t * 1000, symbols: graph.symbols.size)
 
 # Sample from the keys actually in the map: index_file keys @file_symbols by
 # the absolute path it was given, so a relative-path lookup here would hit the
@@ -35,9 +35,9 @@ abort "no files indexed under #{root} — check the path or parse failures" if i
 lookup_t = Benchmark.realtime do
   100.times { graph.file_symbols[indexed.sample] }
 end
-puts format("100 indexed file lookups %8.2f ms", lookup_t * 1000)
+puts format("100 indexed file lookups %<ms>8.2f ms", ms: lookup_t * 1000)
 
 search_t = Benchmark.realtime do
   100.times { graph.search_symbols("test") }
 end
-puts format("100 substring searches  %8.1f ms", search_t * 1000)
+puts format("100 substring searches  %<ms>8.1f ms", ms: search_t * 1000)

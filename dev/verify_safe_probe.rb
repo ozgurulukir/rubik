@@ -8,7 +8,11 @@ tmp = Dir.mktmpdir("rubik_probe_verify")
 audit = File.join(tmp, "audit.log")
 guard = Rubik::Security::Guard.new(audit_log_path: audit)
 guard.verify_command_safety!("bash --version")
-actions = File.readlines(audit).filter_map { |l| (JSON.parse(l)["action"] rescue nil) }
+actions = File.readlines(audit).filter_map do |line|
+  JSON.parse(line)["action"]
+rescue StandardError
+  nil
+end
 puts "audit after probe: #{actions.inspect}"
 
 # 2) Probe exemption can be disabled
@@ -16,7 +20,7 @@ guard2 = Rubik::Security::Guard.new(audit_log_path: nil, allow_safe_probes: fals
 begin
   guard2.verify_command_safety!("bash --version")
   puts "disabled: PASSED (unexpected)"
-rescue Rubik::Security::BlockedWriteError => e
+rescue Rubik::Security::BlockedWriteError
   puts "disabled: BLOCKED as expected"
 end
 

@@ -15,24 +15,24 @@ root = File.expand_path(ARGV[0] || File.expand_path("..", __dir__))
 pattern = ARGV[1] || "initialize"
 
 def ms(label, seconds, extra = "")
-  puts format("%<label>-42s %9.1f ms  %<extra>s", label: label, seconds: seconds * 1000, extra: extra)
+  puts format("%<label>-42s %<seconds>9.1f ms  %<extra>s", label: label, seconds: seconds * 1000, extra: extra)
 end
 
-def bench(label, extra = "")
+def bench(label, extra = "", &)
   best = Float::INFINITY
   3.times do
-    s = Benchmark.realtime { yield }
+    s = Benchmark.realtime(&)
     best = s if s < best
   end
   ms(label, best, extra)
-rescue StandardError, Errno::ENOENT => e
-  puts format("%<label>-42s %9s  %<extra>s", label: label, seconds: "skip", extra: e.message[0, 40])
+rescue StandardError => e
+  puts format("%<label>-42s %<seconds>9s  %<extra>s", label: label, seconds: "skip", extra: e.message[0, 40])
 end
 
 which = defined?(TTY::Which) ? TTY::Which.method(:which) : nil
-rg = which ? which.call("rg") : nil
-sg = which ? which.call("sg") : nil
-fd = which ? which.call("fd") : nil
+rg = which&.call("rg")
+sg = which&.call("sg")
+fd = which&.call("fd")
 
 bench("rg -n (ripgrep)") { Open3.capture3(rg, "-n", "--no-heading", "-e", pattern, ".", chdir: root) } if rg
 bench("rg -l (files only)") { Open3.capture3(rg, "-l", "-e", pattern, ".", chdir: root) } if rg
@@ -42,9 +42,9 @@ bench("fd -tf (listing)") { Open3.capture3(fd, "-t", "f", ".", chdir: root) } if
 
 # JSON: stdlib is C-backed; oj must beat it broadly to justify a dependency.
 require "tmpdir"
-Dir.mktmpdir do |dir|
+Dir.mktmpdir do
   data = { symbols: Array.new(7_000) do |i|
-    { name: "sym_#{i}", file: "src/mod_#{i % 200}/f_#{i}.rb", line: i, signature: "def s#{i}(a, b)", calls: %w[foo bar] }
+    { name: "sym_#{i}", file: "src/mod_#{i % 200}/f_#{i}.rb", line: i, signature: "def s#{i}(a, b)", calls: ["foo", "bar"] }
   end }
   json = JSON.generate(data)
   bench("JSON.generate 7k symbols") { JSON.generate(data) }

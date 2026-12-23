@@ -66,4 +66,5 @@ puts "post-loop full render fires    : #{post}"
 
 raise "finish header multi-line!" if finish_line.lines.count > 1
 raise "post render fired on streamed turn!" if post
+
 puts "\nOK: report prints exactly once (live stream); finish header is one short line."

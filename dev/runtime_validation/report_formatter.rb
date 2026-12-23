@@ -19,21 +19,23 @@ module Rubik
         [
           "# Runtime Capacity Validation",
           "Date: #{@d[:timestamp]}\n\nOverall verdict: **#{@d[:verdict]}**\n\n" \
-            "Ruby: #{sys[:ruby_version]} (#{sys[:ruby_platform]}); OS: #{sys[:host_os]}; CPU: #{sys[:cpu_arch]}\n\n" \
-            "Seed: #{@d[:seed]}; configured epochs: #{@d[:epochs]}; duration: #{@d[:total_duration_s]}s",
+          "Ruby: #{sys[:ruby_version]} (#{sys[:ruby_platform]}); OS: #{sys[:host_os]}; CPU: #{sys[:cpu_arch]}\n\n" \
+          "Seed: #{@d[:seed]}; configured epochs: #{@d[:epochs]}; duration: #{@d[:total_duration_s]}s",
           resource_section,
           soak_section,
           scheduler_section,
           cache_section,
           "## Reproduction\n\n```sh\nbundle exec ruby dev/validate_runtime_capacity.rb --epochs=#{@d[:epochs]} --seed=#{@d[:seed]}\n```\n\n" \
-            "Exit status: 0 PASS, 1 FAIL, 2 INCONCLUSIVE. No external API or credentials required."
+          "Exit status: 0 PASS, 1 FAIL, 2 INCONCLUSIVE. No external API or credentials required."
         ].join("\n\n")
       end
 
       private
 
       def status(value)
-        value.nil? ? "INCONCLUSIVE" : (value ? "PASS" : "FAIL")
+        return "INCONCLUSIVE" if value.nil?
+
+        value ? "PASS" : "FAIL"
       end
 
       def resource_section

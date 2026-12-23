@@ -54,5 +54,6 @@ puts "[2] post-loop full render fires: #{post}"
 
 raise "finish header still multi-line!" if finish_line.lines.count > 1
 raise "post-loop render should fire exactly once for batch" unless post
+
 puts ""
 puts "OK: header is one line; full text renders exactly once."

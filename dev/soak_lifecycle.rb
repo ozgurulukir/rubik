@@ -66,9 +66,8 @@ def check_fiber_cycles(epochs)
     :ok
   end
   epochs.times do
-    unless fiber.activate!(parent)
-      return ["activate! returned false for fiber '#{fiber.name}' (#{fiber.last_error})"]
-    end
+    return ["activate! returned false for fiber '#{fiber.name}' (#{fiber.last_error})"] unless fiber.activate!(parent)
+
     fiber.deactivate!
   end
   violations = []
@@ -118,7 +117,7 @@ results = families.map do |name, probe|
   end
   dt = Process.clock_gettime(Process::CLOCK_MONOTONIC) - t0
   ok = violations.empty?
-  puts format("%-16s %s  %8.1fms", name, ok ? "PASS" : "FAIL", dt * 1000)
+  puts format("%<name>-16s %<status>s  %<dt>8.1fms", name: name, status: ok ? "PASS" : "FAIL", dt: dt * 1000)
   violations.each { |v| puts "  ! #{v}" }
   [name, ok]
 end

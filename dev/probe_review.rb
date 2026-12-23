@@ -43,5 +43,5 @@ TESTS.each do |t|
     [c.command.join(" "), c.classification,
      (c.inner_commands || []).map(&:classification)]
   end
-  printf("%-45s => %-16s %s\n", t.inspect, r.classification, cmds.inspect)
+  printf("%<cmd>-45s => %<classification>-16s %<nested>s\n", cmd: t.inspect, classification: r.classification, nested: cmds.inspect)
 end

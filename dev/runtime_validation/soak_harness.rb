@@ -69,7 +69,7 @@ module Rubik
       end
 
       def checkpoint(epoch, count, **counters)
-        sample_resources(epoch, **counters) if epoch % [count / 10, 1].max == 0
+        sample_resources(epoch, **counters) if (epoch % [count / 10, 1].max).zero?
       end
 
       # 1. Context epochs: extend, provide, on_dispose, dispose
@@ -381,7 +381,7 @@ module Rubik
           $stdout.sync = true
           if #{descendant}
             descendant = spawn(RbConfig.ruby, "-e", "sleep 60")
-            File.write(#{("#{file.path}.pid").inspect}, descendant.to_s)
+            File.write(#{"#{file.path}.pid".inspect}, descendant.to_s)
           end
           while (line = gets)
             msg = JSON.parse(line.strip) rescue next
