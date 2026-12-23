@@ -24,9 +24,7 @@ module Rubik
       end
 
       def dirty?(path = nil)
-        return @manager.dirty?(path) if path
-
-        @manager.dirty?(scope: @scope)
+        @manager.dirty?(path, scope: @scope)
       end
 
       def apply!(target_paths = nil, policy: nil)

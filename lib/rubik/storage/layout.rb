@@ -61,11 +61,15 @@ module Rubik
       # into shared directories. Never overwrites and never nests the legacy
       # directory inside the canonical one. Used by LegacyMigration.
       def merge_legacy_tree(from, to)
+        return if File.symlink?(from)
+
         unless File.exist?(to)
+          return if contains_symlink?(from)
+
           FileUtils.mv(from, to)
           return
         end
-        return unless File.directory?(from) && !File.symlink?(from) && File.directory?(to)
+        return unless File.directory?(from) && File.directory?(to)
 
         Dir.children(from).each do |child|
           target = File.join(to, child)
@@ -74,6 +78,13 @@ module Rubik
           merge_legacy_tree(File.join(from, child), target)
         end
         Dir.rmdir(from) if Dir.empty?(from)
+      end
+
+      def contains_symlink?(path)
+        return true if File.symlink?(path)
+        return false unless File.directory?(path)
+
+        Dir.children(path).any? { |child| contains_symlink?(File.join(path, child)) }
       end
 
       def expanded_root(root_dir)

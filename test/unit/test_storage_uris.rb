@@ -228,6 +228,21 @@ class TestStorageAbsorb < Minitest::Test
     assert_nil Rubik::Storage::TranscriptIndexer.index(@store, broken), "indexing failure must never raise"
   end
 
+  def test_transcript_indexer_redacts_parse_error_messages
+    secret = "sk-proj-TRANSCRIPT1234567890abcdef"
+    debug_msgs = []
+
+    JSON.stub(:parse, ->(_line) { raise JSON::ParserError, "unexpected token at '#{secret}'" }) do
+      Rubik::Log.stub(:debug, ->(_mod, msg) { debug_msgs << msg }) do
+        assert_nil Rubik::Storage::TranscriptIndexer.send(:parse_row, "{}", file: "transcript.jsonl")
+      end
+    end
+
+    refute_empty debug_msgs
+    refute_includes debug_msgs.join("\n"), secret
+    assert_includes debug_msgs.join("\n"), Rubik::Security::Redactor::MASK_STRING
+  end
+
   def test_transcript_indexer_is_a_true_upsert_across_recompletions
     inst = Object.new
     def inst.type_name = "coder"

@@ -328,6 +328,26 @@ class TestConfigSecretPolicy < Minitest::Test
     bus&.stop
   end
 
+  def test_partial_secret_store_failure_rolls_back_and_blocks_plaintext_fallback
+    backend = FailOnSecondWriteBackend.new
+    Rubik::Security::SecretStore.backend = backend
+    spec = {
+      "first" => { "type" => "openai_compatible", "endpoint" => "https://one.test/v1", "api_key" => "sk-first-secret-1111" },
+      "second" => { "type" => "openai_compatible", "endpoint" => "https://two.test/v1", "api_key" => "sk-second-secret-2222" }
+    }
+
+    res = @config.set("providers", spec, persist: :global)
+
+    refute res[:ok]
+    assert_equal :policy_blocked, res[:reason]
+    assert_includes res[:error], "rolled back providers.first.api_key"
+    assert_empty backend.saved, "already-stored keyring entries must be rolled back on partial failure"
+    assert_nil @config.fetch("providers.first.api_key")
+    assert_nil @config.fetch("providers.second.api_key")
+    config_file = File.join(@temp_home, ".rubik", "config.yml")
+    refute File.exist?(config_file), "no plaintext leaf may be persisted after a partial store failure"
+  end
+
   def test_remove_provider_deletes_stored_keyring_secret
     res = @config.set("providers.openai.api_key", "sk-test-secret", persist: :global)
     assert res[:ok]
@@ -336,6 +356,31 @@ class TestConfigSecretPolicy < Minitest::Test
     del_res = @config.remove_provider("openai", persist: :global)
     assert del_res[:ok]
     assert_nil @backend.read("providers.openai.api_key")
+  end
+
+  FailOnSecondWriteBackend = Class.new do
+    def initialize
+      @saved = {}
+      @writes = 0
+    end
+
+    def write(name, value)
+      @writes += 1
+      raise Rubik::Security::SecretStore::Error, "second write failed (test)" if @writes >= 2
+
+      @saved[name] = value
+    end
+
+    def read(name)
+      @saved[name]
+    end
+
+    def delete(name)
+      @saved.delete(name)
+      true
+    end
+
+    attr_reader :saved
   end
 
   FailingBackend = Class.new do
