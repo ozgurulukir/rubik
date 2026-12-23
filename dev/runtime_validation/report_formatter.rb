@@ -71,7 +71,7 @@ module Rubik
         results = @d[:scheduler_results]
         rows = [:requests100, :requests1000].map do |key|
           r = results[key]
-          "### #{key}: #{status(Assessment.requests_passed?(r))}\n\n```json\n#{JSON.pretty_generate(r)}\n```"
+          "### #{key}: #{status(Assessment.requests_verdict(r))}\n\n```json\n#{JSON.pretty_generate(r)}\n```"
         end
         rows.concat([:timeout_cancel, :scheduler_comparison].map do |key|
           r = results[key]

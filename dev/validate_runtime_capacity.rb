@@ -114,7 +114,7 @@ resource_checks = Rubik::RuntimeValidation::Assessment.resource_checks(baseline,
 checks = soak_results.map { |r| r[:inconclusive] ? nil : r[:passed] }
 checks.concat(resource_checks.values)
 checks.concat([:requests100, :requests1000].map do |key|
-  Rubik::RuntimeValidation::Assessment.requests_passed?(sched_results[key])
+  Rubik::RuntimeValidation::Assessment.requests_verdict(sched_results[key])
 end)
 checks.concat([:timeout_cancel, :scheduler_comparison].map do |key|
   sched_results[key][:inconclusive] ? nil : sched_results[key][:passed]

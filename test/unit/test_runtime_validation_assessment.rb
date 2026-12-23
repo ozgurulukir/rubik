@@ -17,10 +17,10 @@ class TestRuntimeValidationAssessment < Minitest::Test
 
   def test_slow_or_failed_requests_cannot_pass
     result = { count: 1000, failed: 0, duration_s: 1, p50_ms: 100, p95_ms: 200 }
-    assert Assessment.requests_passed?(result)
-    refute Assessment.requests_passed?(result.merge(p95_ms: 5000))
-    refute Assessment.requests_passed?(result.merge(failed: 1))
-    assert_nil Assessment.requests_passed?({ inconclusive: true })
+    assert Assessment.requests_verdict(result)
+    refute Assessment.requests_verdict(result.merge(p95_ms: 5000))
+    refute Assessment.requests_verdict(result.merge(failed: 1))
+    assert_nil Assessment.requests_verdict({ inconclusive: true })
     assert_equal "FAIL", Assessment.verdict([true, false, nil])
   end
 
