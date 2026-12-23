@@ -192,6 +192,9 @@ module Rubik
         return unless File.size(@session_file) >= @max_file_bytes
 
         backup = "#{@session_file}.1"
+        # Windows File.rename uses MoveFile, which raises Errno::EEXIST when
+        # the backup already exists; clear it first so rotation keeps working.
+        FileUtils.rm_f(backup)
         File.rename(@session_file, backup)
         begin
           File.chmod(0o600, backup)

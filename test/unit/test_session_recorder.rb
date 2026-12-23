@@ -120,4 +120,31 @@ class TestSessionRecorder < Minitest::Test
     assert_equal 0o600, File.stat(backup).mode & 0o777
     assert_equal 0o600, File.stat(recorder.session_file).mode & 0o777
   end
+
+  def test_write_event_rotates_again_when_backup_already_exists
+    recorder = Rubik::Session::Recorder.new(
+      sessions_dir: @temp_dir,
+      session_name: "rotate_twice.jsonl",
+      max_file_bytes: 120
+    )
+    backup = "#{recorder.session_file}.1"
+    real_rename = File.method(:rename)
+    windows_rename = lambda { |src, dst|
+      raise Errno::EEXIST, "stubbed Windows rename failure" if File.exist?(dst)
+
+      real_rename.call(src, dst)
+    }
+
+    File.stub(:rename, windows_rename) do
+      recorder.record("input", "a" * 150)
+      recorder.record("input", "b" * 150)
+      recorder.record("input", "after-second-rotate")
+    end
+
+    assert File.exist?(backup)
+    assert_includes File.read(backup), "b" * 150
+    refute_includes File.read(backup), "a" * 150
+    assert_includes File.read(recorder.session_file), "after-second-rotate"
+    refute_includes File.read(recorder.session_file), "b" * 150
+  end
 end
