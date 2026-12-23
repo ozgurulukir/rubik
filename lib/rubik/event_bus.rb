@@ -48,20 +48,24 @@ module Rubik
     end
 
     def post(event_name, payload = {}, subsystem: :kernel, level: :info, facility_id: nil, **)
-      @dispatcher.post(event_name, payload, subsystem: subsystem, level: level, facility_id: facility_id, **)
+      dispatcher = @lock.synchronize { @dispatcher }
+      dispatcher.post(event_name, payload, subsystem: subsystem, level: level, facility_id: facility_id, **)
     end
 
     def emit(event_name, payload = {}, **)
-      post(event_name, payload, **)
+      return false unless post(event_name, payload, **)
+
       drain!
     end
 
     def drain!(timeout = 2.0)
-      @dispatcher.sync_drain(timeout)
+      dispatcher = @lock.synchronize { @dispatcher }
+      dispatcher.sync_drain(timeout)
     end
 
     def stop(timeout = 2.0)
-      @dispatcher.stop(timeout)
+      dispatcher = @lock.synchronize { @dispatcher }
+      dispatcher.stop(timeout)
     end
   end
 end

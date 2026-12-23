@@ -75,6 +75,42 @@ module Rubik
         end
         deferred
       end
+
+      # Dispose a replaced fiber outside the monitor, deferring Interrupt/SystemExit
+      # so the replacement still reconciles before the signal propagates.
+      def dispose_replaced_fiber(previous, fiber)
+        return nil unless previous && !previous.equal?(fiber)
+
+        previous.dispose!
+        nil
+      rescue StandardError => e
+        Rubik::Log.warn(:runtime, "replaced fiber '#{previous.name}' dispose failed: #{e.class}: #{e.message}")
+        nil
+      rescue Interrupt, SystemExit => e
+        Rubik::Log.warn(:runtime, "replaced fiber '#{previous.name}' dispose raised #{e.class} (deferred until replacement reconciles): #{e.message}")
+        e
+      end
+
+      # Mark every cycled fiber failed, deferring Interrupt/SystemExit so peer
+      # fibers in the cycle are never stranded.
+      def mark_cycled_fibers_failed(cycle_fibers, err)
+        deferred = nil
+        @monitor.synchronize do
+          cycle_fibers.each do |cf|
+            next unless cf.respond_to?(:mark_failed!)
+
+            begin
+              cf.mark_failed!(err)
+            rescue StandardError => e
+              Rubik::Log.warn(:runtime, "cycled fiber '#{cf.respond_to?(:name) ? cf.name : cf}' mark_failed! failed: #{e.class}: #{e.message}")
+            rescue Interrupt, SystemExit => e
+              deferred ||= e
+              Rubik::Log.warn(:runtime, "cycled fiber '#{cf.respond_to?(:name) ? cf.name : cf}' mark_failed! raised #{e.class} (deferred until cycle handled): #{e.message}")
+            end
+          end
+        end
+        deferred
+      end
     end
   end
 end

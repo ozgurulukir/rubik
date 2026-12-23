@@ -104,12 +104,11 @@ module Rubik
       def deactivate!
         return false unless @state == :active
 
-        if @sub_context
-          @sub_context.dispose
-          @sub_context = nil
-        end
+        sub_ctx = @sub_context
+        @sub_context = nil
         @instance = nil
         @state = :pending
+        sub_ctx&.dispose
         true
       end
 

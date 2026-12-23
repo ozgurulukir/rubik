@@ -88,4 +88,21 @@ class TestTaskManagerLifetimeIssue1010 < Minitest::Test
 
     refute_includes Rubik::Runtime::TaskRegistry.to_a, manager
   end
+
+  def test_failed_start_does_not_dispose_caller_shared_context
+    disposed = false
+    shared_ctx = Object.new
+    shared_ctx.define_singleton_method(:on_dispose) { |&block| block }
+    shared_ctx.define_singleton_method(:dispose) { disposed = true }
+
+    guard = Rubik::Security::Guard.new(command_allowlist: ["nonexistent_rubik_cmd_xyz"])
+    manager = Rubik::Runtime::TaskManager.new(guard: guard)
+
+    assert_raises(Errno::ENOENT) do
+      manager.start("nonexistent_rubik_cmd_xyz", ctx: shared_ctx)
+    end
+    refute disposed, "rollback_failed_start must not dispose a caller-owned shared context"
+  ensure
+    manager&.dispose
+  end
 end

@@ -119,4 +119,46 @@ class TestRuntimeManagerDisposeSignals < Minitest::Test
     assert @ctx.disposed?
     assert @manager.disposed?
   end
+
+  def test_register_fiber_reconciles_replacement_when_previous_dispose_raises_interrupt
+    register_worker("slot", inverse: -> { raise Interrupt, "old slot interrupted" })
+    replacement_activated = false
+
+    error = assert_raises(Interrupt) do
+      @manager.register_component("slot") do
+        replacement_activated = true
+        :new_instance
+      end
+    end
+
+    assert_equal "old slot interrupted", error.message
+    assert replacement_activated, "replacement fiber must still reconcile when previous dispose raises Interrupt"
+    assert_equal :active, @manager.fibers["slot"].state
+  end
+
+  def test_unprovide_is_noop_when_manager_disposed
+    @manager.provide(:svc, :value)
+    @manager.dispose!
+
+    assert_nil @manager.unprovide(:svc)
+  end
+
+  def test_handle_fiber_cycle_defers_interrupt_until_all_cycled_fibers_marked
+    marked = []
+    first = Object.new
+    first.define_singleton_method(:name) { "cycle-a" }
+    first.define_singleton_method(:mark_failed!) do |_err|
+      marked << :first
+      raise Interrupt, "cycle interrupt"
+    end
+    second = Object.new
+    second.define_singleton_method(:name) { "cycle-b" }
+    second.define_singleton_method(:mark_failed!) do |_err|
+      marked << :second
+    end
+
+    error = assert_raises(Interrupt) { @manager.handle_fiber_cycle([first, second]) }
+    assert_equal "cycle interrupt", error.message
+    assert_equal [:first, :second], marked
+  end
 end

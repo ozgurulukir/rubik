@@ -61,4 +61,48 @@ class TestLog < Minitest::Test
       $stderr.stub(:puts, broken_stderr) { Rubik::Log.warn(:test, "ok") }
     end
   end
+
+  def test_warn_once_caps_keys_and_reset_clears_state
+    Rubik::Log.reset_warn_once!
+    cap = Rubik::Log::MAX_WARN_ONCE_KEYS
+
+    _out, err = capture_io do
+      cap.times { |i| Rubik::Log.warn_once("k-#{i}", :test, "msg-#{i}") }
+      Rubik::Log.warn_once("k-0", :test, "dup-msg-0")
+      Rubik::Log.warn_once("overflow-key", :test, "should-not-emit")
+    end
+
+    assert_equal cap, err.lines.size, "warn_once must cap distinct keys at MAX_WARN_ONCE_KEYS"
+    refute_includes err, "dup-msg-0"
+    refute_includes err, "should-not-emit"
+
+    Rubik::Log.reset_warn_once!
+    _out, after_reset = capture_io do
+      Rubik::Log.warn_once("k-0", :test, "after-reset")
+    end
+    assert_includes after_reset, "after-reset"
+  ensure
+    Rubik::Log.reset_warn_once!
+  end
+
+  def test_forwarder_supports_message_and_block_forms_and_level_gating
+    forwarder = Rubik::Log.forwarder(:fw)
+    block_called_at_debug = false
+
+    _out, err = capture_io do
+      forwarder.warn("plain message")
+      forwarder.warn { "block message" }
+      forwarder.warn("progname") { "progname block message" }
+      forwarder.debug do
+        block_called_at_debug = true
+        "hidden debug"
+      end
+    end
+
+    assert_includes err, "[rubik] warn fw: plain message"
+    assert_includes err, "[rubik] warn fw: block message"
+    assert_includes err, "[rubik] warn fw: progname block message"
+    refute_includes err, "hidden debug"
+    refute block_called_at_debug, "Forwarder must not evaluate block when level is filtered"
+  end
 end
