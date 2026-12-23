@@ -194,6 +194,22 @@ class TestMcpClient < Minitest::Test
     refute_includes res.text, "QUJD"
   end
 
+  def test_format_content_bounds_type_and_mime_descriptors
+    item = { "type" => "A" * 50_000, "mimeType" => "B" * 50_000, "data" => "QUJD" }
+    text = Rubik::MCP::ToolResult.format_content([item])
+
+    assert_equal "[#{'A' * 64}: #{'B' * 128}, 4 bytes]", text
+    assert_operator text.bytesize, :<=, 250
+  end
+
+  def test_format_content_ignores_non_string_descriptors
+    item = { "type" => "image", "data" => "QUJD", "mimeType" => { "a" => "b" }, "uri" => { "c" => "d" } }
+    assert_equal "[image: 4 bytes]", Rubik::MCP::ToolResult.format_content([item])
+
+    non_string_type = { "type" => { "a" => "b" }, "data" => "QUJD" }
+    assert_equal "[content: 4 bytes]", Rubik::MCP::ToolResult.format_content([non_string_type])
+  end
+
   def test_ping
     @client.start!
     latency = @client.ping

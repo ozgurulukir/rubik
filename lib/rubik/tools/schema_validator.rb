@@ -49,6 +49,7 @@ module Rubik
 
         nil
       end
+      private_class_method :check_node
     end
   end
 end

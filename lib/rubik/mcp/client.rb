@@ -50,7 +50,8 @@ module Rubik
       def self.format_content_item(item)
         return item.to_s unless item.is_a?(Hash)
 
-        type = (item["type"] || item[:type]).to_s
+        raw_type = item["type"] || item[:type]
+        type = raw_type.is_a?(String) || raw_type.is_a?(Symbol) ? raw_type.to_s[0, 64] : ""
         return (item["text"] || item[:text]).to_s if type == "text"
 
         embedded = item["resource"] || item[:resource]
@@ -60,11 +61,11 @@ module Rubik
         data = item["data"] || item[:data] || source["blob"] || source[:blob] || source["text"] || source[:text]
 
         parts = []
-        parts << mime.to_s if mime && !mime.to_s.empty?
+        parts << mime[0, 128] if mime.is_a?(String) && !mime.empty?
         parts << "#{data.bytesize} bytes" if data.is_a?(String)
-        parts << uri.to_s[0, 200] if uri && !uri.to_s.empty?
+        parts << uri[0, 200] if uri.is_a?(String) && !uri.empty?
 
-        label = type.empty? ? "content" : type
+        label = type.empty? ? "content" : type[0, 64]
         parts.empty? ? "[#{label}]" : "[#{label}: #{parts.join(', ')}]"
       end
     end

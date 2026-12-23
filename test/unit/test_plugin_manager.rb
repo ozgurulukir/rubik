@@ -196,4 +196,16 @@ class TestPluginManager < Minitest::Test
     remove_temp_dir(tmp_root) if tmp_root
     remove_temp_dir(tmp_home) if tmp_home
   end
+
+  def test_reload_plugin_logs_integrity_failure_at_error_severity
+    fake_storage = Object.new
+    fake_storage.define_singleton_method(:discover_plugins) do
+      [{ name: "tampered", path: "/nonexistent/tampered.rb", scope: :user }]
+    end
+    fake_storage.define_singleton_method(:verify_integrity) { |*_args, **_kwargs| :rejected }
+
+    refute @manager.reload_plugin("tampered", storage: fake_storage, runtime_manager: Rubik::Runtime::Manager.new)
+    assert_includes @log_output.string, "ERROR"
+    assert_includes @log_output.string, "integrity check failure"
+  end
 end

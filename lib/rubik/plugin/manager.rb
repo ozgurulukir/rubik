@@ -174,7 +174,7 @@ module Rubik
         end
 
         content = File.exist?(target[:path]) ? File.binread(target[:path]) : nil
-        return false unless verify_plugin_access(target, storage: storage, content: content, verb: "Reload refused for")
+        return false unless verify_plugin_access(target, storage: storage, content: content, verb: "Reload refused for", severity: :error)
 
         component_name = "plugin_#{name}"
         previous = Rubik::Plugin::Registry.get(name)
@@ -201,18 +201,19 @@ module Rubik
 
       private
 
-      def verify_plugin_access(plugin_meta, storage:, content: nil, verb: "Skipping")
+      def verify_plugin_access(plugin_meta, storage:, content: nil, verb: "Skipping", severity: :warn)
+        log = ->(message) { severity == :error ? @logger.error(message) : @logger.warn(message) }
         unless storage
-          @logger.warn("#{verb} drop-in plugin '#{plugin_meta[:name]}': storage verifier is required.")
+          log.call("#{verb} drop-in plugin '#{plugin_meta[:name]}': storage verifier is required.")
           return false
         end
         if plugin_meta[:scope]&.to_sym == :project && storage.respond_to?(:project_plugins_trusted?) && !storage.project_plugins_trusted?
-          @logger.warn("#{verb} drop-in plugin '#{plugin_meta[:name]}': workspace is not trusted.")
+          log.call("#{verb} drop-in plugin '#{plugin_meta[:name]}': workspace is not trusted.")
           return false
         end
         return true unless storage.verify_integrity(plugin_meta[:path], scope: plugin_meta[:scope], content: content) == :rejected
 
-        @logger.warn("#{verb} drop-in plugin '#{plugin_meta[:name]}' due to integrity check failure.")
+        log.call("#{verb} drop-in plugin '#{plugin_meta[:name]}' due to integrity check failure.")
         false
       end
 
@@ -332,6 +333,7 @@ module Rubik
         @load_path_refs[path] += 1
       end
 
+      # Only drop from $LOAD_PATH when the last sibling reference releases.
       def release_load_path(path)
         return unless path
 
