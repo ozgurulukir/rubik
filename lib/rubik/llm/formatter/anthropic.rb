@@ -119,14 +119,7 @@ module Rubik
           rescue JSON::ParserError
             { "error" => { "message" => data } }
           end
-          # Issue #968: a non-Hash error payload (or scalar "error" inside
-          # one) degrades to the generic message instead of crashing on
-          # dig before the raise.
-          err_hash = parsed_err.is_a?(Hash) ? parsed_err : {}
-          err_obj = err_hash["error"].is_a?(Hash) ? err_hash["error"] : {}
-          msg = err_obj["message"] || err_hash["message"] ||
-                (err_hash["error"] if err_hash["error"].is_a?(String)) || "Anthropic streaming error"
-          raise ClientError.new(msg, transient: BaseFormatter.in_band_error_transient?(err_hash["error"] || err_hash))
+          raise_stream_error!(parsed_err)
         end
 
         parsed = JSON.parse(data)
@@ -134,9 +127,14 @@ module Rubik
         # instead of crashing on parsed[...] below (Responses pattern).
         return nil unless parsed.is_a?(Hash)
 
+        effective_type = type == "message" ? parsed["type"].to_s : type
+        return nil if effective_type == "ping"
+
+        raise_stream_error!(parsed) if effective_type == "error"
+
         chunk = nil
 
-        case type
+        case effective_type
         when "content_block_start"
           cb = parsed["content_block"].is_a?(Hash) ? parsed["content_block"] : {}
           if ["thinking", "redacted_thinking"].include?(cb["type"])
@@ -187,6 +185,19 @@ module Rubik
         chunk || Chunk.new(raw: parsed)
       rescue JSON::ParserError
         nil
+      end
+
+      private
+
+      def raise_stream_error!(parsed_err)
+        # Issue #968: a non-Hash error payload (or scalar "error" inside
+        # one) degrades to the generic message instead of crashing on
+        # dig before the raise.
+        err_hash = parsed_err.is_a?(Hash) ? parsed_err : {}
+        err_obj = err_hash["error"].is_a?(Hash) ? err_hash["error"] : {}
+        msg = err_obj["message"] || err_hash["message"] ||
+              (err_hash["error"] if err_hash["error"].is_a?(String)) || "Anthropic streaming error"
+        raise ClientError.new(msg, transient: BaseFormatter.in_band_error_transient?(err_hash["error"] || err_hash))
       end
     end
   end

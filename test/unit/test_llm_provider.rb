@@ -728,4 +728,25 @@ class TestLLMProvider < Minitest::Test
       ENV["ANTHROPIC_API_KEY"] = old_key
     end
   end
+
+  # Issue #1123: OpenAI-compatible batch array content projects to plain text.
+  def test_openai_compatible_batch_array_content_projects_to_plain_text
+    openai_response = {
+      "choices" => [{
+        "message" => {
+          "content" => [
+            { "type" => "text", "text" => "Hello" },
+            { "type" => "text", "text" => "from blocks" }
+          ]
+        }
+      }]
+    }
+    Rubik::LLM::HTTPClient.stub :post_json, openai_response do
+      provider = Rubik::LLM::OpenAICompatibleProvider.new(
+        endpoint: "https://api.deepseek.com", api_key: "sk-test", model: "deepseek-chat"
+      )
+      res = provider.complete([{ role: "user", content: "hi" }])
+      assert_equal "Hello\nfrom blocks", res.text
+    end
+  end
 end

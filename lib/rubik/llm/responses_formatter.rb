@@ -19,12 +19,12 @@ module Rubik
         super
         @call_meta = {}
         @tool_output_indexes = {}
-        @emitted_text = false
-        @emitted_tool = false
-        @emitted_reasoning_delta = false
-        # Issue #919: emitted reasoning is tracked per output index, not
+        @emitted_text_indexes = Set.new
+        @emitted_tool_indexes = Set.new
+        @emitted_reasoning_delta_indexes = Set.new
+        # Issue #919/#1122: emitted items are tracked per output index, not
         # per type — a completed fallback must recover every item whose
-        # own index never streamed a done chunk.
+        # own index never streamed a delta or done chunk.
         @emitted_reasoning_indexes = Set.new
       end
 
@@ -54,8 +54,10 @@ module Rubik
             if tcs.empty?
               items << message_item("assistant", content) unless ContentBlocks.empty?(content)
             else
-              text = ContentBlocks.text_of(content)
-              items << message_item("assistant", text) unless text.empty?
+              unless ContentBlocks.empty?(content)
+                item = message_item("assistant", content)
+                items << item unless item["content"].empty?
+              end
               tcs.each_with_index do |tc, call_index|
                 # Id-less legacy rows get a positional id (issue #885):
                 # deterministic across requests, unique within one history
@@ -157,22 +159,24 @@ module Rubik
         parsed = JSON.parse(data)
         return nil unless parsed.is_a?(Hash)
 
-        case type
+        effective_type = type == "message" ? parsed["type"].to_s : type
+        case effective_type
         when "response.output_text.delta"
-          @emitted_text = true unless parsed["delta"].to_s.empty?
+          @emitted_text_indexes << (parsed["output_index"] || 0) unless parsed["delta"].to_s.empty?
           Chunk.new(text_delta: parsed["delta"].to_s, raw: parsed)
         when "response.reasoning_summary_text.delta"
-          @emitted_reasoning_delta = true unless parsed["delta"].to_s.empty?
+          @emitted_reasoning_delta_indexes << (parsed["output_index"] || 0) unless parsed["delta"].to_s.empty?
           Chunk.new(reasoning_delta: parsed["delta"].to_s, raw: parsed)
         when "response.output_item.added"
           output_item_added(parsed)
         when "response.function_call_arguments.delta"
-          @emitted_tool = true
+          idx = parsed["output_index"] || 0
+          @emitted_tool_indexes << idx
           meta = @call_meta[parsed["item_id"].to_s] || {}
           record_tool_index(meta["call_id"], parsed["output_index"])
           Chunk.new(
             tool_use_delta: {
-              "index" => parsed["output_index"] || 0,
+              "index" => idx,
               "id" => meta["call_id"], "name" => meta["name"],
               "arguments_delta" => parsed["delta"].to_s
             },
@@ -225,7 +229,7 @@ module Rubik
         case item["type"]
         when "reasoning" then reasoning_done_chunk(item, idx, parsed)
         when "function_call" then function_call_done_chunk(item, idx, parsed)
-        when "message" then message_done_chunk(item, parsed)
+        when "message" then message_done_chunk(item, idx, parsed)
         else Chunk.new(raw: parsed)
         end
       end
@@ -234,18 +238,18 @@ module Rubik
         block = item.each_with_object({}) { |(k, v), h| h[k.to_s] = v }
         @emitted_reasoning_indexes << idx
         reasoning_delta = nil
-        unless @emitted_reasoning_delta
+        unless @emitted_reasoning_delta_indexes.include?(idx)
           summary = reasoning_summary_text(item)
           unless summary.empty?
             reasoning_delta = summary
-            @emitted_reasoning_delta = true
+            @emitted_reasoning_delta_indexes << idx
           end
         end
         Chunk.new(reasoning_delta: reasoning_delta, reasoning_block: { "index" => idx, "block" => block }, raw: parsed)
       end
 
       def function_call_done_chunk(item, idx, parsed)
-        @emitted_tool = true
+        @emitted_tool_indexes << idx
         call_id = ToolCallId.present(item["call_id"]) || ToolCallId.present(item["id"])
         @call_meta[item["id"].to_s] = { "call_id" => call_id, "name" => item["name"] }
         record_tool_index(call_id, idx)
@@ -258,43 +262,31 @@ module Rubik
         Chunk.new(tool_use_delta: delta, raw: parsed)
       end
 
-      def message_done_chunk(item, parsed)
-        return Chunk.new(raw: parsed) if @emitted_text
+      def message_done_chunk(item, idx, parsed)
+        return Chunk.new(raw: parsed) if @emitted_text_indexes.include?(idx)
 
         text = message_item_text(item)
         return Chunk.new(raw: parsed) if text.empty?
 
-        @emitted_text = true
+        @emitted_text_indexes << idx
         Chunk.new(text_delta: text, raw: parsed)
       end
 
       # response.completed is the terminator. Gateways that only send it
       # (no deltas / no output_item.done) would otherwise lose every
       # output, so recover the missing pieces from the embedded response
-      # — but only the pieces nothing was emitted for yet, so streamed
-      # text/tool/reasoning is never duplicated.
+      # — but only for output indexes nothing was emitted for yet, so
+      # streamed text/tool/reasoning is never duplicated (#919/#1122).
       def completed_chunk(parsed)
         response = parsed["response"].is_a?(Hash) ? parsed["response"] : {}
         usage = response["usage"].is_a?(Hash) ? response["usage"] : {}
         parts = parse_response(response)
 
-        text_delta = nil
-        unless @emitted_text || parts[:text].to_s.empty?
-          text_delta = parts[:text]
-          @emitted_text = true
-        end
+        text_delta = recover_completed_text(response)
 
-        tool_deltas = nil
-        unless @emitted_tool || parts[:tool_calls].empty?
-          tool_deltas = completed_tool_deltas(response, parts[:tool_calls])
-          @emitted_tool = true
-        end
+        tool_deltas = parts[:tool_calls].empty? ? nil : completed_tool_deltas(response, parts[:tool_calls])
 
-        reasoning_delta = nil
-        if !@emitted_reasoning_delta && parts[:thought] && !parts[:thought].to_s.empty?
-          reasoning_delta = parts[:thought]
-          @emitted_reasoning_delta = true
-        end
+        reasoning_delta = recover_completed_reasoning_delta(response)
 
         # Issue #909: recover every reasoning block at its own output index,
         # not just the first, so a multi-message stream can replay all items.
@@ -320,15 +312,50 @@ module Rubik
         )
       end
 
+      def recover_completed_text(response)
+        text_parts = []
+        Array(response["output"]).each_with_index do |item, pos|
+          next unless item.is_a?(Hash) && item["type"] == "message"
+          next if @emitted_text_indexes.include?(pos)
+
+          msg_text = message_item_text(item)
+          next if msg_text.empty?
+
+          @emitted_text_indexes << pos
+          text_parts << msg_text
+        end
+        text_parts.empty? ? nil : text_parts.join
+      end
+
+      def recover_completed_reasoning_delta(response)
+        thought_parts = []
+        Array(response["output"]).each_with_index do |item, pos|
+          next unless item.is_a?(Hash) && item["type"] == "reasoning"
+          next if @emitted_reasoning_delta_indexes.include?(pos)
+
+          summary = reasoning_summary_text(item)
+          next if summary.empty?
+
+          @emitted_reasoning_delta_indexes << pos
+          thought_parts << summary
+        end
+        thought_parts.empty? ? nil : thought_parts.join("\n")
+      end
+
       def completed_tool_deltas(response, tool_calls)
         positions = completed_output_positions(response)
-        tool_calls.map.with_index do |tc, i|
+        recovered = tool_calls.each_with_index.filter_map do |tc, i|
+          pos = positions[tc["id"].to_s] || @tool_output_indexes[tc["id"].to_s] || i
+          next if @emitted_tool_indexes.include?(pos)
+
+          @emitted_tool_indexes << pos
           args_value = tc["malformed_args"] || tc["args"]
           {
-            "index" => positions[tc["id"].to_s] || @tool_output_indexes[tc["id"].to_s] || i,
+            "index" => pos,
             "id" => ToolCallId.present(tc["id"]), "name" => tc["tool"], "args" => args_value
           }
         end
+        recovered.empty? ? nil : recovered
       end
 
       # Output-array position of every reasoning item, in order, so the

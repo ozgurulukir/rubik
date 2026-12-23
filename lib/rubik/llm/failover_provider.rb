@@ -28,14 +28,18 @@ module Rubik
     #
     # Per-attempt opts are dup'd so a provider mutating its opts cannot
     # poison later attempts, and fallback attempts drop the primary's
-    # routed model/limits (:model, :context_limit, :max_tokens,
-    # :max_output_tokens, :num_ctx) so the fallback instance's own
-    # model and defaults apply instead of the primary's.
+    # routed model/limits/connection opts (:model, :context_limit,
+    # :max_tokens, :max_output_tokens, :num_ctx, :endpoint, :api_key,
+    # :capabilities, :headers) so the fallback instance's own model,
+    # credentials, and defaults apply instead of the primary's.
     #
     # An explicit per-call output limit crosses into the fallback re-keyed to
     # the target's token_param; routed model/limit defaults do not (#1008).
     class FailoverProvider
-      FALLBACK_OPTS_TO_DROP = [:model, :context_limit, :max_tokens, :max_output_tokens, :num_ctx].freeze
+      FALLBACK_OPTS_TO_DROP = [
+        :model, :context_limit, :max_tokens, :max_output_tokens, :num_ctx,
+        :endpoint, :api_key, :capabilities, :headers
+      ].freeze
       # Explicit per-call limit keys re-keyed to the target's token_param (#1008).
       NORMALIZED_OUTPUT_LIMIT_KEYS = [:max_completion_tokens].freeze
 

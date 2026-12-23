@@ -437,4 +437,91 @@ class TestLLMResponsesProvider < Minitest::Test
                                                   ])
     assert_empty items.first["content"]
   end
+
+  # Issue #1122: per-index emission tracking ensures a second completed
+  # tool call, message, or reasoning summary is recovered instead of dropped.
+  def test_completed_recovers_second_tool_call_and_message_per_index
+    formatter = Rubik::LLM::ResponsesFormatter.new
+    events = [
+      { type: "response.output_text.delta", data: JSON.dump("output_index" => 0, "delta" => "first ") },
+      { type: "response.output_item.added",
+        data: JSON.dump("output_index" => 1,
+                        "item" => { "type" => "function_call", "id" => "fc_1", "call_id" => "call_1",
+                                    "name" => "read_file", "arguments" => "" }) },
+      { type: "response.function_call_arguments.delta",
+        data: JSON.dump("output_index" => 1, "item_id" => "fc_1", "delta" => '{"path":"a.rb"}') },
+      { type: "response.completed",
+        data: JSON.dump(
+          "response" => {
+            "output" => [
+              { "type" => "message", "role" => "assistant",
+                "content" => [{ "type" => "output_text", "text" => "first " }] },
+              { "type" => "function_call", "id" => "fc_1", "call_id" => "call_1",
+                "name" => "read_file", "arguments" => '{"path":"a.rb"}' },
+              { "type" => "message", "role" => "assistant",
+                "content" => [{ "type" => "output_text", "text" => "second" }] },
+              { "type" => "function_call", "id" => "fc_2", "call_id" => "call_2",
+                "name" => "write_file", "arguments" => '{"path":"b.rb"}' }
+            ],
+            "usage" => { "input_tokens" => 5, "output_tokens" => 4 }
+          }
+        ) }
+    ]
+    chunks = events.map { |e| formatter.parse_stream_event(e) }.compact
+    res = Rubik::LLM::ChunkAssembler.build(chunks)
+
+    assert_equal "first second", res.text
+    assert_equal 2, res.tool_calls.size
+    assert_equal({ "id" => "call_1", "tool" => "read_file", "args" => { "path" => "a.rb" } }, res.tool_calls[0])
+    assert_equal({ "id" => "call_2", "tool" => "write_file", "args" => { "path" => "b.rb" } }, res.tool_calls[1])
+  end
+
+  # Issue #1122: data-only SSE gateways send event type "message" and carry
+  # the real event kind in JSON parsed["type"].
+  def test_data_only_sse_events_dispatch_on_parsed_type
+    formatter = Rubik::LLM::ResponsesFormatter.new
+    delta = formatter.parse_stream_event(
+      type: "message",
+      data: JSON.dump("type" => "response.output_text.delta", "output_index" => 0, "delta" => "hi")
+    )
+    assert_equal "hi", delta.text_delta
+
+    done = formatter.parse_stream_event(
+      type: "message",
+      data: JSON.dump("type" => "response.completed", "response" => { "usage" => { "input_tokens" => 2, "output_tokens" => 1 } })
+    )
+    assert done.done?
+    assert_equal({ "input_tokens" => 2, "output_tokens" => 1 }, done.usage)
+  end
+
+  # Issue #1122: tool-bearing assistant turns preserve image/document blocks.
+  def test_format_input_preserves_media_blocks_on_tool_bearing_assistant_turn
+    formatter = Rubik::LLM::ResponsesFormatter.new
+    _instructions, items = formatter.format_input([
+                                                    {
+                                                      role: "assistant",
+                                                      content: [
+                                                        { "type" => "text", "text" => "Look:" },
+                                                        { "type" => "image", "url" => "https://example.com/a.png" }
+                                                      ],
+                                                      tool_calls: [{ "id" => "call_1", "tool" => "calc", "args" => { "x" => 1 } }]
+                                                    }
+                                                  ])
+    assert_equal "assistant", items[0]["role"]
+    assert_equal [
+      { "type" => "output_text", "text" => "Look:" },
+      { "type" => "input_image", "image_url" => "https://example.com/a.png" }
+    ], items[0]["content"]
+    assert_equal "function_call", items[1]["type"]
+
+    _instructions, items_empty = formatter.format_input([
+                                                          {
+                                                            role: "assistant",
+                                                            content: [{ "type" => "unknown_block" }],
+                                                            tool_calls: [{ "id" => "call_1", "tool" => "calc", "args" => {} }]
+                                                          }
+                                                        ])
+    assert_equal 1, items_empty.size
+    assert_equal "function_call", items_empty[0]["type"]
+  end
 end
