@@ -420,7 +420,7 @@ module Rubik
         return nil if argv.nil? || argv.empty?
 
         @allowlist.allowlist_match_entry(argv)
-      rescue StandardError => e
+      rescue StandardError, SystemStackError => e
         Rubik::Log.warn(:security, "[Guard] allowlist prefix audit lookup failed: #{e.class}: #{e.message}")
         nil
       end

@@ -155,34 +155,36 @@ module Rubik
         pattern_segments = pattern.split("/").reject(&:empty?)
         return false if pattern_segments.empty? || segments.empty?
 
-        (0...segments.size).any? { |start| match_segments?(pattern_segments, segments, start_idx: start) }
+        match_starts(pattern_segments, segments)[0...segments.length].any?
       end
 
-      # Iterative dynamic programming with integer indices: eliminates both
-      # quadratic array slicing and SystemStackError on deeply nested paths.
+      # Iterative dynamic programming with integer indices: a single pass over
+      # the pattern computes every start index in O(p*n) with no recursion
+      # (no SystemStackError and no O(p*n^2) per-start-index rescanning).
       def match_segments?(pattern_segments, path_segments, _memo = nil, start_idx: 0)
-        p_len = pattern_segments.length
+        match_starts(pattern_segments, path_segments)[start_idx] || false
+      end
+
+      def match_starts(pattern_segments, path_segments)
         s_len = path_segments.length
         dp = Array.new(s_len + 1, false)
         dp[s_len] = true
 
-        (p_len - 1).downto(0) do |i|
-          pat = pattern_segments[i]
+        pattern_segments.reverse_each do |pat|
           next_dp = Array.new(s_len + 1, false)
           if pat == "**"
             next_dp[s_len] = dp[s_len]
-            (s_len - 1).downto(start_idx) do |j|
+            (s_len - 1).downto(0) do |j|
               next_dp[j] = dp[j] || next_dp[j + 1]
             end
           else
-            (s_len - 1).downto(start_idx) do |j|
+            (s_len - 1).downto(0) do |j|
               next_dp[j] = dp[j + 1] && File.fnmatch?(pat, path_segments[j], File::FNM_DOTMATCH | File::FNM_CASEFOLD)
             end
           end
           dp = next_dp
         end
-
-        dp[start_idx]
+        dp
       end
 
       # Values of write-target options in either `--opt=value`, `--opt value`

@@ -243,21 +243,65 @@ module Rubik
           user_def
         end
 
+        # A user YAML may tighten or extend a builtin rule, but never weaken
+        # any of its safety invariants (severity, strictness, option overrides,
+        # delegation, or subcommand aggregation).
         def downgrades_builtin?(builtin_def, user_def)
-          return true if user_def.alias_of && !builtin_def.alias_of
+          return true if user_def.alias_of && user_def.alias_of != builtin_def.alias_of
+          return true if severity_lower?(builtin_def.classification, user_def.classification || Classification::UNKNOWN, Classification)
+          return true if severity_lower?(builtin_def.bare_classification,
+                                         user_def.bare_classification || user_def.classification || Classification::UNKNOWN,
+                                         Classification)
+          return true if severity_lower?(builtin_def.risk, user_def.risk || Risk::HIGH, Risk)
+          return true if builtin_def.strict && !user_def.strict
+          return true if builtin_def.subcommand_mode == SubcommandMode::MATCH_ALL && user_def.subcommand_mode != SubcommandMode::MATCH_ALL
+          return true if delegation_weakened?(builtin_def.delegates_to, user_def.delegates_to)
 
-          b_class = builtin_def.classification
-          u_class = user_def.classification
-          return true if b_class && (u_class.nil? || Classification.severity(u_class) < Classification.severity(b_class))
+          options_downgraded?(builtin_def, builtin_def.options, user_def.options) ||
+            options_downgraded?(builtin_def, builtin_def.global_options, user_def.global_options) ||
+            builtin_def.subcommands.any? do |name, b_sub|
+              u_sub = user_def.subcommands[name]
+              u_sub.nil? || downgrades_builtin?(b_sub, u_sub)
+            end
+        end
 
-          if builtin_def.bare_classification
-            u_bare = user_def.bare_classification
-            return true if u_bare.nil? || Classification.severity(u_bare) < Classification.severity(builtin_def.bare_classification)
-          end
+        def severity_lower?(builtin_level, user_level, scale)
+          return false if builtin_level.nil?
 
-          builtin_def.subcommands.any? do |name, b_sub|
-            u_sub = user_def.subcommands[name]
-            u_sub.nil? || downgrades_builtin?(b_sub, u_sub)
+          scale.severity(user_level) < scale.severity(builtin_level)
+        end
+
+        def delegation_weakened?(builtin_del, user_del)
+          return false if builtin_del.nil?
+          return true if user_del.nil?
+
+          builtin_del.mode != user_del.mode ||
+            builtin_del.separator != user_del.separator ||
+            builtin_del.terminator != user_del.terminator ||
+            builtin_del.flag != user_del.flag ||
+            (builtin_del.strip_assignments && !user_del.strip_assignments) ||
+            user_del.skip_leading_positionals > builtin_del.skip_leading_positionals ||
+            severity_lower?(builtin_del.min_classification, user_del.min_classification || Classification::READONLY, Classification)
+        end
+
+        # Only overrides that maintain or raise the command's base severity
+        # (plus explicit risk/delegation/directory guards) are safety-critical:
+        # dropping a `--help: READONLY` override on a LOCAL_EFFECTS command
+        # tightens it, whereas dropping `-delete: DANGEROUS` on `find` weakens it.
+        def options_downgraded?(builtin_def, builtin_options, user_options)
+          base_severity = Classification.severity(builtin_def.classification)
+          builtin_options.any? do |name, b_opt|
+            u_opt = user_options[name]
+            override = b_opt.overrides && Classification.severity(b_opt.overrides)
+            if u_opt.nil?
+              (override && override > base_severity) || b_opt.risk || b_opt.delegates_to || b_opt.captures_directory
+            else
+              user_override = u_opt.overrides || builtin_def.classification || Classification::UNKNOWN
+              (override && override >= base_severity && Classification.severity(user_override) < override) ||
+                severity_lower?(b_opt.risk, u_opt.risk || Risk::HIGH, Risk) ||
+                (b_opt.captures_directory && !u_opt.captures_directory) ||
+                delegation_weakened?(b_opt.delegates_to, u_opt.delegates_to)
+            end
           end
         end
       end

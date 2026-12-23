@@ -230,7 +230,7 @@ module Rubik
           normalized = Rubik::Security::ApprovalBroker.normalize_capability(entry)
           entries = Array(Rubik::Storage::Layout.config_get(@config, "security.auto_approve", []))
           Rubik::Security::ApprovalBroker.new(mode: "auto", envelope: entries).envelope_match(normalized)
-        rescue StandardError => e
+        rescue StandardError, SystemStackError => e
           Rubik::Log.warn(:security, "envelope cross-valve check failed: #{e.class}: #{e.message}")
           nil
         end
@@ -243,7 +243,7 @@ module Rubik
           broad = begin
             base = @classifier.classify(tokens.first)
             base.classification == :dangerous && tokens.size == 1
-          rescue StandardError => e
+          rescue StandardError, SystemStackError => e
             Rubik::Log.warn(:security, "classifier failed for '#{tokens.first}' (#{e.class}: #{e.message}); treating as broad")
             true
           end
@@ -467,7 +467,7 @@ module Rubik
 
           classification = begin
             @classifier.classify(first).classification
-          rescue StandardError => e
+          rescue StandardError, SystemStackError => e
             Rubik::Log.warn(:security, "broker classifier failed for '#{first}' (#{e.class}: #{e.message}); skipping dangerous-phase warning")
             nil
           end
@@ -499,7 +499,7 @@ module Rubik
           entries = Array(Rubik::Storage::Layout.config_get(@config, "security.command_allowlist", []))
           matched = Rubik::Security::Allowlist.new(entries).allowlist_match_entry(argv)
           Rubik::Security::Allowlist.entry_text(matched) if matched
-        rescue StandardError => e
+        rescue StandardError, SystemStackError => e
           Rubik::Log.warn(:security, "allowlist cross-valve check failed: #{e.class}: #{e.message}")
           nil
         end

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../test_helper"
+require "benchmark"
 
 # Issue #590: the shell-plane critical-path write gate must re-resolve each
 # AST-derived write target (symlinks included) exactly like verify_path_write!,
@@ -200,5 +201,50 @@ class TestPathPolicyCriticalWrites < Minitest::Test
     @policy.stub(:pattern_matches?, ->(*) { raise SystemStackError, "stack level too deep" }) do
       assert @policy.critical_path?("plain.txt")
     end
+  end
+
+  # Property check against the original recursive matcher semantics: `**`
+  # consumes zero or more whole segments and the pattern may start at any
+  # index, but must consume the path through its last segment.
+  def test_pattern_matches_is_equivalent_to_recursive_reference
+    rng = Random.new(1141)
+    pattern_tokens = ["**", "*", ".git", ".GIT", "config", "a?c", "[ab]*", "notes.txt", "dir", "secrets.*"]
+    path_tokens = ["dir", "a", ".git", "config", "notes.txt", "b", ".env.prod", "abc"]
+
+    300.times do
+      pattern = Array.new(rng.rand(0..5)) { pattern_tokens.sample(random: rng) }.join("/")
+      segments = Array.new(rng.rand(0..8)) { path_tokens.sample(random: rng) }
+      pattern_segments = pattern.split("/").reject(&:empty?)
+      expected = !pattern_segments.empty? && !segments.empty? &&
+                 (0...segments.size).any? { |start| recursive_match?(pattern_segments, segments[start..]) }
+      assert_equal expected, @policy.pattern_matches?(pattern, segments),
+                   "pattern=#{pattern.inspect}, segments=#{segments.inspect}"
+    end
+  end
+
+  def test_pattern_matches_handles_deep_paths_in_linear_time
+    deep = Array.new(4000, "dir") + [".git", "config"]
+    assert @policy.pattern_matches?("**/**/.git/**", deep)
+
+    elapsed = Benchmark.realtime { 20.times { @policy.pattern_matches?("**/**/.git/**", deep) } }
+    assert_operator elapsed, :<, 0.5, "pattern_matches? regressed to quadratic time (#{elapsed.round(3)}s)"
+  end
+
+  private
+
+  def recursive_match?(pattern_segments, path_segments, memo = {})
+    key = [pattern_segments, path_segments]
+    return memo[key] if memo.key?(key)
+
+    memo[key] = if pattern_segments.empty?
+                  path_segments.empty?
+                elsif pattern_segments.first == "**"
+                  recursive_match?(pattern_segments[1..], path_segments, memo) ||
+                    (!path_segments.empty? && recursive_match?(pattern_segments, path_segments[1..], memo))
+                else
+                  !path_segments.empty? &&
+                    File.fnmatch?(pattern_segments.first, path_segments.first, File::FNM_DOTMATCH | File::FNM_CASEFOLD) &&
+                    recursive_match?(pattern_segments[1..], path_segments[1..], memo)
+                end
   end
 end

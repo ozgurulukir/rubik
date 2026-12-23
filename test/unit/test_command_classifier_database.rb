@@ -223,6 +223,82 @@ class TestCommandClassifierDatabase < Minitest::Test
     end
   end
 
+  def test_user_yaml_cannot_drop_builtin_option_and_global_option_overrides
+    Dir.mktmpdir do |dir|
+      File.write(File.join(dir, "find.yaml"), "command: find\nclassification: READONLY\nstrict: false\n")
+      File.write(File.join(dir, "rm.yaml"), "command: rm\nclassification: LOCAL_EFFECTS\nstrict: false\n")
+
+      db = Database.new(user_dir: dir)
+      assert_equal @db["find"].options, db["find"].options
+      assert_equal @db["rm"].global_options, db["rm"].global_options
+      assert_equal :dangerous, Rubik::Security::Classifier.classify("find . -delete", database: db).classification
+      assert_equal :dangerous, Rubik::Security::Classifier.classify("rm --no-preserve-root foo", database: db).classification
+    end
+  end
+
+  def test_downgrades_builtin_checks_all_safety_invariants
+    downgrades = lambda do |cmd, **changes|
+      base = @db[cmd]
+      @db.send(:downgrades_builtin?, base, base.with(**changes))
+    end
+
+    assert downgrades.call("sudo", strict: false), "relaxing strict must be rejected"
+    assert downgrades.call("awk", risk: :low), "lowering risk must be rejected"
+    assert downgrades.call("sudo", delegates_to: nil), "dropping delegates_to must be rejected"
+    assert downgrades.call("sudo", delegates_to: @db["sudo"].delegates_to.with(min_classification: :local_effects)),
+           "lowering delegation floor must be rejected"
+    assert downgrades.call("gradlew", subcommand_mode: :hierarchical), "weakening subcommand_mode must be rejected"
+    assert downgrades.call("find", options: {}), "dropping option overrides must be rejected"
+    assert downgrades.call("rm", global_options: {}), "dropping global option overrides must be rejected"
+    assert downgrades.call("awk", options: @db["awk"].options.merge(
+      "-i" => @db["awk"].options["-i"].with(overrides: :local_effects, risk: nil)
+    )), "lowering option override and risk must be rejected"
+
+    refute downgrades.call("ls", classification: :dangerous), "tightening classification is allowed"
+    refute downgrades.call("find", strict: true), "tightening strict is allowed"
+  end
+
+  def test_user_yaml_can_add_constraints_while_preserving_builtin_options
+    Dir.mktmpdir do |dir|
+      builtin = @db["find"]
+      File.write(File.join(dir, "find.yaml"), <<~YAML)
+        command: find
+        classification: READONLY
+        strict: false
+        global_options:
+          --help: {overrides: READONLY}
+        options:
+          -delete: {overrides: DANGEROUS}
+          -fprint: {takes_value: true, overrides: DANGEROUS}
+          -fprintf: {takes_value: true, overrides: DANGEROUS}
+          -fls: {takes_value: true, overrides: DANGEROUS}
+          -fprint0: {takes_value: true, overrides: DANGEROUS}
+          -exec:
+            delegates_to:
+              mode: terminated_argv
+              terminator: ";"
+          -execdir:
+            delegates_to:
+              mode: terminated_argv
+              terminator: ";"
+          -ok:
+            delegates_to:
+              mode: terminated_argv
+              terminator: ";"
+          -okdir:
+            delegates_to:
+              mode: terminated_argv
+              terminator: ";"
+          -newer: {takes_value: true, overrides: DANGEROUS}
+      YAML
+
+      db = Database.new(user_dir: dir)
+      assert db["find"].options.key?("-newer")
+      assert_equal builtin.options["-delete"].overrides, db["find"].options["-delete"].overrides
+      assert_equal :dangerous, Rubik::Security::Classifier.classify("find . -delete", database: db).classification
+    end
+  end
+
   def test_docker_and_npm_subcommand_definitions
     docker = @db["docker"]
     assert docker.subcommands.key?("container")
