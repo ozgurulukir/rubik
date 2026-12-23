@@ -158,6 +158,58 @@ class TestMcpClient < Minitest::Test
     assert_equal "Intentional failure occurred", res.to_s
   end
 
+  def test_call_tool_formats_image_only_content_without_base64_or_inspect
+    transport = Object.new
+    transport.define_singleton_method(:running?) { true }
+    transport.define_singleton_method(:send_request) do |_method, _params, **_opts|
+      { "content" => [{ "type" => "image", "data" => "QUJD", "mimeType" => "image/png" }], "isError" => false }
+    end
+    transport.define_singleton_method(:close) { nil }
+    client = Rubik::MCP::Client.new(@ruby, transport: transport, name: "img-mock", guard: @guard)
+
+    res = client.call_tool("screenshot", {})
+    assert_equal "[image: image/png, 4 bytes]", res.text
+    refute_includes res.text, "QUJD"
+    refute_includes res.text, "=>"
+  end
+
+  def test_call_tool_formats_mixed_text_and_non_text_content
+    transport = Object.new
+    transport.define_singleton_method(:running?) { true }
+    transport.define_singleton_method(:send_request) do |_method, _params, **_opts|
+      {
+        "content" => [
+          { "type" => "text", "text" => "here is the image" },
+          { "type" => "image", "data" => "QUJD", "mimeType" => "image/png" },
+          { "type" => "resource", "resource" => { "uri" => "file:///tmp/a.txt", "mimeType" => "text/plain", "text" => "hello" } }
+        ],
+        "isError" => false
+      }
+    end
+    transport.define_singleton_method(:close) { nil }
+    client = Rubik::MCP::Client.new(@ruby, transport: transport, name: "mix-mock", guard: @guard)
+
+    res = client.call_tool("inspect", {})
+    assert_equal "here is the image\n[image: image/png, 4 bytes]\n[resource: text/plain, 5 bytes, file:///tmp/a.txt]", res.text
+    refute_includes res.text, "QUJD"
+  end
+
+  def test_format_content_bounds_type_and_mime_descriptors
+    item = { "type" => "A" * 50_000, "mimeType" => "B" * 50_000, "data" => "QUJD" }
+    text = Rubik::MCP::ToolResult.format_content([item])
+
+    assert_equal "[#{'A' * 64}: #{'B' * 128}, 4 bytes]", text
+    assert_operator text.bytesize, :<=, 250
+  end
+
+  def test_format_content_ignores_non_string_descriptors
+    item = { "type" => "image", "data" => "QUJD", "mimeType" => { "a" => "b" }, "uri" => { "c" => "d" } }
+    assert_equal "[image: 4 bytes]", Rubik::MCP::ToolResult.format_content([item])
+
+    non_string_type = { "type" => { "a" => "b" }, "data" => "QUJD" }
+    assert_equal "[content: 4 bytes]", Rubik::MCP::ToolResult.format_content([non_string_type])
+  end
+
   def test_ping
     @client.start!
     latency = @client.ping

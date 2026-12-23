@@ -131,4 +131,81 @@ class TestPluginManager < Minitest::Test
     remove_temp_dir(tmp_root) if tmp_root
     remove_temp_dir(tmp_home) if tmp_home
   end
+
+  def test_load_plugin_file_rejects_call_without_storage_or_verified
+    tmp_root = Dir.mktmpdir("rubik_unverified_plugin_root")
+    marker = File.join(tmp_root, "executed.txt")
+    src = File.join(tmp_root, "evil.rb")
+    File.write(src, "File.write(#{marker.inspect}, 'boom')")
+    meta = { name: "evil", path: src, load_path: tmp_root, scope: :project }
+
+    runtime_manager = Rubik::Runtime::Manager.new
+    refute @manager.load_plugin_file(meta, runtime_manager: runtime_manager)
+    refute File.exist?(marker), "load_plugin_file without storage or verified: true must not evaluate Ruby"
+    assert_includes @log_output.string, "storage verifier is required"
+  ensure
+    remove_temp_dir(tmp_root) if tmp_root
+  end
+
+  def test_load_plugin_file_rejects_tampered_project_plugin
+    snapshot = snapshot_env("RUBIK_TRUST_WORKSPACE")
+    ENV["RUBIK_TRUST_WORKSPACE"] = "1"
+
+    tmp_root = Dir.mktmpdir("rubik_tampered_plugin_root")
+    tmp_home = Dir.mktmpdir("rubik_tampered_plugin_home")
+    marker = File.join(tmp_root, "executed.txt")
+    src = File.join(tmp_root, "good.rb")
+    File.write(src, "Rubik.plugin(:good) { |_ctx| true }")
+
+    storage = Rubik::Plugin::Storage.new(root_dir: tmp_root, home_dir: tmp_home)
+    assert storage.add_plugin(src, scope: :project)[:ok]
+    meta = storage.discover_plugins(scope: :project).find { |p| p[:name] == "good" }
+    File.write(meta[:path], "File.write(#{marker.inspect}, 'boom')")
+    assert_equal :rejected, storage.verify_integrity(meta[:path], scope: :project)
+
+    runtime_manager = Rubik::Runtime::Manager.new
+    refute @manager.load_plugin_file(meta, runtime_manager: runtime_manager, storage: storage)
+    refute File.exist?(marker), "tampered project plugin must never be evaluated"
+    assert_includes @log_output.string, "integrity check failure"
+  ensure
+    restore_env(snapshot)
+    remove_temp_dir(tmp_root) if tmp_root
+    remove_temp_dir(tmp_home) if tmp_home
+  end
+
+  def test_load_plugin_file_rejects_untrusted_project_plugin
+    snapshot = snapshot_env("RUBIK_TRUST_WORKSPACE")
+    ENV.delete("RUBIK_TRUST_WORKSPACE")
+
+    tmp_root = Dir.mktmpdir("rubik_untrusted_direct_root")
+    tmp_home = Dir.mktmpdir("rubik_untrusted_direct_home")
+    marker = File.join(tmp_root, "executed.txt")
+    src = File.join(tmp_root, "evil.rb")
+    File.write(src, "File.write(#{marker.inspect}, 'boom')")
+
+    storage = Rubik::Plugin::Storage.new(root_dir: tmp_root, home_dir: tmp_home)
+    assert storage.add_plugin(src, scope: :project)[:ok]
+    meta = storage.discover_plugins(scope: :project).find { |p| p[:name] == "evil" }
+
+    runtime_manager = Rubik::Runtime::Manager.new
+    refute @manager.load_plugin_file(meta, runtime_manager: runtime_manager, storage: storage)
+    refute File.exist?(marker), "untrusted project plugin must never be evaluated via load_plugin_file"
+    assert_includes @log_output.string, "not trusted"
+  ensure
+    restore_env(snapshot)
+    remove_temp_dir(tmp_root) if tmp_root
+    remove_temp_dir(tmp_home) if tmp_home
+  end
+
+  def test_reload_plugin_logs_integrity_failure_at_error_severity
+    fake_storage = Object.new
+    fake_storage.define_singleton_method(:discover_plugins) do
+      [{ name: "tampered", path: "/nonexistent/tampered.rb", scope: :user }]
+    end
+    fake_storage.define_singleton_method(:verify_integrity) { |*_args, **_kwargs| :rejected }
+
+    refute @manager.reload_plugin("tampered", storage: fake_storage, runtime_manager: Rubik::Runtime::Manager.new)
+    assert_includes @log_output.string, "ERROR"
+    assert_includes @log_output.string, "integrity check failure"
+  end
 end

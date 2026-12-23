@@ -57,7 +57,7 @@ class TestPluginReloadTransaction < Minitest::Test
   end
 
   def load_now(name)
-    @manager.load_plugin_file(discovered(name), runtime_manager: @runtime)
+    @manager.load_plugin_file(discovered(name), runtime_manager: @runtime, storage: @storage)
   end
 
   def reload(name)
@@ -236,7 +236,7 @@ class TestPluginReloadTransaction < Minitest::Test
       load_path: File.join(broken_dir, "lib")
     }
 
-    refute @manager.load_plugin_file(broken_meta, runtime_manager: @runtime)
+    refute @manager.load_plugin_file(broken_meta, runtime_manager: @runtime, verified: true)
     assert_equal :active, fiber_state(PLUGIN), "Old fiber must remain active after failed load_plugin_file"
     assert_equal "1.0.0", Rubik::Plugin::Registry.get(PLUGIN).version
   end

@@ -2,6 +2,7 @@
 
 require_relative "../tools/base"
 require_relative "../tools/result"
+require_relative "client"
 
 module Rubik
   module MCP
@@ -61,13 +62,15 @@ module Rubik
                      false
                    end
 
+        # Non-text MCP content items (image, audio, resource, etc.) are
+        # formatted via ToolResult.format_content into bounded descriptors
+        # (type, mimeType, byte size, uri) rather than dropped or dumped as
+        # raw base64 / Hash#inspect strings (issue #1156).
         output_text = if res.is_a?(Hash)
                         if res["text"]
                           res["text"].to_s
                         elsif res["content"].is_a?(Array)
-                          res["content"].select { |c| (c["type"] || c[:type]) == "text" }
-                                        .map { |c| (c["text"] || c[:text]).to_s }
-                                        .join("\n")
+                          ToolResult.format_content(res["content"])
                         else
                           res.inspect
                         end
