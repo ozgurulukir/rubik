@@ -99,4 +99,16 @@ class TestCiWorkflow < Minitest::Test
       assert_includes Array(job.fetch("needs")), "plan"
     end
   end
+
+  def test_gate_aggregates_heavy_jobs_and_allows_expected_skips
+    gate = YAML.load_file(CI).dig("jobs", "gate")
+    needs = Array(gate.fetch("needs"))
+
+    ["plan", "lint", "test", "performance", "runtime-validation"].each do |job_name|
+      assert_includes needs, job_name, "CI gate must aggregate #{job_name}"
+    end
+
+    script = gate.fetch("steps").first.fetch("run")
+    assert_includes script, "test|performance|runtime-validation"
+  end
 end

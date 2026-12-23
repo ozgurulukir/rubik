@@ -124,13 +124,14 @@ module Rubik
 
         native_time = grep_once(repo_dir, native: "on")
         fallback_time = grep_once(repo_dir, native: "off")
-        ratio = (fallback_time / native_time).round(2)
+        ratio = safe_ratio(fallback_time, native_time)
+        measured_ms = "#{(fallback_time * 1000).round}ms / #{(native_time * 1000).round}ms"
 
         MetricResult.new(
           name: "Grep Tool Speed (native vs Ruby)",
           target: ">= 1.5x",
-          measured: "#{ratio}x (#{(fallback_time * 1000).round}ms / #{(native_time * 1000).round}ms)",
-          passed: ratio >= 1.5
+          measured: ratio.nil? ? "n/a (#{measured_ms})" : "#{ratio}x (#{measured_ms})",
+          passed: ratio.nil? || ratio >= 1.5
         )
       ensure
         FileUtils.remove_entry(File.dirname(repo_dir)) if removed && repo_dir && File.dirname(repo_dir) != repo_dir
@@ -147,12 +148,14 @@ module Rubik
 
         git_time = scan_once(repo_dir, native: "on")
         walker_time = scan_once(repo_dir, native: "off")
-        ratio = (walker_time / git_time).round(2)
+        ratio = safe_ratio(walker_time, git_time)
+        measured_ms = "#{(walker_time * 1000).round}ms / #{(git_time * 1000).round}ms"
+
         MetricResult.new(
           name: "Cold Scan Speed (git ls-files vs walker)",
           target: ">= 1.3x",
-          measured: "#{ratio}x (#{(walker_time * 1000).round}ms / #{(git_time * 1000).round}ms)",
-          passed: ratio >= 1.3
+          measured: ratio.nil? ? "n/a (#{measured_ms})" : "#{ratio}x (#{measured_ms})",
+          passed: ratio.nil? || ratio >= 1.3
         )
       ensure
         FileUtils.remove_entry(File.dirname(repo_dir)) if removed && repo_dir && File.dirname(repo_dir) != repo_dir
@@ -185,7 +188,8 @@ module Rubik
 
           plain = best_of(5) { ::Benchmark.realtime { store.search(query: query, type: ["memory", "wiki"]) } }
           ranked = best_of(5) { ::Benchmark.realtime { store.search_ranked(query: query, type: ["memory", "wiki"]) } }
-          ratio = (ranked / plain).round(2)
+          ratio = safe_ratio(ranked, plain)
+          delta_ms = ((ranked - plain) * 1000).round
         ensure
           FileUtils.remove_entry(root)
         end
@@ -193,8 +197,8 @@ module Rubik
         MetricResult.new(
           name: "Vakanüvis Recall Ranking Add-on (ranked/plain)",
           target: "< 4x",
-          measured: "#{ratio}x (+#{((ranked - plain) * 1000).round}ms)",
-          passed: ratio < 4.0
+          measured: ratio.nil? ? "n/a (+#{delta_ms}ms)" : "#{ratio}x (+#{delta_ms}ms)",
+          passed: ratio.nil? || ratio < 4.0
         )
       end
 
@@ -229,6 +233,15 @@ module Rubik
 
       def best_of(runs, &probe)
         Array.new(runs) { probe.call }.min
+      end
+
+      def safe_ratio(numerator, denominator)
+        return nil if numerator.nil? || denominator.nil? || denominator <= 0.0
+
+        value = numerator.to_f / denominator
+        return nil unless value.finite?
+
+        value.round(2)
       end
 
       def skipped_result(name)

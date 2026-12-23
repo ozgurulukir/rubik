@@ -130,7 +130,11 @@ Coverage enstrümantasyonu `RUBIK_COVERAGE=1` arkasında bulunur: `simplecov`, G
 
 Her CI adımı kendi simplecov komut adı altında raporlar (`RUBIK_COVERAGE_SUITE` = fast/slow/integration): tek bir paylaşılan adla her suite'in çıkışı, `.resultset.json` içindeki önceki suite'in girdisinin üzerine yazardı; böylece artifact yalnızca en son çalışan suite'i tarif ediyordu. Farklı adlar, SimpleCov'un üç suite'i de nihai raporda birleştirmesini sağlar. Yerel eksik (gap) analizi için her suite'in ardından `coverage/.resultset.json` dosyasının anlık görüntüsünü alın ve birleşimi kendiniz oluşturun (her `RUBIK_COVERAGE_SUITE` değeri için bir suite).
 
-CI lint adımı çıplak bir `bundle exec rubocop`'tur — tüm depoyu kapsar (775 dosya: `lib/`, `test/`, Rakefile, benchmark); test ağacının eski style borcunu (~57 offense, çoğu otomatik düzeltilebilir) temizleyen 2026-09-30 geçişinden bu yana sıfır offense. Bakılacak ayrı bir kapsam yok: herhangi bir yerdeki yeni bir offense push CI'ı düşürür; borç bu yüzden sessizce yeniden birikemez.
+CI lint adımı çıplak bir `bundle exec rubocop`'tur — `lib/`, `test/`, `Rakefile` ve
+`rubik.gemspec` kapsamını tarar (sıfır offense). `dev/**/*` şu anda `.rubocop.yml`
+içinde hariç tutulur; böylece bağımsız tanılama ve benchmark scriptleri kütüphane/test
+lint kapısından ayrı gelişebilir. Lint kapsamındaki yeni herhangi bir offense CI'ı
+düşürür; borç bu yüzden sessizce yeniden birikemez.
 
 ---
 
