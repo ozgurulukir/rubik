@@ -163,9 +163,9 @@ module Rubik
         src = File.join(tmp, "p_soak")
         FileUtils.mkdir_p(File.join(src, "lib"))
         File.write(File.join(src, "lib", "p_soak.rb"), "Rubik.plugin(:p_soak, version: '1.0') { |c| :ok }")
-        storage.add_plugin(src, scope: :project)
-        discovered = storage.discover_plugins(scope: :project).first
-        manager.load_plugin_file(discovered, runtime_manager: runtime)
+        storage.add_plugin(src, scope: :global)
+        discovered = storage.discover_plugins(scope: :global).first
+        manager.load_plugin_file(discovered, runtime_manager: runtime, storage: storage)
 
         count.times do |i|
           manager.reload_plugin("p_soak", storage: storage, runtime_manager: runtime)
