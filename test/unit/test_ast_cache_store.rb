@@ -430,4 +430,109 @@ class TestASTCacheStore < Minitest::Test
     fresh.load_from_cache(@store)
     assert_empty fresh.symbols
   end
+
+  def test_graph_load_edit_save_does_not_pin_old_symbols_under_new_digest
+    file_path = File.join(@temp_root, "lifecycle.rb")
+    File.write(file_path, "def alpha; end\n")
+
+    writer = Rubik::AST::Graph.new
+    writer.index_file(file_path)
+    assert writer.save_to_cache(@store)
+
+    loader = Rubik::AST::Graph.new
+    loader.load_from_cache(@store)
+    assert loader.symbols.key?("alpha")
+
+    File.write(file_path, "def beta; end\n")
+    assert loader.save_to_cache(@store)
+
+    data = JSON.parse(File.read(@store.cache_path))
+    assert_empty data["files"], "old symbols from cache must not be persisted under a new digest after edit"
+
+    reloaded = Rubik::AST::Graph.new
+    reloaded.load_from_cache(@store)
+    assert_empty reloaded.symbols
+  end
+
+  def test_load_with_statuses_returns_digests
+    file_path = File.join(@temp_root, "digested.rb")
+    File.write(file_path, "def gamma; end\n")
+    sym = Rubik::AST::Symbol.new(name: "gamma", kind: :function, file: file_path, line_start: 1, line_end: 1)
+    assert @store.save({ file_path => [sym] })
+
+    files, statuses, sources, digests = @store.load_with_statuses
+    full = File.expand_path(file_path)
+    assert_includes files.keys, full
+    assert_equal :ok, statuses[full]
+    assert_equal :unknown, sources[full]
+    assert_equal @store.send(:hash_file, full), digests[full]
+  end
+
+  def test_save_survives_system_call_errors_on_individual_paths
+    good_file = File.join(@temp_root, "good.rb")
+    loop_file = File.join(@temp_root, "loop.rb")
+    notdir_file = File.join(@temp_root, "notdir.rb")
+    File.write(good_file, "def good; end\n")
+    File.write(loop_file, "def bad_loop; end\n")
+    File.write(notdir_file, "def bad_notdir; end\n")
+
+    sym = ->(path, name) { Rubik::AST::Symbol.new(name: name, kind: :function, file: path, line_start: 1, line_end: 1) }
+    original_stat = File.method(:stat)
+    faulty_stat = lambda do |path|
+      raise Errno::ELOOP, path if path == loop_file
+      raise Errno::ENOTDIR, path if path == notdir_file
+
+      original_stat.call(path)
+    end
+
+    File.stub(:stat, faulty_stat) do
+      assert @store.save({
+                           loop_file => [sym.call(loop_file, "bad_loop")],
+                           notdir_file => [sym.call(notdir_file, "bad_notdir")],
+                           good_file => [sym.call(good_file, "good")]
+                         })
+    end
+
+    data = JSON.parse(File.read(@store.cache_path))
+    assert_equal ["good.rb"], data["files"].keys
+  end
+
+  def test_hash_file_and_save_skip_entry_on_system_call_error
+    good_file = File.join(@temp_root, "hash_good.rb")
+    loop_file = File.join(@temp_root, "hash_loop.rb")
+    notdir_file = File.join(@temp_root, "hash_notdir.rb")
+    File.write(good_file, "def good; end\n")
+    File.write(loop_file, "def bad_loop; end\n")
+    File.write(notdir_file, "def bad_notdir; end\n")
+
+    sym = ->(path, name) { Rubik::AST::Symbol.new(name: name, kind: :function, file: path, line_start: 1, line_end: 1) }
+    original_read = File.method(:read)
+    faulty_read = lambda do |path, *args|
+      raise Errno::ELOOP, path if path == loop_file
+      raise Errno::ENOTDIR, path if path == notdir_file
+
+      original_read.call(path, *args)
+    end
+
+    File.stub(:read, faulty_read) do
+      assert_nil @store.send(:hash_file, loop_file)
+      assert_nil @store.send(:hash_file, notdir_file)
+      assert @store.save({
+                           loop_file => [sym.call(loop_file, "bad_loop")],
+                           notdir_file => [sym.call(notdir_file, "bad_notdir")],
+                           good_file => [sym.call(good_file, "good")]
+                         })
+    end
+
+    data = JSON.parse(File.read(@store.cache_path))
+    assert_equal ["hash_good.rb"], data["files"].keys
+  end
+
+  def test_cache_path_falls_back_on_system_call_error
+    File.stub(:directory?, ->(_path) { raise Errno::ENOTDIR, "not a directory" }) do
+      fallback = @store.cache_path
+      assert_includes fallback, @temp_home
+      assert_includes fallback, "ast_index.json"
+    end
+  end
 end

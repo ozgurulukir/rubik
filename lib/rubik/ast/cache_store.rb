@@ -66,10 +66,16 @@ module Rubik
       def cache_path
         rubik_dir = File.join(@root_dir, ".rubik")
         primary = File.join(rubik_dir, "cache", "ast_index.json")
-        return primary if File.directory?(rubik_dir) && (File.writable?(rubik_dir) || (File.exist?(primary) && File.writable?(primary)))
+        return primary if writable_primary_cache?(rubik_dir, primary)
 
         project_hash = Digest::SHA256.hexdigest(@root_dir)[0..11]
         File.join(@home_dir, ".rubik", "cache", project_hash, "ast_index.json")
+      end
+
+      def writable_primary_cache?(rubik_dir, primary)
+        File.directory?(rubik_dir) && (File.writable?(rubik_dir) || (File.exist?(primary) && File.writable?(primary)))
+      rescue SystemCallError
+        false
       end
 
       def save(file_symbols_hash, statuses: {}, sources: {}, digests: {})
@@ -94,7 +100,7 @@ module Rubik
 
           stat = begin
             File.stat(full_path)
-          rescue Errno::ENOENT, Errno::EACCES
+          rescue SystemCallError
             nil
           end
           next unless stat&.file?
@@ -123,7 +129,7 @@ module Rubik
           # The file changed after these symbols were extracted: persisting
           # them would pin old symbols under the new content's digest, so drop
           # this entry and let the next scan re-extract it.
-          next if expected_digest && digest != expected_digest
+          next if digest.nil? || (expected_digest && digest != expected_digest)
 
           # Bodies are intentionally NOT persisted: they dominate the cache
           # size and are re-extracted lazily from source via Symbol#body.
@@ -197,7 +203,7 @@ module Rubik
       # dropped as "changed after extraction" (issue #768 regression).
       def hash_file(path)
         Digest::SHA256.hexdigest(File.read(path))
-      rescue Errno::ENOENT, Errno::EACCES
+      rescue SystemCallError
         nil
       end
 
@@ -267,20 +273,21 @@ module Rubik
 
       def load_with_statuses
         target_path = cache_path
-        return [{}, {}, {}] unless File.exist?(target_path)
+        return [{}, {}, {}, {}] unless File.exist?(target_path)
 
         content = File.read(target_path)
         data = JSON.parse(content)
-        return [{}, {}, {}] unless data.is_a?(Hash) && data["version"] == SCHEMA_VERSION && data["files"].is_a?(Hash)
+        return [{}, {}, {}, {}] unless data.is_a?(Hash) && data["version"] == SCHEMA_VERSION && data["files"].is_a?(Hash)
 
         # A cache written by a different extractor configuration must not be
         # trusted. Legacy entries have no fingerprint and stay loadable.
         fingerprint = data["fingerprint"]
-        return [{}, {}, {}] if fingerprint && fingerprint != self.class.extractor_fingerprint
+        return [{}, {}, {}, {}] if fingerprint && fingerprint != self.class.extractor_fingerprint
 
         result = {}
         statuses = {}
         sources = {}
+        digests = {}
         rejected = 0
         resolved_root = resolve_root
         data["files"].each do |rel_path, cached_info|
@@ -325,15 +332,17 @@ module Rubik
                                 end
           raw_source = cached_info["source"]
           sources[full_path] = raw_source.is_a?(String) ? raw_source.to_sym : :unknown
+          raw_digest = cached_info["digest"] || cached_info[:digest]
+          digests[full_path] = raw_digest if raw_digest
         end
         Rubik::Log.warn(:ast, "cache load rejected #{rejected} path-confinement violation(s)") if rejected.positive?
 
-        [result, statuses, sources]
-      rescue JSON::ParserError, Errno::ENOENT, Errno::EACCES, TypeError, NoMethodError
+        [result, statuses, sources, digests]
+      rescue JSON::ParserError, SystemCallError, TypeError, NoMethodError
         # Corrupt-but-valid JSON shapes raise TypeError/NoMethodError inside
-        # the entry loop; EACCES covers an unreadable cache file. All mean
-        # "cache unusable" → rebuild from scratch.
-        [{}, {}, {}]
+        # the entry loop; SystemCallError covers an unreadable or anomalous
+        # cache path. All mean "cache unusable" → rebuild from scratch.
+        [{}, {}, {}, {}]
       end
 
       def valid_entry?(file_path, cached_info)

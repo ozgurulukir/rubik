@@ -131,7 +131,7 @@ module Rubik
       def load_from_cache(cache_store)
         return 0 unless cache_store
 
-        loaded_files, statuses, sources = cache_store.load_with_statuses
+        loaded_files, statuses, sources, digests = cache_store.load_with_statuses
         loaded_files ||= {}
 
         # Re-extract degraded fallback entries outside the lock (issue #1005).
@@ -166,6 +166,8 @@ module Rubik
               sources[file_path] = result.source
               # Pin symbols to the digest of the source they came from.
               @extraction_digest[stored_key] = result.content_digest if result.content_digest
+            elsif digests && digests[file_path]
+              @extraction_digest[stored_key] = digests[file_path]
             end
 
             @file_symbols[stored_key] = syms.dup
