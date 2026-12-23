@@ -41,6 +41,19 @@ module Rubik
         tool_instance = @deps.respond_to?(:tool_registry) && @deps.tool_registry ? @deps.tool_registry.get(tool_name) : nil
         canonical_name = tool_instance ? tool_instance.name : tool_name.to_s.downcase
 
+        finish_call = (tool_instance.respond_to?(:terminal?) && tool_instance.terminal?) ||
+                      canonical_name == "finish" # unresolved case variant degrades to the name compare
+        return handle_finish_tool(tool_args, text_resp, auto_apply_mode, call_id) if finish_call
+
+        # Maestro gate: maestro'nun doğrudan yürütme araçları reddedilir
+        # (detay ve config semantics: maestro_gate.rb). Evaluated before
+        # pre-execution AutoApply so a blocked root-agent call never flushes
+        # dirty buffers to disk.
+        if maestro_gate_blocks?(canonical_name, tool_args, tool: tool_instance)
+          maestro_refusal(canonical_name, tool_name, call_id)
+          return nil
+        end
+
         # Auto-apply buffer before running tests or shell commands on disk if
         # configured (decision: AutoApply; explicit mode = test injection seam)
         if AutoApply.apply?(@deps.config, trigger: :pre_execution, tool: canonical_name, mode: auto_apply_mode) && @deps.buffer_manager&.dirty?
@@ -48,16 +61,7 @@ module Rubik
           @deps.on_step&.call(type: :auto_apply, reason: "pre_execution", files: applied, step: @deps.step_count, max_steps: @deps.max_steps)
         end
 
-        finish_call = (tool_instance.respond_to?(:terminal?) && tool_instance.terminal?) ||
-                      canonical_name == "finish" # unresolved case variant degrades to the name compare
-        return handle_finish_tool(tool_args, text_resp, auto_apply_mode, call_id) if finish_call
-
-        # Maestro gate: maestro'nun doğrudan yürütme araçları reddedilir
-        # (detay ve config semantics: maestro_gate.rb).
-        if maestro_gate_blocks?(canonical_name, tool_args)
-          maestro_refusal(canonical_name, tool_name, call_id)
-          nil
-        elsif tool_instance
+        if tool_instance
           execute_registered_tool(tool_instance, tool_name, tool_args, call_id, auto_apply_mode)
           nil
         else
@@ -268,19 +272,24 @@ module Rubik
         @deps.activity.record(tool_name, tool_args, tool_result.status) if @deps.respond_to?(:activity)
       end
 
-      # G19: one breaker per executor, built from the first enabled config
-      # sighting. Threshold/cooldown changes via live !config set are picked
-      # up on the next executor instantiation — acceptable for an opt-in
-      # guard (the executor is rebuilt per loop).
+      # G19: one breaker per executor, rebuilt whenever the live
+      # tools.circuit_breaker signature (enabled, threshold, cooldown_seconds)
+      # changes via !config set.
       def circuit_breaker_for
-        return @circuit_breaker if @circuit_breaker
-
         settings = @deps.shell&.config&.fetch("tools.circuit_breaker", nil)
-        return nil unless settings.is_a?(Hash) && settings["enabled"]
+        unless settings.is_a?(Hash) && settings["enabled"]
+          @circuit_breaker = nil
+          @circuit_breaker_sig = nil
+          return nil
+        end
 
+        sig = [true, settings.fetch("threshold", 5), settings.fetch("cooldown_seconds", 60)].freeze
+        return @circuit_breaker if @circuit_breaker && @circuit_breaker_sig == sig
+
+        @circuit_breaker_sig = sig
         @circuit_breaker = ToolCircuitBreaker.new(
-          threshold: settings.fetch("threshold", 5),
-          cooldown_seconds: settings.fetch("cooldown_seconds", 60)
+          threshold: sig[1],
+          cooldown_seconds: sig[2]
         )
       end
 

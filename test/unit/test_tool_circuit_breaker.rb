@@ -203,4 +203,47 @@ class TestToolCircuitBreaker < Minitest::Test
     refute last[:content].include?("wedged backend"),
            "open circuit must not execute the tool again"
   end
+
+  def test_defensive_coercion_for_invalid_threshold_and_cooldown
+    breaker = Rubik::Orchestrator::ToolCircuitBreaker.new(threshold: "bad", cooldown_seconds: Float::NAN)
+    4.times { breaker.record_failure("web") }
+    assert_equal :closed, breaker.state("web"), "invalid threshold falls back to default 5"
+    breaker.record_failure("web")
+    assert_equal :open, breaker.state("web")
+    refute breaker.allow?("web"), "NaN cooldown falls back to default 60s instead of opening immediately"
+
+    zero_breaker = Rubik::Orchestrator::ToolCircuitBreaker.new(threshold: 0, cooldown_seconds: -5)
+    4.times { zero_breaker.record_failure("x") }
+    assert_equal :closed, zero_breaker.state("x"), "non-positive threshold falls back to default 5"
+
+    bool_breaker = Rubik::Orchestrator::ToolCircuitBreaker.new(threshold: true, cooldown_seconds: false)
+    4.times { bool_breaker.record_failure("x") }
+    assert_equal :closed, bool_breaker.state("x"), "boolean threshold falls back to default 5"
+
+    str_breaker = Rubik::Orchestrator::ToolCircuitBreaker.new(threshold: "2", cooldown_seconds: "0")
+    2.times { str_breaker.record_failure("x") }
+    assert_equal :open, str_breaker.state("x")
+    assert str_breaker.allow?("x"), "numeric string cooldown '0' allows immediate half-open probe"
+  end
+
+  def test_step_executor_rebuilds_circuit_breaker_on_live_config_change
+    registry = Rubik::Tools::Registry.new
+    registry.register(FlakyTool.new(99))
+    config = { "tools.circuit_breaker" => { "enabled" => true, "threshold" => 2, "cooldown_seconds" => 60 } }
+    loop_double = BreakerLoop.new(registry, config)
+    shell = Object.new
+    shell.define_singleton_method(:config) { config }
+    loop_double.shell = shell
+    executor = Rubik::Orchestrator::StepExecutor.new(loop_double)
+
+    first = executor.send(:circuit_breaker_for)
+    assert_same first, executor.send(:circuit_breaker_for), "unchanged config reuses breaker instance"
+
+    config["tools.circuit_breaker"] = { "enabled" => true, "threshold" => 4, "cooldown_seconds" => 10 }
+    rebuilt = executor.send(:circuit_breaker_for)
+    refute_same first, rebuilt, "changed config signature must rebuild breaker"
+
+    config["tools.circuit_breaker"] = { "enabled" => false, "threshold" => 4, "cooldown_seconds" => 10 }
+    assert_nil executor.send(:circuit_breaker_for), "disabling breaker live clears instance"
+  end
 end

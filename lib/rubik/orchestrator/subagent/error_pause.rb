@@ -43,8 +43,8 @@ module Rubik
         private
 
         def pause_on_error!(error, wait_timeout = nil)
-          timeout = wait_timeout ||
-                    Rubik::Config.get(@config, "subagents.error_wait_timeout", nil) ||
+          timeout = coerce_positive_timeout(wait_timeout) ||
+                    coerce_positive_timeout(Rubik::Config.get(@config, "subagents.error_wait_timeout", nil)) ||
                     Resilience::DEFAULT_ERROR_WAIT_TIMEOUT
           payload = nil
           @monitor.synchronize do
@@ -82,7 +82,9 @@ module Rubik
         end
 
         def pause_and_await_budget_expansion!(wait_timeout = nil)
-          timeout = wait_timeout || Rubik::Config.get(@config, "subagents.budget_wait_timeout", 180) || 180
+          timeout = coerce_positive_timeout(wait_timeout) ||
+                    coerce_positive_timeout(Rubik::Config.get(@config, "subagents.budget_wait_timeout", 180)) ||
+                    180
           payload = nil
           @monitor.synchronize do
             return false unless executing?
@@ -144,8 +146,7 @@ module Rubik
         # resilience default so a parked worker can never wait unbounded.
         def budget_exhausted_ttl
           raw = Rubik::Config.get(@config, "subagents.error_wait_timeout", nil)
-          ttl = raw.nil? ? Resilience::DEFAULT_ERROR_WAIT_TIMEOUT : raw.to_f
-          ttl.positive? ? ttl : Resilience::DEFAULT_ERROR_WAIT_TIMEOUT
+          coerce_positive_timeout(raw) || Resilience::DEFAULT_ERROR_WAIT_TIMEOUT
         end
 
         # Condvar deadline (#800): the bare error_wait_timeout may only expire
@@ -193,14 +194,33 @@ module Rubik
           end
         end
 
+        def coerce_positive_timeout(raw)
+          return nil if raw.nil? || raw == true || raw == false
+
+          val = Float(raw)
+          val.finite? && val.positive? ? val : nil
+        rescue ArgumentError, TypeError
+          nil
+        end
+
         def auto_resume_after_seconds
           raw = Rubik::Config.get(@config, "subagents.auto_resume_after", 0)
-          raw.nil? ? 0.0 : raw.to_f
+          return 0.0 if raw.nil? || raw == true || raw == false
+
+          val = Float(raw)
+          val.finite? && val >= 0.0 ? val : 0.0
+        rescue ArgumentError, TypeError
+          0.0
         end
 
         def max_auto_resumes
           raw = Rubik::Config.get(@config, "subagents.max_auto_resumes", 3)
-          raw.nil? ? 3 : raw.to_i
+          return 3 if raw.nil? || raw == true || raw == false
+
+          val = Integer(raw)
+          val >= 0 ? val : 3
+        rescue ArgumentError, TypeError
+          3
         end
 
         def mono_now

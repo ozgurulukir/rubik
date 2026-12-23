@@ -48,6 +48,11 @@ module Rubik
                                owner: owner).first[1]
           end
 
+          # Sweep grace-expired and overflow settled instances outside the
+          # supervisor monitor so terminated subagents cannot accumulate full
+          # history indefinitely across long sessions (issue #1115).
+          prune_settled_instances_on_spawn!
+
           activation_init = nil
           generated_id = nil
           subagent_id = nil
@@ -235,6 +240,22 @@ module Rubik
         def rollback_spawn_registry!(subagent_id:, inst:, generated_id:)
           @instances.delete(subagent_id) if inst && @instances[subagent_id].equal?(inst)
           @counter -= 1 if generated_id && subagent_id == "subagent-#{@counter}"
+        end
+
+        def prune_settled_instances_on_spawn!
+          return unless respond_to?(:reap_finished!)
+
+          reap_finished!
+          limit = [tombstone_limit, 1].max
+          excess_ids = @monitor.synchronize do
+            settled = @instances.values.select { |i| i.respond_to?(:terminal_and_settled?) && i.terminal_and_settled? }
+            next [] if settled.size <= limit
+
+            settled.sort_by { |i| i.ended_at || Time.at(0) }.first(settled.size - limit).map(&:id)
+          end
+          reap_finished!(force: true, only_ids: excess_ids) unless excess_ids.empty?
+        rescue StandardError => e
+          Rubik::Log.warn(:orchestrator, "subagent finished-instance sweep on spawn failed (#{e.class}: #{e.message})")
         end
 
         def rollback_spawn_effects!(inst:, child_ctx:, init_supervisor:)

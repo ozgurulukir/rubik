@@ -124,4 +124,19 @@ class TestSubagentErrorPaths < Minitest::Test
     inst.send(:cleanup_context) # idempotent under the cleaned-up flag
     assert_equal 1, dispose_calls, "the second cleanup must not dispose again"
   end
+
+  def test_error_pause_defensively_coerces_invalid_timeout_values
+    inst = build_instance
+    bad_cfg = { "subagents" => { "error_wait_timeout" => "bad", "auto_resume_after" => "oops", "max_auto_resumes" => "nan" } }
+    inst.instance_variable_set(:@config, bad_cfg)
+
+    assert_equal Rubik::Orchestrator::Subagent::Resilience::DEFAULT_ERROR_WAIT_TIMEOUT,
+                 inst.send(:budget_exhausted_ttl)
+    assert_equal 0.0, inst.send(:auto_resume_after_seconds)
+    assert_equal 3, inst.send(:max_auto_resumes)
+    assert_nil inst.send(:coerce_positive_timeout, true)
+    assert_nil inst.send(:coerce_positive_timeout, Float::INFINITY)
+    assert_nil inst.send(:coerce_positive_timeout, -10)
+    assert_equal 2.5, inst.send(:coerce_positive_timeout, "2.5")
+  end
 end
