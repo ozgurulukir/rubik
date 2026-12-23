@@ -24,10 +24,12 @@ module Rubik
         schema["type"] = "object" unless schema["type"].is_a?(String)
         schema["properties"] = {} unless schema["properties"].is_a?(Hash)
 
+        risk = risk_from_annotations(tool_def["annotations"] || tool_def[:annotations])
         super(
           name: tool_name,
           description: desc,
-          risk: risk_from_annotations(tool_def["annotations"] || tool_def[:annotations]),
+          risk: risk,
+          maestro_blocked: risk != :read,
           params_schema: schema
         )
       end

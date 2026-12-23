@@ -37,13 +37,16 @@ module Rubik
       ENV_KEY = "RUBIK_TOOLS_CALL_TIMEOUT"
       KILL_AFTER_CONFIG_KEY = "tools.timeout_kill_after"
       OFF = :off
+      MAX_ABANDONED_WORKERS = 32
 
       # Grace-then-kill registry (issue #449): abandoned workers whose
       # operator opted into the kill policy via `tools.timeout_kill_after`.
       # Keyed by the worker thread; at most one reaper thread services the
       # whole registry, exiting whenever it drains.
       REGISTRY_MONITOR = Monitor.new
+      @registry_cond = REGISTRY_MONITOR.new_cond
       @registry = {} # worker Thread => {thread:, deadline:, tool_name:, budget:, grace:}
+      @abandoned_workers = [] # bounded tracker when timeout_kill_after is unset
       @reaper = nil
 
       module_function
@@ -115,7 +118,11 @@ module Rubik
             # it once the grace elapses. Knob unset ⇒ pure abandonment (the
             # late-completion warn below remains the only trail).
             grace = kill_after_for(config)
-            register_for_kill(worker, tool_name: name, budget: budget, grace: grace) if grace
+            if grace
+              register_for_kill(worker, tool_name: name, budget: budget, grace: grace)
+            else
+              track_abandoned_worker(worker, tool_name: name)
+            end
             raise BudgetExceeded.new(tool_name: name, budget_seconds: budget, elapsed_seconds: elapsed)
           end
         ensure
@@ -227,33 +234,63 @@ module Rubik
         nil
       end
 
+      # Tracks abandoned workers even when `tools.timeout_kill_after` is unset
+      # so repeated timeouts cannot leak unbounded threads (issue #1115).
+      # Single abandonments stay untouched (no reaper spawned, pending_kills
+      # stays empty); only workers exceeding MAX_ABANDONED_WORKERS are killed.
+      def track_abandoned_worker(thread, tool_name:)
+        evicted = []
+        REGISTRY_MONITOR.synchronize do
+          @abandoned_workers.select!(&:alive?)
+          @abandoned_workers << thread
+          evicted << @abandoned_workers.shift while @abandoned_workers.size > MAX_ABANDONED_WORKERS
+        end
+        evicted.each do |old_thread|
+          next unless old_thread.alive?
+
+          begin
+            old_thread.kill
+          rescue StandardError
+            nil
+          end
+          Rubik::Log.warn(:tools, "evicted oldest abandoned worker (#{old_thread.name || tool_name}) " \
+                                  "after exceeding MAX_ABANDONED_WORKERS (#{MAX_ABANDONED_WORKERS})")
+        end
+      end
+
       # Hands an abandoned worker to the grace-then-kill reaper and ensures
       # exactly one reaper thread is parked on the registry.
       def register_for_kill(thread, tool_name:, budget:, grace:)
         REGISTRY_MONITOR.synchronize do
           @registry[thread] = { thread: thread, deadline: Time.now + grace,
                                 tool_name: tool_name, budget: budget, grace: grace }
+          @registry_cond.signal
           @reaper = spawn_reaper if @reaper.nil? || !@reaper.alive?
         end
       end
 
-      # Sleeps until the earliest deadline, reaps, repeats; exits as soon as
-      # the registry drains so no reaper thread lingers between timeouts.
+      # Sleeps on @registry_cond until the earliest deadline (waking early if
+      # a nearer deadline is inserted), reaps, repeats; exits as soon as the
+      # registry drains so no reaper thread lingers between timeouts.
       def spawn_reaper
         Thread.new do
           Thread.current.name = "rubik-tool-reaper"
           loop do
-            deadline = REGISTRY_MONITOR.synchronize do
+            empty = false
+            REGISTRY_MONITOR.synchronize do
               earliest = @registry.values.map { |entry| entry[:deadline] }.min
-              # Announce the exit under the lock so the next registration
-              # spawns a fresh reaper instead of trusting a dying thread.
-              @reaper = nil if earliest.nil?
-              earliest
+              if earliest.nil?
+                # Announce the exit under the lock so the next registration
+                # spawns a fresh reaper instead of trusting a dying thread.
+                @reaper = nil
+                empty = true
+              else
+                delay = earliest - Time.now
+                @registry_cond.wait(delay) if delay.positive?
+              end
             end
-            break if deadline.nil?
+            break if empty
 
-            delay = deadline - Time.now
-            sleep(delay) if delay.positive?
             reap_expired
           end
         end
@@ -284,10 +321,17 @@ module Rubik
         end
       end
 
-      # Test/observability doors: a snapshot of the pending kill registry and
-      # whether a reaper thread is currently parked on it.
+      # Test/observability doors: a snapshot of the pending kill registry,
+      # abandoned worker count, and whether a reaper thread is parked on it.
       def pending_kills
         REGISTRY_MONITOR.synchronize { @registry.values.map(&:dup) }
+      end
+
+      def abandoned_workers
+        REGISTRY_MONITOR.synchronize do
+          @abandoned_workers.select!(&:alive?)
+          @abandoned_workers.dup
+        end
       end
 
       def reaper_alive?

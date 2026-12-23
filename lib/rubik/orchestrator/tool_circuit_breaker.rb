@@ -18,10 +18,12 @@ module Rubik
       class CircuitOpenError < Rubik::Error; end
 
       STATES = [:closed, :open, :half_open].freeze
+      DEFAULT_THRESHOLD = 5
+      DEFAULT_COOLDOWN_SECONDS = 60.0
 
-      def initialize(threshold: 5, cooldown_seconds: 60.0)
-        @threshold = threshold
-        @cooldown_seconds = cooldown_seconds.to_f
+      def initialize(threshold: DEFAULT_THRESHOLD, cooldown_seconds: DEFAULT_COOLDOWN_SECONDS)
+        @threshold = coerce_threshold(threshold)
+        @cooldown_seconds = coerce_cooldown(cooldown_seconds)
         @monitor = Monitor.new
         @tools = {} # name -> { failures:, opened_at:, probing: }
       end
@@ -93,6 +95,24 @@ module Rubik
 
       def cooldown_elapsed?(circuit)
         circuit[:opened_at] && (now - circuit[:opened_at]) >= @cooldown_seconds
+      end
+
+      def coerce_threshold(raw)
+        return DEFAULT_THRESHOLD if raw.nil? || raw == true || raw == false
+
+        val = Integer(raw)
+        val >= 1 ? val : DEFAULT_THRESHOLD
+      rescue ArgumentError, TypeError
+        DEFAULT_THRESHOLD
+      end
+
+      def coerce_cooldown(raw)
+        return DEFAULT_COOLDOWN_SECONDS if raw.nil? || raw == true || raw == false
+
+        val = Float(raw)
+        val.finite? && val >= 0.0 ? val : DEFAULT_COOLDOWN_SECONDS
+      rescue ArgumentError, TypeError
+        DEFAULT_COOLDOWN_SECONDS
       end
 
       def now

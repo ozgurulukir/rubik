@@ -506,6 +506,21 @@ class TestSubagentReuseAndReap < Minitest::Test
     assert sup.get(second.id), "just-finished peer stays queryable (tombstone or registry)"
   end
 
+  def test_spawn_caps_settled_instances_even_when_grace_is_disabled
+    sup = new_supervisor(config: { "subagents.reap_finished_after" => 0, "subagents.tombstone_limit" => 2 })
+    first = spawn_done(sup, "Wave1", "t1")
+    sleep 0.002
+    second = spawn_done(sup, "Wave2", "t2")
+    sleep 0.002
+    third = spawn_done(sup, "Wave3", "t3")
+    sleep 0.002
+    fourth = spawn_done(sup, "Wave4", "t4")
+
+    refute sup.instances.key?(first.id), "spawning past tombstone_limit must reap oldest settled instance"
+    assert sup.instances.key?(second.id) || sup.instances.key?(third.id)
+    assert sup.get(fourth.id), "newest instance remains queryable"
+  end
+
   # ------------------------------------------------------- config and doctrine
 
   def test_defaults_expose_reap_knobs
