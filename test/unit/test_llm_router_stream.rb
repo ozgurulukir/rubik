@@ -248,6 +248,37 @@ class TestLLMRouterStream < Minitest::Test
                  "injection happens BEFORE the to_enum return, so the forwarded opts carry :headers"
   end
 
+  # Issue #1155: Router#stream_chat resolves max_output_tokens: 4096 and both
+  # Anthropic and non-reasoning OpenAI-compatible wire payloads must emit it.
+  def test_stream_chat_propagates_max_output_tokens_to_anthropic_and_openai_compatible
+    anthropic = Rubik::LLM::AnthropicProvider.new(api_key: "sk-ant-test", model: "claude-sonnet-4-20250514")
+    router, = session_router(anthropic)
+    captured_anthropic = nil
+    stream_stub = lambda do |_url, **kwargs, &_block|
+      captured_anthropic = kwargs[:payload]
+    end
+    Rubik::LLM::HTTPClient.stub(:post_stream_json, stream_stub) do
+      router.stream_chat([{ role: "user", content: "hi" }], task_type: :default) { |_c| }
+    end
+    assert_equal 4096, captured_anthropic[:max_tokens]
+
+    non_reasoning_caps = Rubik::LLM::Capabilities.new(
+      profile_id: "deepseek", reasoning: :none, token_param: "max_tokens"
+    )
+    oai = Rubik::LLM::OpenAICompatibleProvider.new(
+      endpoint: "https://api.deepseek.com", api_key: "sk-test", model: "deepseek-chat", capabilities: non_reasoning_caps
+    )
+    oai_router, = session_router(oai)
+    captured_oai = nil
+    oai_stub = lambda do |_url, **kwargs, &_block|
+      captured_oai = kwargs[:payload]
+    end
+    Rubik::LLM::HTTPClient.stub(:post_stream_json, oai_stub) do
+      oai_router.stream_chat([{ role: "user", content: "hi" }], task_type: :default) { |_c| }
+    end
+    assert_equal 4096, captured_oai[:max_tokens]
+  end
+
   # ---------- ProviderKey.derive (registry-style key SSOT) ----------
 
   def test_provider_key_derives_from_explicit_name

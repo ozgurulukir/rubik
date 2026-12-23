@@ -156,6 +156,9 @@ module Rubik
       def parse_stream_event(event)
         type = event[:type].to_s
         data = event[:data].to_s
+        raise_stream_error!(type, data) if ["error", "response.failed"].include?(type)
+        return nil if data.strip.empty?
+
         parsed = JSON.parse(data)
         return nil unless parsed.is_a?(Hash)
 
@@ -190,13 +193,7 @@ module Rubik
           # response's status/incomplete_details.
           completed_chunk(parsed)
         when "response.failed", "error"
-          # Issue #910 review: a real response.failed event nests the error
-          # under "response" ({"response":{"status":"failed","error":...}});
-          # classify that envelope too so a 500-shaped failure can switch.
-          envelope = parsed["response"].is_a?(Hash) ? parsed["response"] : parsed
-          failure = envelope["error"] || parsed["error"] || envelope
-          transient = InBandError.transient?(failure) || InBandError.transient?(envelope)
-          raise ClientError.new(in_band_message(failure), transient: transient)
+          raise_parsed_stream_error!(parsed)
         else
           Chunk.new(raw: parsed)
         end
@@ -486,6 +483,31 @@ module Rubik
         parsed.is_a?(Hash) ? [parsed, nil] : [{}, raw.to_s]
       rescue JSON::ParserError
         [{}, raw.to_s]
+      end
+
+      # Handle SSE `error` / `response.failed` frames before general parsing so
+      # empty or truncated payloads raise ClientError instead of being dropped.
+      def raise_stream_error!(type, data)
+        raise ClientError.new(in_band_message("empty #{type} event"), transient: false) if data.strip.empty?
+
+        parsed = begin
+          JSON.parse(data)
+        rescue JSON::ParserError
+          raise ClientError.new(in_band_message(data), transient: InBandError.transient?(data))
+        end
+        return raise_parsed_stream_error!(parsed) if parsed.is_a?(Hash)
+
+        raise ClientError.new(in_band_message(parsed), transient: InBandError.transient?(parsed))
+      end
+
+      def raise_parsed_stream_error!(parsed)
+        # Issue #910 review: a real response.failed event nests the error
+        # under "response" ({"response":{"status":"failed","error":...}});
+        # classify that envelope too so a 500-shaped failure can switch.
+        envelope = parsed["response"].is_a?(Hash) ? parsed["response"] : parsed
+        failure = envelope["error"] || parsed["error"] || envelope
+        transient = InBandError.transient?(failure) || InBandError.transient?(envelope)
+        raise ClientError.new(in_band_message(failure), transient: transient)
       end
 
       def in_band_message(error)

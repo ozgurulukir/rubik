@@ -293,7 +293,7 @@ module Rubik
 
       def build_payload(target_model, user_msgs, system_text, opts, stream: false, capabilities: nil)
         caps = capabilities || capabilities_for(target_model, opts)
-        max_tokens = (opts[:max_tokens] || 1024).to_i
+        max_tokens = (opts[:max_tokens] || opts[:max_output_tokens] || 1024).to_i
         caching = prompt_caching_enabled?(opts, caps)
         payload = {
           model: target_model,
