@@ -163,12 +163,17 @@ module Rubik
             "than assuming literal keyword matches."
         else
           "1. Code Exploration & Review (read-only: shape subagent assignments and answer the user): Use native tools " \
-            "directly (`list_files`, `grep_search`, `search_symbols`, `get_outline`, `read_file`, `find_references`) when " \
+            "directly (`list_files`, `grep_search`, `search_symbols`, `get_outline`, `read_file`, `find_references`, `get_symbol`) when " \
             "available in your toolbelt for lightweight orientation, or delegate broader exploration to a 'research' subagent. " \
             "If neither a tool nor a listed command matches your need, inspect the codebase structurally: examine the " \
             "directory layout (`list_files`), search for patterns (`grep_search`), read core modules (`get_outline`, " \
             "`read_file`), and look for TODO/FIXME markers. For conceptual queries (e.g. \"code review\", \"code quality\"), " \
-            "do NOT search for the literal words \"refactor\" or \"review\"; evaluate the architecture structurally."
+            "do NOT search for the literal words \"refactor\" or \"review\"; evaluate the architecture structurally. " \
+            "Prefer the AST tools over `grep_search`/`read_file` for symbol and code-structure questions: " \
+            "#{Rubik::Prompt::ToolTeachings.teaching_for('search_symbols')} " \
+            "#{Rubik::Prompt::ToolTeachings.teaching_for('get_outline')} " \
+            "#{Rubik::Prompt::ToolTeachings.teaching_for('find_references')} " \
+            "#{Rubik::Prompt::ToolTeachings.teaching_for('get_symbol')}"
         end
       end
 
@@ -290,6 +295,7 @@ module Rubik
           { "tool": "tool_name", "args": { ... } }
           ```
           Available tools: #{names}
+          Prefer the AST tools (`search_symbols`, `get_outline`, `find_references`, `get_symbol`) over `grep_search`/`read_file` for symbol and code-structure questions, and consult `<ast_status>` for index readiness.
         TLS
       end
 

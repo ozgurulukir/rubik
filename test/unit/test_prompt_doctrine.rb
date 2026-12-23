@@ -242,6 +242,19 @@ class TestPromptDoctrine < Minitest::Test
     end
   end
 
+  def test_rule_one_prefers_ast_tools_and_native_note_points_at_ast_status
+    assert_includes rules, "`get_symbol`", "rule 1 native-tools list must include get_symbol"
+    assert_includes rules, "Prefer the AST tools over", "rule 1 must teach AST preference over grep_search/read_file"
+    ["search_symbols", "get_outline", "find_references", "get_symbol"].each do |tool_name|
+      assert_includes rules, Rubik::Prompt::ToolTeachings.teaching_for(tool_name),
+                      "rule 1 must interpolate the #{tool_name} teaching"
+    end
+    note = Rubik::Prompt::Doctrine.native_tools_note("read_file")
+    assert_includes note, "Prefer the AST tools (`search_symbols`, `get_outline`, `find_references`, `get_symbol`)"
+    assert_includes note, "`grep_search`/`read_file`"
+    assert_includes note, "<ast_status>"
+  end
+
   def test_exploration_and_delegation_rules_are_consistent_across_modes
     default_hdr = header(:default)
     goal_hdr = header(:goal)

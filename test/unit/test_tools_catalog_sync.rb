@@ -31,6 +31,40 @@ class TestToolsCatalogSync < Minitest::Test
     end
   end
 
+  def test_tools_md_detail_sections_match_declared_param_schemas
+    detail_sections.each do |name, params|
+      declaration = Rubik::Tools::Catalog[name] ||
+                    Rubik::Tools::Catalog.dynamic_declarations.find { |d| d.name == name }
+      assert declaration, "TOOLS.md detail section '#{name}' matches no declaration"
+      schema = declaration.params_schema || {}
+      properties = schema[:properties] || {}
+      required = (schema[:required] || []).map(&:to_s)
+      doc_names = params.map { |param_name, _desc| param_name }
+      schema_names = properties.keys.map(&:to_s)
+      assert_equal schema_names.sort, doc_names.sort,
+                   "TOOLS.md detail section '#{name}' param names drifted from the schema — fix the param bullets in TOOLS.md"
+      params.each do |param_name, desc|
+        tokens = desc.split(",").map(&:strip)
+        property = properties[param_name.to_sym] || properties[param_name]
+        schema_type = property && (property[:type] || property["type"])
+        assert schema_type && tokens[0].to_s.start_with?(schema_type),
+               "TOOLS.md detail section '#{name}' param '#{param_name}' type '#{tokens[0]}' drifted from schema type '#{schema_type}'"
+        expected = required.include?(param_name) ? "required" : "optional"
+        assert_equal expected, tokens[1],
+                     "TOOLS.md detail section '#{name}' param '#{param_name}' required flag drifted from the schema"
+      end
+    end
+  end
+
+  def test_ast_tools_have_detail_sections_and_search_symbols_has_no_kind_param
+    sections = detail_sections
+    ["search_symbols", "get_outline", "find_references", "get_symbol"].each do |name|
+      assert sections.key?(name), "TOOLS.md must have a detail section for '#{name}'"
+    end
+    search_params = sections.fetch("search_symbols").map { |param_name, _desc| param_name }
+    refute_includes search_params, "kind", "search_symbols detail section must not document the stale `kind` param"
+  end
+
   def test_docs_report_the_actual_builtin_tool_count
     count = Rubik::Tools::Catalog.declarations.size
     architecture = File.read(File.expand_path("../../docs/explanation/architecture.md", __dir__))
@@ -57,5 +91,25 @@ class TestToolsCatalogSync < Minitest::Test
     return "—" if declaration.aliases.empty?
 
     declaration.aliases.map { |a| "`#{a}`" }.join(", ")
+  end
+
+  # Top-level param bullets are exactly two-space indented (`  - \`name\` *(type, ...)*`);
+  # deeper-indented bullets document nested item fields and are not top-level params.
+  def detail_sections
+    return @detail_sections if @detail_sections
+
+    sections = {}
+    current = nil
+    tools_md_text.split("\n").each do |line|
+      if (m = line.match(/\A#### `([a-z0-9_]+)`/))
+        current = m[1]
+        sections[current] = []
+      elsif line.match?(/\A\#{2,3} /)
+        current = nil
+      elsif current && (m = line.match(/\A  - `([a-z0-9_]+)` \*\(([^)]*)\)/))
+        sections[current] << [m[1], m[2]]
+      end
+    end
+    @detail_sections = sections
   end
 end

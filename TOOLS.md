@@ -69,6 +69,7 @@ Her araç açık bir risk seviyesine (`:read`, `:write`, `:execute`) ve Elm-tarz
   - `path` *(string, required)*: Okunacak dosya yolu — veya sanal `rubik://` URI'sı (aşağıya bakın).
   - `offset` *(integer, optional)*: Başlangıç satır numarası (1-tabanlı).
   - `limit` *(integer, optional)*: Okunacak maksimum satır sayısı.
+  - `from_disk` *(boolean, optional)*: Bellek içi tamponu değiştirmeden diskin güncel içeriğini okur.
   - `reload` *(boolean, optional)*: Harici çakışma durumunda bellek içi tamponu temizleyip dosyayı diskten zorla yeniden yükler.
 - **Sanal `rubik://` URI'ları** (buffer manager'a uğramadan çözülür):
   - `rubik://storage/index` — merkezi depo indeksi; `rubik://storage/<project>/<type>` tip listesi; `rubik://storage/<project>/<type>/<id>` varlık (`id` = tam id, `plan.3`, satır `3`, karma öneki veya alias); `rubik://storage/<project>/refs/<alias>`; `rubik://storage/<type>/...` varsayılan proje kısa formu. Sonek `.json` ham JSON döndürür.
@@ -84,6 +85,7 @@ Her araç açık bir risk seviyesine (`:read`, `:write`, `:execute`) ve Elm-tarz
   - `replacement_content` *(string, required)*: Yeni metin içeriği.
   - `start_line` *(integer, optional)*: Arama başlangıç satırı.
   - `end_line` *(integer, optional)*: Arama bitiş satırı.
+  - `allow_multiple` *(boolean, optional)*: Hedef metnin birden çok eşleşmesinde tümünü değiştirmeye izin verir.
 - **Örnek:** `replace_file_content(path: "lib/version.rb", target_content: "VERSION = '0.1.0'", replacement_content: "VERSION = '0.2.0'")`
 
 #### `write_file`
@@ -96,8 +98,9 @@ Her araç açık bir risk seviyesine (`:read`, `:write`, `:execute`) ve Elm-tarz
 - **Parametreler:**
   - `query` *(string, required)*: Aranacak metin veya regex.
   - `path` *(string, optional)*: Arama yapılacak dizin veya dosya.
+  - `extension` *(string, optional)*: Dosya uzantı filtresi (örn: `.rb`).
   - `case_sensitive` *(boolean, optional)*: Büyük/küçük harf duyarlılığı.
-  - `includes` *(array of string, optional)*: Dosya desen filtreleri (örn: `["*.rb"]`).
+  - `max_results` *(integer, optional)*: Döndürülecek en fazla eşleşen satır sayısı (varsayılan: 50).
 - **Savunmacı Güvenlik ve Tavanlar:** Tekil satır eşleşmeleri en fazla 500 karakter ile sınırlandırılır (`[line truncated]`). Toplam çıktı 30 KB tavanına ulaştığında otomatik sonlandırılarak bağlam şişmesi engellenir. `.ua`, `.trash*`, `.turbo`, `.sst`, `.next`, `.nuxt` gibi geçici ve çöp dizinler otomatik olarak arama dışı bırakılır.
 
 ---
@@ -106,13 +109,28 @@ Her araç açık bir risk seviyesine (`:read`, `:write`, `:execute`) ve Elm-tarz
 
 #### `search_symbols`
 - **Parametreler:**
-  - `query` *(string, required)*: Sembol adı veya deseni.
-  - `kind` *(string, optional)*: Sembol türü (`method`, `class`, `module`, `function`).
+  - `query` *(string, required)*: Sembol adı veya kısmi adı; belirsizlikte nitelikli anahtar (`Class#method`) kullanın.
+  - `smart_context` *(boolean, optional)*: Tanım gövdesini bağımlılık/çağrı bağlamıyla birlikte döndürür.
+- **Örnek:** `search_symbols(query: "total")` · `search_symbols(query: "Calculator#total", smart_context: true)`
+
+#### `get_outline`
+- **Parametreler:**
+  - `file_path` *(string, required)*: İncelenecek kaynak dosyanın yolu (`path` takma adı da kabul edilir).
+- **Örnek:** `get_outline(file_path: "lib/calculator.rb")`
+
+#### `find_references`
+- **Parametreler:**
+  - `symbol_name` *(string, required)*: Çağrıları/referansları bulunacak sembol; belirsiz adlarda nitelikli anahtar (`Class#method`) kullanın (`symbol` takma adı da kabul edilir).
+- **Örnek:** `find_references(symbol_name: "Calculator#total")`
+
+#### `get_symbol`
+- **Parametreler:**
+  - `symbol_name` *(string, required)*: Tanımı getirilecek sembol; belirsiz adlarda nitelikli anahtar (`Class#method`) kullanın (`symbol` takma adı da kabul edilir).
+- **Örnek:** `get_symbol(symbol_name: "Calculator#total")`
 
 #### `lsp_diagnostics`
 - **Parametreler:**
-  - `path` *(string, optional)*: Teşhis istenen dosya yolu (boş bırakılırsa tüm tamponlar).
-  - `severity` *(string, optional)*: Minimum önem seviyesi (`error`, `warning`, `info`).
+  - `file_path` *(string, optional)*: Teşhis istenen dosya yolu (boş bırakılırsa tüm tamponlar).
 
 ---
 
@@ -219,7 +237,7 @@ Her araç açık bir risk seviyesine (`:read`, `:write`, `:execute`) ve Elm-tarz
 
 #### `invoke_subagent`
 - **Parametreler:**
-  - `subagents` *(array of objects, required)*: Başlatılacak alt ajanların listesi. Her nesne şu alanları içerir:
+  - `subagents` *(array of objects, optional)*: Başlatılacak alt ajanların listesi. Her nesne şu alanları içerir:
     - `type_name` *(string, required)*: Kullanılacak alt ajan tipi/arketipi:
       - `"research"` *(varsayılan)*: Salt-okunur arketip. Dosya okuma, sembol arama, mimari analiz içindir. Dosya düzenleme (`write_file`, `replace_file_content`, `apply_buffer`) ve test koşturma araçlarına SAHİP DEĞİLDİR.
       - `"coder"`: Kod düzenleme ve doğrulama arketipi. Dosyaları düzenler, tamponda aşamalandırır, `apply_buffer` ile diske yazar, `run_tests` koşturur ve maestro doktrini gereği komut yürütme düzleminin sahibidir (`run_command`, `manage_task`). Kod değişiklikleri ve komut/test yürütme gerektiren görevlerde ZORUNLUDUR.
@@ -232,6 +250,11 @@ Her araç açık bir risk seviyesine (`:read`, `:write`, `:execute`) ve Elm-tarz
     - `max_steps` *(integer, optional)*: Alt ajanın yürütebileceği maksimum adım bütçesi (varsayılan: `subagents.default_max_steps` = 88).
     - `detach` *(boolean, optional)*: `true` = bu alt ajan (ve kendi nested soyu) mevcut göreve AİT DEĞİLDİR: ön plandaki ^C görev iptali onu durdurmaz. Bilinçli, turdan bağımsız arka plan işi için kullanın (varsayılan: `false`).
     - `depends_on` *(array, optional)*: PM tarzı dispatch kısıtları — `["subagent-1"]` (FS/finish-to-start: öncül tamamlanınca otomatik başlatılır) veya `[{"id": "subagent-1", "type": "SS"}]` (start-to-start: öncül ilk kez çalışmaya başlayınca). Bağımlı spec kuyruğa girer: slot ve maliyet yoktur, `list`/`status` QUEUED gösterir, `wait` kuyruk id'lerini kabul eder (zincir bitene dek bloklar). Failed/killed öncül bağımlıları İPTAL eder (yeniden dispatch edin); budget-paused öncül onları kuyrukta tutar (extend edin). İptal edilen bir görevin kuyruk spec'leri bırakılmadan iptal edilir.
+  - `role` *(string, optional)*: Tekil başlatmada alt ajanın kısa unvanı/rolü.
+  - `prompt` *(string, optional)*: Tekil başlatmada alt ajana delege edilen görev talimatı.
+  - `type_name` *(string, optional)*: Tekil başlatmada kullanılacak alt ajan tipi/arketipi.
+  - `max_steps` *(integer, optional)*: Tekil başlatmada adım bütçesi.
+  - `detach` *(boolean, optional)*: Tekil başlatmada göreve ait olmama bayrağı.
 - **Görev Sahipliği & ^C (issue #125):** REPL her tur için bir iptal token'ı yayınlar; o tur içinde başlatılan alt ajanlar (ve onların nested çocukları) bu göreve AİTTİR. ^C ile tur kesilirse sahip olunan alt ajanlar `subagents.cancel_timeout` (varsayılan 2 sn) içinde durdurulur; temizliği tamamlanmayan kalan işler açıkça raporlanır ve yeni sahipli iş başlatılamaz (`detach: true` ile başlatın). Detached iş ve önceki turlarda başlatılmış çalışmalar etkilenmez. UI, elde sahipli iş yokken "bekleme kesildi", sahipli iş varken "görev ağacı iptal edildi (N durduruldu)" olarak ayrıştırır.
 - **Asenkron Çalışma & Bekleme Kuralı:** Çağrı anında arka plan iş parçacığını (`Thread`) başlatır ve subagent kimliğini (`conversation_id`), durumunu (`state: "running"`) döner. Ebeveyn ajan döngüsel `status` polling YAPMAMALIDIR; sonuçları toplamak için hemen ardından `manage_subagents(action: "wait", conversation_ids: [...], timeout: 30)` çağrılmalıdır. Ayrıca çalışan ana döngüye (`Loop`) tamamlanan alt ajan bildirimleri her adım başında otomatik olarak dökülür (`drain_subagent_notices_into_history!`).
 
@@ -262,6 +285,7 @@ Her araç açık bir risk seviyesine (`:read`, `:write`, `:execute`) ve Elm-tarz
 - **Parametreler:**
   - `recipient` *(string, required)*: Mesajın gönderileceği hedef alt ajanın `conversation_id` kimliği.
   - `message` *(string, required)*: Alt ajanın gelen kutusuna (`inbox`) iletilecek yeni talimat veya geri bildirim içeriği.
+  - `in_reply_to` *(string, optional)*: Yanıtlanan soru bildiriminin `question_id` değeri.
   - `steps` *(integer, optional)*: Mesajla birlikte alt ajanın adım bütçesini artırma miktarı.
 - **Soru Yanıt Düzlemi:** `ask_question` ile soru soran (`waiting_input` durumundaki) bir alt ajana bekleme **sırasında** gönderilen ilk mesaj sorunun **cevabı** olarak araç sonucuna iletilir ve alt ajanın bloklaması kaldırılır. Soru anında gelen kutusunda bekleyen eski mesajlar ise cevap sanılmaz — history'ye süpervizör mesajı olarak işlenir.
 
@@ -270,8 +294,8 @@ Her araç açık bir risk seviyesine (`:read`, `:write`, `:execute`) ve Elm-tarz
   - `name` *(string, required, max 64 characters)*: Tanımlanacak arketip ismi (örn. `"security_auditor"`).
   - `description` *(string, required, max 500 characters)*: Arketipin amacı ve kullanım alanı açıklaması.
   - `system_prompt` *(string, required, max 12,000 characters)*: Arketipin temel sistem yönergesi ve persona kuralları.
-  - `requires` *(array of strings, optional; max 16 entries, each max 64 characters)*: Profil için gerekli tanınan runtime coeffect anahtarları.
-  - `grants` *(array of strings, optional; max 2 entries)*: Verilebilecek yetenekler: `write` ve `subagent_spawn`. Varsayılan boş listedir; yazma ve alt ajan başlatma yetenekleri verilmez.
+  - `requires` *(array of strings, optional)*: Profil için gerekli tanınan runtime coeffect anahtarları (en fazla 16 girdi, her biri en fazla 64 karakter).
+  - `grants` *(array of strings, optional)*: Verilebilecek yetenekler (en fazla 2 girdi): `write` ve `subagent_spawn`. Varsayılan boş listedir; yazma ve alt ajan başlatma yetenekleri verilmez.
   - `replace` *(boolean, optional)*: Mevcut dinamik arketipi değiştirmeye açıkça izin verir (varsayılan: false).
 
 ### 7. Çekirdek Telemetri ve Olay Halkası Araçları
@@ -310,14 +334,15 @@ Her araç açık bir risk seviyesine (`:read`, `:write`, `:execute`) ve Elm-tarz
 - **Parametreler:**
   - `action` *(string, optional)*: İşlem: `put`, `get`, `list` (varsayılan), `search`, `set_ref`, `delete`.
   - `type` *(string, optional)*: Varlık tipi (yukarıdaki yedi değerden biri).
-  - `title` *(string, `put` için gerekli)*: Varlık başlığı.
+  - `title` *(string, optional)*: Varlık başlığı (`put` için gerekli).
   - `body` *(string, optional)*: Gövde metni (markdown).
   - `tags` *(array veya virgüllü string, optional)*: Etiketler.
   - `links` *(object, optional)*: Çapraz referanslar, örn. `{"goal": "goal.1.<hash16>"}`.
   - `status` *(string, optional)*: Yaşam döngüsü durumu (varsayılan `active`).
   - `id` *(string, optional)*: Güncelleme/get/delete için varlık kimliği (çözüm formlarından biri).
   - `ref` *(string, optional)*: Varlığa bağlanan okunabilir alias (upsert semantiği).
-  - `query` *(string, `search` için gerekli)*: Başlık/gövde/etiket üzerinde büyük-küçük harf duyarsız arama.
+  - `query` *(string, optional)*: Başlık/gövde/etiket üzerinde büyük-küçük harf duyarsız arama (`search` için gerekli).
+  - `replace` *(boolean, optional)*: Kimlikle güncelleme sırasında atlanan alanları varsayılanlara sıfırlar.
   - `require_all` *(boolean, optional)*: Arama gevşetme (varsayılan `true`). `true` tüm terimleri ister (token-AND); `false` herhangi bir terimle eşleşen kayıtları sıralı geri çağrı olarak döndürür.
   - `format` *(string, optional)*: `markdown` (varsayılan) veya `json`.
 - **Örnek Çağrı:**
@@ -342,13 +367,13 @@ Her araç açık bir risk seviyesine (`:read`, `:write`, `:execute`) ve Elm-tarz
 - **Risk Seviyesi:** `:write` (root_only, `write_grant: false`, maestro tarafından doğrudan çalıştırılabilir)
 - **Parametreler:**
   - `action` *(string, optional)*: İşlem — `recall` (varsayılan), `record`, `forget`, `digest`, `topics`, `digest_status`.
-  - `query` *(string)*: `recall` / `digest` için bilgi sorgusu. Recall kelime-AND'dir: 2-3 çekirdek terim kullanın (her boşlukla ayrılan terim gövdede birebir geçmeli); boş sonuçta diğer dilden eşanlamlılarla deneyin.
+  - `query` *(string, optional)*: `recall` / `digest` için bilgi sorgusu. Recall kelime-AND'dir: 2-3 çekirdek terim kullanın (her boşlukla ayrılan terim gövdede birebir geçmeli); boş sonuçta diğer dilden eşanlamlılarla deneyin.
   - `types` *(array of `memory` | `wiki` | `note`, optional)*: `recall` arama kapsamları (varsayılan `memory` + `wiki`).
-  - `topic` *(string)*: `record` için kart konusu — `mem.<topic-slug>` ref'i mint eder (konuya göre upsert).
-  - `body` *(string)*: `record` için kart gövdesi (markdown; mümkünse `Keywords:` satırıyla bitirin — 5-10 TR+EN eşanlamlı; yoksa yazım anında gövdeden otomatik çıkarılır).
+  - `topic` *(string, optional)*: `record` için kart konusu — `mem.<topic-slug>` ref'i mint eder (konuya göre upsert).
+  - `body` *(string, optional)*: `record` için kart gövdesi (markdown; mümkünse `Keywords:` satırıyla bitirin — 5-10 TR+EN eşanlamlı; yoksa yazım anında gövdeden otomatik çıkarılır).
   - `tags` *(array veya virgüllü string, optional)*: `record` için recall etiketleri (gövde gibi aranır; kronikçi sözlüğüyle birleşir).
   - `links` *(object, optional)*: `record` için çapraz referanslar, örn. `{"goal": "goal.1.<hash16>"}`.
-  - `ref` *(string)*: `forget` için emekli edilecek `mem.*` kartı veya not (`annal.*`) ref'i — ya da id.
+  - `ref` *(string, optional)*: `forget` için emekli edilecek `mem.*` kartı veya not (`annal.*`) ref'i — ya da id.
 - **Eylemler:**
   - **`recall`** — Deterministik (LLM'siz) özet: memory + wiki üzerinde kelime-AND arama, `rubik://` kaynak linkleriyle döner. Görev başında ve compaction sonrası sorulmalı.
   - **`record`** — Kalıcı bilgiyi `mem.<slug>` kartına yazar; memory yazımının TEK yoludur (ref minting, upsert, supersede ücretsiz). Çıktı `Recorded '<ref>': stored (version N)` + URI + geri çağırma ipucu taşır; `Keywords:` satırı yoksa uyarı düşer.
@@ -377,7 +402,7 @@ Her araç açık bir risk seviyesine (`:read`, `:write`, `:execute`) ve Elm-tarz
 - **Açıklama (iki düzlem):** Kalıcı bir depo varlığını (inceleme raporu, plan, hedef anlık görüntüsü, not...) okur. **Kök ajanda** tam içerik kullanıcının terminaline DOĞRUDAN basılır — kök model yalnız tek satırlık stub alır ("Rendered N lines to the user's terminal: ..."); "göster/show" isteklerinde `read_file` + yeniden yazma iki-hop maliyetini ortadan kaldırır, maestro doktriniyle uyumludur (yönetici bağlamı lean kalır). **Subagent düzleminde** tam içerik ajanın KENDİ bağlamına yüklenir (`read_file` gibi) — subagent'ların depo bilgilerini kendi bağlamlarına yüklemesi ve çalışmalarında kullanması engellenmez; terminal basımı kök ajana aittir.
 - **Risk Seviyesi:** `:read`
 - **Parametreler:**
-  - `path` *(string, gerekli)*: Yalnız `rubik://storage/<proje>/<tip>/<id>` veya refs formu `rubik://storage/<proje>/refs/<alias>`; gerçek FS yolları reddedilir (onlar `read_file`ın işi). Gezinme: `rubik://storage/index`.
+  - `path` *(string, required)*: Yalnız `rubik://storage/<proje>/<tip>/<id>` veya refs formu `rubik://storage/<proje>/refs/<alias>`; gerçek FS yolları reddedilir (onlar `read_file`ın işi). Gezinme: `rubik://storage/index`.
 - **Sınırlar:** Büyük varlıklar inline basılmaz (kapılar: 400 satır / 64 KB) — dürüst hata, `read_file` offset/limit yönlendirmesi döner. Hatalar (varlık yok) display değildir, modelin düzeltme döngüsüne gider. `ui.verbosity=quiet` ve `debug` dahil her ayrıntı seviyesinde basılır — bu çıktı süsleme değil, kullanıcıya adresli teslimattır; `:user_output` event havuzu bağlanmamışsa içerik düşürülür ve stderr'e warn yazılır.
 - **Örnek Çağrı:**
   ```json

@@ -19,12 +19,12 @@ module Rubik
     Services = Struct.new(
       :config, :commands, :buffer_manager, :snapshot_store, :context_index,
       :lsp_manager, :skills_index, :type_registry, :context_limit,
-      :max_output_tokens, :root_dir, :extra_context,
+      :max_output_tokens, :root_dir, :extra_context, :ast_graph,
       keyword_init: true
     ) do
       def initialize(config: nil, commands: nil, buffer_manager: nil, snapshot_store: nil, context_index: nil,
                      lsp_manager: nil, skills_index: nil, type_registry: nil, context_limit: nil,
-                     max_output_tokens: nil, root_dir: Dir.pwd, extra_context: "")
+                     max_output_tokens: nil, root_dir: Dir.pwd, extra_context: "", ast_graph: nil)
         super
         freeze
       end
@@ -45,6 +45,7 @@ module Rubik
           snapshot_store: reader(shell, :snapshot_store),
           context_index: reader(shell, :context_index),
           lsp_manager: reader(shell, :lsp_manager),
+          ast_graph: reader(shell, :ast_graph),
           type_registry: reader(shell, :subagent_supervisor)&.type_registry
         }
         new(**base, **overrides.compact)

@@ -77,6 +77,49 @@ end
 header_suffix = dynamic_count.positive? ? " (#{builtin_count} yerleşik + dinamik `#{skill.name}`)" : ""
 lines[header_idx] = "## 📊 Araç Özet Tablosu#{header_suffix}"
 
+# Refuse-to-degrade guard for the hand-written detail sections: every
+# `#### \`tool\`` section's top-level param bullets (exactly two-space
+# indented; deeper bullets are nested item fields) must match the
+# declaration's params_schema by name set, type prefix, and required flag.
+detail_sections = {}
+current_section = nil
+lines.each do |line|
+  if (m = line.match(/\A#### `([a-z0-9_]+)`/))
+    current_section = m[1]
+    detail_sections[current_section] = []
+  elsif line.match?(/\A\#{2,3} /)
+    current_section = nil
+  elsif current_section && (m = line.match(/\A  - `([a-z0-9_]+)` \*\(([^)]*)\)/))
+    detail_sections[current_section] << [m[1], m[2]]
+  end
+end
+
+detail_sections.each do |name, params|
+  declaration = Rubik::Tools::Catalog[name] ||
+                Rubik::Tools::Catalog.dynamic_declarations.find { |d| d.name == name }
+  abort("[tools:doc] TOOLS.md detail section '#{name}' matches no declaration — nothing updated") unless declaration
+
+  schema = declaration.params_schema || {}
+  properties = schema[:properties] || {}
+  required = (schema[:required] || []).map(&:to_s)
+  doc_names = params.map { |param_name, _desc| param_name }
+  schema_names = properties.keys.map(&:to_s)
+  unless doc_names.sort == schema_names.sort
+    abort("[tools:doc] TOOLS.md detail section '#{name}' params drifted (doc: #{doc_names.join(', ')}; schema: #{schema_names.join(', ')}) — nothing updated")
+  end
+
+  params.each do |param_name, desc|
+    tokens = desc.split(",").map(&:strip)
+    property = properties[param_name.to_sym] || properties[param_name]
+    schema_type = property && (property[:type] || property["type"])
+    valid_type = schema_type && tokens[0].to_s.start_with?(schema_type)
+    abort("[tools:doc] TOOLS.md detail section '#{name}' param '#{param_name}' type drifted — nothing updated") unless valid_type
+
+    expected = required.include?(param_name) ? "required" : "optional"
+    abort("[tools:doc] TOOLS.md detail section '#{name}' param '#{param_name}' required flag drifted — nothing updated") unless tokens[1] == expected
+  end
+end
+
 updated = lines.join("\n") + "\n"
 if updated == File.binread(TOOLS_MD).force_encoding("UTF-8")
   puts "[tools:doc] TOOLS.md already in sync — no change"

@@ -337,6 +337,32 @@ module Rubik
         end
       end
 
+      def self.build_ast_status_xml(ast_graph)
+        return "" unless ast_graph
+
+        symbols = ast_graph.respond_to?(:symbols) ? ast_graph.symbols : nil
+        count = symbols.respond_to?(:size) ? symbols.size : 0
+        count = 0 unless count.is_a?(Integer) && count >= 0
+        status = ast_graph.respond_to?(:warmup_status) ? ast_graph.warmup_status : nil
+        state_value = nil
+        indexed = nil
+        total = nil
+        if status.is_a?(Hash)
+          state_value = status.key?(:state) ? status[:state] : status["state"]
+          indexed = status.key?(:indexed) ? status[:indexed] : status["indexed"]
+          total = status.key?(:total) ? status[:total] : status["total"]
+        end
+        state = ["ready", "warming", "failed"].include?(state_value.to_s) ? state_value.to_s : "ready"
+        esc = Rubik::Platform.method(:xml_escape)
+        attrs = ["state=\"#{esc.call(state)}\"", "symbols=\"#{esc.call(count.to_s)}\""]
+        attrs << "indexed=\"#{esc.call(indexed.to_s)}\"" if indexed.is_a?(Integer) && indexed >= 0
+        attrs << "total=\"#{esc.call(total.to_s)}\"" if total.is_a?(Integer) && total >= 0
+        "<ast_status #{attrs.join(' ')} />"
+      rescue StandardError => e
+        Rubik::Log.warn(:context, "build_ast_status_xml failed: #{e.class}: #{e.message}")
+        ""
+      end
+
       def self.default_lsp_roots(lsp_manager)
         root = lsp_manager.respond_to?(:root_dir) ? lsp_manager.root_dir : nil
         root ? [root] : nil
@@ -408,6 +434,9 @@ module Rubik
 
         lsp_xml = build_lsp_xml(svc.lsp_manager, allowed_roots: prompt_allowed_roots(svc.buffer_manager))
         sections << lsp_xml unless lsp_xml.empty?
+
+        ast_xml = build_ast_status_xml(svc.respond_to?(:ast_graph) ? svc.ast_graph : nil)
+        sections << ast_xml unless ast_xml.empty?
 
         sections << "<context_budget limit=\"#{svc.context_limit.to_i}\" unit=\"tokens\" />" if svc.context_limit&.to_i&.positive?
         sections << "<output_budget limit=\"#{svc.max_output_tokens.to_i}\" unit=\"tokens\" />" if svc.max_output_tokens&.to_i&.positive?

@@ -124,6 +124,81 @@ class TestContextBuilderDecoupling < Minitest::Test
     assert_includes prompt, "<lsp_status", "the override manager must win over the shell reader"
   end
 
+  # ---------- ast_graph: shell reader, override, and <ast_status> ----------
+
+  def test_from_shell_collects_ast_graph_from_shell_reader
+    graph = Rubik::AST::Graph.new
+    shell = Object.new
+    shell.define_singleton_method(:config) { {} }
+    shell.define_singleton_method(:commands) { {} }
+    shell.define_singleton_method(:ast_graph) { graph }
+
+    services = Rubik::Prompt::Services.from_shell(shell)
+    assert_same graph, services.ast_graph
+    prompt = Rubik::Prompt::ContextBuilder.build_system_context(services: services)
+    assert_includes prompt, "<ast_status"
+  end
+
+  def test_from_shell_ast_graph_override_beats_shell_reader
+    shell_graph = Rubik::AST::Graph.new
+    override_graph = Rubik::AST::Graph.new
+    shell = Object.new
+    shell.define_singleton_method(:config) { {} }
+    shell.define_singleton_method(:commands) { {} }
+    shell.define_singleton_method(:ast_graph) { shell_graph }
+
+    services = Rubik::Prompt::Services.from_shell(shell, ast_graph: override_graph)
+    assert_same override_graph, services.ast_graph, "the override graph must win over the shell reader"
+  end
+
+  def test_build_system_context_renders_warming_ast_status_from_real_graph
+    require "tmpdir"
+    temp_dir = Dir.mktmpdir("rubik_ast_status_test_")
+    begin
+      path = File.join(temp_dir, "calculator.rb")
+      File.binwrite(path, "class Calculator\n  def total\n    42\n  end\nend\n")
+      graph = Rubik::AST::Graph.new
+      graph.index_file(path)
+      generation = graph.begin_warmup(total: 5)
+      graph.update_warmup(generation, indexed: 2, total: 5)
+
+      services = Rubik::Prompt::Services.new(ast_graph: graph, root_dir: temp_dir)
+      prompt = Rubik::Prompt::ContextBuilder.build_system_context(services: services)
+      assert_includes prompt, "<ast_status state=\"warming\""
+      assert_includes prompt, "indexed=\"2\""
+      assert_includes prompt, "total=\"5\""
+      symbols_attr = prompt[/<ast_status[^>]*symbols="(\d+)"/, 1]
+      refute_nil symbols_attr, "ast_status must carry a symbols count"
+      assert_operator symbols_attr.to_i, :>=, 1
+    ensure
+      remove_temp_dir(temp_dir) if temp_dir && File.exist?(temp_dir)
+    end
+  end
+
+  def test_services_without_ast_graph_render_no_ast_status
+    services = Rubik::Prompt::Services.new
+    prompt = Rubik::Prompt::ContextBuilder.build_system_context(services: services)
+    refute_includes prompt, "<ast_status"
+  end
+
+  def test_ast_status_drops_negative_and_float_counts
+    graph = Object.new
+    graph.define_singleton_method(:symbols) { [:a] }
+    graph.define_singleton_method(:warmup_status) { { state: :warming, indexed: -3, total: 2.5 } }
+
+    services = Rubik::Prompt::Services.new(ast_graph: graph)
+    prompt = Rubik::Prompt::ContextBuilder.build_system_context(services: services)
+    assert_includes prompt, "<ast_status state=\"warming\" symbols=\"1\""
+    refute_includes prompt, "indexed="
+    refute_includes prompt, "total="
+
+    weird_symbols = Object.new
+    weird_symbols.define_singleton_method(:size) { -3 }
+    graph.define_singleton_method(:symbols) { weird_symbols }
+    prompt = Rubik::Prompt::ContextBuilder.build_system_context(services: services)
+    assert_includes prompt, "symbols=\"0\""
+  end
+
   def test_reader_less_shell_degrades_to_omitted_lsp_section
     shell = Object.new
     shell.define_singleton_method(:config) { {} }
