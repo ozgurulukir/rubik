@@ -122,6 +122,11 @@ module Rubik
           end
 
           if store_error
+            unless stored.empty?
+              rollback_stored_secrets(stored, scope)
+              return { block: partial_secret_store_error(stored, store_error) }
+            end
+
             # gh-style degradation: the write proceeds with plaintext plus a
             # loud warning. Project scope never reaches this fallback with
             # the plaintext guard closed — that refusal happens up front,
@@ -236,6 +241,19 @@ module Rubik
           "commits or shared copies. Use --global, set providers.<name>.api_key_env to read the key " \
           "from the environment, or run `!secrets migrate`. Override only if you accept the risk: " \
           "security.allow_project_secrets = true."
+      end
+
+      def rollback_stored_secrets(paths, scope)
+        paths.reverse_each do |path|
+          Rubik::Security::SecretStore.delete(secret_name(path, scope))
+        rescue Rubik::Security::SecretStore::Error => e
+          Rubik::Log.warn(:config, "secret rollback failed for #{secret_name(path, scope)} (#{e.class}: #{e.message})")
+        end
+      end
+
+      def partial_secret_store_error(stored, error)
+        "refusing to persist partial secret write after OS secret store failed (#{error.message}); " \
+          "rolled back #{stored.join(', ')} and made no plaintext fallback."
       end
 
       def warn_secret_store_fallback(error, scope)

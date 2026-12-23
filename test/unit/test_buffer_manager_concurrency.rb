@@ -103,6 +103,32 @@ class TestBufferManagerConcurrency < Minitest::Test
     assert_empty @manager.last_conflicts
   end
 
+  def test_dirty_respects_both_path_and_scope
+    @manager.write_for_scope("a.rb", "a\n", "agent-a")
+    @manager.write_for_scope("b.rb", "b\n", "agent-b")
+
+    assert @manager.dirty?("a.rb", scope: "agent-a")
+    refute @manager.dirty?("a.rb", scope: "agent-b")
+    refute @manager.dirty?("b.rb", scope: "agent-a")
+    assert @manager.dirty?("b.rb", scope: "agent-b")
+    assert @manager.dirty?("a.rb")
+    assert @manager.dirty?(scope: "agent-a")
+    refute @manager.dirty?(scope: "agent-c")
+    assert @manager.dirty?
+  end
+
+  def test_scoped_view_dirty_with_path_checks_ownership
+    view_a = Rubik::Buffer::ScopedView.new(@manager, scope: "subagent:a")
+    view_b = Rubik::Buffer::ScopedView.new(@manager, scope: "subagent:b")
+    view_a.write("a.rb", "a\n")
+    view_b.write("b.rb", "b\n")
+
+    assert view_a.dirty?("a.rb")
+    refute view_a.dirty?("b.rb")
+    assert view_b.dirty?("b.rb")
+    refute view_b.dirty?("a.rb")
+  end
+
   def test_all_files_keeps_github_while_pruning_git_metadata
     FileUtils.mkdir_p(File.join(@manager.root_dir, ".git/objects"))
     File.binwrite(File.join(@manager.root_dir, ".git/config"), "gitcfg")

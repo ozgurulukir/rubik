@@ -214,7 +214,7 @@ class TestStorageStore < Minitest::Test
            "a failed entity write must not leave a row on disk"
 
     third = @store.put(type: "note", title: "after failure")
-    assert_equal 2, third["row"], "the journal advanced first: a harmless gap, never a reused row"
+    assert_equal 1, third["row"], "a failed write must not burn a row or reuse an existing one"
     assert_equal 1, @store.list(type: "note").size
   end
 

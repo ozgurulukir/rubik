@@ -120,7 +120,8 @@ module Rubik
       def parse_row(line, file: nil)
         JSON.parse(line)
       rescue StandardError => e
-        Rubik::Log.debug(:storage, "[Storage] transcript row parse failed in #{file || 'unknown file'}: #{e.class}: #{e.message.to_s.chars.first(120).join}")
+        redacted = redact(e.message.to_s)
+        Rubik::Log.debug(:storage, "[Storage] transcript row parse failed in #{file || 'unknown file'}: #{e.class}: #{redacted.chars.first(120).join}")
         nil
       end
 

@@ -142,13 +142,12 @@ module Rubik
 
             records = records.reject { |r| r["row"] == record["row"] } << record
             ensure_project_dirs
-            meta_set_ref(meta, ref, record["id"]) if ref
-            # Rows commit before counts so a mid-write crash cannot publish a
-            # count ahead of them.
-            reconcile_canonical_meta!(meta, written_type: type)
-            save_meta(meta)
+            validate_ref_name!(ref) if ref
+            # Rows commit before meta/refs/counts so a failed write cannot
+            # leave a dangling ref or burned next_row cursor in meta.json.
             write_records(type, records.sort_by { |r| r["row"].to_i })
-            # Counts follow the committed rows and precede the index update.
+            meta_set_ref(meta, ref, record["id"]) if ref
+            reconcile_canonical_meta!(meta, written_type: type)
             reconcile_counts_from_disk!(meta)
             save_meta(meta)
             touch_index(meta)
@@ -481,7 +480,7 @@ module Rubik
         row
       end
 
-      def meta_set_ref(meta, name, id)
+      def validate_ref_name!(name)
         # One ref-name guard for BOTH alias-creation paths (issue #602):
         # put(ref:) previously skipped the validation set_ref enforces, so
         # an alias with separators/unicode could reach meta.json and yield a
@@ -492,6 +491,12 @@ module Rubik
         # alias would be unreachable and Vakanuvis.upsert would mint a
         # duplicate row — refuse it at the write boundary (issue #764).
         raise ArgumentError, "ref name '#{name}' shadows the type.row lookup form and would never resolve as an alias" if name.match?(TYPE_ROW_REF_PATTERN)
+
+        name
+      end
+
+      def meta_set_ref(meta, name, id)
+        name = validate_ref_name!(name)
 
         refs = (meta["refs"] ||= {})
         refs[name] = id

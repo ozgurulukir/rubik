@@ -368,10 +368,6 @@ module Rubik
       # @return [Boolean] true if there are dirty files (or specified path is dirty)
       def dirty?(path = nil, scope: nil)
         @monitor.synchronize do
-          # Scoped predicate: another owner's dirt must not make this scope's
-          # apply_and_sync think it has work to do (incident 2026-12-06).
-          return @dirty_files.keys.any? { |k| @dirty_owners[k] == scope } unless scope.nil?
-
           if path
             rel_path = begin
               sanitize_path(path, for_write: false)
@@ -379,7 +375,9 @@ module Rubik
               path.to_s
             end
 
-            return true if @dirty_files.key?(rel_path) || @dirty_files.key?(path.to_s)
+            return scope.nil? || @dirty_owners[rel_path] == scope if @dirty_files.key?(rel_path)
+            return scope.nil? || @dirty_owners[path.to_s] == scope if @dirty_files.key?(path.to_s)
+            return false unless scope.nil?
 
             target = if @buffer.key?(rel_path)
                        rel_path
@@ -393,8 +391,12 @@ module Rubik
             end
 
             false
-          else
+          elsif scope.nil?
             !@dirty_files.empty?
+          else
+            # Scoped predicate: another owner's dirt must not make this scope's
+            # apply_and_sync think it has work to do (incident 2026-12-06).
+            @dirty_files.keys.any? { |k| @dirty_owners[k] == scope }
           end
         end
       end

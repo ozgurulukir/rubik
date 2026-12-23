@@ -248,6 +248,51 @@ class TestStorageLegacyMigration < Minitest::Test
     assert File.exist?(Layout.entities_path(@legacy_dir, "plan")), "preview must not mutate disk"
   end
 
+  def test_merge_legacy_tree_does_not_relocate_symlinks
+    skip "symlinks are unavailable on this platform" unless File.respond_to?(:symlink)
+
+    target_file = File.join(@root, "outside.txt")
+    File.binwrite(target_file, "outside")
+
+    link_from = File.join(@root, "legacy_link")
+    link_to = File.join(@root, "canonical_link")
+    File.symlink(target_file, link_from)
+    Layout.merge_legacy_tree(link_from, link_to)
+    refute File.exist?(link_to), "top-level symlink must not be moved"
+    assert File.symlink?(link_from), "top-level symlink must remain in place"
+
+    nested_from = File.join(@root, "legacy_nested")
+    nested_to = File.join(@root, "canonical_nested")
+    FileUtils.mkdir_p(File.join(nested_from, "sub"))
+    File.symlink(target_file, File.join(nested_from, "sub", "evil"))
+    Layout.merge_legacy_tree(nested_from, nested_to)
+    refute File.exist?(nested_to), "directory containing a symlink descendant must not be moved"
+    assert File.symlink?(File.join(nested_from, "sub", "evil"))
+  end
+
+  def test_merge_legacy_tree_refuses_symlinked_destination
+    skip "symlinks are unavailable on this platform" unless File.respond_to?(:symlink)
+
+    outside = File.join(@root, "outside")
+    FileUtils.mkdir_p(File.join(outside, "sub"))
+    from = File.join(@root, "legacy_tree")
+    FileUtils.mkdir_p(File.join(from, "sub"))
+    File.binwrite(File.join(from, "sub", "evil.txt"), "pwned")
+    to = File.join(@root, "canonical_tree")
+    File.symlink(outside, to)
+
+    Layout.merge_legacy_tree(from, to)
+
+    refute File.exist?(File.join(outside, "sub", "evil.txt")), "must not write through a symlinked destination"
+    assert File.exist?(File.join(from, "sub", "evil.txt")), "the source tree must remain intact"
+
+    dangling = File.join(@root, "dangling_link")
+    File.symlink(File.join(@root, "nonexistent"), dangling)
+    Layout.merge_legacy_tree(from, dangling)
+    assert File.symlink?(dangling), "a dangling destination symlink must not be replaced"
+    assert File.exist?(File.join(from, "sub", "evil.txt")), "the source tree still remains intact"
+  end
+
   def test_run_marks_legacy_project_superseded_in_index_and_hides_from_render_index
     legacy_store = Rubik::Storage::Store.new(root: @root, project: @legacy_slug)
     legacy_store.put(type: "goal", title: "Legacy goal")

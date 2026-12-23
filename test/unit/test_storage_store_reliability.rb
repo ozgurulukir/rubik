@@ -114,9 +114,12 @@ class TestStorageStoreReliability < Minitest::Test
       assert_raises(IOError) { @store.put(type: "note", title: "never landed") }
     end
 
-    meta = JSON.parse(File.read(Rubik::Storage::Layout.meta_path(@store.project_dir)))
-    assert_nil meta.dig("counts", "note"),
-               "the pre-commit meta must not claim a row that is not on disk"
+    meta_path = Rubik::Storage::Layout.meta_path(@store.project_dir)
+    if File.exist?(meta_path)
+      meta = JSON.parse(File.read(meta_path))
+      assert_nil meta.dig("counts", "note"),
+                 "the pre-commit meta must not claim a row that is not on disk"
+    end
     assert_empty @store.list(type: "note"), "no row may be visible after the crash"
     assert_empty @store.project_summary["entity_counts"], "summary must not report phantom rows"
 
@@ -246,6 +249,26 @@ class TestStorageStoreReliability < Minitest::Test
 
     counts = JSON.parse(File.read(meta_path)).dig("counts", "note")
     assert_equal 1, counts, "delete must re-derive the count from the rows that remain"
+  end
+
+  def test_failed_records_write_does_not_commit_refs_or_next_row
+    @store.put(type: "note", title: "initial")
+    original = Rubik::Platform.method(:atomic_write)
+    records_path = Rubik::Storage::Layout.entities_path(@store.project_dir, "note")
+
+    Rubik::Platform.stub(:atomic_write, lambda { |path, *args|
+      raise IOError, "records write failed" if path == records_path
+
+      original.call(path, *args)
+    }) do
+      assert_raises(IOError) { @store.put(type: "note", title: "never landed", ref: "orphan-ref") }
+    end
+
+    meta = JSON.parse(File.read(Rubik::Storage::Layout.meta_path(@store.project_dir)))
+    assert_equal 1, meta.dig("next_row", "note"), "next_row must not advance when write_records fails"
+    refute_includes meta.fetch("refs", {}).keys, "orphan-ref", "refs must not commit when write_records fails"
+    assert_nil @store.get(type: "note", id: "orphan-ref")
+    assert_equal 1, @store.list(type: "note").size
   end
 
   def test_put_derives_counts_from_the_remaining_records
