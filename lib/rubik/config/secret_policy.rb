@@ -249,11 +249,11 @@ module Rubik
           "security.allow_project_secrets = true."
       end
 
-      # Restores the keyring to its exact pre-write state in reverse order:
-      # write back the snapshotted prior value, or delete when none existed
-      # so existing config pointers keep resolving. Best-effort per key — a
-      # failing restore is logged without secret values and never aborts the
-      # remaining rollbacks (issue #1170).
+      # Restores the keyring toward its pre-write state in reverse order on a
+      # best-effort basis: write back the snapshotted prior value, or delete when
+      # none existed so existing config pointers keep resolving. A failing
+      # restore is logged without secret values and never aborts the remaining
+      # rollbacks (issue #1170).
       def rollback_stored_secrets(entries, scope)
         entries.reverse_each do |path, prior|
           name = secret_name(path, scope)

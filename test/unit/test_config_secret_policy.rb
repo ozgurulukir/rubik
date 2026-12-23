@@ -337,6 +337,7 @@ class TestConfigSecretPolicy < Minitest::Test
   end
 
   def test_partial_secret_store_failure_rolls_back_and_blocks_plaintext_fallback
+    # Complements the prior-value regression tests: guards the prior.nil? → delete branch.
     backend = FailOnSecondWriteBackend.new
     Rubik::Security::SecretStore.backend = backend
     spec = {
@@ -473,12 +474,12 @@ class TestConfigSecretPolicy < Minitest::Test
       @fail_writes = fail_writes
       @fail_reads = fail_reads
       @fail_restores = fail_restores
-      @rollback_active = false
+      @failure_injected = false
     end
 
     def read(name)
       if @fail_reads.include?(name)
-        @rollback_active = true
+        @failure_injected = true
         raise Rubik::Security::SecretStore::Error, "read failed for #{name}"
       end
 
@@ -487,10 +488,10 @@ class TestConfigSecretPolicy < Minitest::Test
 
     def write(name, value)
       if @fail_writes.include?(name)
-        @rollback_active = true
+        @failure_injected = true
         raise Rubik::Security::SecretStore::Error, "write failed for #{name}"
       end
-      raise Rubik::Security::SecretStore::Error, "restore failed for #{name}" if @rollback_active && @fail_restores.include?(name)
+      raise Rubik::Security::SecretStore::Error, "restore failed for #{name}" if @failure_injected && @fail_restores.include?(name)
 
       @saved[name] = value
     end
