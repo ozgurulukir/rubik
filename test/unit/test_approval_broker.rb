@@ -95,6 +95,17 @@ class TestApprovalBroker < Minitest::Test
     assert_nil b.envelope_match("a"), "old entry gone"
   end
 
+  def test_single_line_envelope_rejects_multiline_capability
+    b = broker(envelope: ["echo ok"])
+    assert_nil b.envelope_match("echo ok\nsocat -l")
+    assert_nil b.envelope_match("echo ok\r\nsocat -l")
+    assert_nil b.admit?("echo ok\nsocat -l")
+    assert_equal "echo ok", b.envelope_match("echo ok\n")
+
+    mb = broker(envelope: ["echo ok\nsocat -l"])
+    assert_equal "echo ok\nsocat -l", mb.envelope_match("echo ok\nsocat -l")
+  end
+
   # ── auto mode: envelope in, maestro; out, envelope ────────────────────
 
   def test_auto_inside_envelope_allows_and_audits_maestro_with_prefix

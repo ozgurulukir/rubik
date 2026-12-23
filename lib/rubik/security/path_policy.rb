@@ -205,7 +205,9 @@ module Rubik
         targets = []
         argv.each_with_index do |token, i|
           names.each do |name|
-            if token == name
+            bundled_short = !name.start_with?("--") && name.length == 2 &&
+                            token.match?(/\A-[a-zA-Z]+\z/) && token.end_with?(name[1])
+            if token == name || bundled_short
               value = argv[i + 1]
               targets << value if value && !value.start_with?("-")
             elsif token.start_with?("#{name}=")

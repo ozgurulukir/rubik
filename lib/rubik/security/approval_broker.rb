@@ -220,8 +220,13 @@ module Rubik
       # check runs FIRST so a "ruby."-shaped entry cannot slip the dotted
       # form past it.
       def envelope_match(capability)
+        raw_cap = capability.to_s.strip
+        cap_multiline = raw_cap.match?(/[\r\n]/)
         cap = normalize_capability(capability)
         @envelope.find do |entry|
+          raw_entry = entry.to_s.strip
+          next false if cap_multiline && raw_entry != raw_cap
+
           e = normalize_capability(entry)
           next false if e.empty?
 

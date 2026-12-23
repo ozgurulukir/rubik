@@ -218,7 +218,7 @@ module Rubik
           agg_c = Classification::READONLY
           agg_r = Risk::LOW
           matched_defs.each do |sub_def|
-            sc = sub_def.classification || Classification::READONLY
+            sc = sub_def.classification || Classification::UNKNOWN
             sr = sub_def.risk || Delegation.default_risk(sc)
             agg_c = Classification.max_severity(agg_c, sc)
             agg_r = Risk.max_severity(agg_r, sr)

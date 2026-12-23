@@ -28,4 +28,11 @@ class TestAnsiCDecoder < Minitest::Test
     assert_equal "$'", Rubik::Security::AnsiCDecoder.decode_token("$'")
     assert_equal "plain/path", Rubik::Security::AnsiCDecoder.decode_token("plain/path")
   end
+
+  def test_decode_token_decodes_embedded_ansi_c_segments_without_double_decoding
+    assert_equal ".git/config", Rubik::Security::AnsiCDecoder.decode_token("$'\\x2e'git/config")
+    assert_equal "/etc/passwd", Rubik::Security::AnsiCDecoder.decode_token("$'\\x2fetc'/passwd")
+    assert_equal ".git/config", Rubik::Security::AnsiCDecoder.decode_token("$'\\x2e'$'\\x67'it/config")
+    assert_equal '\x2egit/config', Rubik::Security::AnsiCDecoder.decode_token("$'\\x5cx2e'git/config")
+  end
 end

@@ -23,18 +23,26 @@ module Rubik
       # Pipe-to-interpreter (the curl|bash RCE shape). This pattern lives in
       # the UN-BYPASSABLE fallback gate: verify_command_fallback_regex! runs
       # even on allowlisted and safe-probe commands, so anything it matches
-      # cannot be allowlisted away — keep any widening surgical. The
-      # intermediaries between the pipe and the interpreter are flag-less
-      # (sudo bash, env sh); flag-bearing forms (sudo -u root bash) are
-      # already blocked earlier by the AST classifier's delegation rules
-      # when it is healthy, so the fallback does not need to cover them.
+      # cannot be allowlisted away — keep any widening surgical. Matches
+      # across newlines (`/m`) and covers flag-bearing intermediary forms
+      # such as `sudo -u root bash`, `env FOO=bar sh`, or `nice -n 10 sh`.
       # Word boundaries on both ends also stop substring matches like
       # "mycurl ... | sh" or "| shadowtool".
       PIPE_TO_INTERPRETER_PATTERN = /
         \b(?:curl|wget)\b.*\|\s*
-        (?:(?:sudo|doas|env|nohup|nice|stdbuf|xargs)\s+)*
+        (?:
+          (?:sudo|doas|env|nohup|nice|stdbuf|xargs)\s+
+          (?:
+            (?:-[ugChprtUILdEasSinoe]
+              |--(?:user|group|host|prompt|role|type|other-user|unset|chdir|split-string|
+                    adjustment|input|output|error|max-args|max-procs|delimiter|arg-file)
+            )\s+[^\s|;&]+\s+
+            |-[a-zA-Z0-9_-]+(?:=[^\s|;&]*)?\s+
+            |[A-Za-z_]\w*=[^\s|;&]*\s+
+          )*
+        )*
         (?:bash|zsh|dash|ksh|fish|sh|pwsh|python\d?|ruby|perl|node|php|lua)\b
-      /xi
+      /xim
 
       DANGEROUS_COMMAND_PATTERNS = [
         Regexp.new(
