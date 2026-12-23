@@ -131,7 +131,7 @@ module Rubik
 
         ast ||= begin
           Rubik::Security::Classifier.classify(cmd_str.to_s, root: @root_dir)
-        rescue StandardError
+        rescue StandardError, SystemStackError
           nil
         end
         return false unless ast
@@ -212,7 +212,7 @@ module Rubik
           return true if verify_allow_classification!(ast, cmd_str)
         rescue BlockedWriteError
           raise
-        rescue StandardError => e
+        rescue StandardError, SystemStackError => e
           handle_classifier_failure!(cmd_str, e, allow_unknown: allow_unknown)
         end
 
@@ -381,7 +381,7 @@ module Rubik
         else
           @allowlist.command_allowlisted?(ast, cmd_str: cmd_str)
         end
-      rescue StandardError => e
+      rescue StandardError, SystemStackError => e
         Rubik::Log.warn(:security, "[Guard] #{'raw ' if raw}allowlist evaluation failed, failing closed: #{e.class}: #{e.message}")
         false
       end
@@ -420,7 +420,7 @@ module Rubik
         return nil if argv.nil? || argv.empty?
 
         @allowlist.allowlist_match_entry(argv)
-      rescue StandardError => e
+      rescue StandardError, SystemStackError => e
         Rubik::Log.warn(:security, "[Guard] allowlist prefix audit lookup failed: #{e.class}: #{e.message}")
         nil
       end
@@ -431,7 +431,7 @@ module Rubik
       # block_dangerous_command! still fires.
       def dangerous_segment_report_or_nil(commands)
         SegmentReport.build(commands)
-      rescue StandardError => e
+      rescue StandardError, SystemStackError => e
         Rubik::Log.warn(:security, "[Guard] segment report failed: #{e.class}: #{display_command(e.message)}")
         nil
       end

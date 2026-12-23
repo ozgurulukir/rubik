@@ -5,3 +5,6 @@ classification: EXTERNAL_EFFECTS
 strict: false
 global_options:
   --help: {overrides: READONLY}
+options:
+  -o: {takes_value: true, overrides: DANGEROUS, risk: HIGH}
+  -F: {takes_value: true, overrides: DANGEROUS, risk: HIGH}

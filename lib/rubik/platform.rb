@@ -31,7 +31,8 @@ module Rubik
     private_constant :CREDENTIAL_SUFFIX_PATTERN
 
     CREDENTIAL_ENV_PATTERN = /
-      (?:_|\A)(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PAT|CREDENTIALS?)(?:_|\z)
+      # SSH_AUTH_SOCK and DOCKER_AUTH_CONFIG are covered by AUTH.
+      (?:_|\A)(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|PAT|CREDENTIALS?|AUTH|SESSION|BEARER|DSN|CONNECTION_STRING|KUBECONFIG)(?:_|\z)
       # A qualifier is required so benign words keep their environment values.
       |#{CREDENTIAL_SUFFIX_PATTERN}
     /ix

@@ -193,4 +193,19 @@ class TestSkillsManager < Minitest::Test
     runtime_manager.dispose!
     assert_nil tool_registry.get("skill"), "root context disposal must cascade into the epoch"
   end
+
+  def test_body_rejects_symlink_and_oversized_skill_md
+    mgr = manager
+    skill = mgr.find("alpha")
+    outside = File.join(@home, "outside.md")
+    File.write(outside, "---\nname: alpha\ndescription: d\n---\nsecret")
+    FileUtils.rm_f(skill.path)
+    try_symlink(outside, skill.path)
+
+    assert_nil mgr.body("alpha"), "body must refuse a symlinked SKILL.md"
+
+    FileUtils.rm_f(skill.path)
+    File.write(skill.path, "---\nname: alpha\ndescription: d\n---\n#{'a' * (Rubik::Skills::Storage::MAX_SKILL_FILE_BYTES + 1)}")
+    assert_nil mgr.body("alpha"), "body must refuse an oversized SKILL.md"
+  end
 end
