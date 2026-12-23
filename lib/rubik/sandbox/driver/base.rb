@@ -88,10 +88,10 @@ module Rubik
         end
 
         # Bind allowed dirs; only explicitly granted roots are writable.
-        # Legacy callers without chdir keep rw mounts by contract.
+        # Legacy callers without chdir or writable_dirs keep rw mounts by contract.
         def allowed_dir_mounts
           writable = writable_dirs
-          legacy = @options[:chdir].nil?
+          legacy = @options[:chdir].nil? && @options[:writable_dirs].nil?
 
           Array(@options[:allowed_dirs]).filter_map do |dir|
             expanded = File.expand_path(dir.to_s)

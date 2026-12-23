@@ -213,6 +213,39 @@ class TestSandboxDockerHardening < Minitest::Test
     remove_temp_dir(ro_dir) if ro_dir
   end
 
+  def test_explicit_empty_writable_dirs_disables_legacy_rw_mounts
+    ro_dir = Dir.mktmpdir("rubik_ro_grant")
+    expanded = File.expand_path(ro_dir)
+    [Rubik::Sandbox::Driver::DockerDriver, Rubik::Sandbox::Driver::PodmanDriver].each do |klass|
+      driver = klass.new(allowed_dirs: [ro_dir], writable_dirs: [])
+
+      args = capture_run_args(driver, "touch pwned.txt", chdir: ro_dir)
+      assert_includes args, "#{expanded}:/workspace:ro", "#{klass} must mount the workspace read-only"
+      assert_includes args, "#{expanded}:#{expanded}:ro", "#{klass} must mount the allowed dir read-only"
+      refute_includes args, "#{expanded}:#{expanded}:rw",
+                      "#{klass} must not emit a contradictory rw double mount"
+    end
+  ensure
+    remove_temp_dir(ro_dir) if ro_dir
+  end
+
+  def test_explicit_writable_dirs_without_chdir_option_mounts_only_granted_root_rw
+    rw_dir = Dir.mktmpdir("rubik_rw_grant")
+    ro_dir = Dir.mktmpdir("rubik_ro_grant")
+    rw = File.expand_path(rw_dir)
+    ro = File.expand_path(ro_dir)
+    [Rubik::Sandbox::Driver::DockerDriver, Rubik::Sandbox::Driver::PodmanDriver].each do |klass|
+      driver = klass.new(allowed_dirs: [rw_dir, ro_dir], writable_dirs: [rw_dir])
+
+      args = capture_run_args(driver, "echo ok", chdir: ro_dir)
+      assert_includes args, "#{rw}:#{rw}:rw", "#{klass} must keep the explicitly granted root writable"
+      assert_includes args, "#{ro}:#{ro}:ro", "#{klass} must keep ungranted roots read-only"
+    end
+  ensure
+    remove_temp_dir(rw_dir) if rw_dir
+    remove_temp_dir(ro_dir) if ro_dir
+  end
+
   def capture_run_args(driver, cmd, chdir:)
     captured_args = nil
     mock_thr = Struct.new(:value, :pid).new(Struct.new(:exitstatus, :signaled?).new(0, false), 777)
