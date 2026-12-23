@@ -188,7 +188,8 @@ module Rubik
       end
 
       # Values of write-target options in either `--opt=value`, `--opt value`
-      # or joined short `-ovalue` form.
+      # or joined short `-ovalue` form, including bundled short clusters with
+      # an attached value (`tar -czf.git/config`, `tar -cf$'\x2e'git/config`).
       def option_write_targets(cmd_name, argv)
         names = WRITE_TARGET_OPTIONS[cmd_name] || []
         # `-f` means "force" for most git subcommands but "--file" for config;
@@ -202,16 +203,28 @@ module Rubik
         names += ["--prefix"] if cmd_name == "git" && argv[1].to_s == "checkout-index"
         return [] if names.empty?
 
+        # Bash decodes `$'...'` before exec; tree-sitter strips the wrapper but
+        # leaves escapes in argv. Decode tokens for option recognition while
+        # keeping raw tokens as targets so `critical_path?` decodes once.
+        decoded_argv = argv.map { |token| AnsiCDecoder.decode_token(token) }
         targets = []
-        argv.each_with_index do |token, i|
+        decoded_argv.each_with_index do |token, i|
+          raw = argv[i].to_s
           names.each do |name|
             if token == name
               value = argv[i + 1]
               targets << value if value && !value.start_with?("-")
             elsif token.start_with?("#{name}=")
-              targets << token.split("=", 2).last
-            elsif !name.start_with?("--") && token.start_with?(name) && token.length > name.length
-              targets << token[name.length..]
+              targets << (raw.start_with?("#{name}=") ? raw.split("=", 2).last : token.split("=", 2).last)
+            elsif !name.start_with?("--") && name.length == 2
+              letter = Regexp.escape(name[1])
+              attached_pattern = /\A-[a-zA-Z]*?#{letter}(.+)\z/
+              if (attached = token.match(attached_pattern))
+                targets << (raw.match(attached_pattern)&.[](1) || attached[1])
+              elsif token.match?(/\A-[a-zA-Z]+\z/) && token.end_with?(name[1])
+                value = argv[i + 1]
+                targets << value if value && !value.start_with?("-")
+              end
             end
           end
         end

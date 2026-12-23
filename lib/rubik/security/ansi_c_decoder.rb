@@ -16,11 +16,17 @@ module Rubik
         "v" => "\v"
       }.freeze
 
+      # Disjoint alternatives (`\\.` consumes the backslash, `[^'\\]` never
+      # matches one) so `$'` followed by many `\&` cannot backtrack
+      # exponentially (CodeQL ReDoS alerts #59/#60).
+      ANSI_C_SEGMENT = /\$'((?:\\.|[^'\\])*)'/
+
       module_function
 
       def decode_token(token)
         s = token.to_s
-        s = decode(s[2..-2]) if s.length >= 3 && s.start_with?("$'") && s.end_with?("'")
+        return s.gsub(ANSI_C_SEGMENT) { decode(Regexp.last_match(1)) } if s.match?(ANSI_C_SEGMENT)
+
         # tree-sitter already strips the `$'...'` wrapper but leaves the
         # \xNN / \nnn escapes in the token. Decode them before matching.
         s = decode(s) if s.match?(/\\[xXuU0-7]/)

@@ -156,6 +156,18 @@ class TestCommandClassifierMatcher < Minitest::Test
     assert_equal :high, res.risk
     assert_includes res.classification_reason, "maximum depth"
   end
+
+  def test_aggregate_match_all_nil_classification_fails_closed_to_unknown
+    sub_def = Rubik::Security::Classifier::CommandDef.new(
+      command: "custom",
+      classification: nil,
+      risk: nil
+    )
+
+    agg_c, agg_r = Matcher.aggregate_match_all([sub_def], [], :low)
+    assert_equal :unknown, agg_c
+    assert_equal :high, agg_r
+  end
 end
 
 # ── Issue #55 field report: guard-policy parity ──────────────────────────

@@ -132,6 +132,36 @@ class TestPathPolicyCriticalWrites < Minitest::Test
     end
   end
 
+  def test_tar_bundled_file_flag_blocks_critical_and_ansi_c_paths
+    Dir.chdir(@temp_dir) do
+      [
+        "tar -cf .git/config src",
+        "tar -czf .git/config src",
+        "tar -cf $'\\x2e'git/config src",
+        "tar -czf.git/config src",
+        "tar -cf$'\\x2e'git/config src"
+      ].each do |cmd|
+        ast = Rubik::Security::Classifier.classify(cmd)
+        assert_raises(Rubik::Security::BlockedWriteError, "expected block: #{cmd}") do
+          @policy.check_critical_path_writes!(ast, cmd)
+        end
+      end
+    end
+  end
+
+  def test_guard_blocks_bundled_short_write_target_flags_end_to_end
+    guard = Rubik::Security::Guard.new(audit_log_path: nil)
+    Dir.chdir(@temp_dir) do
+      ["tar -czf.git/config src", "tar -cf$'\\x2e'git/config src"].each do |cmd|
+        assert_raises(Rubik::Security::BlockedWriteError, "expected block: #{cmd}") do
+          guard.verify_command_safety!(cmd)
+        end
+      end
+      assert guard.verify_command_safety!("tar -czf /tmp/archive.tar.gz src")
+      assert guard.verify_command_safety!("tar -cf$'\\\\x5cx2e'git/config src")
+    end
+  end
+
   def test_read_only_git_pathspecs_still_pass
     Dir.chdir(@temp_dir) do
       ["cat .git/config", "git log --oneline .git/config"].each do |cmd|
