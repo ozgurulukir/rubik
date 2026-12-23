@@ -76,6 +76,31 @@ class TestSessionScratchRoot < Minitest::Test
     refute File.exist?(@scratch)
   end
 
+  def test_prepare_rejects_dangerous_home_root_and_ancestor_dirs
+    assert_nil Rubik::Workspace::ScratchRoot.prepare(config: config_with("/"), root_dir: @root)
+    assert_nil Rubik::Workspace::ScratchRoot.prepare(config: config_with(Rubik::Platform.home_dir), root_dir: @root)
+    assert_nil Rubik::Workspace::ScratchRoot.prepare(config: config_with(@root), root_dir: @root)
+    assert_nil Rubik::Workspace::ScratchRoot.prepare(config: config_with(File.dirname(@root)), root_dir: @root)
+  end
+
+  def test_context_dispose_does_not_delete_preexisting_scratch_dir
+    FileUtils.mkdir_p(@scratch, mode: 0o700)
+    sentinel = File.join(@scratch, "keep.txt")
+    File.write(sentinel, "preserve me")
+    scratch = Rubik::Workspace::ScratchRoot.prepare(config: config_with(@scratch), root_dir: @root)
+    bm = Rubik::Buffer::Manager.new(root_dir: @root)
+    runner = Rubik::Sandbox::Runner.new(root_dir: @root)
+    manager = Rubik::Runtime::Manager.new
+    Rubik::Workspace::ScratchRoot.attach(path: scratch, buffer: bm, runner: runner, context: manager.context)
+
+    manager.context.dispose
+
+    assert File.directory?(@scratch), "pre-existing scratch dir must not be deleted on dispose"
+    assert File.exist?(sentinel), "pre-existing files must be preserved"
+    refute_includes bm.allowed_external_dirs, scratch
+    refute_includes runner.allowed_paths, scratch
+  end
+
   def test_relative_explicit_path_resolves_against_root
     cfg = config_with("rel_scratch")
 

@@ -2,7 +2,9 @@
 
 require "fileutils"
 require "securerandom"
+require_relative "../platform"
 require_relative "../storage/layout"
+require_relative "temp_dir_boundary"
 
 module Rubik
   module Workspace
@@ -25,8 +27,11 @@ module Rubik
     module ScratchRoot
       module_function
 
+      @created_mutex = Mutex.new
+      @created_paths = Set.new
+
       # Resolve (and create) the session scratch root from the config.
-      # Returns the absolute path, or nil when scratch is disabled.
+      # Returns the absolute path, or nil when scratch is disabled or unsafe.
       def prepare(config:, root_dir: Dir.pwd)
         raw = Rubik::Storage::Layout.config_get(config, "workspace.scratch_dir", nil)
         path = case raw
@@ -40,15 +45,20 @@ module Rubik
                  nil
                end
         return nil unless path
+        return nil unless safe_scratch_path?(path, root_dir)
 
-        FileUtils.mkdir_p(path, mode: 0o700) unless File.directory?(path)
+        unless File.directory?(path)
+          FileUtils.mkdir_p(path, mode: 0o700)
+          record_created(path)
+        end
         path
       end
 
       # Register the grant on both guardrails and pair it with its inverse at
       # the point of application. The context inverse (LIFO accumulator) runs
-      # on session dispose: remove the grants, then delete the directory.
-      def attach(path:, buffer:, runner:, context:)
+      # on session dispose: remove the grants, then delete the directory only
+      # if this session created it.
+      def attach(path:, buffer:, runner:, context:, created: nil)
         return unless path
 
         buffer&.add_allowed_dir(path, rw: true) if buffer.respond_to?(:add_allowed_dir)
@@ -56,9 +66,34 @@ module Rubik
         context&.on_dispose do
           buffer&.remove_allowed_dir(path) if buffer.respond_to?(:remove_allowed_dir)
           runner&.remove_allowed_dir(path) if runner.respond_to?(:remove_allowed_dir)
-          FileUtils.rm_rf(path)
+          should_remove = created.nil? ? take_created?(path) : created
+          FileUtils.rm_rf(path) if should_remove
         end
         path
+      end
+
+      # Reject dangerous system roots, home dir, drive roots, root_dir itself,
+      # and any ancestor of root_dir so dispose can never wipe the workspace.
+      def safe_scratch_path?(path, root_dir)
+        return false unless TempDirBoundary.safe_temp_root?(path, guard: nil)
+
+        resolved_path = Rubik::Platform.resolved_path(path, strict: true) || File.expand_path(path)
+        resolved_root = Rubik::Platform.resolved_path(root_dir, strict: true) || File.expand_path(root_dir)
+        if Rubik::Platform.path_equal?(resolved_path, resolved_root) ||
+           Rubik::Platform.resolved_path_under?(resolved_root, resolved_path)
+          Rubik::Log.warn(:workspace, "[SCRATCH] Refusing workspace.scratch_dir '#{path}' (matches or contains root_dir '#{root_dir}')")
+          return false
+        end
+
+        true
+      end
+
+      def record_created(path)
+        @created_mutex.synchronize { @created_paths << File.expand_path(path) }
+      end
+
+      def take_created?(path)
+        @created_mutex.synchronize { !@created_paths.delete?(File.expand_path(path)).nil? }
       end
 
       # Unique per session/process: pid + random suffix keeps concurrent

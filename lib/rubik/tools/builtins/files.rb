@@ -65,15 +65,22 @@ module Rubik
 
         offset = param(args, :offset, type: :integer)
         limit = param(args, :limit, type: :integer)
-        lines = content.lines
-        return "[empty file (0 lines)]" if lines.empty?
+        return "[empty file (0 lines)]" if content.empty?
 
         start_idx = [offset, 1].max - 1
-        slice = limit.positive? ? (lines[start_idx, limit] || []) : (lines[start_idx..] || [])
-        return ToolOutput.error("No content at offset #{offset} (file has #{lines.length} lines).") if slice.empty?
+        end_idx = limit.positive? ? start_idx + limit : nil
+        slice = []
+        total = 0
+        content.each_line do |line|
+          slice << line if total >= start_idx && (end_idx.nil? || total < end_idx)
+          total += 1
+        end
+        return ToolOutput.error("No content at offset #{offset} (file has #{total} lines).") if slice.empty?
 
         numbered = slice.each_with_index.map { |line, idx| "#{start_idx + idx + 1}: #{line}" }.join
-        offset > 1 || limit.positive? ? "[lines #{start_idx + 1}-#{start_idx + slice.length} of #{lines.length} total]\n#{numbered}" : numbered
+        offset > 1 || limit.positive? ? "[lines #{start_idx + 1}-#{start_idx + slice.length} of #{total} total]\n#{numbered}" : numbered
+      rescue Rubik::Buffer::FileTooLargeError => e
+        ToolOutput.error("Error: #{e.message}")
       rescue Errno::EACCES => e
         ToolOutput.error(DiagnosticReporter.render_permission_denied(path, operation: "read", reason: e.message))
       rescue SystemCallError, ArgumentError => e
@@ -129,6 +136,8 @@ module Rubik
         # true original state after a full overwrite.
         @buffer_manager.write(path, content)
         "Successfully wrote to in-memory buffer: #{path}"
+      rescue Rubik::Buffer::FileTooLargeError => e
+        ToolOutput.error("Error: #{e.message}")
       rescue Errno::EACCES => e
         ToolOutput.error(DiagnosticReporter.render_permission_denied(path, operation: "write", reason: e.message))
       rescue SystemCallError => e
@@ -264,8 +273,10 @@ module Rubik
         path = param(args, :path, type: :stripped_string)
         target = param(args, :target_content, :old_content, :old_str, :target)
         replacement = param(args, :replacement_content, :new_content, :new_str, :replacement)
-        start_line = param(args, :start_line)
-        end_line = param(args, :end_line)
+        start_line = param(args, :start_line, type: :integer)
+        end_line = param(args, :end_line, type: :integer)
+        start_line = nil unless start_line.positive?
+        end_line = nil unless end_line.positive?
         allow_multiple = param(args, :allow_multiple, type: :flag)
 
         return ToolOutput.error("Error: `path` parameter is required.") if path.empty?
@@ -275,6 +286,9 @@ module Rubik
         return ToolOutput.error("Error: `target_content` parameter is required.") if target.nil?
         return ToolOutput.error("Error: `target_content` cannot be empty.") if target.to_s.empty?
         return ToolOutput.error("Error: `replacement_content` parameter is required.") if replacement.nil?
+        if replacement.to_s.bytesize > WriteFileTool::MAX_CONTENT_BYTES
+          return ToolOutput.error("Error: `replacement_content` exceeds the #{WriteFileTool::MAX_CONTENT_BYTES}-byte limit.")
+        end
 
         content = @buffer_manager.read(path)
         return ToolOutput.error(BaseTool.file_not_found_message(@buffer_manager, path)) unless content
@@ -294,6 +308,8 @@ module Rubik
         else
           perform_full_replace(path, raw_file, norm_file, raw_index, norm_target, insert_text, norm_replacement, allow_multiple)
         end
+      rescue Rubik::Buffer::FileTooLargeError => e
+        ToolOutput.error("Error: #{e.message}")
       rescue Errno::EACCES => e
         ToolOutput.error(DiagnosticReporter.render_permission_denied(path, operation: "write", reason: e.message))
       rescue SystemCallError, ArgumentError => e
@@ -305,8 +321,8 @@ module Rubik
       private
 
       def perform_scoped_replace(path, raw_file, norm_file, raw_index, norm_target, insert_text, start_line, end_line, allow_multiple)
-        s_line = [start_line.to_i, 1].max
-        e_line = end_line ? end_line.to_i : norm_file.lines.size
+        s_line = start_line || 1
+        e_line = end_line || norm_file.lines.size
         s_line, e_line = e_line, s_line if s_line > e_line
 
         lines = norm_file.lines
@@ -333,6 +349,7 @@ module Rubik
         end
 
         final_content = Rubik::Tools::LineEndingPreserver.replace_in_range(raw_file, norm_file, raw_index, range_start, range_end, norm_target, insert_text, allow_multiple)
+        return ToolOutput.error("Error: resulting content exceeds the #{WriteFileTool::MAX_CONTENT_BYTES}-byte limit.") if final_content.bytesize > WriteFileTool::MAX_CONTENT_BYTES
 
         @buffer_manager.write(path, final_content)
         "Successfully replaced content in in-memory buffer: #{path} (scoped to lines #{s_line}..#{e_line})"
@@ -355,6 +372,8 @@ module Rubik
         end
 
         final_content = Rubik::Tools::LineEndingPreserver.replace_in_range(raw_file, norm_file, raw_index, 0, norm_file.length, norm_target, insert_text, allow_multiple)
+        return ToolOutput.error("Error: resulting content exceeds the #{WriteFileTool::MAX_CONTENT_BYTES}-byte limit.") if final_content.bytesize > WriteFileTool::MAX_CONTENT_BYTES
+
         first_occ_idx = norm_file.index(norm_target)
         first_occ_line = first_occ_idx ? (norm_file[0...first_occ_idx].count("\n") + 1) : 1
         rep_lines_size = norm_replacement.lines.size

@@ -84,6 +84,47 @@ class TestFileToolBoundaries < Minitest::Test
     refute @manager.dirty?
   end
 
+  def test_buffer_manager_write_rejects_oversized_content
+    content = "x" * (Rubik::Buffer::Manager::MAX_FILE_BYTES + 1)
+    assert_raises(Rubik::Buffer::FileTooLargeError) { @manager.write("big.txt", content) }
+  end
+
+  def test_buffer_manager_and_read_file_reject_oversized_disk_file
+    big_path = File.join(@temp_dir, "huge.bin")
+    File.binwrite(big_path, "")
+    File.truncate(big_path, Rubik::Buffer::Manager::MAX_FILE_BYTES + 1)
+
+    assert_raises(Rubik::Buffer::FileTooLargeError) { @manager.read("huge.bin") }
+    result = Rubik::Tools::ReadFileTool.new(@manager).execute("path" => "huge.bin")
+    assert_includes result, "exceeds"
+  end
+
+  def test_replace_file_content_rejects_oversized_replacement_and_result
+    tool = Rubik::Tools::ReplaceFileContentTool.new(@manager)
+    oversized = "x" * (Rubik::Tools::WriteFileTool::MAX_CONTENT_BYTES + 1)
+    res = tool.execute("path" => "needle.txt", "target_content" => "needle", "replacement_content" => oversized)
+    assert_includes res, "exceeds"
+
+    File.binwrite(File.join(@temp_dir, "almost.txt"), "needle#{'a' * (Rubik::Tools::WriteFileTool::MAX_CONTENT_BYTES - 6)}")
+    res2 = tool.execute("path" => "almost.txt", "target_content" => "needle", "replacement_content" => "1234567890")
+    assert_includes res2, "exceeds"
+  end
+
+  def test_replace_file_content_coerces_non_numeric_line_bounds_safely
+    @manager.write("lines.txt", "one\ntwo\nthree\n")
+    tool = Rubik::Tools::ReplaceFileContentTool.new(@manager)
+    res = tool.execute("path" => "lines.txt", "target_content" => "two", "replacement_content" => "TWO",
+                       "start_line" => { "bad" => 1 }, "end_line" => true)
+    assert_includes res, "Successfully replaced"
+    assert_equal "one\nTWO\nthree\n", @manager.read("lines.txt")
+  end
+
+  def test_read_file_pages_with_each_line_streaming
+    @manager.write("paged.txt", "l1\nl2\nl3\nl4\n")
+    result = Rubik::Tools::ReadFileTool.new(@manager).execute("path" => "paged.txt", "offset" => 2, "limit" => 2)
+    assert_equal "[lines 2-3 of 4 total]\n2: l2\n3: l3\n", result
+  end
+
   def test_native_search_places_path_after_option_terminator
     captured = nil
     runner = lambda do |argv, _root|

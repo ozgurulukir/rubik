@@ -7,6 +7,7 @@ require "securerandom"
 require "monitor"
 require_relative "../log"
 require_relative "../platform"
+require_relative "../security/guard"
 require_relative "../uris"
 require_relative "apply_intent_log"
 
@@ -131,11 +132,13 @@ module Rubik
       def initialize(storage_dir: File.join(Rubik::Platform.home_dir, ".rubik", "snapshots", "default"),
                      min_interval: DEFAULT_MIN_INTERVAL,
                      max_snapshots: DEFAULT_MAX_SNAPSHOTS,
-                     legacy_storage_dir: nil)
+                     legacy_storage_dir: nil,
+                     guard: nil)
         @storage_dir = storage_dir
         @legacy_storage_dir = normalized_legacy_dir(legacy_storage_dir, storage_dir)
         @min_interval = min_interval.to_f
         @max_snapshots = [max_snapshots.to_i, 1].max
+        @guard = guard || Rubik::Security::Guard.new
         @snapshots = []
         # id => path for snapshots restored from disk, so rotation can clean
         # up a legacy-directory file instead of looking only canonical.
@@ -373,7 +376,11 @@ module Rubik
         # skips. Recovery must not replay it into a literal `rubik:` dir.
         return false if Rubik::Uris::VIRTUAL_PATH.match?(rel.strip)
 
-        Rubik::Platform.resolved_path_under?(File.expand_path(rel, root_dir), root_dir)
+        full_path = File.expand_path(rel, root_dir)
+        return false unless Rubik::Platform.resolved_path_under?(full_path, root_dir)
+
+        @guard.verify_path_write!(full_path)
+        true
       rescue StandardError
         false
       end
