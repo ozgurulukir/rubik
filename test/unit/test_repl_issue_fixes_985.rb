@@ -336,6 +336,21 @@ class TestReplIssueFixes985 < Minitest::Test
     @shell.execute_input("!tasks logs \"#{padded('')}\"")
     assert_includes @out.string, "Usage: !tasks logs <task_id>", @out.string
 
+    ["-5", "0", "abc", ""].each do |bad|
+      reset_out
+      @shell.execute_input("!tasks logs t1 --tail #{bad}".rstrip)
+      assert_includes @out.string, "Invalid --tail value:", "tail=#{bad.inspect} must be rejected: #{@out.string}"
+    end
+
+    reset_out
+    @shell.execute_input("!tasks logs t1 -n -1")
+    assert_includes @out.string, "Invalid --tail value:", @out.string
+
+    reset_out
+    @shell.execute_input("!tasks logs t1 --tail 10")
+    assert_includes @out.string, "Task 't1' not found.", @out.string
+    refute_includes @out.string, "Invalid --tail value:", @out.string
+
     reset_out
     @shell.execute_input("!subagents status \"#{padded('')}\"")
     assert_includes @out.string, "Usage: !subagents status <subagent_id>", @out.string

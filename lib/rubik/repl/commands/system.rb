@@ -2,6 +2,7 @@
 
 require_relative "base"
 require_relative "../../tools"
+require_relative "../../ui/statusline"
 
 module Rubik
   module REPL
@@ -76,7 +77,7 @@ module Rubik
             branch = ctx.detect_git_branch || "no-git"
             routed = ctx.router.route(task_type: :default)
             ctx.out.puts "Project: #{proj} (#{branch})"
-            ctx.out.puts "Default Model: #{routed[:spec]['provider']}/#{routed[:model]}"
+            ctx.out.puts "Default Model: #{Rubik::UI::Statusline.model_label(routed)}"
             ctx.out.puts "Dirty buffer: #{ctx.buffer_manager.dirty?}"
           end
         end

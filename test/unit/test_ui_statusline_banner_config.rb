@@ -131,4 +131,18 @@ class TestUIStatuslineBannerAndConfig < Minitest::Test
 
     refute @shell.ui_renderer.spinner.spinning?
   end
+
+  def test_status_handles_missing_route_and_nil_spec
+    @shell.router.stub(:route, ->(**) { { spec: nil, model: "gpt-test" } }) do
+      @shell.execute_input("!status")
+    end
+    assert_includes @shell.output.string, "Default Model: unknown/gpt-test"
+
+    @shell.output.truncate(0)
+    @shell.output.rewind
+    @shell.router.stub(:route, ->(**) {}) do
+      @shell.execute_input("!status")
+    end
+    assert_includes @shell.output.string, "Default Model: -"
+  end
 end

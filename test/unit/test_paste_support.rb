@@ -252,4 +252,33 @@ class TestPasteSupport < Minitest::Test
     refute @shell.paste_line_fast?(1.0, 1.2), "200ms gap exceeds a 120ms window"
     refute @shell.paste_line_fast?(nil, 1.1), "nil last timestamp never counts as fast"
   end
+
+  def test_interrupt_and_error_preserve_last_line_at
+    Reline.stub(:readline, ->(_prompt, _add_hist) { raise Interrupt }) do
+      res = @shell.read_and_process_line([], nil, last_line_at: 42.5)
+      assert_equal 42.5, res[:last_line_at], "Interrupt must preserve last_line_at"
+    end
+
+    Reline.stub(:readline, ->(_prompt, _add_hist) { raise StandardError, "boom" }) do
+      res = @shell.read_and_process_line([], nil, last_line_at: 99.25)
+      assert_equal 99.25, res[:last_line_at], "StandardError must preserve last_line_at"
+    end
+  end
+
+  def test_run_interactive_keeps_last_line_at_when_result_omits_key
+    seen = []
+    calls = 0
+    @shell.define_singleton_method(:read_and_process_line) do |_buf, _delim, last_line_at:|
+      seen << last_line_at
+      calls += 1
+      case calls
+      when 1 then { stop: false, buffer: [], delimiter: nil, last_line_at: 10.0 }
+      when 2 then { stop: false, buffer: [], delimiter: nil } # omitted key (e.g., run_paste_mode / handle_eof)
+      else { stop: true, buffer: [], delimiter: nil }
+      end
+    end
+
+    @shell.run_interactive
+    assert_equal [nil, 10.0, 10.0], seen
+  end
 end

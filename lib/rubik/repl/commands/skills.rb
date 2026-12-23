@@ -16,8 +16,13 @@ module Rubik
               next
             end
 
-            args = args.split if args.is_a?(String)
-            subcommand = args[0] || "list"
+            if args.is_a?(String)
+              trimmed_args = Rubik::LLM::ToolCallId.trim_unicode_whitespace(args)
+              args = trimmed_args ? trimmed_args.split : []
+            end
+            # Match Commands::Plugins: normalize subcommand through
+            # ProviderKey.normalize (Unicode trim + downcase, invalid -> "").
+            subcommand = args[0].nil? ? "list" : Rubik::LLM::ProviderKey.normalize(args[0])
 
             case subcommand
             when "list"   then list_skills(ctx, manager)
