@@ -16,7 +16,7 @@ class TestFindReferencesTool < Minitest::Test
     tool = Rubik::Tools::FindReferencesTool.new
     assert_equal "find_references", tool.name
     assert_equal :read, tool.risk
-    assert_includes tool.archetypes, :research
+    assert_equal [:research, :coder], tool.declaration.archetypes
     assert_includes tool.aliases, "references"
     assert_includes tool.aliases, "get_callers"
 

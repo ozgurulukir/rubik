@@ -38,10 +38,12 @@ module Rubik
         status = graph.warmup_status
         return nil unless status
 
-        state = status[:state] || status["state"]
+        state = status_value(status, :state)
         if [:warming, "warming"].include?(state)
-          indexed = status[:indexed] || status["indexed"]
-          total = status[:total] || status["total"]
+          return nil if graph_has_symbols?(graph)
+
+          indexed = status_value(status, :indexed)
+          total = status_value(status, :total)
           progress = if indexed.is_a?(Numeric) && total.is_a?(Numeric)
                        " (#{indexed}/#{total} files indexed)"
                      else
@@ -51,6 +53,60 @@ module Rubik
         elsif [:failed, "failed"].include?(state)
           ToolOutput.error("AST index warmup failed; retry after running '!context scan'.")
         end
+      end
+
+      def self.graph_has_symbols?(graph)
+        return false unless graph.respond_to?(:symbols)
+
+        symbols = graph.symbols
+        return false if symbols.nil?
+        return false unless symbols.respond_to?(:empty?)
+
+        !symbols.empty?
+      rescue StandardError
+        false
+      end
+
+      def self.warmup_notice(graph)
+        return "" unless graph.respond_to?(:warmup_status)
+
+        status = graph.warmup_status
+        return "" unless status
+        return "" unless [:warming, "warming"].include?(status_value(status, :state))
+
+        indexed = status_value(status, :indexed)
+        total = status_value(status, :total)
+        if indexed.is_a?(Numeric) && total.is_a?(Numeric)
+          "\n[Warming: #{indexed}/#{total} files indexed; results may be incomplete.]"
+        else
+          "\n[Warming: results may be incomplete.]"
+        end
+      end
+
+      def self.with_warmup_notice(output, graph)
+        notice = warmup_notice(graph)
+        return output if notice.empty?
+
+        text = "#{output}#{notice}"
+        if output.respond_to?(:error?) && output.error?
+          ToolOutput.error(text)
+        elsif output.respond_to?(:user_display?) && output.user_display?
+          ToolOutput.display(text, stub: output.display_stub)
+        elsif output.is_a?(ToolOutput)
+          ToolOutput.ok(text)
+        else
+          text
+        end
+      end
+
+      def self.status_value(status, key)
+        return nil unless status.respond_to?(:key?)
+        return status[key] if status.key?(key)
+        return status[key.to_s] if status.key?(key.to_s)
+
+        nil
+      rescue StandardError
+        nil
       end
 
       def self.rank_matches(matches, query, graph)

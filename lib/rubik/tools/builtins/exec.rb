@@ -276,6 +276,11 @@ module Rubik
         "diagnostics" => "lsp_diagnostics"
       }.freeze
 
+      # Derived from REDIRECT_MAP targets so a new AST redirect gets the warmup note.
+      AST_TOOL_NAMES = ["search_symbols", "get_outline", "find_references", "get_symbol"].freeze
+      AST_REDIRECT_COMMANDS = REDIRECT_MAP.select { |_cmd, tool| tool.split(" / ").any? { |name| AST_TOOL_NAMES.include?(name) } }.keys.freeze
+      AST_WARMUP_NOTE = " Native AST tools serve cached/partial results during index warmup when a cached index is available (labeled '[Warming: ...]') instead of failing."
+
       # Commands that terminate or erase the interactive session. Hard-blocked
       # for the agent regardless of audience metadata (Plan 53 D-3).
       SESSION_CONTROL_COMMANDS = ["quit", "exit", "clear", "reset"].freeze
@@ -324,8 +329,9 @@ module Rubik
         resolved_cmd = resolve_command_alias(base_cmd)
 
         if REDIRECT_MAP.key?(resolved_cmd)
+          ast_note = AST_REDIRECT_COMMANDS.include?(resolved_cmd) ? AST_WARMUP_NOTE : ""
           return ToolOutput.error("Notice: Please use native tool '#{REDIRECT_MAP[resolved_cmd]}' directly instead of exec_repl_command('#{cmd}'). " \
-                                  "REPL commands are not suitable for autonomous tool invocation for this action.")
+                                  "REPL commands are not suitable for autonomous tool invocation for this action.#{ast_note}")
         end
 
         if SESSION_CONTROL_COMMANDS.include?(resolved_cmd)

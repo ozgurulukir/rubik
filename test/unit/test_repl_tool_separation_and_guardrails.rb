@@ -129,6 +129,23 @@ class TestReplToolSeparationAndGuardrails < Minitest::Test
     end
   end
 
+  def test_exec_repl_command_ast_redirects_carry_qualified_warmup_note
+    assert_equal ["symbols", "outline", "refs", "ast"],
+                 Rubik::Tools::ExecReplCommandTool::AST_REDIRECT_COMMANDS
+
+    ["symbols", "outline", "refs", "ast"].each do |cmd_name|
+      res = @exec_tool.execute("command" => "!#{cmd_name}")
+      assert_includes res, "when a cached index is available", "expected warmup note for !#{cmd_name}"
+      assert_includes res, "[Warming: ...]"
+    end
+
+    ["sh", "test", "read"].each do |cmd_name|
+      res = @exec_tool.execute("command" => "!#{cmd_name}")
+      refute_includes res, "[Warming:"
+      refute_includes res, "when a cached index is available"
+    end
+  end
+
   def test_exec_repl_command_unknown_commands_provide_helpful_guidance
     # Imaginary commands like !review, !check, !audit
     res_review = @exec_tool.execute("command" => "!review")

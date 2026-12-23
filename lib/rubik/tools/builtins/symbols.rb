@@ -14,7 +14,7 @@ module Rubik
       DECLARATION = Declaration.new(
         name: "search_symbols", aliases: ["find_symbols", "symbols"],
         description: "Search function, class, struct definitions and call hierarchies in the AST symbol graph",
-        risk: :read, archetypes: [:research],
+        risk: :read, archetypes: [:research, :coder],
         params_schema: {
           type: "object",
           properties: {
@@ -52,7 +52,8 @@ module Rubik
 
         if smart_context
           ctx = graph.smart_context_for(query)
-          return ctx.empty? ? "No smart context found for '#{query}'." : ctx
+          result = ctx.empty? ? "No smart context found for '#{query}'." : ctx
+          return SymbolToolSupport.with_warmup_notice(result, graph)
         end
 
         matches = if graph.respond_to?(:search_symbols)
@@ -61,14 +62,15 @@ module Rubik
                     graph.symbols.values.select { |sym| sym.name.downcase.include?(query.downcase) }
                   end
 
-        if matches.empty?
-          all_sym_names = SymbolToolSupport.fuzzy_candidate_names(graph)
-          candidates = FuzzyMatcher.best_matches(query, all_sym_names)
-          ToolOutput.error(DiagnosticReporter.render_symbol_not_found(query, candidate_symbols: candidates))
-        else
-          ranked = SymbolToolSupport.rank_matches(matches, query, graph)
-          SymbolToolSupport.render_search(query, ranked)
-        end
+        result = if matches.empty?
+                   all_sym_names = SymbolToolSupport.fuzzy_candidate_names(graph)
+                   candidates = FuzzyMatcher.best_matches(query, all_sym_names)
+                   ToolOutput.error(DiagnosticReporter.render_symbol_not_found(query, candidate_symbols: candidates))
+                 else
+                   ranked = SymbolToolSupport.rank_matches(matches, query, graph)
+                   SymbolToolSupport.render_search(query, ranked)
+                 end
+        SymbolToolSupport.with_warmup_notice(result, graph)
       end
     end
 
@@ -81,7 +83,7 @@ module Rubik
         description: "Get high-level semantic outline (classes, methods, functions, and line ranges) " \
                      "of a source file from the AST without reading entire file content. " \
                      "Accepts 'file_path' (or 'path').",
-        risk: :read, archetypes: [:research],
+        risk: :read, archetypes: [:research, :coder],
         params_schema: {
           type: "object",
           properties: {
@@ -110,16 +112,21 @@ module Rubik
         graph = ast_graph
         return ToolOutput.error("AST graph is not available. Run '!context scan' to build the symbol index.") unless graph
 
-        warming = SymbolToolSupport.warmup_output(graph)
-        return warming if warming
-
         outline = graph.outline_for(path)
         status = graph.extraction_status(path) if graph.respond_to?(:extraction_status)
-        return ToolOutput.error("Outline extraction failed for '#{path}'.") if status == :failed
-        return "#{outline}\n[Partial extraction: some symbols may be missing.]" if status == :partial
-        return "#{outline}\n[Unavailable parser: symbols come from best-effort fallback and may be missing.]" if status == :unavailable
+        return SymbolToolSupport.with_warmup_notice(ToolOutput.error("Outline extraction failed for '#{path}'."), graph) if status == :failed
 
-        outline
+        blocking = SymbolToolSupport.warmup_output(graph)
+        return blocking if blocking
+
+        result = if status == :partial
+                   "#{outline}\n[Partial extraction: some symbols may be missing.]"
+                 elsif status == :unavailable
+                   "#{outline}\n[Unavailable parser: symbols come from best-effort fallback and may be missing.]"
+                 else
+                   outline
+                 end
+        SymbolToolSupport.with_warmup_notice(result, graph)
       end
     end
 
@@ -132,7 +139,7 @@ module Rubik
         description: "Find all call sites, callers, and references of a symbol/function/class across the workspace for safe refactoring. " \
                      "This is based on the AST symbol graph; for a catch-all text search matching names, use grep_search. " \
                      "Accepts 'symbol_name' (or 'symbol').",
-        risk: :read, archetypes: [:research],
+        risk: :read, archetypes: [:research, :coder],
         params_schema: {
           type: "object",
           properties: {
@@ -152,6 +159,7 @@ module Rubik
       end
 
       def execute(args = {})
+        graph = nil
         sym_name, error = SymbolToolSupport.string_argument(args, "symbol_name", aliases: ["symbol"], label: "symbol_name")
         return error if error
 
@@ -165,17 +173,18 @@ module Rubik
         return warming if warming
 
         callers = graph.callers_of(sym_name)
-        if callers.empty?
-          "No references or callers found for '#{sym_name}' in AST graph."
-        else
-          lines = ["Found #{callers.size} reference(s) for '#{sym_name}':"]
-          callers.each do |c|
-            lines << "  • #{c.name} (#{c.file}:#{c.line_start}-#{c.line_end}) -> #{c.signature}"
-          end
-          lines.join("\n")
-        end
+        result = if callers.empty?
+                   "No references or callers found for '#{sym_name}' in AST graph."
+                 else
+                   lines = ["Found #{callers.size} reference(s) for '#{sym_name}':"]
+                   callers.each do |c|
+                     lines << "  • #{c.name} (#{c.file}:#{c.line_start}-#{c.line_end}) -> #{c.signature}"
+                   end
+                   lines.join("\n")
+                 end
+        SymbolToolSupport.with_warmup_notice(result, graph)
       rescue Rubik::AST::Graph::AmbiguousSymbolError => e
-        ToolOutput.error(e.message)
+        SymbolToolSupport.with_warmup_notice(ToolOutput.error(e.message), graph)
       end
     end
 
@@ -187,7 +196,7 @@ module Rubik
         name: "get_symbol", aliases: ["get_definition", "symbol_info"],
         description: "Get isolated definition, signature, docstring, and body of a specific class or method from the AST. " \
                      "Accepts 'symbol_name' (or 'symbol').",
-        risk: :read, archetypes: [:research],
+        risk: :read, archetypes: [:research, :coder],
         params_schema: {
           type: "object",
           properties: {
@@ -222,14 +231,15 @@ module Rubik
         candidates = graph.symbol_candidates(sym_name) if graph.respond_to?(:symbol_candidates)
         if candidates && candidates.length > 1
           message = "Ambiguous symbol '#{sym_name}'. Use a qualified key. Candidates:\n- #{candidates.join("\n- ")}"
-          return ToolOutput.error(message)
+          return SymbolToolSupport.with_warmup_notice(ToolOutput.error(message), graph)
         end
 
         info = graph.symbol_definition(sym_name)
         unless info
           all_sym_names = SymbolToolSupport.fuzzy_candidate_names(graph)
           candidates = FuzzyMatcher.best_matches(sym_name, all_sym_names)
-          return ToolOutput.error(DiagnosticReporter.render_symbol_not_found(sym_name, candidate_symbols: candidates))
+          not_found = ToolOutput.error(DiagnosticReporter.render_symbol_not_found(sym_name, candidate_symbols: candidates))
+          return SymbolToolSupport.with_warmup_notice(not_found, graph)
         end
 
         lines = [
@@ -240,7 +250,7 @@ module Rubik
         lines << "Docstring: #{info[:docstring]}" if info[:docstring] && !info[:docstring].empty?
         lines << "Calls: #{info[:calls].join(', ')}" unless info[:calls].empty?
         lines << "\n--- Body ---\n#{info[:body]}" if info[:body] && !info[:body].empty?
-        lines.join("\n")
+        SymbolToolSupport.with_warmup_notice(lines.join("\n"), graph)
       end
     end
   end

@@ -17,6 +17,7 @@ class TestGetOutlineTool < Minitest::Test
     assert_equal "get_outline", tool.declaration.name
     assert_equal ["file_outline", "outline"], tool.declaration.aliases
     assert_equal :read, tool.declaration.risk
+    assert_equal [:research, :coder], tool.declaration.archetypes
     assert_equal [Rubik::Coeffects::AST_GRAPH], Rubik::Tools::GetOutlineTool::REQUIRES
   end
 
