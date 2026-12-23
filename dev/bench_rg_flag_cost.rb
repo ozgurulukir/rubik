@@ -35,10 +35,11 @@ begin
   base = [rg, "--no-messages", "--no-heading", "-n", "--hidden", "-i", "-e", "needle_rare_marker", "."]
   globs = Rubik::Context::Scanner::DEFAULT_IGNORES.flat_map { |g| ["-g", "!#{g}"] }
 
+  j1 = ["-j", "1"]
   puts "parallel, no globs:  #{best_of(base, root)} ms"
-  puts "j1, no globs:        #{best_of(base + %w[-j 1], root)} ms"
+  puts "j1, no globs:        #{best_of(base + j1, root)} ms"
   puts "parallel + globs:    #{best_of(base + globs, root)} ms"
-  puts "j1 + globs:          #{best_of(base + %w[-j 1] + globs, root)} ms"
+  puts "j1 + globs:          #{best_of(base + j1 + globs, root)} ms"
 ensure
   FileUtils.remove_entry(root)
 end

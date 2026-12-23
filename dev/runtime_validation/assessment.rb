@@ -23,7 +23,9 @@ module Rubik
         final[key] - baseline[key] <= tolerance
       end
 
-      def requests_passed?(result)
+      # Tri-state verdict: nil means inconclusive, so the caller can distinguish
+      # a missing measurement from a failed threshold check.
+      def requests_verdict(result)
         return nil if result[:inconclusive]
         return false if result[:error]
 

@@ -20,7 +20,7 @@ puts "== #{targets.size} supported files under #{root} =="
 t = Benchmark.realtime do
   targets.each { |rel| Digest::SHA256.hexdigest(File.read(File.join(root, rel))) }
 end
-puts format("read + SHA-256        %8.1f ms total", t * 1000)
+puts format("read + SHA-256        %<ms>8.1f ms total", ms: t * 1000)
 
 per_ext = Hash.new { |h, k| h[k] = [] }
 targets.each do |rel|
@@ -31,14 +31,14 @@ end
 
 per_ext.sort_by { |_, v| -v.sum }.each do |ext, times|
   avg = times.sum / times.size * 1000
-  puts format("extract %-4s           %8.2f ms/file  x%d files", ext, avg, times.size)
+  puts format("extract %<ext>-4s           %<avg>8.2f ms/file  x%<count>d files", ext: ext, avg: avg, count: times.size)
 end
 
 graph = Rubik::AST::Graph.new
 t_all = Benchmark.realtime do
   targets.each { |rel| graph.index_file(File.join(root, rel)) }
 end
-puts format("AST index (lazy body) %8.1f ms total  (%d symbols)", t_all * 1000, graph.symbols.size)
+puts format("AST index (lazy body) %<ms>8.1f ms total  (%<symbols>d symbols)", ms: t_all * 1000, symbols: graph.symbols.size)
 
 [4, 8].each do |n|
   queue = targets.dup
@@ -54,5 +54,5 @@ puts format("AST index (lazy body) %8.1f ms total  (%d symbols)", t_all * 1000, 
     end
   end
   t_par = Benchmark.realtime { threads.each(&:join) }
-  puts format("threaded extract (%2d) %8.1f ms total  (Windows/GVL: expect ~no gain)", n, t_par * 1000)
+  puts format("threaded extract (%<n>2d) %<ms>8.1f ms total  (Windows/GVL: expect ~no gain)", n: n, ms: t_par * 1000)
 end

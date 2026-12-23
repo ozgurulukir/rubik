@@ -18,7 +18,7 @@ times.times do |i|
   ok = system(RbConfig.ruby, "-Ilib", "-Itest", file)
   dt = Process.clock_gettime(Process::CLOCK_MONOTONIC) - t0
   results << { run: i + 1, ok: ok, seconds: dt }
-  puts format("run %2d  %s  %5.1fs", i + 1, ok ? "PASS" : "FAIL", dt)
+  puts format("run %<n>2d  %<status>s  %<dt>5.1fs", n: i + 1, status: ok ? "PASS" : "FAIL", dt: dt)
   $stdout.flush
 end
 

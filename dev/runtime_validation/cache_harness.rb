@@ -66,7 +66,6 @@ module Rubik
         loaded = store.load
         warm_time_s = Process.clock_gettime(Process::CLOCK_MONOTONIC) - t1
 
-
         speedup = (cold_time_s / [warm_time_s, 0.0001].max).round(2)
         {
           file_count: file_count,

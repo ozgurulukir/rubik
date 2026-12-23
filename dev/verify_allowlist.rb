@@ -22,7 +22,7 @@ Dir.mktmpdir("rubik_allowlist_probe") do |tmp|
 
   # 1. Allowlisted prefix passes (the exact GitNexus penetration-tour case)
   begin
-    g.verify_command_safety!(%q(node .gitnexus/run.cjs impact "verify_command_safety" --direction upstream --repo .))
+    g.verify_command_safety!("node .gitnexus/run.cjs impact \"verify_command_safety\" --direction upstream --repo .")
     check.call(true, "1: allowlisted GitNexus command passes")
   rescue Rubik::Security::BlockedWriteError => e
     check.call(false, "1: allowlisted GitNexus command passes (#{e.message})")
@@ -62,7 +62,11 @@ Dir.mktmpdir("rubik_allowlist_probe") do |tmp|
   end
 
   # 6. Audit log holds both allowed_command and blocked_command evidence
-  actions = File.readlines(audit).filter_map { |l| (JSON.parse(l)["action"] rescue nil) }
+  actions = File.readlines(audit).filter_map do |line|
+    JSON.parse(line)["action"]
+  rescue StandardError
+    nil
+  end
   check.call(actions.include?("allowed_command"), "6a: audit log contains allowed_command")
   check.call(actions.include?("blocked_command"), "6b: audit log contains blocked_command")
 

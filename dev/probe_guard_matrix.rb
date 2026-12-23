@@ -18,10 +18,8 @@ cmds = [
   "python3 script.py"
 ]
 cmds.each do |c|
-  begin
-    guard.verify_command_safety!(c)
-    puts "PASSED : #{c}"
-  rescue Rubik::Security::BlockedWriteError => e
-    puts "BLOCKED: #{e.message}"
-  end
+  guard.verify_command_safety!(c)
+  puts "PASSED : #{c}"
+rescue Rubik::Security::BlockedWriteError => e
+  puts "BLOCKED: #{e.message}"
 end
