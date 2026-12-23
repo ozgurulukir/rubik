@@ -62,14 +62,17 @@ module Rubik
           val = layer[key]
           section = schema.is_a?(Hash) ? schema[key.to_s] : nil
           spec = EnvLoader.inferred_spec(full, root_schema)
+          explicit_spec = Schema.spec_for(full)
 
           if section.is_a?(Hash) && !section.empty? && !val.is_a?(Hash)
             warnings << "[CONFIG] Ignoring invalid '#{full}': expected a configuration section (Hash), got #{val.class}."
             layer.delete(key)
-          elsif val.is_a?(Hash) && spec && spec[:type] != :hash
-            # :hash-typed leaves (llm.headers) legitimately hold a Hash; the
-            # #772 Hash-plant guard applies only to scalar/array-typed leaves.
-            warnings << "[CONFIG] Ignoring invalid '#{full}': expected a #{spec[:type]} value, got a Hash; " \
+          elsif val.is_a?(Hash) && explicit_spec && explicit_spec[:type] != :hash
+            # :hash-typed leaves (llm.headers) legitimately hold a Hash, and
+            # default-inferred types (lsp.servers.*) are not schema authority:
+            # the #772 Hash-plant guard applies only to explicitly spec'd
+            # scalar/array leaves, while inferred specs still validate scalars.
+            warnings << "[CONFIG] Ignoring invalid '#{full}': expected a #{explicit_spec[:type]} value, got a Hash; " \
                         "using the configured default instead."
             layer.delete(key)
           elsif val.is_a?(Hash)

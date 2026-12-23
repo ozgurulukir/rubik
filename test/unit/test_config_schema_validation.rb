@@ -417,6 +417,32 @@ class TestConfigSchemaValidation < Minitest::Test
     FileUtils.remove_entry(temp_home)
   end
 
+  def test_sanitize_file_layer_keeps_structured_lsp_command_and_blocks_explicit_spec_hash_plant
+    temp_dir = Dir.mktmpdir
+    temp_home = Dir.mktmpdir
+    config_path = File.join(temp_dir, ".rubik", "config.yml")
+    command = { "executable" => "/bin/ruby", "args" => ["server.rb"] }
+    FileUtils.mkdir_p(File.dirname(config_path))
+    File.binwrite(config_path, YAML.dump(
+                                 "lsp" => { "servers" => { "ruby" => command } },
+                                 "ui" => { "banner" => { "x" => 1 } },
+                                 "context" => { "max_tokens" => "not-an-int" }
+                               ))
+
+    config = Rubik::Config.new(root_dir: temp_dir, home_dir: temp_home)
+
+    assert_equal command, config.fetch("lsp.servers.ruby"),
+                 "structured LSP commands are polymorphic values, not scalar strings"
+    refute(config.warnings.any? { |w| w.include?("lsp.servers.ruby") })
+    assert_equal true, config.fetch("ui.banner"), "Hash at an explicitly spec'd scalar leaf must be rejected"
+    assert(config.warnings.any? { |w| w.include?("Ignoring invalid 'ui.banner'") && w.include?("Hash") })
+    assert_equal 32_768, config.fetch("context.max_tokens"), "inferred scalar validation must still apply"
+    assert(config.warnings.any? { |w| w.include?("context.max_tokens") })
+  ensure
+    FileUtils.remove_entry(temp_dir)
+    FileUtils.remove_entry(temp_home)
+  end
+
   private
 
   def walk_boolean_defaults(node, prefix = "", &block)
