@@ -212,30 +212,30 @@ class TestASTSymbolQueryOutcomes < Minitest::Test
     search = Rubik::Tools::SearchSymbolsTool.new(@graph).execute(query: "warm_render")
     refute search.error? if search.respond_to?(:error?)
     assert_includes search, "warm_render"
-    assert_includes search, "[Warming: 2/5 files indexed; results may be incomplete.]"
+    assert_includes search, "[Warming: 2/5 pending files indexed; results may be incomplete.]"
 
     outline = Rubik::Tools::GetOutlineTool.new(@graph).execute(file_path: path)
     refute outline.error? if outline.respond_to?(:error?)
     assert_includes outline, "warm_render"
-    assert_includes outline, "[Warming: 2/5 files indexed; results may be incomplete.]"
+    assert_includes outline, "[Warming: 2/5 pending files indexed; results may be incomplete.]"
 
     references = Rubik::Tools::FindReferencesTool.new(@graph).execute(symbol_name: "warm_render")
     refute references.error? if references.respond_to?(:error?)
     assert_includes references, "warm_caller"
-    assert_includes references, "[Warming: 2/5 files indexed; results may be incomplete.]"
+    assert_includes references, "[Warming: 2/5 pending files indexed; results may be incomplete.]"
 
     definition = Rubik::Tools::GetSymbolTool.new(@graph).execute(symbol_name: "warm_render")
     refute definition.error? if definition.respond_to?(:error?)
     assert_includes definition, "Symbol: warm_render"
-    assert_includes definition, "[Warming: 2/5 files indexed; results may be incomplete.]"
+    assert_includes definition, "[Warming: 2/5 pending files indexed; results may be incomplete.]"
 
     missing = Rubik::Tools::SearchSymbolsTool.new(@graph).execute(query: "does_not_exist_xyz")
     assert missing.error?
-    assert_includes missing, "[Warming: 2/5 files indexed; results may be incomplete.]"
+    assert_includes missing, "[Warming: 2/5 pending files indexed; results may be incomplete.]"
 
     uncalled = Rubik::Tools::FindReferencesTool.new(@graph).execute(symbol_name: "warm_uncalled")
     assert_includes uncalled, "No references"
-    assert_includes uncalled, "[Warming: 2/5 files indexed; results may be incomplete.]"
+    assert_includes uncalled, "[Warming: 2/5 pending files indexed; results may be incomplete.]"
 
     @graph.finish_warmup(token)
     token = nil
@@ -252,7 +252,7 @@ class TestASTSymbolQueryOutcomes < Minitest::Test
 
     token = @graph.begin_warmup(total: 5)
     @graph.update_warmup(token, indexed: 2, total: 5)
-    notice = "[Warming: 2/5 files indexed; results may be incomplete.]"
+    notice = "[Warming: 2/5 pending files indexed; results may be incomplete.]"
     candidates = @graph.symbol_candidates("render")
     assert_equal 2, candidates.length
 
@@ -296,7 +296,7 @@ class TestASTSymbolQueryOutcomes < Minitest::Test
     output = Rubik::Tools::GetOutlineTool.new(@graph).execute(file_path: path)
     refute output.error? if output.respond_to?(:error?)
     assert_includes output, "lazy_render"
-    assert_includes output, "[Warming: 2/5 files indexed; results may be incomplete.]"
+    assert_includes output, "[Warming: 2/5 pending files indexed; results may be incomplete.]"
     refute_includes output, "AST index warming; retry"
   ensure
     @graph.finish_warmup(token) if token
@@ -312,7 +312,7 @@ class TestASTSymbolQueryOutcomes < Minitest::Test
     refute output.error? if output.respond_to?(:error?)
     assert_includes output, "nil_total_render"
     assert_includes output, "[Warming: results may be incomplete.]"
-    refute_includes output, "files indexed"
+    refute_includes output, "pending files indexed"
   ensure
     @graph.finish_warmup(token) if token
   end
@@ -330,7 +330,7 @@ class TestASTSymbolQueryOutcomes < Minitest::Test
 
     assert output.error?
     assert_includes output, "Outline extraction failed for '#{path}'."
-    assert_includes output, "[Warming: 2/5 files indexed; results may be incomplete.]"
+    assert_includes output, "[Warming: 2/5 pending files indexed; results may be incomplete.]"
     refute_includes output, "AST index warming; retry"
   ensure
     @graph.finish_warmup(token) if token
@@ -349,7 +349,7 @@ class TestASTSymbolQueryOutcomes < Minitest::Test
     assert result.user_display?
     assert_equal "short stub", result.display_stub
     assert_includes result, "full display body"
-    assert_includes result, "[Warming: 2/5 files indexed; results may be incomplete.]"
+    assert_includes result, "[Warming: 2/5 pending files indexed; results may be incomplete.]"
   ensure
     @graph.finish_warmup(token) if token
   end
@@ -498,6 +498,46 @@ class TestASTSymbolQueryOutcomes < Minitest::Test
     sym_miss = Rubik::Tools::GetSymbolTool.new(@graph).execute(symbol_name: "calculate_totl")
     assert sym_miss.error?
     assert_includes sym_miss, "calculate_total"
+  end
+
+  def test_symbol_count_and_empty_helpers_avoid_duping_symbols
+    assert_equal 0, @graph.symbol_count
+    assert @graph.symbols_empty?
+
+    path = write_file("count_me.rb", "def counted_one; end\ndef counted_two; end\n")
+    @graph.index_file(path)
+
+    assert_equal 2, @graph.symbol_count
+    refute @graph.symbols_empty?
+  end
+
+  def test_warmup_snapshot_reads_status_once_and_flags_unknown_state
+    reads = 0
+    fake_graph = Object.new
+    fake_graph.define_singleton_method(:warmup_status) do
+      reads += 1
+      { "state" => "mystery_state" }
+    end
+    fake_graph.define_singleton_method(:symbols_empty?) { false }
+
+    snapshot = Rubik::Tools::SymbolToolSupport.warmup_snapshot(fake_graph)
+    assert_equal 1, reads
+    assert_nil snapshot[:blocking_output]
+    assert_includes snapshot[:notice], "unknown (mystery_state)"
+  end
+
+  def test_get_outline_short_circuits_failed_warmup_before_extraction
+    extracted = false
+    token = @graph.begin_warmup(total: 3)
+    @graph.finish_warmup(token, state: :failed)
+
+    output = @graph.stub(:outline_for, ->(_path) { extracted = true }) do
+      Rubik::Tools::GetOutlineTool.new(@graph).execute(file_path: "any.rb")
+    end
+
+    assert output.error?
+    assert_includes output, "warmup failed"
+    refute extracted, "get_outline must not extract when warmup state is :failed"
   end
 
   private

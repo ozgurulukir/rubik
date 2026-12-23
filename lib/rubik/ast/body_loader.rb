@@ -26,13 +26,15 @@ module Rubik
       end
 
       # One line array is shared across symbols from a single extraction.
-      # Per-symbol loaders would rescan the source for each body (issue #1005).
+      # Skip symbols that already carry an eager body or body_loader so we do
+      # not retain both a joined body string and the shared line array (#1132).
       def share_body_source(symbols)
         return symbols if symbols.empty?
 
         shared = respond_to?(:lines, true) ? lines : @lines
         symbols.each do |sym|
           next unless sym.respond_to?(:shared_body_source=)
+          next if sym.respond_to?(:body_loader?) && sym.body_loader?
 
           sym.shared_body_source = shared
         end

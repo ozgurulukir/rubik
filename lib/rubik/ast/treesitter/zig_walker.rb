@@ -59,7 +59,10 @@ module Rubik
         end
 
         def walk_children(node, symbols, depth: 0)
-          return if depth > 50
+          if depth > 50
+            @truncated = true
+            return
+          end
 
           (0...node.named_child_count).each do |i|
             child = node.named_child(i)
@@ -124,7 +127,10 @@ module Rubik
         # exposes it under several kind names across grammar versions, so we
         # accept every one we know about rather than only "FnProto".
         def find_function(node, depth: 0)
-          return if depth > 50
+          if depth > 50
+            @truncated = true
+            return nil
+          end
           return node if FN_KINDS.include?(node.kind)
 
           (0...node.named_child_count).each do |i|
@@ -137,7 +143,10 @@ module Rubik
         # Walks the subtree for the first identifier node — used as a fallback
         # when the grammar does not expose the function name as a named field.
         def find_identifier(node, depth: 0)
-          return if depth > 50
+          if depth > 50
+            @truncated = true
+            return nil
+          end
           return node if node.kind == "identifier"
 
           (0...node.named_child_count).each do |i|

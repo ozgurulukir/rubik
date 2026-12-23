@@ -115,11 +115,15 @@ module Rubik
           tree = parser.parse(code)
           return failed_result("parser returned no tree") unless tree&.root_node
 
-          symbols = mapping[:walker].new(file_path, code).walk(tree.root_node) || []
+          walker = mapping[:walker].new(file_path, code)
+          symbols = walker.walk(tree.root_node) || []
           if root_has_error?(tree.root_node)
             return failed_result("tree-sitter reported syntax errors with no symbols") if symbols.empty?
 
             return ExtractionResult.new(symbols: symbols, status: :partial, source: :tree_sitter, detail: "tree-sitter reported syntax errors")
+          end
+          if walker.respond_to?(:truncated?) && walker.truncated?
+            return ExtractionResult.new(symbols: symbols, status: :partial, source: :tree_sitter, detail: "AST walk truncated at max depth 50")
           end
 
           ExtractionResult.new(symbols: symbols, status: :ok, source: :tree_sitter)
@@ -142,11 +146,9 @@ module Rubik
         end
 
         def root_has_error?(node)
-          if node.respond_to?(:has_error?)
-            node.has_error?
-          elsif node.respond_to?(:has_error)
-            node.has_error
-          end
+          return node.has_error? if node.respond_to?(:has_error?)
+
+          node.has_error if node.respond_to?(:has_error)
         end
 
         def failed_result(detail)

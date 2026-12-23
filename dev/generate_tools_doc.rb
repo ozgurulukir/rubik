@@ -13,19 +13,18 @@
 # structure is not exactly as expected, abort WITHOUT writing anything.
 
 require_relative "../lib/rubik/tools/catalog"
+require_relative "tools_doc_parser"
 
 TOOLS_MD = File.expand_path("../TOOLS.md", __dir__)
 # Matchers stay language-agnostic so they survive a future translation of
 # TOOLS.md, but the emitted prose remains Turkish: TOOLS.md is intentionally
 # not translated, and a half-English regeneration would corrupt its grammar.
-TABLE_HEADER = /^## 📊 .*\z/.freeze
-ROW = /\A\| \*\*`([a-z0-9_]+)`\*\* *\| *(.+?) *\| `:(read|write|execute)` *\| (.*) \|\z/.freeze
-OVERVIEW_COUNT = /\*\*\d+[^*]*\*\*/.freeze
+TABLE_HEADER = /^## 📊 .*\z/
+ROW = RubikToolsDocParser::TABLE_ROW
+OVERVIEW_COUNT = /\*\*\d+[^*]*\*\*/
 
 def aliases_cell(declaration)
-  return "—" if declaration.aliases.empty?
-
-  declaration.aliases.map { |a| "`#{a}`" }.join(", ")
+  RubikToolsDocParser.aliases_cell(declaration)
 end
 
 skill = Rubik::Tools::Catalog.dynamic_declarations.first
@@ -41,7 +40,7 @@ abort("[tools:doc] TOOLS.md summary table header not found — nothing updated")
 
 # Rows run from the line after the table separator until the first
 # non-table line (a blank line separates header from column labels).
-separator_idx = (header_idx + 1...header_idx + 5).find { |i| lines[i].start_with?("| :---") }
+separator_idx = ((header_idx + 1)...(header_idx + 5)).find { |i| lines[i].start_with?("| :---") }
 abort("[tools:doc] table separator line not found under the header — nothing updated") unless separator_idx
 row_start = separator_idx + 1
 
@@ -77,50 +76,18 @@ end
 header_suffix = dynamic_count.positive? ? " (#{builtin_count} yerleşik + dinamik `#{skill.name}`)" : ""
 lines[header_idx] = "## 📊 Araç Özet Tablosu#{header_suffix}"
 
-# Refuse-to-degrade guard for the hand-written detail sections: every
-# `#### \`tool\`` section's top-level param bullets (exactly two-space
-# indented; deeper bullets are nested item fields) must match the
-# declaration's params_schema by name set, type prefix, and required flag.
-detail_sections = {}
-current_section = nil
-lines.each do |line|
-  if (m = line.match(/\A#### `([a-z0-9_]+)`/))
-    current_section = m[1]
-    detail_sections[current_section] = []
-  elsif line.match?(/\A\#{2,3} /)
-    current_section = nil
-  elsif current_section && (m = line.match(/\A  - `([a-z0-9_]+)` \*\(([^)]*)\)/))
-    detail_sections[current_section] << [m[1], m[2]]
-  end
+# Refuse-to-degrade guard for the hand-written detail sections via the shared
+# fence-aware parser (issue #1112).
+detail_sections = begin
+  RubikToolsDocParser.parse_detail_sections(lines.join("\n"))
+rescue RubikToolsDocParser::DuplicateHeadingError => e
+  abort("[tools:doc] #{e.message} — nothing updated")
 end
 
-detail_sections.each do |name, params|
-  declaration = Rubik::Tools::Catalog[name] ||
-                Rubik::Tools::Catalog.dynamic_declarations.find { |d| d.name == name }
-  abort("[tools:doc] TOOLS.md detail section '#{name}' matches no declaration — nothing updated") unless declaration
+detail_errors = RubikToolsDocParser.validate_detail_sections(detail_sections, catalog: Rubik::Tools::Catalog)
+abort("[tools:doc] #{detail_errors.first} — nothing updated") unless detail_errors.empty?
 
-  schema = declaration.params_schema || {}
-  properties = schema[:properties] || {}
-  required = (schema[:required] || []).map(&:to_s)
-  doc_names = params.map { |param_name, _desc| param_name }
-  schema_names = properties.keys.map(&:to_s)
-  unless doc_names.sort == schema_names.sort
-    abort("[tools:doc] TOOLS.md detail section '#{name}' params drifted (doc: #{doc_names.join(', ')}; schema: #{schema_names.join(', ')}) — nothing updated")
-  end
-
-  params.each do |param_name, desc|
-    tokens = desc.split(",").map(&:strip)
-    property = properties[param_name.to_sym] || properties[param_name]
-    schema_type = property && (property[:type] || property["type"])
-    valid_type = schema_type && tokens[0].to_s.start_with?(schema_type)
-    abort("[tools:doc] TOOLS.md detail section '#{name}' param '#{param_name}' type drifted — nothing updated") unless valid_type
-
-    expected = required.include?(param_name) ? "required" : "optional"
-    abort("[tools:doc] TOOLS.md detail section '#{name}' param '#{param_name}' required flag drifted — nothing updated") unless tokens[1] == expected
-  end
-end
-
-updated = lines.join("\n") + "\n"
+updated = "#{lines.join("\n")}\n"
 if updated == File.binread(TOOLS_MD).force_encoding("UTF-8")
   puts "[tools:doc] TOOLS.md already in sync — no change"
 else

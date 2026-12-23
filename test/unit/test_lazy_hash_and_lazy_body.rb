@@ -133,6 +133,20 @@ class TestLazyHashAndLazyBody < Minitest::Test
 
     body = Rubik::AST::Symbol.read_source_range(path, 8, 10)
     assert_equal "line_8\nline_9\nline_10\n", body
+
+    single = Rubik::AST::Symbol.read_source_range(path, 8, nil)
+    assert_equal "line_8\n", single
+  end
+
+  def test_share_body_source_skips_symbols_with_body_loader
+    path = File.join(@temp_dir, "sample.rb")
+    syms = Rubik::AST::RubyExtractor.extract(path)
+    alpha = syms.find { |s| s.name == "Sample#alpha" }
+    klass = syms.find { |s| s.name == "Sample" }
+
+    assert alpha.body_loader?
+    assert_nil alpha.shared_body_source, "symbols with body_loader must not also retain shared_body_source"
+    refute_nil klass.shared_body_source
   end
 
   def test_cache_loaded_symbol_body_still_reads_from_source

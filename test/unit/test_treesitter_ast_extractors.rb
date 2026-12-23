@@ -284,4 +284,36 @@ class TestTreeSitterASTExtractors < Minitest::Test
     assert sym.signature.end_with?("...")
     assert sym.signature.length <= 303
   end
+
+  def test_deep_nesting_reports_partial_status_when_truncated
+    deep_nesting = 60
+    nested_namespaces = "#{"namespace ns {\n" * deep_nesting}int inner() { return 1; }\n#{"}\n" * deep_nesting}"
+    result = Rubik::AST::TreeSitterExtractor.extract_result("deep_trunc.cpp", "int top() {}\n#{nested_namespaces}")
+    assert_equal :partial, result.status
+    assert_includes result.detail.to_s, "truncated"
+  end
+
+  def test_python_and_rust_nested_functions_are_extracted
+    py_code = <<~PY
+      def outer():
+          def inner():
+              return 1
+          return inner()
+    PY
+    py_names = Rubik::AST::TreeSitterExtractor.extract_result("nested.py", py_code).symbols.map(&:name)
+    assert_includes py_names, "outer"
+    assert_includes py_names, "outer.inner"
+
+    rs_code = <<~RS
+      fn outer() {
+          fn inner() -> i32 {
+              1
+          }
+          inner();
+      }
+    RS
+    rs_names = Rubik::AST::TreeSitterExtractor.extract_result("nested.rs", rs_code).symbols.map(&:name)
+    assert_includes rs_names, "outer"
+    assert_includes rs_names, "inner"
+  end
 end

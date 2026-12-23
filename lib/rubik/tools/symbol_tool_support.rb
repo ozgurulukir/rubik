@@ -32,30 +32,59 @@ module Rubik
         [values.first, nil]
       end
 
-      def self.warmup_output(graph)
-        return nil unless graph.respond_to?(:warmup_status)
+      # Reads graph.warmup_status once so blocking output and trailing notice
+      # cannot observe inconsistent states (issue #1108).
+      def self.warmup_snapshot(graph)
+        return { state: nil, blocking_output: nil, notice: "" } unless graph.respond_to?(:warmup_status)
 
         status = graph.warmup_status
-        return nil unless status
+        return { state: nil, blocking_output: nil, notice: "" } unless status
 
         state = status_value(status, :state)
-        if [:warming, "warming"].include?(state)
-          return nil if graph_has_symbols?(graph)
-
+        case state
+        when :ready, "ready", nil
+          { state: state, blocking_output: nil, notice: "" }
+        when :warming, "warming"
           indexed = status_value(status, :indexed)
           total = status_value(status, :total)
-          progress = if indexed.is_a?(Numeric) && total.is_a?(Numeric)
-                       " (#{indexed}/#{total} files indexed)"
+          has_progress = indexed.is_a?(Numeric) && total.is_a?(Numeric)
+          notice = if has_progress
+                     "\n[Warming: #{indexed}/#{total} pending files indexed; results may be incomplete.]"
+                   else
+                     "\n[Warming: results may be incomplete.]"
+                   end
+          blocking = if graph_has_symbols?(graph)
+                       nil
                      else
-                       ""
+                       progress = has_progress ? " (#{indexed}/#{total} pending files indexed)" : ""
+                       ToolOutput.error("AST index warming; retry this request shortly#{progress}.")
                      end
-          ToolOutput.error("AST index warming; retry this request shortly#{progress}.")
-        elsif [:failed, "failed"].include?(state)
-          ToolOutput.error("AST index warmup failed; retry after running '!context scan'.")
+          { state: :warming, blocking_output: blocking, notice: notice }
+        when :failed, "failed"
+          {
+            state: :failed,
+            blocking_output: ToolOutput.error("AST index warmup failed; retry after running '!context scan'."),
+            notice: "\n[Warming failed: results may be incomplete or stale.]"
+          }
+        else
+          Rubik::Log.warn(:ast, "unknown AST warmup state: #{state.inspect}") if defined?(Rubik::Log)
+          {
+            state: state,
+            blocking_output: nil,
+            notice: "\n[Warming status unknown (#{state}); results may be incomplete.]"
+          }
         end
+      rescue StandardError => e
+        Rubik::Log.warn(:ast, "warmup_snapshot failed: #{e.class}: #{e.message}") if defined?(Rubik::Log)
+        { state: :error, blocking_output: nil, notice: "\n[Warming status unavailable; results may be incomplete.]" }
+      end
+
+      def self.warmup_output(graph)
+        warmup_snapshot(graph)[:blocking_output]
       end
 
       def self.graph_has_symbols?(graph)
+        return !graph.symbols_empty? if graph.respond_to?(:symbols_empty?)
         return false unless graph.respond_to?(:symbols)
 
         symbols = graph.symbols
@@ -63,29 +92,17 @@ module Rubik
         return false unless symbols.respond_to?(:empty?)
 
         !symbols.empty?
-      rescue StandardError
+      rescue StandardError => e
+        Rubik::Log.warn(:ast, "graph_has_symbols? failed: #{e.class}: #{e.message}") if defined?(Rubik::Log)
         false
       end
 
       def self.warmup_notice(graph)
-        return "" unless graph.respond_to?(:warmup_status)
-
-        status = graph.warmup_status
-        return "" unless status
-        return "" unless [:warming, "warming"].include?(status_value(status, :state))
-
-        indexed = status_value(status, :indexed)
-        total = status_value(status, :total)
-        if indexed.is_a?(Numeric) && total.is_a?(Numeric)
-          "\n[Warming: #{indexed}/#{total} files indexed; results may be incomplete.]"
-        else
-          "\n[Warming: results may be incomplete.]"
-        end
+        warmup_snapshot(graph)[:notice]
       end
 
-      def self.with_warmup_notice(output, graph)
-        notice = warmup_notice(graph)
-        return output if notice.empty?
+      def self.apply_warmup_notice(output, notice)
+        return output if notice.nil? || notice.empty?
 
         text = "#{output}#{notice}"
         if output.respond_to?(:error?) && output.error?
@@ -99,13 +116,18 @@ module Rubik
         end
       end
 
+      def self.with_warmup_notice(output, graph)
+        apply_warmup_notice(output, warmup_notice(graph))
+      end
+
       def self.status_value(status, key)
         return nil unless status.respond_to?(:key?)
-        return status[key] if status.key?(key)
-        return status[key.to_s] if status.key?(key.to_s)
+        return status[key] if status.key?(key) && !status[key].nil?
+        return status[key.to_s] if status.key?(key.to_s) && !status[key.to_s].nil?
 
         nil
-      rescue StandardError
+      rescue StandardError => e
+        Rubik::Log.warn(:ast, "status_value failed for #{key}: #{e.class}: #{e.message}") if defined?(Rubik::Log)
         nil
       end
 

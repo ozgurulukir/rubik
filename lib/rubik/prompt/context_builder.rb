@@ -340,8 +340,12 @@ module Rubik
       def self.build_ast_status_xml(ast_graph)
         return "" unless ast_graph
 
-        symbols = ast_graph.respond_to?(:symbols) ? ast_graph.symbols : nil
-        count = symbols.respond_to?(:size) ? symbols.size : 0
+        count = if ast_graph.respond_to?(:symbol_count)
+                  ast_graph.symbol_count
+                else
+                  symbols = ast_graph.respond_to?(:symbols) ? ast_graph.symbols : nil
+                  symbols.respond_to?(:size) ? symbols.size : 0
+                end
         count = 0 unless count.is_a?(Integer) && count >= 0
         status = ast_graph.respond_to?(:warmup_status) ? ast_graph.warmup_status : nil
         state_value = nil

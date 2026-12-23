@@ -49,7 +49,10 @@ module Rubik
         # innermost class, outermost first); `member` marks a class body so
         # declarations are read as member declarations.
         def walk_children(node, symbols, scope = [], member: false, depth: 0)
-          return if depth > 50
+          if depth > 50
+            @truncated = true
+            return
+          end
 
           (0...node.named_child_count).each do |i|
             child = node.named_child(i)

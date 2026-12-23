@@ -49,4 +49,19 @@ class TestAstLineAndBraceSupport < Minitest::Test
     assert_equal 1, unclosed.find_closing_brace(0)
     assert_equal 2, unclosed.find_closing_brace(0, fallback: 2)
   end
+
+  def test_find_closing_brace_ignores_strings_and_comments
+    src = <<~CODE
+      fn foo() {
+        const s = "}}}}{{{";
+        // }
+        /* }}} */
+        const t = '\\}';
+        # }
+        return 1;
+      }
+    CODE
+    ext = IvarExtractor.new(src)
+    assert_equal 8, ext.find_closing_brace(0)
+  end
 end
