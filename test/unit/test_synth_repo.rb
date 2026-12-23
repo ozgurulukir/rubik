@@ -75,12 +75,12 @@ class TestSynthRepo < Minitest::Test
     runner = Rubik::Benchmark::Runner.new
 
     runner.define_singleton_method(:grep_once) { |_dir, native:| native == "on" ? 0.0 : 0.01 }
-    runner.define_singleton_method(:scan_once) { |_dir, native:| native.nil? ? 0.01 : 0.0 }
+    runner.define_singleton_method(:scan_once) { |_dir, native:| native == "on" ? 0.0 : 0.01 }
 
     Rubik::Tools::NativeSearch.stub(:available?, true) do
       res = runner.send(:bench_grep_tool, repo)
       assert res.passed
-      assert_includes res.measured, "n/a"
+      assert_includes res.measured, "n/a (10ms / 0ms)"
       refute_includes res.measured, "Infinity"
       refute_includes res.measured, "NaN"
     end
@@ -88,7 +88,7 @@ class TestSynthRepo < Minitest::Test
     Rubik::Context::GitLister.stub(:files, ["a.rb"]) do
       res = runner.send(:bench_cold_scan, repo)
       assert res.passed
-      assert_includes res.measured, "n/a"
+      assert_includes res.measured, "n/a (10ms / 0ms)"
       refute_includes res.measured, "Infinity"
       refute_includes res.measured, "NaN"
     end
