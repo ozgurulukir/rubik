@@ -55,6 +55,14 @@ class TestLSPManagerAndDiagnostics < Minitest::Test
   # handler is the only way to reach the diagnostics pipeline the assertions
   # observe (diagnostics_for / snapshot / XML projection).
   def deliver_notification(client, notification)
+    if notification["method"] == "textDocument/publishDiagnostics" && (uri = notification.dig("params", "uri"))
+      path = client.send(:normalized_document_path, Rubik::Platform.from_file_uri(uri))
+      client.instance_variable_get(:@document_mutex).synchronize do
+        store = client.instance_variable_get(:@document_store)
+        version = notification.dig("params", "version") || 1
+        store.stage_version(path, "", version) unless store.open?(path)
+      end
+    end
     client.send(:handle_incoming_message, notification)
   end
 
