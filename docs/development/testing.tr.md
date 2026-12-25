@@ -129,13 +129,15 @@ bundle exec ruby -Ilib -Itest test/unit/test_lightweight_entrypoints.rb
 ```
 
 - **`ALLOWED_EDGES` nasıl çalışır:** `test/unit/test_component_boundaries.rb`
-  içindeki `ALLOWED_EDGES` bir üst-küme (superset) izin listesidir. Kaldırılan
-  kenarlar budanana kadar listede kalabilir; yeni eklenen herhangi bir bileşenler
-  arası `require` ise bilinçli olarak eklenene kadar testi kırar.
-- **Ne zaman güncellenir:** `ALLOWED_EDGES` yalnızca yeni bir bileşenler arası
-  bağımlılık gerçekten gerekçelendirildiğinde aynı PR içinde güncellenir;
-  mümkünse önce bir çekirdek yaprak (core leaf) veya mevcut bir bileşen sınırı
-  tercih edin.
+  içindeki `ALLOWED_EDGES`, etkin bileşenler arası `require` kenarlarının tam
+  izin listesidir. Yeni eklenen herhangi bir kenar bilinçli olarak eklenene
+  kadar testi kırar; kaldırılan bir kenarın listede bırakılan eski (stale)
+  girdisi de sınır kilidinin gevşememesi için testi kırar.
+- **Ne zaman güncellenir:** Bir bileşenler arası bağımlılığı kaldırdığınızda
+  (eski girdiyi budayın) veya gerçekten gerekçelendirilmiş yeni bir bağımlılık
+  eklediğinizde `ALLOWED_EDGES` listesini aynı PR içinde güncelleyin; mümkünse
+  önce bir çekirdek yaprak (core leaf) veya mevcut bir bileşen sınırı tercih
+  edin.
 - **Eşlik eden korumalar:** Aynı test dosyası genel runtime çekirdek dosyalarını
   (`runtime/{context,fiber,manager,fiber_ordering,fiber_retry_gate,manager_disposal,kernel}.rb`)
   çekirdek yapraklar veya çekirdek kardeşlerle sınırlar ve `lib/` içinde yeni

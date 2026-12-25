@@ -217,12 +217,14 @@ bundle exec ruby -Ilib -Itest test/unit/test_lightweight_entrypoints.rb
 ```
 
 - **How `ALLOWED_EDGES` works:** `ALLOWED_EDGES` in
-  `test/unit/test_component_boundaries.rb` is a superset allowlist. Removed
-  edges may remain listed until pruned, while any newly introduced
-  cross-component `require` fails the test until it is added intentionally.
-- **When to update it:** Update `ALLOWED_EDGES` only in the same PR when a new
-  cross-component dependency is genuinely justified; prefer depending on a core
-  leaf or an existing component boundary instead.
+  `test/unit/test_component_boundaries.rb` is an exact allowlist of active
+  cross-component `require` edges. Any newly introduced edge fails the test
+  until it is added intentionally, and any stale entry whose edge was removed
+  also fails the test so the ratchet stays tight.
+- **When to update it:** Update `ALLOWED_EDGES` in the same PR whenever you
+  remove a cross-component dependency (prune the stale entry) or add a
+  genuinely justified one; prefer depending on a core leaf or an existing
+  component boundary instead.
 - **Companion guards:** The same test file locks the generic runtime kernel
   files (`runtime/{context,fiber,manager,fiber_ordering,fiber_retry_gate,manager_disposal,kernel}.rb`)
   to core leaves or kernel siblings and bans new `Storage::Layout.config_get`

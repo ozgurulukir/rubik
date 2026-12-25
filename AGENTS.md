@@ -39,7 +39,7 @@ When writing tests, debugging flakes, or updating `SLOW_UNIT_FILES`, read [testi
   - Read the active shell/runtime via `Rubik::Coeffects::SHELL` rather than `Rubik.current_shell`, `Rubik.runtime_manager`, or `Rubik.runtime` outside the composition root.
   - Reference `Rubik::Runtime::ComponentFiber` directly (never bare `Fiber`, which collides with `::Fiber`).
   - Access `Orchestrator::Loop` state through `Orchestrator::ShellDeps`, and REPL command state through `REPL::CommandContext`.
-  - Cross-component `require` edges are frozen in `test/unit/test_component_boundaries.rb`; adding a new edge requires an intentional `ALLOWED_EDGES` update in the same PR.
+  - Cross-component `require` edges are frozen in `test/unit/test_component_boundaries.rb`; adding or removing an edge requires an intentional `ALLOWED_EDGES` update in the same PR.
   - Generic runtime kernel files (`runtime/{context,fiber,manager,fiber_ordering,fiber_retry_gate,manager_disposal,kernel}.rb`) may require only core leaves or kernel siblings.
   - `Storage::Layout.config_get` must not gain new callers in `lib/` (use `Rubik::Config.get`; the shim stays for compatibility only).
   - Lightweight entrypoints (`require "rubik/runtime/kernel"`, `require "rubik/ast"`, `require "rubik/security"`) have load-footprint tests (`test/unit/test_runtime_kernel.rb`, `test/unit/test_buffer_isolation.rb`, `test/unit/test_lightweight_entrypoints.rb`; see [API reference](docs/reference/api.md)); do not pull `repl`/`orchestrator`/`tools` into them.

@@ -13,11 +13,11 @@ class TestComponentBoundaries < Minitest::Test
   # are classified as "(core)" and exempt from edge tracking. The top-level
   # lib/rubik.rb aggregator is excluded by scanning only lib/rubik/**/*.rb.
   ALLOWED_EDGES = {
-    "adapter" => ["config", "platform", "runtime", "security"],
+    "adapter" => ["platform", "runtime", "security"],
     "ast" => ["platform"],
     "benchmark" => ["storage", "tools"],
-    "buffer" => ["config", "platform", "security"],
-    "cli" => ["config", "connect", "security"],
+    "buffer" => ["platform", "security"],
+    "cli" => ["config", "connect"],
     # security remains solely for config/secret_policy.rb (SecretStore + Redactor)
     "config" => ["platform", "security"],
     "connect" => ["llm", "platform", "ui"],
@@ -26,11 +26,10 @@ class TestComponentBoundaries < Minitest::Test
     "event_bus" => ["kernel"],
     "kernel" => ["config", "platform"],
     "llm" => ["config", "platform", "security", "text"],
-    "lsp" => ["config", "platform", "runtime"],
-    "mcp" => ["config", "platform", "runtime", "security", "tools"],
+    "lsp" => ["platform", "runtime"],
+    "mcp" => ["platform", "runtime", "security", "tools"],
     "orchestrator" => ["buffer", "config", "llm", "platform", "prompt", "security", "storage", "text", "tools"],
-    "platform" => [],
-    "plugin" => ["config", "llm", "platform", "runtime", "security"],
+    "plugin" => ["config", "llm", "platform", "runtime"],
     "prompt" => ["buffer", "context", "llm", "orchestrator", "platform", "sandbox", "text"],
     "repair" => ["llm", "orchestrator"],
     "repl" => [
@@ -38,19 +37,19 @@ class TestComponentBoundaries < Minitest::Test
       "orchestrator", "platform", "prompt", "runtime", "sandbox", "security",
       "session", "storage", "text", "tools", "ui"
     ],
-    "runtime" => ["ast", "config", "platform", "security"],
-    "sandbox" => ["config", "platform", "security"],
+    "runtime" => ["ast", "platform", "security"],
+    "sandbox" => ["platform", "security"],
     "security" => ["ast", "platform"],
     "session" => ["llm", "platform", "prompt", "security"],
-    "skills" => ["config", "platform", "security"],
+    "skills" => ["config", "platform"],
     "storage" => ["concurrency", "config", "platform", "runtime", "security", "text"],
     "text" => ["platform", "security"],
     "tools" => [
-      "adapter", "buffer", "config", "context", "kernel", "llm", "lsp",
+      "adapter", "buffer", "context", "kernel", "llm", "lsp",
       "orchestrator", "platform", "runtime", "security", "storage", "text", "ui"
     ],
     "ui" => ["config", "llm", "platform", "runtime", "security"],
-    "workspace" => ["config", "platform", "security"]
+    "workspace" => ["platform", "security"]
   }.transform_values(&:freeze).freeze
 
   RUNTIME_KERNEL_FILES = [
@@ -82,6 +81,30 @@ class TestComponentBoundaries < Minitest::Test
                  "Unallowlisted cross-component require edges detected. " \
                  "Avoid adding new component coupling, or justify and update ALLOWED_EDGES:\n" \
                  "#{violations.join("\n")}"
+  end
+
+  def test_allowed_edges_has_no_stale_entries
+    discovered = discover_component_edges
+    stale = []
+
+    ALLOWED_EDGES.each do |src_comp, targets|
+      if targets.empty?
+        stale << "#{src_comp} (empty entry)"
+        next
+      end
+
+      discovered_targets = discovered.fetch(src_comp, {})
+      targets.each do |target_comp|
+        next if discovered_targets.key?(target_comp)
+
+        stale << "#{src_comp} -> #{target_comp}"
+      end
+    end
+
+    assert_empty stale,
+                 "Stale entries detected in ALLOWED_EDGES with no matching require edge in lib/rubik. " \
+                 "Remove deleted edges from ALLOWED_EDGES in the same PR:\n" \
+                 "#{stale.join("\n")}"
   end
 
   def test_runtime_kernel_only_requires_core
