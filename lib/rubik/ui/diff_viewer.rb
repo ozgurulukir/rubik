@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "interrupt_handler"
+
 module Rubik
   module UI
     # Colorized unified-diff viewer for `!diff`: added/removed lines carry a
@@ -54,7 +56,7 @@ module Rubik
         key = prompt.keypress(theme.paint("  a: apply (!apply) · q or enter: exit ", :dim))
         apply_all(shell) if key.to_s.strip.downcase == "a"
       rescue Interrupt
-        Rubik::REPL::InterruptHandler.restore_console_after_interrupt
+        Rubik::UI::InterruptHandler.restore_console_after_interrupt
       rescue StandardError => e
         # apply! fails loud on containment breaks and IO errors — the user
         # pressed "a", so the verdict must reach them, not vanish here.

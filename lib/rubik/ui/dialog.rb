@@ -4,7 +4,7 @@ require "tty-prompt"
 require_relative "capability"
 require_relative "frame"
 require_relative "theme"
-require_relative "../repl/interrupt_handler"
+require_relative "interrupt_handler"
 
 module Rubik
   module UI
@@ -104,7 +104,7 @@ module Rubik
       end
 
       def restore_console
-        Rubik::REPL::InterruptHandler.restore_console_after_interrupt
+        Rubik::UI::InterruptHandler.restore_console_after_interrupt
       rescue StandardError
         nil
       end

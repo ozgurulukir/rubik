@@ -51,21 +51,21 @@ class TestVerbosityAndStepFormatter < Minitest::Test
   end
 
   def test_step_formatter_level_normalization
-    assert_equal Rubik::REPL::StepFormatter::LEVEL_QUIET, Rubik::REPL::StepFormatter.normalize_level("quiet")
-    assert_equal Rubik::REPL::StepFormatter::LEVEL_QUIET, Rubik::REPL::StepFormatter.normalize_level("0")
-    assert_equal Rubik::REPL::StepFormatter::LEVEL_QUIET, Rubik::REPL::StepFormatter.normalize_level(:quiet)
+    assert_equal Rubik::UI::StepFormatter::LEVEL_QUIET, Rubik::UI::StepFormatter.normalize_level("quiet")
+    assert_equal Rubik::UI::StepFormatter::LEVEL_QUIET, Rubik::UI::StepFormatter.normalize_level("0")
+    assert_equal Rubik::UI::StepFormatter::LEVEL_QUIET, Rubik::UI::StepFormatter.normalize_level(:quiet)
 
-    assert_equal Rubik::REPL::StepFormatter::LEVEL_NORMAL, Rubik::REPL::StepFormatter.normalize_level("normal")
-    assert_equal Rubik::REPL::StepFormatter::LEVEL_NORMAL, Rubik::REPL::StepFormatter.normalize_level("1")
+    assert_equal Rubik::UI::StepFormatter::LEVEL_NORMAL, Rubik::UI::StepFormatter.normalize_level("normal")
+    assert_equal Rubik::UI::StepFormatter::LEVEL_NORMAL, Rubik::UI::StepFormatter.normalize_level("1")
 
-    assert_equal Rubik::REPL::StepFormatter::LEVEL_VERBOSE, Rubik::REPL::StepFormatter.normalize_level("verbose")
-    assert_equal Rubik::REPL::StepFormatter::LEVEL_VERBOSE, Rubik::REPL::StepFormatter.normalize_level("2")
+    assert_equal Rubik::UI::StepFormatter::LEVEL_VERBOSE, Rubik::UI::StepFormatter.normalize_level("verbose")
+    assert_equal Rubik::UI::StepFormatter::LEVEL_VERBOSE, Rubik::UI::StepFormatter.normalize_level("2")
 
-    assert_equal Rubik::REPL::StepFormatter::LEVEL_DEBUG, Rubik::REPL::StepFormatter.normalize_level("debug")
-    assert_equal Rubik::REPL::StepFormatter::LEVEL_DEBUG, Rubik::REPL::StepFormatter.normalize_level("trace")
-    assert_equal Rubik::REPL::StepFormatter::LEVEL_DEBUG, Rubik::REPL::StepFormatter.normalize_level("3")
+    assert_equal Rubik::UI::StepFormatter::LEVEL_DEBUG, Rubik::UI::StepFormatter.normalize_level("debug")
+    assert_equal Rubik::UI::StepFormatter::LEVEL_DEBUG, Rubik::UI::StepFormatter.normalize_level("trace")
+    assert_equal Rubik::UI::StepFormatter::LEVEL_DEBUG, Rubik::UI::StepFormatter.normalize_level("3")
 
-    assert_equal Rubik::REPL::StepFormatter::LEVEL_NORMAL, Rubik::REPL::StepFormatter.normalize_level("other")
+    assert_equal Rubik::UI::StepFormatter::LEVEL_NORMAL, Rubik::UI::StepFormatter.normalize_level("other")
   end
 
   def test_formatter_tool_call_by_level
@@ -79,21 +79,21 @@ class TestVerbosityAndStepFormatter < Minitest::Test
     }
 
     # 1. Quiet (0)
-    formatter_quiet = Rubik::REPL::StepFormatter.new(verbosity: :quiet, max_steps: 40)
+    formatter_quiet = Rubik::UI::StepFormatter.new(verbosity: :quiet, max_steps: 40)
     assert_nil formatter_quiet.format(tool_call_event)
 
     # 2. Normal (1)
-    formatter_normal = Rubik::REPL::StepFormatter.new(verbosity: :normal, max_steps: 40)
+    formatter_normal = Rubik::UI::StepFormatter.new(verbosity: :normal, max_steps: 40)
     normal_out = formatter_normal.format(tool_call_event)
     assert_includes normal_out, "▶ [Step 1/40] read_file (path: \"lib/main.rb\")"
 
     # 3. Verbose (2)
-    formatter_verbose = Rubik::REPL::StepFormatter.new(verbosity: :verbose, max_steps: 40)
+    formatter_verbose = Rubik::UI::StepFormatter.new(verbosity: :verbose, max_steps: 40)
     verbose_out = formatter_verbose.format(tool_call_event)
     assert_includes verbose_out, "▶ [Step 1/40] Calling read_file with args: {\"path\":\"lib/main.rb\"}"
 
     # 4. Debug (3)
-    formatter_debug = Rubik::REPL::StepFormatter.new(verbosity: :debug, max_steps: 40)
+    formatter_debug = Rubik::UI::StepFormatter.new(verbosity: :debug, max_steps: 40)
     debug_out = formatter_debug.format(tool_call_event)
     assert_includes debug_out, "[DEBUG:tool_call] step=1/40 tool=read_file call_id=call_999 args={\"path\":\"lib/main.rb\"}"
   end
@@ -123,12 +123,12 @@ class TestVerbosityAndStepFormatter < Minitest::Test
     }
 
     # Quiet
-    formatter_quiet = Rubik::REPL::StepFormatter.new(verbosity: :quiet)
+    formatter_quiet = Rubik::UI::StepFormatter.new(verbosity: :quiet)
     assert_nil formatter_quiet.format(ok_event)
     assert_nil formatter_quiet.format(error_event)
 
     # Normal
-    formatter_normal = Rubik::REPL::StepFormatter.new(verbosity: :normal)
+    formatter_normal = Rubik::UI::StepFormatter.new(verbosity: :normal)
     normal_ok = formatter_normal.format(ok_event)
     assert_includes normal_ok, "✔ [Obs] 3 lines (15.2ms)"
 
@@ -136,7 +136,7 @@ class TestVerbosityAndStepFormatter < Minitest::Test
     assert_includes normal_err, "✖ [Error] Command not found (8.4ms)"
 
     # Verbose
-    formatter_verbose = Rubik::REPL::StepFormatter.new(verbosity: :verbose)
+    formatter_verbose = Rubik::UI::StepFormatter.new(verbosity: :verbose)
     verb_ok = formatter_verbose.format(ok_event)
     assert_includes verb_ok, "✔ [Obs] 3 lines (21 B, 15.2ms)"
     assert_includes verb_ok, "↳ Preview:"
@@ -147,7 +147,7 @@ class TestVerbosityAndStepFormatter < Minitest::Test
     assert_includes verb_err, "↳ Preview:"
 
     # Debug
-    formatter_debug = Rubik::REPL::StepFormatter.new(verbosity: :debug)
+    formatter_debug = Rubik::UI::StepFormatter.new(verbosity: :debug)
     debug_ok = formatter_debug.format(ok_event)
     assert_includes debug_ok, "[DEBUG:tool_result] tool=read_file status=ok duration=15.2ms"
     assert_includes debug_ok, "line 1\nline 2\nline 3"
@@ -156,15 +156,15 @@ class TestVerbosityAndStepFormatter < Minitest::Test
   def test_formatter_llm_retry_by_level
     retry_event = { type: :llm_retry, attempt: 1, max: 2, reason: "Errno::ECONNRESET", step: 1, max_steps: 40 }
 
-    assert_nil Rubik::REPL::StepFormatter.new(verbosity: :quiet).format(retry_event)
+    assert_nil Rubik::UI::StepFormatter.new(verbosity: :quiet).format(retry_event)
 
-    normal_out = Rubik::REPL::StepFormatter.new(verbosity: :normal).format(retry_event)
+    normal_out = Rubik::UI::StepFormatter.new(verbosity: :normal).format(retry_event)
     assert_includes normal_out, "↻ [Rubik::LLM] retry 1/2 (Errno::ECONNRESET)"
 
-    verbose_out = Rubik::REPL::StepFormatter.new(verbosity: :verbose).format(retry_event)
+    verbose_out = Rubik::UI::StepFormatter.new(verbosity: :verbose).format(retry_event)
     assert_includes verbose_out, "↻ [Rubik::LLM] retry 1/2 (Errno::ECONNRESET)"
 
-    debug_out = Rubik::REPL::StepFormatter.new(verbosity: :debug).format(retry_event)
+    debug_out = Rubik::UI::StepFormatter.new(verbosity: :debug).format(retry_event)
     assert_includes debug_out, "[DEBUG:llm_retry] step=1/40 retry=1/2 reason=Errno::ECONNRESET"
   end
 
@@ -176,17 +176,17 @@ class TestVerbosityAndStepFormatter < Minitest::Test
       max_steps: 40
     }
 
-    formatter_quiet = Rubik::REPL::StepFormatter.new(verbosity: :quiet)
+    formatter_quiet = Rubik::UI::StepFormatter.new(verbosity: :quiet)
     assert_nil formatter_quiet.format(thought_event)
 
-    formatter_normal = Rubik::REPL::StepFormatter.new(verbosity: :normal)
+    formatter_normal = Rubik::UI::StepFormatter.new(verbosity: :normal)
     assert_nil formatter_normal.format(thought_event)
 
-    formatter_verbose = Rubik::REPL::StepFormatter.new(verbosity: :verbose)
+    formatter_verbose = Rubik::UI::StepFormatter.new(verbosity: :verbose)
     verb_out = formatter_verbose.format(thought_event)
     assert_equal " 💭 [Thought] I should examine config.rb first.", verb_out
 
-    formatter_debug = Rubik::REPL::StepFormatter.new(verbosity: :debug)
+    formatter_debug = Rubik::UI::StepFormatter.new(verbosity: :debug)
     debug_out = formatter_debug.format(thought_event)
     assert_equal " 💭 [Thought] I should examine config.rb first.", debug_out
 
@@ -200,13 +200,13 @@ class TestVerbosityAndStepFormatter < Minitest::Test
   def test_formatter_other_events
     # Step warning
     warn_event = { type: :step_warning, current: 30, max: 40, remaining: 10 }
-    formatter = Rubik::REPL::StepFormatter.new(verbosity: :normal)
+    formatter = Rubik::UI::StepFormatter.new(verbosity: :normal)
     warn_out = formatter.format(warn_event)
     assert_includes warn_out, "⚠️ [Rubik::Agent] Step budget warning: 30/40 steps used (10 remaining)."
 
     # Auto apply
     apply_event = { type: :auto_apply, files: ["src/app.rb", "src/util.rb"] }
-    assert_nil Rubik::REPL::StepFormatter.new(verbosity: :quiet).format(apply_event)
+    assert_nil Rubik::UI::StepFormatter.new(verbosity: :quiet).format(apply_event)
     apply_out = formatter.format(apply_event)
     assert_includes apply_out, "⚡ [Rubik::Buffer] Auto-applied 2 modified file(s) to disk: src/app.rb, src/util.rb"
 
@@ -217,15 +217,15 @@ class TestVerbosityAndStepFormatter < Minitest::Test
 
     # Finish
     finish_event = { type: :finish, message: "Task completed successfully" }
-    assert_nil Rubik::REPL::StepFormatter.new(verbosity: :quiet).format(finish_event)
+    assert_nil Rubik::UI::StepFormatter.new(verbosity: :quiet).format(finish_event)
     finish_out = formatter.format(finish_event)
     assert_includes finish_out, "🏁 [Rubik::Agent] Completed: Task completed successfully"
 
     # Message
     msg_event = { type: :message, content: "All tests passing" }
-    assert_nil Rubik::REPL::StepFormatter.new(verbosity: :normal).format(msg_event)
-    assert_nil Rubik::REPL::StepFormatter.new(verbosity: :verbose).format(msg_event)
-    msg_debug = Rubik::REPL::StepFormatter.new(verbosity: :debug).format(msg_event)
+    assert_nil Rubik::UI::StepFormatter.new(verbosity: :normal).format(msg_event)
+    assert_nil Rubik::UI::StepFormatter.new(verbosity: :verbose).format(msg_event)
+    msg_debug = Rubik::UI::StepFormatter.new(verbosity: :debug).format(msg_event)
     assert_includes msg_debug, "All tests passing"
   end
 
@@ -397,21 +397,21 @@ class TestVerbosityAndStepFormatter < Minitest::Test
     }
 
     # 1. Quiet (0)
-    formatter_quiet = Rubik::REPL::StepFormatter.new(verbosity: :quiet, max_steps: 40)
+    formatter_quiet = Rubik::UI::StepFormatter.new(verbosity: :quiet, max_steps: 40)
     assert_nil formatter_quiet.format(thinking_event)
 
     # 2. Normal (1)
-    formatter_normal = Rubik::REPL::StepFormatter.new(verbosity: :normal, max_steps: 40)
+    formatter_normal = Rubik::UI::StepFormatter.new(verbosity: :normal, max_steps: 40)
     normal_out = formatter_normal.format(thinking_event)
     assert_includes normal_out, "⏳ [Step 1/40] Thinking... (cline/cline-pass/deepseek-v4-flash)"
 
     # 3. Verbose (2)
-    formatter_verbose = Rubik::REPL::StepFormatter.new(verbosity: :verbose, max_steps: 40)
+    formatter_verbose = Rubik::UI::StepFormatter.new(verbosity: :verbose, max_steps: 40)
     verbose_out = formatter_verbose.format(thinking_event)
     assert_includes verbose_out, "⏳ [Step 1/40] Querying LLM (cline/cline-pass/deepseek-v4-flash)..."
 
     # 4. Debug (3)
-    formatter_debug = Rubik::REPL::StepFormatter.new(verbosity: :debug, max_steps: 40)
+    formatter_debug = Rubik::UI::StepFormatter.new(verbosity: :debug, max_steps: 40)
     debug_out = formatter_debug.format(thinking_event)
     assert_includes debug_out, "[DEBUG:thinking] step=1/40 provider=cline model=cline-pass/deepseek-v4-flash"
   end
@@ -428,7 +428,7 @@ class TestVerbosityAndStepFormatter < Minitest::Test
       metadata: { "remediation_hint" => '!allow-cmd add "bash --version"' }
     }
 
-    formatter_normal = Rubik::REPL::StepFormatter.new(verbosity: :normal)
+    formatter_normal = Rubik::UI::StepFormatter.new(verbosity: :normal)
     normal_out = formatter_normal.format(sec_event)
     assert_includes normal_out, "⚠ [Security] Security blocked:"
     assert_includes normal_out, '[!allow-cmd add "bash --version"]'
@@ -436,7 +436,7 @@ class TestVerbosityAndStepFormatter < Minitest::Test
     refute_includes normal_out, "12.5ms"
     assert_equal 1, normal_out.lines.size
 
-    formatter_verbose = Rubik::REPL::StepFormatter.new(verbosity: :verbose)
+    formatter_verbose = Rubik::UI::StepFormatter.new(verbosity: :verbose)
     verb_out = formatter_verbose.format(sec_event)
     assert_includes verb_out, "⚠ [Security] Security blocked:"
     assert_includes verb_out, '[!allow-cmd add "bash --version"]'
@@ -460,14 +460,14 @@ class TestVerbosityAndStepFormatter < Minitest::Test
       metadata: { "remediation_hint" => '!allow-cmd add "bash -c"' }
     }
 
-    formatter_normal = Rubik::REPL::StepFormatter.new(verbosity: :normal)
+    formatter_normal = Rubik::UI::StepFormatter.new(verbosity: :normal)
     normal_out = formatter_normal.format(sec_event)
     assert_includes normal_out, "⚠ [Security] Security blocked: 2 dangerous segments"
     assert_includes normal_out, '[!allow-cmd add "bash -c"]'
     refute_includes normal_out, "✖ [Error]"
     assert_equal 1, normal_out.lines.size
 
-    formatter_verbose = Rubik::REPL::StepFormatter.new(verbosity: :verbose)
+    formatter_verbose = Rubik::UI::StepFormatter.new(verbosity: :verbose)
     verb_out = formatter_verbose.format(sec_event)
     assert_includes verb_out, "⚠ [Security] Security blocked: 2 dangerous segments"
     assert_includes verb_out, '[!allow-cmd add "bash -c"]'
@@ -486,7 +486,7 @@ class TestVerbosityAndStepFormatter < Minitest::Test
       output: "Security blocked: unknown command.\n  !broker allow \"nmap -sS 10.0.0.1\""
     }
 
-    out = Rubik::REPL::StepFormatter.new(verbosity: :normal).format(sec_event)
+    out = Rubik::UI::StepFormatter.new(verbosity: :normal).format(sec_event)
     assert_includes out, "⚠ [Security] Security blocked: unknown command."
     refute_includes out, "!broker allow"
     assert_equal 1, out.lines.size
@@ -501,7 +501,7 @@ class TestVerbosityAndStepFormatter < Minitest::Test
       metadata: { remediation_hint: '!broker allow "nmap -sS 10.0.0.1"' }
     }
 
-    out = Rubik::REPL::StepFormatter.new(verbosity: :normal).format(sec_event)
+    out = Rubik::UI::StepFormatter.new(verbosity: :normal).format(sec_event)
     assert_includes out, '[!broker allow "nmap -sS 10.0.0.1"]'
     assert_equal 1, out.lines.size
   end

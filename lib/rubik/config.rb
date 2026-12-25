@@ -2,8 +2,8 @@
 
 require "monitor"
 require_relative "log"
-require_relative "llm/provider_key"
-require_relative "security/workspace_trust_store"
+require_relative "config/provider_key"
+require_relative "config/workspace_trust_store"
 require_relative "config/coercion"
 require_relative "config/numeric_scalar"
 require_relative "config/defaults"
@@ -188,7 +188,7 @@ module Rubik
     def parse_scalar_value(val)
       return val unless val.is_a?(String)
 
-      trimmed = Rubik::LLM::ToolCallId.trim_unicode_whitespace(val) # Issue #985: Unicode trim (NBSP etc.); invalid -> raw passthrough
+      trimmed = Rubik::Config::ToolCallId.trim_unicode_whitespace(val) # Issue #985: Unicode trim (NBSP etc.); invalid -> raw passthrough
       return val if trimmed.nil?
 
       case trimmed.downcase
@@ -220,7 +220,7 @@ module Rubik
     end
 
     def verbosity_level
-      case Rubik::LLM::ProviderKey.normalize(verbosity) # Issue #985: Unicode trim+downcase; invalid -> "" -> default, never raises
+      case Rubik::Config::ProviderKey.normalize(verbosity) # Issue #985: Unicode trim+downcase; invalid -> "" -> default, never raises
       when "quiet", "0" then 0
       when "verbose", "2" then 2
       when "debug", "trace", "3" then 3

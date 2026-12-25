@@ -20,7 +20,7 @@ module Rubik
       # reads the flag before this runs.
       def handle_interrupted_free_text!(text, task, orchestrator)
         clear_pending_wake_notices!
-        Rubik::REPL::InterruptHandler.restore_console_after_interrupt
+        Rubik::UI::InterruptHandler.restore_console_after_interrupt
         # Propagate the cancellation to owned work (issue #125) and report the
         # fact: with nothing owned running this reads as an interrupted wait,
         # with owned descendants it reads as a cancelled task tree.

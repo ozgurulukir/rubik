@@ -203,6 +203,32 @@ in-suite load guard (`test_ast_persistent_cache.rb` high-volume test); treat
 that test's wall-time assertion as machine-sensitive — rerun it in isolation
 (`dev/rerun_flaky.rb`) before believing a failure under parallel load.
 
+## Component boundary ratchet
+
+Cross-component `require` edges under `lib/rubik/**/*.rb` are frozen by a
+boundary ratchet so component coupling cannot grow silently. Run the ratchet
+and its companion isolation tests directly:
+
+```bash
+bundle exec ruby -Ilib -Itest test/unit/test_component_boundaries.rb
+bundle exec ruby -Ilib -Itest test/unit/test_runtime_kernel.rb
+bundle exec ruby -Ilib -Itest test/unit/test_buffer_isolation.rb
+bundle exec ruby -Ilib -Itest test/unit/test_lightweight_entrypoints.rb
+```
+
+- **How `ALLOWED_EDGES` works:** `ALLOWED_EDGES` in
+  `test/unit/test_component_boundaries.rb` is a superset allowlist. Removed
+  edges may remain listed until pruned, while any newly introduced
+  cross-component `require` fails the test until it is added intentionally.
+- **When to update it:** Update `ALLOWED_EDGES` only in the same PR when a new
+  cross-component dependency is genuinely justified; prefer depending on a core
+  leaf or an existing component boundary instead.
+- **Companion guards:** The same test file locks the generic runtime kernel
+  files (`runtime/{context,fiber,manager,fiber_ordering,fiber_retry_gate,manager_disposal,kernel}.rb`)
+  to core leaves or kernel siblings and bans new `Storage::Layout.config_get`
+  callers in `lib/` (use `Rubik::Config.get`). Lightweight entrypoints (see
+  `docs/reference/api.md`) must not pull `repl`, `orchestrator`, or `tools`.
+
 ## Lifecycle soak (G26)
 
 The Ω zero-restart audit (AGENTS.md §6): drive `Context`/`ComponentFiber`

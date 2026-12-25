@@ -5,7 +5,7 @@ require_relative "../../errors"
 require_relative "../../prompt"
 require_relative "../../platform"
 require_relative "../../security/redactor"
-require_relative "../../tools/truncator"
+require_relative "../../text/truncator"
 require_relative "../../uris"
 require_relative "../provider_recovery"
 require_relative "../provider_resolver"
@@ -196,7 +196,7 @@ module Rubik
         # status/wait output, and long payloads are bounded.
         def tool_detail(args)
           json = Rubik::Platform.safe_json_generate(Rubik::Security::Redactor.mask_value(args))
-          Rubik::Tools::Truncator.clip(json, 120, counted: false)
+          Rubik::Text::Truncator.clip(json, 120, counted: false)
         end
 
         # The subagent's own spelling of the shared auto-apply policy (AutoApply

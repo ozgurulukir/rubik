@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require_relative "../llm/tool_call_id"
+require_relative "tool_call_id"
 require_relative "key_path"
 require_relative "numeric_scalar"
 
@@ -268,7 +268,7 @@ module Rubik
           # ASCII downcase/strip, which raised ArgumentError with no key
           # context — strict callers now get the keyed message below and
           # non-strict callers get false.
-          val_str = Rubik::LLM::ToolCallId.trim_unicode_whitespace(val.to_s)&.downcase
+          val_str = Rubik::Config::ToolCallId.trim_unicode_whitespace(val.to_s)&.downcase
           unless val_str && spec[:allowed].include?(val_str)
             msg = "#{key} must be one of #{spec[:allowed].inspect}, got #{val.inspect}"
             raise ArgumentError, msg if strict
@@ -355,7 +355,7 @@ module Rubik
         # ArgumentError instead of Encoding::CompatibilityError from
         # inside the coercion. Valid values get Unicode-edge trimming
         # (NBSP-padded scalars now coerce, matching parse_scalar_value).
-        trimmed = Rubik::LLM::ToolCallId.trim_unicode_whitespace(val)
+        trimmed = Rubik::Config::ToolCallId.trim_unicode_whitespace(val)
         return val if trimmed.nil?
 
         case spec[:type]
@@ -378,7 +378,7 @@ module Rubik
           # blank entries are dropped so trailing commas stay harmless.
           # Elements come from a valid string, so per-element leaf trims
           # cannot nil — `.to_s` is belt-and-braces.
-          trimmed.split(",").map { |el| Rubik::LLM::ToolCallId.trim_unicode_whitespace(el).to_s }.reject(&:empty?)
+          trimmed.split(",").map { |el| Rubik::Config::ToolCallId.trim_unicode_whitespace(el).to_s }.reject(&:empty?)
         when :enum
           trimmed.downcase
         else

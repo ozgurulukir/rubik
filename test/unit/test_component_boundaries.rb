@@ -18,36 +18,37 @@ class TestComponentBoundaries < Minitest::Test
     "benchmark" => ["storage", "tools"],
     "buffer" => ["config", "platform", "security"],
     "cli" => ["connect", "security"],
-    "config" => ["llm", "platform", "security"],
+    # security remains solely for config/secret_policy.rb (SecretStore + Redactor)
+    "config" => ["platform", "security"],
     "connect" => ["llm", "platform", "repl", "ui"],
     "context" => ["platform", "security"],
     "diagnostics" => ["buffer"],
     "event_bus" => ["kernel"],
     "kernel" => ["config", "platform"],
-    "llm" => ["config", "platform", "prompt", "security"],
+    "llm" => ["config", "platform", "security"],
     "lsp" => ["config", "platform", "runtime"],
     "mcp" => ["config", "platform", "runtime", "security", "tools"],
-    "orchestrator" => ["buffer", "config", "llm", "platform", "prompt", "security", "storage", "tools"],
+    "orchestrator" => ["buffer", "config", "llm", "platform", "prompt", "security", "storage", "text", "tools"],
     "platform" => ["config"],
     "plugin" => ["llm", "platform", "runtime", "security"],
-    "prompt" => ["buffer", "context", "llm", "orchestrator", "platform", "sandbox", "tools"],
+    "prompt" => ["buffer", "context", "llm", "orchestrator", "platform", "sandbox", "text", "tools"],
     "repair" => ["llm", "orchestrator"],
     "repl" => [
       "buffer", "concurrency", "config", "connect", "event_bus", "llm",
       "orchestrator", "platform", "prompt", "runtime", "sandbox", "security",
-      "session", "storage", "tools", "ui"
+      "session", "storage", "text", "tools", "ui"
     ],
     "runtime" => ["ast", "config", "lsp", "platform", "plugin", "security"],
     "sandbox" => ["config", "platform", "security"],
     "security" => ["ast", "config", "platform"],
     "session" => ["llm", "platform", "prompt", "security"],
     "skills" => ["config", "platform", "security"],
-    "storage" => ["concurrency", "config", "llm", "platform", "runtime", "security", "tools"],
+    "storage" => ["concurrency", "config", "llm", "platform", "runtime", "security", "text"],
     "tools" => [
       "adapter", "buffer", "config", "context", "kernel", "llm",
-      "orchestrator", "platform", "runtime", "security", "storage", "ui"
+      "orchestrator", "platform", "runtime", "security", "storage", "text", "ui"
     ],
-    "ui" => ["config", "platform", "prompt", "repl", "runtime", "security"],
+    "ui" => ["config", "platform", "prompt", "runtime", "security"],
     "workspace" => ["config", "platform", "security"]
   }.transform_values(&:freeze).freeze
 

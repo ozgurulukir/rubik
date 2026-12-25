@@ -47,7 +47,7 @@ class TestFinishStreamedFlag < Minitest::Test
   end
 
   def test_format_finish_is_single_line_and_neutral
-    formatter = Rubik::REPL::StepFormatter.new(verbosity: "normal")
+    formatter = Rubik::UI::StepFormatter.new(verbosity: "normal")
     out = formatter.format(
       { type: :finish, message: "First line summary\nREPORT LINE A\nREPORT LINE B" }
     )
@@ -62,7 +62,7 @@ class TestFinishStreamedFlag < Minitest::Test
   # below — the marker must not preview the body or claim "(+N more lines)"
   # as if the content were already shown above.
   def test_format_finish_batch_mode_points_below
-    formatter = Rubik::REPL::StepFormatter.new(verbosity: "normal")
+    formatter = Rubik::UI::StepFormatter.new(verbosity: "normal")
     out = formatter.format(
       { type: :finish, message: "First line summary\nREPORT LINE A\nREPORT LINE B", streamed: false }
     )
@@ -75,7 +75,7 @@ class TestFinishStreamedFlag < Minitest::Test
 
   def test_format_and_render_llm_thought_suppresses_already_streamed_text
     event = { type: :llm_thought, content: "Inspecting repo state before PR review.", streamed: true }
-    formatter = Rubik::REPL::StepFormatter.new(verbosity: "verbose")
+    formatter = Rubik::UI::StepFormatter.new(verbosity: "verbose")
     assert_nil formatter.format(event)
 
     renderer = Rubik::UI::Renderer.new(output: StringIO.new, verbosity: "verbose")
@@ -84,7 +84,7 @@ class TestFinishStreamedFlag < Minitest::Test
 
   def test_format_and_render_llm_thought_prints_unstreamed_text
     event = { type: :llm_thought, content: "Inspecting repo state before PR review.", streamed: false }
-    formatter = Rubik::REPL::StepFormatter.new(verbosity: "verbose")
+    formatter = Rubik::UI::StepFormatter.new(verbosity: "verbose")
     assert_equal " 💭 [Thought] Inspecting repo state before PR review.", formatter.format(event)
 
     renderer = Rubik::UI::Renderer.new(output: StringIO.new, verbosity: "verbose")

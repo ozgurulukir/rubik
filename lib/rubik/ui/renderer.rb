@@ -3,7 +3,7 @@
 require "json"
 require_relative "../platform"
 require_relative "../uris"
-require_relative "../repl/step_formatter"
+require_relative "step_formatter"
 require_relative "spinner"
 require_relative "capability"
 require_relative "theme"
@@ -31,7 +31,7 @@ module Rubik
     #   * paints through the Theme so disabled color yields plain text with
     #     identical glyphs (one visual language, deterministic pipes).
     class Renderer
-      LEVEL_QUIET = Rubik::REPL::StepFormatter::LEVEL_QUIET
+      LEVEL_QUIET = Rubik::UI::StepFormatter::LEVEL_QUIET
 
       attr_reader :output, :spinner, :theme
 
@@ -40,7 +40,7 @@ module Rubik
         @max_steps = max_steps
         @output = output
         @theme = theme || Theme.for(output, config)
-        @legacy = Rubik::REPL::StepFormatter.new(config: config, verbosity: verbosity, max_steps: max_steps)
+        @legacy = Rubik::UI::StepFormatter.new(config: config, verbosity: verbosity, max_steps: max_steps)
         @spinner = Spinner.new(output, @theme, config: config)
         @spinner_capable = Capability.spinner?(output, config) && level > LEVEL_QUIET
       end
@@ -63,7 +63,7 @@ module Rubik
         return render_user_output(step_info) if type == :user_output
 
         # Raw debug lines come verbatim from the legacy formatter (ANSI stripped).
-        if level >= Rubik::REPL::StepFormatter::LEVEL_DEBUG
+        if level >= Rubik::UI::StepFormatter::LEVEL_DEBUG
           raw = @legacy.format(step_info)
           return raw.is_a?(String) ? Rubik::UI::Capability.strip_ansi(raw) : raw
         end
@@ -105,7 +105,7 @@ module Rubik
         args = step_info[:args] || {}
         header = @theme.paint("#{@theme.glyph(:action)} #{tool}", :accent)
 
-        if level >= Rubik::REPL::StepFormatter::LEVEL_VERBOSE
+        if level >= Rubik::UI::StepFormatter::LEVEL_VERBOSE
           "#{header} #{@theme.paint(Rubik::Platform.safe_json_generate(args), :dim)}"
         else
           # Tool args are model-controlled; strip CSI/OSC escapes the same way
@@ -163,7 +163,7 @@ module Rubik
           else
             "#{branch}#{@theme.paint("#{@theme.glyph(:err)} #{err} (#{duration}ms)", :error)}"
           end
-        elsif level >= Rubik::REPL::StepFormatter::LEVEL_VERBOSE
+        elsif level >= Rubik::UI::StepFormatter::LEVEL_VERBOSE
           lines_size = step_info[:line_count] || output.lines.size
           byte_size = step_info[:byte_size] || output.bytesize
           header = "#{branch}#{lines_size} lines (#{byte_size} B, #{duration}ms)"
@@ -179,7 +179,7 @@ module Rubik
 
       def render_llm_thought(step_info)
         @spinner.stop
-        return nil if level < Rubik::REPL::StepFormatter::LEVEL_VERBOSE
+        return nil if level < Rubik::UI::StepFormatter::LEVEL_VERBOSE
         return nil if step_info[:streamed] == true
 
         first_line = Rubik::UI::Capability.strip_ansi(@legacy.thought_first_line(step_info[:content]).to_s)

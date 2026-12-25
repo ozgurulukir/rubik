@@ -14,7 +14,7 @@ require_relative "../../lib/rubik/context/index"
 require_relative "../../lib/rubik/buffer/manager"
 require_relative "../../lib/rubik/ui/renderer"
 require_relative "../../lib/rubik/ui/theme"
-require_relative "../../lib/rubik/repl/step_formatter"
+require_relative "../../lib/rubik/ui/step_formatter"
 require_relative "../../lib/rubik/llm/client"
 require_relative "../../lib/rubik/llm/formatter"
 require_relative "../../lib/rubik/prompt/token_estimator"
@@ -106,7 +106,7 @@ class TestElmSystemDiagnosticsAndUtf8Resilience < Minitest::Test
       args: { "path" => "test.txt", "content" => malformed }
     }
 
-    formatter = Rubik::REPL::StepFormatter.new(verbosity: "verbose", max_steps: 10)
+    formatter = Rubik::UI::StepFormatter.new(verbosity: "verbose", max_steps: 10)
     formatted = formatter.format(step_info)
     assert_includes formatted, "Calling write_file"
     assert_includes formatted, "test.txt"

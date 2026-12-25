@@ -332,10 +332,11 @@ module Rubik
 
       public
 
-      # Token estimator: 3.8 chars/token matches Rubik::Prompt::TokenEstimator
-      # (CHARS_PER_TOKEN). Both live in the context-budget path; keeping them in
-      # agreement prevents one side from over- or under-counting against the
-      # model's window. The previous 4.0 ratio understated token counts.
+      # Token estimator: 3.8 chars/token mirrors the prompt layer's
+      # TokenEstimator (CHARS_PER_TOKEN) without a live dependency on prompt.
+      # Both live in the context-budget path; keeping them in agreement
+      # prevents one side from over- or under-counting against the model's
+      # window. The previous 4.0 ratio understated token counts.
       def estimate_tokens(text)
         return 0 if text.nil? || text.to_s.empty?
 

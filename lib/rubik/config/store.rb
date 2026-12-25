@@ -151,7 +151,7 @@ module Rubik
       # interactive CLI module, so the boot filter and project-save strip work
       # identically whether or not Rubik::CLI::WorkspaceTrust was loaded.
       def untrusted_project_workspace?
-        !Rubik::Security::WorkspaceTrustStore.trusted?(@root_dir)
+        !Rubik::Config::WorkspaceTrustStore.trusted?(@root_dir)
       end
 
       # Provider api_key values persist in these stores, so the file must be

@@ -133,7 +133,7 @@ class TestREPL < Minitest::Test
       @called
     end
     Reline.stub(:line_editor, fake_le) do
-      Rubik::REPL::InterruptHandler.restore_console_after_interrupt
+      Rubik::UI::InterruptHandler.restore_console_after_interrupt
     end
     assert fake_le.called?, "restore_console_after_interrupt should reset the line editor on a real console"
   end
@@ -160,7 +160,7 @@ class TestREPL < Minitest::Test
       raise
     end
     begin
-      Rubik::REPL::InterruptHandler.restore_console_after_interrupt
+      Rubik::UI::InterruptHandler.restore_console_after_interrupt
       assert probes.any?, "real LineEditor#reset should have been invoked"
       assert probes.any? { |p| p[:error].nil? },
              "every LineEditor#reset probe raised — the arity chain never recovered: " \
@@ -182,7 +182,7 @@ class TestREPL < Minitest::Test
     io.instance_variable_set(:@input_buf, [65, 66])
     io.instance_variable_set(:@hsg, 55_296)
 
-    Rubik::REPL::InterruptHandler.restore_console_after_interrupt
+    Rubik::UI::InterruptHandler.restore_console_after_interrupt
 
     assert_empty io.instance_variable_get(:@output_buf), "restore_console_after_interrupt must purge @output_buf"
     assert_empty io.instance_variable_get(:@input_buf), "restore_console_after_interrupt must purge @input_buf"

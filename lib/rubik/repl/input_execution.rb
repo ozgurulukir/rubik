@@ -4,7 +4,7 @@ require "stringio"
 require_relative "../log"
 require_relative "../coeffects"
 require_relative "../llm/provider_key"
-require_relative "../tools/fuzzy_matcher"
+require_relative "../text/fuzzy_matcher"
 require_relative "../tools/full_text_pointer"
 require_relative "tee_io"
 require_relative "../config/reader"
@@ -80,7 +80,7 @@ module Rubik
             begin
               cmd_meta[:handler].call(parsed.args, command_context)
             rescue Interrupt
-              Rubik::REPL::InterruptHandler.restore_console_after_interrupt
+              Rubik::UI::InterruptHandler.restore_console_after_interrupt
               @output.puts "\n⚠️ [Rubik] Command cancelled by user (^C)."
             ensure
               # !goal dahil lifecycle komutları tracked dal ile aynı spinner
@@ -97,7 +97,7 @@ module Rubik
               cmd_meta[:handler].call(parsed.args, command_context)
             rescue Interrupt
               cmd_interrupted = true
-              Rubik::REPL::InterruptHandler.restore_console_after_interrupt
+              Rubik::UI::InterruptHandler.restore_console_after_interrupt
               @output.puts "\n⚠️ [Rubik] Command cancelled by user (^C)."
             ensure
               # A command (!plan/!goal) may leave a live spinner if it died mid-wait.
@@ -113,11 +113,11 @@ module Rubik
               # iterating. Every sibling recorder write carries the guard.
               @recorder&.record_repl_command(clean_raw, output_text) unless @replaying
               # Plan 61 D-8: bound what a bang command leaves in LLM memory; the recorder keeps the full text.
-              max_chars = Rubik::Config.get(@config, "tools.max_output_chars", Rubik::Tools::Truncator::DEFAULT_MAX_CHARS)
+              max_chars = Rubik::Config.get(@config, "tools.max_output_chars", Rubik::Text::Truncator::DEFAULT_MAX_CHARS)
               # Deliberately context-scoped (issue #349 F8): truncation_strategy is a
               # tool-output contract (the two orchestrator planes); bang-command echo
               # is REPL history capture and stays head_tail, outside the knob's promise.
-              trunc = Rubik::Tools::Truncator.truncate(output_text, max_chars: max_chars, strategy: :head_tail)
+              trunc = Rubik::Text::Truncator.truncate(output_text, max_chars: max_chars, strategy: :head_tail)
               store_ctx = @runtime_manager&.context
               # Coeffects.get is nil-safe: an unwired context yields nil and the
               # pointer seam stays a no-op (byte-identical output).
@@ -137,7 +137,7 @@ module Rubik
           # Issue #1022: a bounded did-you-mean hint replaces the full 24+
           # command dump. `normalized` (not the raw parsed name) keeps the
           # #985 NBSP/UTF-8 normalization contract.
-          near = Rubik::Tools::FuzzyMatcher.best_matches(normalized, @commands.keys, limit: 3)
+          near = Rubik::Text::FuzzyMatcher.best_matches(normalized, @commands.keys, limit: 3)
           hint = if near.empty?
                    ""
                  else

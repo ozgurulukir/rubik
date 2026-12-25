@@ -4,7 +4,7 @@ require_relative "base"
 require_relative "../../llm"
 require_relative "../../platform"
 require_relative "../../config/reader"
-require_relative "../step_formatter"
+require_relative "../../ui/step_formatter"
 require_relative "../../prompt"
 require_relative "../../tools/diagnostic_reporter"
 
@@ -322,9 +322,9 @@ module Rubik
             if clean_args.empty? || keyword == "status"
               cur_level = ctx.config.verbosity_level
               cur_name = case cur_level
-                         when Rubik::REPL::StepFormatter::LEVEL_QUIET then "quiet"
-                         when Rubik::REPL::StepFormatter::LEVEL_VERBOSE then "verbose"
-                         when Rubik::REPL::StepFormatter::LEVEL_DEBUG then "debug"
+                         when Rubik::UI::StepFormatter::LEVEL_QUIET then "quiet"
+                         when Rubik::UI::StepFormatter::LEVEL_VERBOSE then "verbose"
+                         when Rubik::UI::StepFormatter::LEVEL_DEBUG then "debug"
                          else "normal"
                          end
               ctx.out.puts "Active verbosity: #{cur_name} (level #{cur_level})"
@@ -339,11 +339,11 @@ module Rubik
                 ctx.out.puts "Usage: !verbosity <quiet|normal|verbose|debug>"
                 next
               end
-              level = Rubik::REPL::StepFormatter.normalize_level(raw_val)
+              level = Rubik::UI::StepFormatter.normalize_level(raw_val)
               level_name = case level
-                           when Rubik::REPL::StepFormatter::LEVEL_QUIET then "quiet"
-                           when Rubik::REPL::StepFormatter::LEVEL_VERBOSE then "verbose"
-                           when Rubik::REPL::StepFormatter::LEVEL_DEBUG then "debug"
+                           when Rubik::UI::StepFormatter::LEVEL_QUIET then "quiet"
+                           when Rubik::UI::StepFormatter::LEVEL_VERBOSE then "verbose"
+                           when Rubik::UI::StepFormatter::LEVEL_DEBUG then "debug"
                            else "normal"
                            end
               res = ctx.config.set("ui.verbosity", level_name, persist: scope)
@@ -378,7 +378,7 @@ module Rubik
               ctx.out.puts "Verbose mode disabled (normal, level 1) [#{Base.scope_label(scope)}]."
             else
               cur = ctx.config.verbosity_level
-              new_level = cur == Rubik::REPL::StepFormatter::LEVEL_VERBOSE ? "normal" : "verbose"
+              new_level = cur == Rubik::UI::StepFormatter::LEVEL_VERBOSE ? "normal" : "verbose"
               num = new_level == "verbose" ? 2 : 1
               res = ctx.config.set("ui.verbosity", new_level, persist: scope)
               ctx.refresh_ui!

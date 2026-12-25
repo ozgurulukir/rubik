@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require_relative "../llm/tool_call_id"
+require_relative "tool_call_id"
 
 module Rubik
   class Config
@@ -28,7 +28,7 @@ module Rubik
       ].freeze
 
       def self.operator_only_config_key?(key)
-        k = Rubik::LLM::ToolCallId.trim_unicode_whitespace(key.to_s) # Issue #985: Unicode trim only (case-sensitive); invalid -> false
+        k = Rubik::Config::ToolCallId.trim_unicode_whitespace(key.to_s) # Issue #985: Unicode trim only (case-sensitive); invalid -> false
         return false if k.nil?
 
         OPERATOR_ONLY_CONFIG_PREFIXES.any? do |prefix|
@@ -41,7 +41,7 @@ module Rubik
       # writing the bare root replaces the whole subtree in the session layer, so every
       # protected leaf under it resets to its permissive default (agent !config set buffer 5 re-enabled apply_buffer). The set gate refuses both directions.
       def self.operator_only_config_ancestor?(key)
-        k = Rubik::LLM::ToolCallId.trim_unicode_whitespace(key.to_s) # Issue #985: same trim-only, invalid -> false
+        k = Rubik::Config::ToolCallId.trim_unicode_whitespace(key.to_s) # Issue #985: same trim-only, invalid -> false
         return false if k.nil?
 
         OPERATOR_ONLY_CONFIG_PREFIXES.any? { |prefix| prefix.start_with?("#{k}.") }

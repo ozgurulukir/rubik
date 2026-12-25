@@ -4,7 +4,7 @@ require_relative "../../config/reader"
 require_relative "../../coeffects"
 require_relative "../../log"
 require_relative "../../uris"
-require_relative "../../tools/truncator"
+require_relative "../../text/truncator"
 
 module Rubik
   module REPL
@@ -53,12 +53,12 @@ module Rubik
 
             if res[:ok]
               full_plan_text = res[:output].to_s
-              max_chars = Rubik::Config.get(ctx.config, "tools.max_output_chars", Rubik::Tools::Truncator::DEFAULT_MAX_CHARS)
-              max_lines = Rubik::Config.get(ctx.config, "tools.max_output_lines", Rubik::Tools::Truncator::DEFAULT_MAX_LINES)
-              strategy = Rubik::Tools::Truncator.resolve_strategy(
-                Rubik::Config.get(ctx.config, "tools.truncation_strategy", Rubik::Tools::Truncator::DEFAULT_STRATEGY)
+              max_chars = Rubik::Config.get(ctx.config, "tools.max_output_chars", Rubik::Text::Truncator::DEFAULT_MAX_CHARS)
+              max_lines = Rubik::Config.get(ctx.config, "tools.max_output_lines", Rubik::Text::Truncator::DEFAULT_MAX_LINES)
+              strategy = Rubik::Text::Truncator.resolve_strategy(
+                Rubik::Config.get(ctx.config, "tools.truncation_strategy", Rubik::Text::Truncator::DEFAULT_STRATEGY)
               )
-              trunc = Rubik::Tools::Truncator.truncate(full_plan_text, max_chars: max_chars, max_lines: max_lines, strategy: strategy)
+              trunc = Rubik::Text::Truncator.truncate(full_plan_text, max_chars: max_chars, max_lines: max_lines, strategy: strategy)
               # Display stays bounded for readability, but execution uses the
               # full in-memory plan; the user is told about this before approving.
               plan_text = trunc[:text]

@@ -4,7 +4,7 @@ require "minitest/autorun"
 require "tmpdir"
 require "fileutils"
 
-require_relative "../../lib/rubik/tools/truncator"
+require_relative "../../lib/rubik/text/truncator"
 require_relative "../../lib/rubik/tools/builtins/grep"
 require_relative "../../lib/rubik/context/scanner"
 require_relative "../../lib/rubik/context/index"
@@ -31,14 +31,14 @@ class TestUtf8PipelineHygiene < Minitest::Test
     # so head_str.bytesize > half_chars is false (equal) — force a cut with
     # 5999 bytes: the cut lands INSIDE the last 2-byte é.
     s = "#{'é' * 2999}x" # 5999 bytes, é at bytes 0..5997 + x
-    res = Rubik::Tools::Truncator.truncate(s, max_chars: 5998, max_lines: 300, strategy: :head_tail)
+    res = Rubik::Text::Truncator.truncate(s, max_chars: 5998, max_lines: 300, strategy: :head_tail)
     assert res[:text].valid_encoding?, "head_tail byte-cut produced invalid UTF-8"
     assert_includes res[:text], "Truncated:"
   end
 
   def test_truncator_head_only_byte_cut_produces_valid_utf8
     s = "é" * 3000 # 6000 bytes
-    res = Rubik::Tools::Truncator.truncate(s, max_chars: 5999, max_lines: 300, strategy: :head_only)
+    res = Rubik::Text::Truncator.truncate(s, max_chars: 5999, max_lines: 300, strategy: :head_only)
     assert res[:text].valid_encoding?, "head_only byte-cut produced invalid UTF-8"
     idx = res[:text].index("\n... [Truncated")
     body = idx ? res[:text][0...idx] : res[:text]
@@ -48,13 +48,13 @@ class TestUtf8PipelineHygiene < Minitest::Test
 
   def test_truncator_tail_only_byte_cut_produces_valid_utf8
     s = "x#{'é' * 3000}" # 6001 bytes
-    res = Rubik::Tools::Truncator.truncate(s, max_chars: 6000, max_lines: 300, strategy: :tail_only)
+    res = Rubik::Text::Truncator.truncate(s, max_chars: 6000, max_lines: 300, strategy: :tail_only)
     assert res[:text].valid_encoding?, "tail_only byte-cut produced invalid UTF-8"
   end
 
   def test_truncator_survives_pre_broken_input
     invalid = "café \xFF data".dup.force_encoding(Encoding::UTF_8)
-    res = Rubik::Tools::Truncator.truncate(invalid * 100)
+    res = Rubik::Text::Truncator.truncate(invalid * 100)
     assert res[:text].valid_encoding?, "pre-broken input must be scrubbed at entry"
   end
 

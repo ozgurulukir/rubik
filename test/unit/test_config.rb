@@ -208,4 +208,42 @@ class TestConfig < Minitest::Test
     assert_equal({ "safe_key" => "kept" }, filtered["workspace"])
     assert_equal "quiet", filtered.dig("ui", "verbosity")
   end
+
+  def test_config_entrypoint_loads_no_llm_files
+    require "json"
+    require "open3"
+    require "rbconfig"
+
+    lib_dir = File.expand_path("../../lib", __dir__)
+    script = <<~RUBY
+      require "json"
+      require "rubik/config"
+      lib_prefix = File.expand_path("rubik", #{lib_dir.inspect}) + "/"
+      loaded = $LOADED_FEATURES
+        .map { |path| File.expand_path(path) }
+        .select { |path| path.start_with?(lib_prefix) }
+        .map { |path| path.delete_prefix(lib_prefix) }
+      puts JSON.generate(loaded)
+    RUBY
+
+    stdout, stderr, status =
+      if defined?(Bundler)
+        Bundler.with_unbundled_env { Open3.capture3(RbConfig.ruby, "-I#{lib_dir}", "-e", script) }
+      else
+        Open3.capture3(RbConfig.ruby, "-I#{lib_dir}", "-e", script)
+      end
+
+    assert status.success?, "subprocess failed for rubik/config: #{stderr}"
+    loaded = JSON.parse(stdout)
+    llm_files = loaded.select { |path| path.start_with?("llm/") }
+    assert_empty llm_files, "rubik/config must not load llm/ files: #{llm_files.inspect}"
+    refute_includes loaded, "security/workspace_trust_store.rb",
+                    "rubik/config must not load security/workspace_trust_store.rb"
+  end
+
+  def test_env_loader_capability_override_fields_sync
+    require "rubik/llm/profiles"
+    expected = Rubik::LLM::Capabilities::FIELDS.map(&:to_s) - ["profile_id"]
+    assert_equal expected, Rubik::Config::EnvLoader::CAPABILITY_OVERRIDE_FIELDS
+  end
 end

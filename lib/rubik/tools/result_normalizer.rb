@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require_relative "truncator"
+require_relative "../text/truncator"
 require_relative "result"
 require_relative "full_text_pointer"
 
@@ -32,9 +32,9 @@ module Rubik
       def self.limits(config)
         cfg = config.respond_to?(:fetch) ? config : nil
         warn_once(config.class) if cfg.nil? && !config.nil?
-        max_chars = cfg&.fetch("tools.max_output_chars", Truncator::DEFAULT_MAX_CHARS) || Truncator::DEFAULT_MAX_CHARS
-        max_lines = cfg&.fetch("tools.max_output_lines", Truncator::DEFAULT_MAX_LINES) || Truncator::DEFAULT_MAX_LINES
-        strategy = Truncator.resolve_strategy(cfg&.fetch("tools.truncation_strategy", Truncator::DEFAULT_STRATEGY))
+        max_chars = cfg&.fetch("tools.max_output_chars", Rubik::Text::Truncator::DEFAULT_MAX_CHARS) || Rubik::Text::Truncator::DEFAULT_MAX_CHARS
+        max_lines = cfg&.fetch("tools.max_output_lines", Rubik::Text::Truncator::DEFAULT_MAX_LINES) || Rubik::Text::Truncator::DEFAULT_MAX_LINES
+        strategy = Rubik::Text::Truncator.resolve_strategy(cfg&.fetch("tools.truncation_strategy", Rubik::Text::Truncator::DEFAULT_STRATEGY))
         [max_chars, max_lines, strategy]
       end
 
@@ -56,7 +56,7 @@ module Rubik
         max_chars, max_lines, strategy = limits(config)
 
         if raw.is_a?(Result)
-          trunc = Truncator.truncate(raw.output, max_chars: max_chars, max_lines: max_lines, strategy: strategy)
+          trunc = Rubik::Text::Truncator.truncate(raw.output, max_chars: max_chars, max_lines: max_lines, strategy: strategy)
           pointer = FullTextPointer.attach(store: store, full_text: raw.output, trunc: trunc, title: "tool output: #{tool_name}")
           # Truncation only shortens the display text — status, exit code,
           # metadata and the original truncation flag all survive it.
@@ -73,7 +73,7 @@ module Rubik
           )
         elsif raw.respond_to?(:status) && raw.respond_to?(:output)
           out_str = raw.output.to_s
-          trunc = Truncator.truncate(out_str, max_chars: max_chars, max_lines: max_lines, strategy: strategy)
+          trunc = Rubik::Text::Truncator.truncate(out_str, max_chars: max_chars, max_lines: max_lines, strategy: strategy)
           pointer = FullTextPointer.attach(store: store, full_text: out_str, trunc: trunc, title: "tool output: #{tool_name}")
           status = raw.status.to_sym
           first_line = first_line_of(out_str)
@@ -87,7 +87,7 @@ module Rubik
           )
         else
           out_str = raw.to_s
-          trunc = Truncator.truncate(out_str, max_chars: max_chars, max_lines: max_lines, strategy: strategy)
+          trunc = Rubik::Text::Truncator.truncate(out_str, max_chars: max_chars, max_lines: max_lines, strategy: strategy)
           pointer = FullTextPointer.attach(store: store, full_text: out_str, trunc: trunc, title: "tool output: #{tool_name}")
           # elsif chain (not two independent checks): a carrier answering
           # error? takes that verdict even when failed? would disagree —

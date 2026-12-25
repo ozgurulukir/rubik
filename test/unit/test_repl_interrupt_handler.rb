@@ -13,7 +13,7 @@ class TestReplInterruptHandler < Minitest::Test
       trapped_block = block
       previous_handler
     }) do
-      result = Rubik::REPL::InterruptHandler.install
+      result = Rubik::UI::InterruptHandler.install
       assert_equal "INT", trapped_sig
       assert_equal previous_handler, result
       refute_nil trapped_block, "install should pass a block to Signal.trap"
@@ -25,7 +25,7 @@ class TestReplInterruptHandler < Minitest::Test
     trapped_args = nil
 
     Signal.stub(:trap, ->(sig, handler) { trapped_args = [sig, handler] }) do
-      Rubik::REPL::InterruptHandler.restore("DEFAULT")
+      Rubik::UI::InterruptHandler.restore("DEFAULT")
       assert_equal ["INT", "DEFAULT"], trapped_args
     end
   end
@@ -34,7 +34,7 @@ class TestReplInterruptHandler < Minitest::Test
     called = false
 
     Signal.stub(:trap, ->(*_args) { called = true }) do
-      Rubik::REPL::InterruptHandler.restore(nil)
+      Rubik::UI::InterruptHandler.restore(nil)
       refute called, "restore(nil) must not invoke Signal.trap"
     end
   end
@@ -53,9 +53,9 @@ class TestReplInterruptHandler < Minitest::Test
         restored_handler = handler
       end
     }) do
-      Rubik::REPL::InterruptHandler.stub(:restore_console_after_interrupt, -> { console_restored = true }) do
+      Rubik::UI::InterruptHandler.stub(:restore_console_after_interrupt, -> { console_restored = true }) do
         yielded = false
-        Rubik::REPL::InterruptHandler.with_handler do
+        Rubik::UI::InterruptHandler.with_handler do
           yielded = true
           assert installed, "Signal handler should be installed before yielding"
         end
@@ -75,9 +75,9 @@ class TestReplInterruptHandler < Minitest::Test
     Signal.stub(:trap, lambda { |_sig, handler = nil, &blk|
       blk ? old_handler : (restored_handler = handler)
     }) do
-      Rubik::REPL::InterruptHandler.stub(:restore_console_after_interrupt, -> { console_restored = true }) do
+      Rubik::UI::InterruptHandler.stub(:restore_console_after_interrupt, -> { console_restored = true }) do
         assert_raises(Interrupt) do
-          Rubik::REPL::InterruptHandler.with_handler do
+          Rubik::UI::InterruptHandler.with_handler do
             raise Interrupt
           end
         end
@@ -103,7 +103,7 @@ class TestReplInterruptHandler < Minitest::Test
     end
 
     Reline.stub(:line_editor, fake_le) do
-      Rubik::REPL::InterruptHandler.restore_console_after_interrupt
+      Rubik::UI::InterruptHandler.restore_console_after_interrupt
     end
     assert fake_le.called?, "restore_console_after_interrupt should reset the line editor"
   end
@@ -116,7 +116,7 @@ class TestReplInterruptHandler < Minitest::Test
     io.instance_variable_set(:@input_buf, [4, 5, 6])
     io.instance_variable_set(:@hsg, 1234)
 
-    Rubik::REPL::InterruptHandler.restore_console_after_interrupt
+    Rubik::UI::InterruptHandler.restore_console_after_interrupt
 
     assert_empty io.instance_variable_get(:@output_buf)
     assert_empty io.instance_variable_get(:@input_buf)

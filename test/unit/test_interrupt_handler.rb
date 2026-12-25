@@ -38,10 +38,10 @@ class TestInterruptHandler < Minitest::Test
   def test_install_and_restore_signal_trap
     original_handler = Signal.trap("INT", "DEFAULT")
     begin
-      installed_handler = Rubik::REPL::InterruptHandler.install
+      installed_handler = Rubik::UI::InterruptHandler.install
       current_handler = Signal.trap("INT", "DEFAULT")
 
-      Rubik::REPL::InterruptHandler.restore(installed_handler)
+      Rubik::UI::InterruptHandler.restore(installed_handler)
 
       assert_kind_of Proc, current_handler
       assert_raises(Interrupt) { current_handler.call }
@@ -54,8 +54,8 @@ class TestInterruptHandler < Minitest::Test
     restored_called = false
     original_handler = Signal.trap("INT", "DEFAULT")
 
-    Rubik::REPL::InterruptHandler.stub(:restore_console_after_interrupt, -> { restored_called = true }) do
-      Rubik::REPL::InterruptHandler.with_handler do
+    Rubik::UI::InterruptHandler.stub(:restore_console_after_interrupt, -> { restored_called = true }) do
+      Rubik::UI::InterruptHandler.with_handler do
         # Inside block
       end
     end
@@ -75,7 +75,7 @@ class TestInterruptHandler < Minitest::Test
     end
 
     Reline.stub(:line_editor, fake_le) do
-      Rubik::REPL::InterruptHandler.restore_console_after_interrupt
+      Rubik::UI::InterruptHandler.restore_console_after_interrupt
     end
 
     assert_equal 1, calls.size
@@ -93,7 +93,7 @@ class TestInterruptHandler < Minitest::Test
     end
 
     Reline.stub(:line_editor, fake_le) do
-      Rubik::REPL::InterruptHandler.restore_console_after_interrupt
+      Rubik::UI::InterruptHandler.restore_console_after_interrupt
     end
 
     assert_equal 1, calls.size
@@ -110,7 +110,7 @@ class TestInterruptHandler < Minitest::Test
     end
 
     Reline.stub(:line_editor, fake_le) do
-      Rubik::REPL::InterruptHandler.restore_console_after_interrupt
+      Rubik::UI::InterruptHandler.restore_console_after_interrupt
     end
 
     assert_equal [:reset_called], calls
@@ -124,7 +124,7 @@ class TestInterruptHandler < Minitest::Test
     end
 
     Reline.stub(:line_editor, fake_le) do
-      Rubik::REPL::InterruptHandler.restore_console_after_interrupt
+      Rubik::UI::InterruptHandler.restore_console_after_interrupt
     end
 
     assert_equal [:reset_line_called], calls
@@ -137,7 +137,7 @@ class TestInterruptHandler < Minitest::Test
     end
 
     Reline.stub(:line_editor, fake_le) do
-      Rubik::REPL::InterruptHandler.restore_console_after_interrupt
+      Rubik::UI::InterruptHandler.restore_console_after_interrupt
     end
   end
 
@@ -152,7 +152,7 @@ class TestInterruptHandler < Minitest::Test
     saved = stage_iogate_buffers(io, output_buf: ["\e[2J", "a", "b"], input_buf: [3, 4, 13], hsg: 55_296)
 
     begin
-      Rubik::REPL::InterruptHandler.restore_console_after_interrupt
+      Rubik::UI::InterruptHandler.restore_console_after_interrupt
 
       assert_empty io.instance_variable_get(:@output_buf), "output buffer must be cleared"
       assert_empty io.instance_variable_get(:@input_buf), "input buffer must be cleared"
@@ -170,7 +170,7 @@ class TestInterruptHandler < Minitest::Test
     saved = stage_iogate_buffers(io, output_buf: "not an array", input_buf: nil)
 
     begin
-      Rubik::REPL::InterruptHandler.restore_console_after_interrupt
+      Rubik::UI::InterruptHandler.restore_console_after_interrupt
     ensure
       restore_iogate_buffers(io, saved)
     end
@@ -180,13 +180,13 @@ class TestInterruptHandler < Minitest::Test
 
   def test_restore_console_when_line_editor_nil
     Reline.stub(:line_editor, nil) do
-      Rubik::REPL::InterruptHandler.restore_console_after_interrupt
+      Rubik::UI::InterruptHandler.restore_console_after_interrupt
     end
   end
 
   def test_restore_console_swallows_top_level_standard_error
     Reline.stub(:respond_to?, ->(_method) { raise StandardError, "Catastrophic reline error" }) do
-      Rubik::REPL::InterruptHandler.restore_console_after_interrupt
+      Rubik::UI::InterruptHandler.restore_console_after_interrupt
     end
   end
 end

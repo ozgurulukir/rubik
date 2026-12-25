@@ -4,7 +4,7 @@ require "tty-prompt"
 require_relative "../log"
 require_relative "../ui/capability"
 require_relative "../ui/theme"
-require_relative "../repl/interrupt_handler"
+require_relative "../ui/interrupt_handler"
 
 module Rubik
   module Connect
@@ -139,7 +139,7 @@ module Rubik
       # the IO directly as a Reline-independent best effort, on the same
       # unwrapped stream the spinner hides the cursor on.
       def restore_console
-        best_effort { Rubik::REPL::InterruptHandler.restore_console_after_interrupt }
+        best_effort { Rubik::UI::InterruptHandler.restore_console_after_interrupt }
         best_effort { restore_input_mode(@input) }
         best_effort { restore_input_mode(@output) }
         best_effort do

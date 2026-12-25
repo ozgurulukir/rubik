@@ -8,7 +8,7 @@ rescue LoadError
 end
 
 module Rubik
-  module Tools
+  module Text
     # Provides fast, stdlib-powered spelling suggestions and closest-subsequence
     # matching for Elm-style actionable diagnostics (Plan 56 D-1).
     class FuzzyMatcher

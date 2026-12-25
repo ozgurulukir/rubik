@@ -15,7 +15,7 @@ class TestStorageUriReaderStandalone < Minitest::Test
     script = <<~RUBY
       require "rubik/storage"
       result = Rubik::Storage::UriReader.read("rubik://storage/index")
-      abort "expected Rubik::Tools::ToolOutput, got \#{result.class}" unless result.is_a?(Rubik::Tools::ToolOutput)
+      abort "expected Rubik::ToolOutput, got \#{result.class}" unless result.is_a?(Rubik::ToolOutput)
       abort "expected an error result" unless result.error?
       abort "expected the unavailable-store explanation, got: \#{result}" unless result.include?("not available")
       puts result.class.name
@@ -26,6 +26,6 @@ class TestStorageUriReaderStandalone < Minitest::Test
     )
 
     assert status.success?, "standalone rubik/storage require failed: #{stderr}"
-    assert_equal "Rubik::Tools::ToolOutput", stdout.strip
+    assert_equal "Rubik::ToolOutput", stdout.strip
   end
 end

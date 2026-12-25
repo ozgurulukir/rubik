@@ -2,8 +2,8 @@
 
 require_relative "output"
 require_relative "diagnostic_reporter"
-require_relative "fuzzy_matcher"
-require_relative "truncator"
+require_relative "../text/fuzzy_matcher"
+require_relative "../text/truncator"
 
 module Rubik
   module Tools
@@ -166,7 +166,7 @@ module Rubik
           end
           lines << "... #{omitted} additional matches omitted." if omitted.positive?
 
-          truncated = Truncator.truncate(lines.join("\n"))
+          truncated = Rubik::Text::Truncator.truncate(lines.join("\n"))
           return truncated[:text] if !truncated[:truncated] || shown_count <= 1
 
           shown_count -= 1

@@ -2,9 +2,10 @@
 
 require_relative "token_estimator"
 require_relative "../llm/conversation_rows"
+require_relative "../llm/input_budget"
 require_relative "../llm/message_shapes"
 require_relative "../llm/content_blocks"
-require_relative "../tools/truncator"
+require_relative "../text/truncator"
 require_relative "../tools/full_text_pointer"
 
 module Rubik
@@ -15,10 +16,10 @@ module Rubik
       DEFAULT_MAX_CONVERSATION_ENTRIES = 40
 
       DEFAULT_MAX_TOKENS_RATIO = 0.85
-      DEFAULT_SAFETY_MARGIN_TOKENS = 1_024
-      DEFAULT_MAX_OUTPUT_TOKENS = 4_096
-      DEFAULT_RESERVED_TOKENS = 0
-      MIN_INPUT_CEILING = 1_024
+      DEFAULT_SAFETY_MARGIN_TOKENS = LLM::InputBudget::DEFAULT_SAFETY_MARGIN_TOKENS
+      DEFAULT_MAX_OUTPUT_TOKENS = LLM::InputBudget::DEFAULT_MAX_OUTPUT_TOKENS
+      DEFAULT_RESERVED_TOKENS = LLM::InputBudget::DEFAULT_RESERVED_TOKENS
+      MIN_INPUT_CEILING = LLM::InputBudget::MIN_INPUT_CEILING
 
       module_function
 
@@ -28,7 +29,12 @@ module Rubik
         context_limit:, max_output_tokens: DEFAULT_MAX_OUTPUT_TOKENS,
         safety_margin: DEFAULT_SAFETY_MARGIN_TOKENS, reserved_tokens: DEFAULT_RESERVED_TOKENS
       )
-        [MIN_INPUT_CEILING, context_limit.to_i - max_output_tokens.to_i - safety_margin.to_i - reserved_tokens.to_i].max
+        LLM::InputBudget.effective_input_ceiling(
+          context_limit: context_limit,
+          max_output_tokens: max_output_tokens,
+          safety_margin: safety_margin,
+          reserved_tokens: reserved_tokens
+        )
       end
 
       # Explicit config values override per-call values, which override defaults.
@@ -168,7 +174,7 @@ module Rubik
           next if Rubik::Tools::FullTextPointer.marker?(content)
           next unless content_size(raw) > max_chars
 
-          trunc = Rubik::Tools::Truncator.truncate(content, max_chars: max_chars, strategy: :head_tail)
+          trunc = Rubik::Text::Truncator.truncate(content, max_chars: max_chars, strategy: :head_tail)
           pointer = Rubik::Tools::FullTextPointer.attach(store: store, full_text: content, trunc: trunc, title: "compacted tool result")
           msg[content_key] = pointer ? "#{trunc[:text]}#{pointer}" : trunc[:text]
         end
@@ -375,7 +381,7 @@ module Rubik
           history[idx][content_key] = if str.empty?
                                         ""
                                       else
-                                        trunc = Rubik::Tools::Truncator.truncate(str, max_chars: [str.length / 2, 1].max, max_lines: 10_000, strategy: :head_tail)
+                                        trunc = Rubik::Text::Truncator.truncate(str, max_chars: [str.length / 2, 1].max, max_lines: 10_000, strategy: :head_tail)
                                         trunc[:text]
                                       end
         end

@@ -53,7 +53,7 @@ loop_instance = Rubik::Orchestrator::Loop.new(
 
 res = loop_instance.run("analyze")
 
-formatter = Rubik::REPL::StepFormatter.new(verbosity: "normal")
+formatter = Rubik::UI::StepFormatter.new(verbosity: "normal")
 finish_line = formatter.format({ type: :finish, message: events[:finish_message] })
 
 puts "=== STREAMING (default) + finish tool call ==="

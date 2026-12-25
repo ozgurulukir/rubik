@@ -223,7 +223,7 @@ class TestGoalCompletionGuard < Minitest::Test
   end
 
   def test_goal_wait_event_renders_a_user_visible_line
-    formatter = Rubik::REPL::StepFormatter.new(verbosity: "normal")
+    formatter = Rubik::UI::StepFormatter.new(verbosity: "normal")
     line = formatter.format(type: :goal_wait, active: 2, timeout: 300)
     assert_includes line, "2 subagent(s) still active"
     assert_includes line, "goal held open"

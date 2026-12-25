@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "tty-prompt"
+require_relative "interrupt_handler"
 
 module Rubik
   module UI
@@ -31,7 +32,7 @@ module Rubik
         answer = prompt.keypress("#{question} #{theme.paint("[#{hint}]", :dim)} ")
         normalize_answer(answer, default_answer)
       rescue Interrupt
-        Rubik::REPL::InterruptHandler.restore_console_after_interrupt
+        Rubik::UI::InterruptHandler.restore_console_after_interrupt
         default_answer
       rescue StandardError
         default_answer

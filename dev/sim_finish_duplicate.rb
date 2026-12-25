@@ -42,7 +42,7 @@ loop_instance = Rubik::Orchestrator::Loop.new(
 
 res = loop_instance.run("analyze the project")
 
-formatter = Rubik::REPL::StepFormatter.new(verbosity: "normal")
+formatter = Rubik::UI::StepFormatter.new(verbosity: "normal")
 finish_event = events.find { |e| e[:type] == :finish }
 finish_line = formatter.format(finish_event)
 

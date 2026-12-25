@@ -6,7 +6,7 @@ require_relative "../index_messages"
 require_relative "../uri_resolver"
 require_relative "../output"
 require_relative "../diagnostic_reporter"
-require_relative "../fuzzy_matcher"
+require_relative "../../text/fuzzy_matcher"
 require_relative "../../buffer/path_validator"
 require_relative "../line_ending_preserver"
 
@@ -322,7 +322,7 @@ module Rubik
         match_count = slice_text.scan(norm_target).size
 
         if match_count.zero?
-          closest = FuzzyMatcher.find_closest_subsequence(norm_target, slice_text)
+          closest = Rubik::Text::FuzzyMatcher.find_closest_subsequence(norm_target, slice_text)
           adjusted_range = closest ? ((s_line + closest[:range].begin - 1)..(s_line + closest[:range].end - 1)) : nil
           return ToolOutput.error(DiagnosticReporter.render_target_not_found(
                                     path, norm_target, closest_snippet: closest&.fetch(:snippet, nil),
@@ -347,7 +347,7 @@ module Rubik
         match_count = norm_file.scan(norm_target).size
 
         if match_count.zero?
-          closest = FuzzyMatcher.find_closest_subsequence(norm_target, norm_file)
+          closest = Rubik::Text::FuzzyMatcher.find_closest_subsequence(norm_target, norm_file)
           return ToolOutput.error(DiagnosticReporter.render_target_not_found(
                                     path, norm_target, closest_snippet: closest&.fetch(:snippet, nil),
                                                        closest_range: closest&.fetch(:range, nil), similarity: closest&.fetch(:similarity, nil)

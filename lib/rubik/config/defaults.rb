@@ -249,7 +249,7 @@ module Rubik
             validate_typed_value!(current_key, val, strict: true)
           if schema.is_a?(Hash) && !schema.key?(key.to_s)
             candidate_keys = schema.keys
-            candidates = defined?(Rubik::Tools::FuzzyMatcher) ? Rubik::Tools::FuzzyMatcher.best_matches(key.to_s, candidate_keys) : []
+            candidates = defined?(Rubik::Text::FuzzyMatcher) ? Rubik::Text::FuzzyMatcher.best_matches(key.to_s, candidate_keys) : []
 
             suggestion_msg = if candidates && !candidates.empty?
                                suggested_full = prefix.empty? ? candidates.first : "#{prefix}.#{candidates.first}"

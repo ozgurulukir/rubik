@@ -127,7 +127,7 @@ module Rubik
       def render_protocol_block(file, raw_content, esc, max_chars)
         content = esc.call(raw_content)
         if content.length > max_chars
-          trunc = Rubik::Tools::Truncator.truncate(content, max_chars: max_chars, strategy: :head_tail)
+          trunc = Rubik::Text::Truncator.truncate(content, max_chars: max_chars, strategy: :head_tail)
           <<~XML
             <protocol source="#{esc.call(file[:path])}" truncated="true">
             #{trunc[:text]}

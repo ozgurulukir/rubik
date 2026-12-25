@@ -4,7 +4,6 @@ require "json"
 
 require_relative "schema"
 require_relative "defaults"
-require_relative "../llm/profiles"
 
 module Rubik
   class Config
@@ -20,6 +19,15 @@ module Rubik
         "RUBIK_NATIVE" => "tools.native",
         "RUBIK_TOOLS_CALL_TIMEOUT" => "tools.call_timeout"
       }.freeze
+
+      # Mirror of Rubik::LLM::Capabilities::FIELDS minus "profile_id" so
+      # config/env_loader.rb stays free of any require into llm/ (issue #1187).
+      CAPABILITY_OVERRIDE_FIELDS = [
+        "endpoint_path", "token_param", "supports_temperature", "reasoning",
+        "stream_usage", "prompt_caching", "mid_system_role", "split_stream_index",
+        "replay_reasoning", "context_limit", "max_output_tokens", "tool_native",
+        "structured_output", "tool_choice", "parallel_tool_calls"
+      ].freeze
 
       module_function
 
@@ -146,7 +154,7 @@ module Rubik
       end
 
       def capability_field_allowed?(field)
-        (Rubik::LLM::Capabilities::FIELDS.map(&:to_s) - ["profile_id"]).include?(field)
+        CAPABILITY_OVERRIDE_FIELDS.include?(field)
       end
 
       def inferred_spec(key, schema)

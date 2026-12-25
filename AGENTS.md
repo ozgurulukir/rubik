@@ -34,11 +34,15 @@ When writing tests, debugging flakes, or updating `SLOW_UNIT_FILES`, read [testi
 ## Code Style & CI-Enforced Guardrails
 
 - **RuboCop style ([.rubocop.yml](.rubocop.yml)):** `# frozen_string_literal: true`, double-quoted strings, bracket arrays (`["a", "b"]`, `[:a, :b]`), LF line endings, max line length 180.
-- **Architectural boundaries (`test/unit/test_architectural_boundaries.rb`):**
+- **Architectural boundaries (`test/unit/test_architectural_boundaries.rb`, `test/unit/test_component_boundaries.rb`):**
   - Keep `orchestrator/`, `runtime/`, `tools/`, and `llm/` free of `require`/`require_relative` back into `repl/`.
   - Read the active shell/runtime via `Rubik::Coeffects::SHELL` rather than `Rubik.current_shell`, `Rubik.runtime_manager`, or `Rubik.runtime` outside the composition root.
   - Reference `Rubik::Runtime::ComponentFiber` directly (never bare `Fiber`, which collides with `::Fiber`).
   - Access `Orchestrator::Loop` state through `Orchestrator::ShellDeps`, and REPL command state through `REPL::CommandContext`.
+  - Cross-component `require` edges are frozen in `test/unit/test_component_boundaries.rb`; adding a new edge requires an intentional `ALLOWED_EDGES` update in the same PR.
+  - Generic runtime kernel files (`runtime/{context,fiber,manager,fiber_ordering,fiber_retry_gate,manager_disposal,kernel}.rb`) may require only core leaves or kernel siblings.
+  - `Storage::Layout.config_get` must not gain new callers in `lib/` (use `Rubik::Config.get`; the shim stays for compatibility only).
+  - Lightweight entrypoints (`require "rubik/runtime/kernel"`, `require "rubik/ast"`, `require "rubik/security"`) have load-footprint tests (`test/unit/test_runtime_kernel.rb`, `test/unit/test_buffer_isolation.rb`, `test/unit/test_lightweight_entrypoints.rb`; see [API reference](docs/reference/api.md)); do not pull `repl`/`orchestrator`/`tools` into them.
 - **Module line caps (`test/unit/test_module_hygiene.rb`):** Extract cohesive collaborators instead of growing files past CI caps (e.g., `tools/builtins/*.rb` < 400, `orchestrator/*.rb` < 400, `orchestrator/loop.rb` < 500, `config.rb` < 310, `config/defaults.rb` < 290, `repl/shell.rb` < 600).
 - **Unified error taxonomy (`test/unit/test_error_taxonomy_hygiene.rb`):** Subclass `Rubik::Error` or `Rubik::StateError` (with `require_relative "../errors"` for standalone loading) rather than subclassing `StandardError` or `ArgumentError` directly unless allowlisted.
 - **Logging & attribution:** Emit runtime diagnostics through `Rubik::Log` (`lib/rubik/log.rb`) instead of `Kernel#warn`. When adding/removing tests or classifier YAMLs, keep [ATTRIBUTION.md](ATTRIBUTION.md) accurate (`test_attribution_accuracy.rb`).

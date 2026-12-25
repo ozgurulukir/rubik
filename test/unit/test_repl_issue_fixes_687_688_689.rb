@@ -821,10 +821,10 @@ class TestReplIssueFixes687688689 < Minitest::Test
   # ProviderKey.normalize — NBSP-padded names match their level and
   # invalid UTF-8 counts as missing (default NORMAL) without raising.
   def test_step_formatter_normalize_level_handles_nbsp_and_invalid
-    assert_equal Rubik::REPL::StepFormatter::LEVEL_VERBOSE,
-                 Rubik::REPL::StepFormatter.normalize_level("\u00A0verbose\u00A0")
-    assert_equal Rubik::REPL::StepFormatter::LEVEL_NORMAL,
-                 Rubik::REPL::StepFormatter.normalize_level("x\xFF".dup.force_encoding("UTF-8"))
+    assert_equal Rubik::UI::StepFormatter::LEVEL_VERBOSE,
+                 Rubik::UI::StepFormatter.normalize_level("\u00A0verbose\u00A0")
+    assert_equal Rubik::UI::StepFormatter::LEVEL_NORMAL,
+                 Rubik::UI::StepFormatter.normalize_level("x\xFF".dup.force_encoding("UTF-8"))
   end
 
   # Issue #984: both approval-add twins Unicode-trim their joined

@@ -2,7 +2,7 @@
 
 require "open3"
 require_relative "../platform"
-require_relative "truncator"
+require_relative "../text/truncator"
 
 begin
   require "tty/which"
@@ -160,7 +160,7 @@ module Rubik
           end
 
           content = scrub_utf8(raw[chosen[2]..])
-          content = Rubik::Tools::Truncator.clip_line(content, 500) if content.length > 500
+          content = Rubik::Text::Truncator.clip_line(content, 500) if content.length > 500
 
           {
             file: chosen[0].tr("\\", "/").sub(%r{\A\./}, ""),

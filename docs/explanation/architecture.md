@@ -16,9 +16,9 @@ Rubik is a modular autonomous coding harness written in pure Ruby (3.4+), built 
 
 ---
 
-## 🧩 2. Glossary of the 33 Core Domains and Responsibility Matrix
+## 🧩 2. Glossary of the 34 Core Domains and Responsibility Matrix
 
-The 28 independent subsystems under Rubik's `lib/rubik/` directory, plus the five top-level modules that have no directory of their own (`coeffects`, `errors`, `event_bus`, `log`, `uris`):
+The 29 independent subsystems under Rubik's `lib/rubik/` directory, plus the five top-level modules that have no directory of their own (`coeffects`, `errors`, `event_bus`, `log`, `uris`):
 
 | # | Domain | Module / Class | Responsibility & Role |
 | :--- | :--- | :--- | :--- |
@@ -52,9 +52,10 @@ The 28 independent subsystems under Rubik's `lib/rubik/` directory, plus the fiv
 | 28 | **`session`** | `Rubik::Session` | Session recorder (`Recorder`), `Replayer`/`Manager`, JSONL logging, and `rubik -c` resumption. |
 | 29 | **`skills`** | `Rubik::Skills` | Agent Skills infrastructure (agentskills.io): `SKILL.md` discovery and frontmatter validation (`Frontmatter`, `Validator`), project/user-scoped registry (`Registry`), shadowing reports, and the `skill_manager` coeffect lifecycle (`Manager`). |
 | 30 | **`storage`** | `Rubik::Storage` | The `rubik://storage` file-system database (`Store`, type.row.hash16 identities), the URI read/write router (`UriReader`, `Render`), the transcript auto-indexer, and the deterministic plane of the Vakanüvis chronicler (`vakanuvis/`: `Harness`, `AnnalWriter`, `MemorySteward`, `WikiSkeleton`, `DistillGate`, `Vocabulary` (the ref-grammar and tag/status lexicon SSOT); the LLM distiller is born from the `vakanuvis` type in `Subagent::TypeRegistry`). |
-| 31 | **`tools`** | `Rubik::Tools` | 37 built-in tools (plus the dynamic `skill` proxy), the tool registry (`Registry`), Elm-style router error formatting, and `Services` (the tool layer's triple-chain resolution view: kwarg → coeffect → fresh; standalone installation remains fail-closed). |
-| 32 | **`ui`** | `Rubik::UI` | TUI layer, live spinner, statusline, diff colorizer, and markdown renderer. |
-| 33 | **`uris`** | `Rubik::Uris` | The single home of the `rubik://` virtual URI grammar and its three schemas (`storage` = FS-DB, `goal`, `subagent`), consumed by the tools `UriResolver` dispatch seam. |
+| 31 | **`text`** | `Rubik::Text` | Shared leaf text utilities (`Truncator`, `FuzzyMatcher`) with zero internal Rubik dependencies, consumed across tools, storage, prompt, orchestrator, and REPL. |
+| 32 | **`tools`** | `Rubik::Tools` | 37 built-in tools (plus the dynamic `skill` proxy), the tool registry (`Registry`), Elm-style router error formatting, and `Services` (the tool layer's triple-chain resolution view: kwarg → coeffect → fresh; standalone installation remains fail-closed). |
+| 33 | **`ui`** | `Rubik::UI` | TUI layer, live spinner, statusline, diff colorizer, and markdown renderer. |
+| 34 | **`uris`** | `Rubik::Uris` | The single home of the `rubik://` virtual URI grammar and its three schemas (`storage` = FS-DB, `goal`, `subagent`), consumed by the tools `UriResolver` dispatch seam. |
 
 ---
 

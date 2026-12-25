@@ -159,7 +159,7 @@ module Rubik
                              []
                            end
 
-        matched_candidates = Rubik::Tools::FuzzyMatcher.best_matches(tool_name, all_lookup_names)
+        matched_candidates = Rubik::Text::FuzzyMatcher.best_matches(tool_name, all_lookup_names)
         candidate_tools = matched_candidates.map { |c| registry&.get(c)&.name || c }.uniq
         diagnostic_msg = Rubik::Tools::DiagnosticReporter.render_unknown_tool(tool_name, candidate_tools: candidate_tools, all_tools: all_tool_names)
 

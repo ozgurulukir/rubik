@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "tool_call_id"
+
 module Rubik
   class Config
     # Issue #561: typed-value validation shared by explicit writes and the
@@ -78,7 +80,7 @@ module Rubik
           elsif val.is_a?(Hash)
             sanitize_file_layer!(val, warnings, section, full, root_schema)
           elsif spec && spec[:type] == :enum && val.is_a?(String) &&
-                (normalized_enum = Rubik::LLM::ToolCallId.trim_unicode_whitespace(val)&.downcase) &&
+                (normalized_enum = Rubik::Config::ToolCallId.trim_unicode_whitespace(val)&.downcase) &&
                 spec[:allowed].include?(normalized_enum)
             # Issue #997: validate_value! accepts NBSP-padded enum values,
             # so a padded file-layer value would survive verbatim and

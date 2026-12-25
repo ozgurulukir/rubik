@@ -115,6 +115,24 @@ class TestContextCompactorAndTruncation < Minitest::Test
     assert_operator ceiling, :>, 500
   end
 
+  def test_llm_input_budget_direct_and_constant_aliases
+    assert_equal 27_648, Rubik::LLM::InputBudget.effective_input_ceiling(context_limit: 32_768)
+    assert_equal 26_648, Rubik::LLM::InputBudget.effective_input_ceiling(
+      context_limit: 32_768,
+      reserved_tokens: 1_000
+    )
+    assert_equal Rubik::LLM::InputBudget::MIN_INPUT_CEILING,
+                 Rubik::LLM::InputBudget.effective_input_ceiling(context_limit: 500)
+    assert_equal Rubik::LLM::InputBudget::DEFAULT_MAX_OUTPUT_TOKENS,
+                 Rubik::Prompt::ContextCompactor::DEFAULT_MAX_OUTPUT_TOKENS
+    assert_equal Rubik::LLM::InputBudget::DEFAULT_SAFETY_MARGIN_TOKENS,
+                 Rubik::Prompt::ContextCompactor::DEFAULT_SAFETY_MARGIN_TOKENS
+    assert_equal Rubik::LLM::InputBudget::DEFAULT_RESERVED_TOKENS,
+                 Rubik::Prompt::ContextCompactor::DEFAULT_RESERVED_TOKENS
+    assert_equal Rubik::LLM::InputBudget::MIN_INPUT_CEILING,
+                 Rubik::Prompt::ContextCompactor::MIN_INPUT_CEILING
+  end
+
   # Both entry points share config > per-call > default precedence (#1008).
   def test_max_tokens_ratio_precedence_for_needs_compaction
     history = Array.new(20) { |i| { role: (i.even? ? "user" : "assistant"), content: "y" * 2000 } }

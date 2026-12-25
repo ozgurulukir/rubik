@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require_relative "../llm/tool_call_id"
+require_relative "tool_call_id"
 
 module Rubik
   class Config
@@ -68,7 +68,7 @@ module Rubik
           # ones (Latin-1 0xA0 at an edge) still reject.
           segments.each do |segment|
             segment_utf8 = strict_transcode_utf8(segment)
-            trimmed = segment_utf8 && Rubik::LLM::ToolCallId.trim_unicode_whitespace(segment_utf8)
+            trimmed = segment_utf8 && Rubik::Config::ToolCallId.trim_unicode_whitespace(segment_utf8)
             if trimmed.nil? || trimmed != segment_utf8
               raise ArgumentError, "invalid config key #{str.inspect}: path segment #{segment.inspect} " \
                                    "must not have leading/trailing whitespace or invalid encoding"

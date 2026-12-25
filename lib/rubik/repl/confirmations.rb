@@ -32,7 +32,7 @@ module Rubik
         answer = Rubik::LLM::ToolCallId.trim_unicode_whitespace(answer.to_s).to_s.downcase
         answer.empty? ? default_answer : answer
       rescue Interrupt
-        Rubik::REPL::InterruptHandler.restore_console_after_interrupt
+        Rubik::UI::InterruptHandler.restore_console_after_interrupt
         @output.puts "^C"
         default_answer
       end

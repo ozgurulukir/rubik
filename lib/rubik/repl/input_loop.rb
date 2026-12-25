@@ -48,7 +48,7 @@ module Rubik
         completed = false
         print_banner
         maybe_offer_connect_wizard! if respond_to?(:maybe_offer_connect_wizard!)
-        Rubik::REPL::InterruptHandler.with_handler do
+        Rubik::UI::InterruptHandler.with_handler do
           while @running
             result = read_and_process_line(multiline_buffer, heredoc_delimiter, last_line_at: last_line_at)
             break if result[:stop]
@@ -138,7 +138,7 @@ module Rubik
         process_accepted_line(line, multiline_buffer, heredoc_delimiter, now)
       rescue Interrupt
         @output.puts "^C"
-        Rubik::REPL::InterruptHandler.restore_console_after_interrupt
+        Rubik::UI::InterruptHandler.restore_console_after_interrupt
         { stop: false, buffer: [], delimiter: nil, last_line_at: last_line_at }
       rescue StandardError => e
         @output.puts "[REPL Error] #{e.class}: #{e.message}"

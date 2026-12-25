@@ -254,7 +254,7 @@ module Rubik
               menu.choice "← latest session (:latest)", :latest
             end
           rescue Interrupt
-            Rubik::REPL::InterruptHandler.restore_console_after_interrupt
+            Rubik::UI::InterruptHandler.restore_console_after_interrupt
             :picker_cancelled
           rescue StandardError => e
             Rubik::Log.warn(:repl, "session picker failed (#{e.class}: #{e.message}); resume selection skipped")

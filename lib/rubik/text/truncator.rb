@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 module Rubik
-  module Tools
+  module Text
     module Truncator
       DEFAULT_MAX_CHARS = 12_000
       DEFAULT_MAX_LINES = 300

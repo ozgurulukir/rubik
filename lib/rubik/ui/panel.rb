@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "tty-prompt"
+require_relative "interrupt_handler"
 
 module Rubik
   module UI
@@ -67,7 +68,7 @@ module Rubik
           choices.each { |c| menu.choice c[:name], c[:value] }
         end
       rescue Interrupt
-        Rubik::REPL::InterruptHandler.restore_console_after_interrupt
+        Rubik::UI::InterruptHandler.restore_console_after_interrupt
         nil
       rescue StandardError
         nil

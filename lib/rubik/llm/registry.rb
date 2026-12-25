@@ -13,7 +13,7 @@ require_relative "circuit_breaker"
 require_relative "failover_provider"
 require_relative "profiles"
 require_relative "provider_key"
-require_relative "../prompt/context_compactor"
+require_relative "input_budget"
 require "uri"
 
 module Rubik
@@ -587,7 +587,7 @@ module Rubik
       def effective_input_limit_for(provider_name, model_name = nil, safety_margin: 1024)
         c_limit = context_limit_for(provider_name, model_name)
         max_out = max_output_tokens_for(provider_name, model_name)
-        Rubik::Prompt::ContextCompactor.effective_input_ceiling(
+        Rubik::LLM::InputBudget.effective_input_ceiling(
           context_limit: c_limit,
           max_output_tokens: max_out,
           safety_margin: safety_margin

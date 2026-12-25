@@ -5,8 +5,8 @@ require_relative "store"
 require_relative "render"
 require_relative "../coeffects"
 require_relative "../uris"
-require_relative "../tools/fuzzy_matcher"
-require_relative "../tools/output"
+require_relative "../text/fuzzy_matcher"
+require_relative "../tool_output"
 # Store id'lerinin tip kesimi kronikçinin gramer evinden (SSOT):
 # uri_reader depolama düzleminde yaşadığı için vocabulary'yi tüketebilir
 # (öncül: store.rb da storage-plane kelime hazinesini kullanır).
@@ -49,7 +49,7 @@ module Rubik
 
         render(store, normalize(store, segments), json: json)
       rescue StandardError => e
-        Rubik::Tools::ToolOutput.error("rubik://storage read failed: #{e.class}: #{e.message}")
+        Rubik::ToolOutput.error("rubik://storage read failed: #{e.class}: #{e.message}")
       end
 
       def normalize(store, segments)
@@ -110,8 +110,8 @@ module Rubik
       def render_refs(store, project, alias_name, json)
         resolved = store.refs[alias_name]
         unless resolved
-          return Rubik::Tools::ToolOutput.error("Ref not found: '#{alias_name}' in project '#{project}'. " \
-                                                "Known refs: #{store.refs.keys.sort.join(', ').strip.empty? ? '(none)' : store.refs.keys.sort.join(', ')}")
+          return Rubik::ToolOutput.error("Ref not found: '#{alias_name}' in project '#{project}'. " \
+                                         "Known refs: #{store.refs.keys.sort.join(', ').strip.empty? ? '(none)' : store.refs.keys.sort.join(', ')}")
         end
 
         type = Rubik::Storage::Vakanuvis::Vocabulary.id_type(resolved)
@@ -122,26 +122,26 @@ module Rubik
       end
 
       def unavailable
-        Rubik::Tools::ToolOutput.error("rubik://storage is not available: no store wired in this runtime " \
-                                       "(config storage.enabled=false or standalone construction).")
+        Rubik::ToolOutput.error("rubik://storage is not available: no store wired in this runtime " \
+                                "(config storage.enabled=false or standalone construction).")
       end
 
       def malformed(path)
-        Rubik::Tools::ToolOutput.error("Malformed storage URI: #{path}. Forms: rubik://storage/index, " \
-                                       "rubik://storage/<project>/<type>/<id>, rubik://storage/<project>/refs/<alias>.")
+        Rubik::ToolOutput.error("Malformed storage URI: #{path}. Forms: rubik://storage/index, " \
+                                "rubik://storage/<project>/<type>/<id>, rubik://storage/<project>/refs/<alias>.")
       end
 
       def malformed_refs
-        Rubik::Tools::ToolOutput.error("Malformed refs URI: alias resolution needs a project — " \
-                                       "rubik://storage/<project>/refs/<alias>.")
+        Rubik::ToolOutput.error("Malformed refs URI: alias resolution needs a project — " \
+                                "rubik://storage/<project>/refs/<alias>.")
       end
 
       # Bilinmeyen tip: geçerli liste + FuzzyMatcher "did you mean" önerisi
       # ('transcripts' → 'transcript'; olay raporu #3).
       def unknown_type(type)
-        near = Rubik::Tools::FuzzyMatcher.best_matches(type, Store::TYPES, limit: 2)
+        near = Rubik::Text::FuzzyMatcher.best_matches(type, Store::TYPES, limit: 2)
         hint = near.empty? ? "" : " Did you mean #{near.map { |c| "'#{c}'" }.join(' or ')}?"
-        Rubik::Tools::ToolOutput.error("Unknown entity type '#{type}' (valid: #{Store::TYPES.join(', ')}).#{hint}")
+        Rubik::ToolOutput.error("Unknown entity type '#{type}' (valid: #{Store::TYPES.join(', ')}).#{hint}")
       end
 
       def not_found(store, project, type, id)
@@ -152,7 +152,7 @@ module Rubik
           routes = aliases.map { |name| "read_file #{Rubik::Uris.storage_ref(project: project, ref: name)}" }
           msg += " Related aliases: #{routes.join(', ')}."
         end
-        Rubik::Tools::ToolOutput.error(msg)
+        Rubik::ToolOutput.error(msg)
       end
 
       # Keşfedilebilirlik (olay raporu #4): aliases yalnızca liste

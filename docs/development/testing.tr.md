@@ -115,6 +115,34 @@ Unit testler dış dünyaya bağlı olmamalıdır: DNS/internet yok, sağlayıc�
 
 `bundle exec rake bench` birleşik benchmark raporunu çalıştırır. Odaklı yük scriptleri `dev/` altındadır: `bench_ast_index.rb` (tüm ağaç üzerinde semantic-index oluşturma + arama — cold-build yük testi), `bench_ast_extractors.rb` (dosya başına extraction maliyeti dökümü), `bench_context_scan.rb`, `bench_native_tools.rb`, `bench_rg_flag_cost.rb` ve `benchmark/tool_latency.rb`. Kalıcı AST önbelleği ayrıca suite içi bir yük koruması taşır (`test_ast_persistent_cache.rb` yüksek hacimli testi); bu testin wall-time assertion'ını makineye duyarlı sayın — paralel yük altındaki bir başarısızlığa inanmadan önce onu izole olarak yeniden çalıştırın (`dev/rerun_flaky.rb`).
 
+## Bileşen sınırı kilidi (Component boundary ratchet)
+
+`lib/rubik/**/*.rb` altındaki bileşenler arası `require` kenarları, bileşen
+bağımlılığının sessizce büyümesini önlemek için bir sınır kilidiyle dondurulmuştur.
+Kilidi ve eşlik eden izolasyon testlerini doğrudan çalıştırın:
+
+```bash
+bundle exec ruby -Ilib -Itest test/unit/test_component_boundaries.rb
+bundle exec ruby -Ilib -Itest test/unit/test_runtime_kernel.rb
+bundle exec ruby -Ilib -Itest test/unit/test_buffer_isolation.rb
+bundle exec ruby -Ilib -Itest test/unit/test_lightweight_entrypoints.rb
+```
+
+- **`ALLOWED_EDGES` nasıl çalışır:** `test/unit/test_component_boundaries.rb`
+  içindeki `ALLOWED_EDGES` bir üst-küme (superset) izin listesidir. Kaldırılan
+  kenarlar budanana kadar listede kalabilir; yeni eklenen herhangi bir bileşenler
+  arası `require` ise bilinçli olarak eklenene kadar testi kırar.
+- **Ne zaman güncellenir:** `ALLOWED_EDGES` yalnızca yeni bir bileşenler arası
+  bağımlılık gerçekten gerekçelendirildiğinde aynı PR içinde güncellenir;
+  mümkünse önce bir çekirdek yaprak (core leaf) veya mevcut bir bileşen sınırı
+  tercih edin.
+- **Eşlik eden korumalar:** Aynı test dosyası genel runtime çekirdek dosyalarını
+  (`runtime/{context,fiber,manager,fiber_ordering,fiber_retry_gate,manager_disposal,kernel}.rb`)
+  çekirdek yapraklar veya çekirdek kardeşlerle sınırlar ve `lib/` içinde yeni
+  `Storage::Layout.config_get` çağrılarını yasaklar (`Rubik::Config.get` kullanın).
+  Hafif giriş noktaları (bkz. `docs/reference/api.md`) `repl`, `orchestrator` veya
+  `tools` bileşenlerini çekmemelidir.
+
 ## Yaşam döngüsü soak (G26)
 
 Ω zero-restart denetimi (AGENTS.md §6): `Context`/`ComponentFiber`'ı N yaşam döngüsü epoch'undan geçirin ve akümülatörün taban durumuna döndüğünü, her inverse'in tam olarak bir kez çalıştırıldığını doğrulayın. Dört aile — context epoch'ları (extend/dispose), service epoch'ları (provide takası/unprovide), fiber aktivasyon döngüleri, aktivasyon-başarısızlığı rollback'i — iki biçimde:

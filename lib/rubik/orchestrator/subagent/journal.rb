@@ -8,7 +8,7 @@ require_relative "../../config"
 require_relative "../../platform"
 require_relative "../../security/redactor"
 require_relative "../../storage/jsonl"
-require_relative "../../tools/truncator"
+require_relative "../../text/truncator"
 
 module Rubik
   module Orchestrator
@@ -317,7 +317,7 @@ module Rubik
 
         def clip(text, limit)
           value = Rubik::Security::Redactor.redact(text.to_s)
-          Rubik::Tools::Truncator.clip(value, limit)
+          Rubik::Text::Truncator.clip(value, limit)
         end
       end
     end

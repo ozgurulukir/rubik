@@ -3,7 +3,7 @@
 require "json"
 require_relative "../log"
 require_relative "../security/redactor"
-require_relative "../tools/truncator"
+require_relative "../text/truncator"
 require_relative "../uris"
 require_relative "../llm/content_blocks"
 
@@ -127,7 +127,7 @@ module Rubik
 
       def clip(text)
         text = text.to_s.scrub
-        Rubik::Tools::Truncator.clip(text, PART_LIMIT, separator: "\n")
+        Rubik::Text::Truncator.clip(text, PART_LIMIT, separator: "\n")
       end
     end
   end

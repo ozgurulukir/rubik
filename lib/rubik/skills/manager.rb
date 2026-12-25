@@ -64,8 +64,8 @@ module Rubik
 
       # Residual line budget for the body, under the StepExecutor envelope.
       def max_body_lines
-        raw = fetch("tools.max_output_lines", Rubik::Tools::Truncator::DEFAULT_MAX_LINES) ||
-              Rubik::Tools::Truncator::DEFAULT_MAX_LINES
+        raw = fetch("tools.max_output_lines", Rubik::Text::Truncator::DEFAULT_MAX_LINES) ||
+              Rubik::Text::Truncator::DEFAULT_MAX_LINES
         [raw.to_i - BODY_LINE_ALLOWANCE, 1].max
       end
 
@@ -119,7 +119,7 @@ module Rubik
         text = parsed[:body]
         return safe(text) if text.bytesize <= max_body_chars && text.lines.size <= max_body_lines
 
-        trunc = Rubik::Tools::Truncator.truncate(text, max_chars: max_body_chars, max_lines: max_body_lines, strategy: :head_only)
+        trunc = Rubik::Text::Truncator.truncate(text, max_chars: max_body_chars, max_lines: max_body_lines, strategy: :head_only)
         "#{safe(trunc[:text])}Load the omitted tail with read_file: #{skill.path}\n"
       rescue StandardError => e
         Rubik::Platform.debug_warn("Failed to read skill '#{name}': #{e.class}: #{e.message}")

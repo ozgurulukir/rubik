@@ -3,7 +3,7 @@
 require "reline"
 
 module Rubik
-  module REPL
+  module UI
     # Encapsulates Ctrl+C (SIGINT) handling for the interactive REPL loop.
     #
     # On Windows, Reline's default interrupt behavior can leave the line editor
@@ -29,7 +29,7 @@ module Rubik
 
       # Run a block with the Interrupt-raising SIGINT handler installed, always
       # restoring the previous handler and the console afterwards. Usage:
-      #   Rubik::REPL::InterruptHandler.with_handler { ... loop body ... }
+      #   Rubik::UI::InterruptHandler.with_handler { ... loop body ... }
       def self.with_handler
         prev = install
         yield

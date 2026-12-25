@@ -4,7 +4,7 @@ require "reline"
 require "json"
 require "rubik/repl/command_parser"
 require "rubik/repl/input_loop"
-require "rubik/repl/interrupt_handler"
+require "rubik/ui/interrupt_handler"
 require "rubik/repl/paste_support"
 
 $stdout.sync = true

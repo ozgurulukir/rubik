@@ -4,7 +4,7 @@ require_relative "../test_helper"
 require "minitest/mock"
 require "yaml"
 require "yaml/store"
-require "rubik/security/workspace_trust_store"
+require "rubik/config/workspace_trust_store"
 require "rubik/cli/workspace_trust"
 
 # Issue #807: the trust store used to be saved through YAML::Store's
@@ -15,7 +15,7 @@ require "rubik/cli/workspace_trust"
 # save, corrupt reads must stay fail-closed, and the store must stay
 # owner-only (0600) across atomic renames.
 class TestWorkspaceTrustStoreAtomicity < Minitest::Test
-  KEY = Rubik::Security::WorkspaceTrustStore::TRUSTED_WORKSPACES_KEY
+  KEY = Rubik::Config::WorkspaceTrustStore::TRUSTED_WORKSPACES_KEY
 
   def setup
     @workspace_a = File.realpath(Dir.mktmpdir("rubik_trust_ws_a"))
@@ -31,12 +31,12 @@ class TestWorkspaceTrustStoreAtomicity < Minitest::Test
   end
 
   def test_failed_save_leaves_previous_store_bytes_untouched
-    Rubik::Security::WorkspaceTrustStore.add_trusted_workspace(@workspace_a, store_path: @store_path)
+    Rubik::Config::WorkspaceTrustStore.add_trusted_workspace(@workspace_a, store_path: @store_path)
     original = File.binread(@store_path)
 
     assert_raises(IOError) do
       with_power_cut_mid_write do
-        Rubik::Security::WorkspaceTrustStore.add_trusted_workspace(@workspace_b, store_path: @store_path)
+        Rubik::Config::WorkspaceTrustStore.add_trusted_workspace(@workspace_b, store_path: @store_path)
       end
     end
 
@@ -46,17 +46,17 @@ class TestWorkspaceTrustStoreAtomicity < Minitest::Test
   end
 
   def test_trusted_survives_simulated_interrupted_save
-    Rubik::Security::WorkspaceTrustStore.add_trusted_workspace(@workspace_a, store_path: @store_path)
+    Rubik::Config::WorkspaceTrustStore.add_trusted_workspace(@workspace_a, store_path: @store_path)
 
     assert_raises(IOError) do
       with_power_cut_mid_write do
-        Rubik::Security::WorkspaceTrustStore.add_trusted_workspace(@workspace_b, store_path: @store_path)
+        Rubik::Config::WorkspaceTrustStore.add_trusted_workspace(@workspace_b, store_path: @store_path)
       end
     end
 
-    assert Rubik::Security::WorkspaceTrustStore.trusted?(@workspace_a, store_path: @store_path),
+    assert Rubik::Config::WorkspaceTrustStore.trusted?(@workspace_a, store_path: @store_path),
            "an interrupted save must not demote a previously trusted workspace"
-    refute Rubik::Security::WorkspaceTrustStore.trusted?(@workspace_b, store_path: @store_path)
+    refute Rubik::Config::WorkspaceTrustStore.trusted?(@workspace_b, store_path: @store_path)
   end
 
   def test_cli_trust_failure_keeps_prior_trust_intact
@@ -79,12 +79,12 @@ class TestWorkspaceTrustStoreAtomicity < Minitest::Test
     Rubik::CLI::WorkspaceTrust.trust!(@workspace_a, store_path: @store_path)
     assert_equal 0o600, File.stat(@store_path).mode & 0o777
 
-    Rubik::Security::WorkspaceTrustStore.add_trusted_workspace(@workspace_b, store_path: @store_path)
+    Rubik::Config::WorkspaceTrustStore.add_trusted_workspace(@workspace_b, store_path: @store_path)
     assert_equal 0o600, File.stat(@store_path).mode & 0o777,
                  "atomic_write must carry the 0600 mode onto its temp file before the rename"
 
     fresh = File.join(@home, ".rubik", "fresh_store.yml")
-    Rubik::Security::WorkspaceTrustStore.add_trusted_workspace(@workspace_b, store_path: fresh)
+    Rubik::Config::WorkspaceTrustStore.add_trusted_workspace(@workspace_b, store_path: fresh)
     assert_equal 0o600, File.stat(fresh).mode & 0o777,
                  "a brand-new store inherits the temp file's 0600 without an explicit pre-create"
   end
@@ -97,7 +97,7 @@ class TestWorkspaceTrustStoreAtomicity < Minitest::Test
      "",
      "---\n- a\n- b\n"].each do |content|
       File.write(@store_path, content)
-      assert_equal false, Rubik::Security::WorkspaceTrustStore.trusted?(@workspace_a, store_path: @store_path),
+      assert_equal false, Rubik::Config::WorkspaceTrustStore.trusted?(@workspace_a, store_path: @store_path),
                    "corrupt store (#{content.inspect}) must read as untrusted, not raise"
     end
   end
@@ -107,17 +107,17 @@ class TestWorkspaceTrustStoreAtomicity < Minitest::Test
     legacy = YAML::Store.new(@store_path, true)
     legacy.transaction { |store| store[KEY] = [@workspace_a] }
 
-    assert Rubik::Security::WorkspaceTrustStore.trusted?(@workspace_a, store_path: @store_path),
+    assert Rubik::Config::WorkspaceTrustStore.trusted?(@workspace_a, store_path: @store_path),
            "stores written by older Rubik versions must stay readable"
 
-    Rubik::Security::WorkspaceTrustStore.add_trusted_workspace(@workspace_b, store_path: @store_path)
+    Rubik::Config::WorkspaceTrustStore.add_trusted_workspace(@workspace_b, store_path: @store_path)
 
-    assert Rubik::Security::WorkspaceTrustStore.trusted?(@workspace_a, store_path: @store_path)
-    assert Rubik::Security::WorkspaceTrustStore.trusted?(@workspace_b, store_path: @store_path)
+    assert Rubik::Config::WorkspaceTrustStore.trusted?(@workspace_a, store_path: @store_path)
+    assert Rubik::Config::WorkspaceTrustStore.trusted?(@workspace_b, store_path: @store_path)
   end
 
   def test_written_document_stays_plain_yaml_with_the_legacy_shape
-    Rubik::Security::WorkspaceTrustStore.add_trusted_workspace(@workspace_a, store_path: @store_path)
+    Rubik::Config::WorkspaceTrustStore.add_trusted_workspace(@workspace_a, store_path: @store_path)
 
     table = YAML.safe_load_file(@store_path)
     assert_equal({ KEY => [@workspace_a] }, table)
@@ -131,15 +131,15 @@ class TestWorkspaceTrustStoreAtomicity < Minitest::Test
     snapshot = snapshot_env("RUBIK_TRUST_WORKSPACE")
     ENV["RUBIK_TRUST_WORKSPACE"] = "1"
 
-    refute Rubik::Security::WorkspaceTrustStore.trusted?(@workspace_a, store_path: @store_path),
+    refute Rubik::Config::WorkspaceTrustStore.trusted?(@workspace_a, store_path: @store_path),
            "the env override must not cover arbitrary store paths"
-    assert Rubik::Security::WorkspaceTrustStore.trusted?(
-      @workspace_a, store_path: Rubik::Security::WorkspaceTrustStore.default_store_path
+    assert Rubik::Config::WorkspaceTrustStore.trusted?(
+      @workspace_a, store_path: Rubik::Config::WorkspaceTrustStore.default_store_path
     ), "the env override must keep covering the default store path"
 
     ENV.delete("RUBIK_TRUST_WORKSPACE")
-    refute Rubik::Security::WorkspaceTrustStore.trusted?(
-      @workspace_a, store_path: Rubik::Security::WorkspaceTrustStore.default_store_path
+    refute Rubik::Config::WorkspaceTrustStore.trusted?(
+      @workspace_a, store_path: Rubik::Config::WorkspaceTrustStore.default_store_path
     )
   ensure
     restore_env(snapshot)

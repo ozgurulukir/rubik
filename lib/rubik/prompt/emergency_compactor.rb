@@ -3,7 +3,7 @@
 require_relative "context_compactor"
 require_relative "../llm/conversation_rows"
 require_relative "../llm/content_blocks"
-require_relative "../tools/truncator"
+require_relative "../text/truncator"
 
 module Rubik
   module Prompt
@@ -57,7 +57,7 @@ module Rubik
         # Truncator.resolve_strategy normalizes strings/symbols, falls back to
         # head_tail on unknown values AND warns once — the same typo-honesty
         # contract as the tools.truncation_strategy knob (issue #349).
-        strategy = Rubik::Tools::Truncator.resolve_strategy(
+        strategy = Rubik::Text::Truncator.resolve_strategy(
           config["emergency_truncate_strategy"] || config[:emergency_truncate_strategy],
           key: "context.emergency_truncate_strategy"
         )
@@ -77,11 +77,11 @@ module Rubik
 
           if ["tool", "tool_result"].include?(role)
             if size > 300
-              trunc = Rubik::Tools::Truncator.truncate(content, max_chars: 300, max_lines: 10, strategy: strategy)
+              trunc = Rubik::Text::Truncator.truncate(content, max_chars: 300, max_lines: 10, strategy: strategy)
               msg[content_key] = trunc[:text]
             end
           elsif role == "assistant" && size > 1000
-            trunc = Rubik::Tools::Truncator.truncate(content, max_chars: 1000, max_lines: 30, strategy: strategy)
+            trunc = Rubik::Text::Truncator.truncate(content, max_chars: 1000, max_lines: 30, strategy: strategy)
             msg[content_key] = trunc[:text]
           end
         end
