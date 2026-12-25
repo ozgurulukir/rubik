@@ -191,8 +191,8 @@ module Rubik
             run: { type: "integer", description: "Run sequence for action 'result' (default: latest retained run)" },
             cursor: { type: "integer", description: "Character offset for 'result'/'transcript' pagination (default: 0)" },
             limit: { type: "integer", description: "Max characters per page for 'result'/'transcript' " \
-                                                   "(defaults: #{Rubik::Orchestrator::Subagent::ResultArchive::DEFAULT_PAGE_CHARS} / " \
-                                                   "#{Rubik::Orchestrator::Subagent::TranscriptReader::DEFAULT_PAGE_CHARS})" },
+                                                   "(defaults: #{Rubik::Transcript::ResultArchive::DEFAULT_PAGE_CHARS} / " \
+                                                   "#{Rubik::Transcript::TranscriptReader::DEFAULT_PAGE_CHARS})" },
             snapshot: { type: "string", description: "Snapshot token from a previous 'transcript' page — pins the page " \
                                                      "sequence; a transcript changed since that snapshot answers explicitly" },
             prompt: { type: "string", description: "New task text for action 'redeploy'" },

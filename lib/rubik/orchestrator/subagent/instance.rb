@@ -2,7 +2,7 @@
 
 require "monitor"
 require_relative "../../config_reader"
-require_relative "transcript_formatter"
+require_relative "../../transcript/transcript_formatter"
 require_relative "start_gate"
 require_relative "storage_id"
 require_relative "lifecycle"
@@ -24,6 +24,7 @@ require_relative "../../uris"
 module Rubik
   module Orchestrator
     module Subagent
+      TranscriptFormatter = Rubik::Transcript::TranscriptFormatter unless const_defined?(:TranscriptFormatter, false)
       # Autonomous background subagent execution instance running in an isolated
       # disposable sub-context with its own message inbox, tool slice, and lifecycle (Plan 94, Plan 95).
       class Instance
@@ -122,7 +123,7 @@ module Rubik
           @grants_received = 0
           # SSOT (Plan 110): minted once; absorb (transcript_storage) kökü değiştirir.
           @storage_id = StorageId.mint(@id)
-          @transcript_uri = TranscriptFormatter.mint_path(@root_dir, @storage_id, storage: transcript_storage)
+          @transcript_uri = Rubik::Transcript::TranscriptFormatter.mint_path(@root_dir, @storage_id, storage: transcript_storage)
           # Append-only execution journal (issue #124): lands beside the
           # transcript (absorbed or classic root), survives compaction and
           # redeploys, bounded by subagents.journal.max_bytes.

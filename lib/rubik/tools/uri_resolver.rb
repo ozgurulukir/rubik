@@ -4,9 +4,9 @@ require "monitor"
 require_relative "../log"
 require_relative "../uris"
 require_relative "../coeffects"
-require_relative "../orchestrator/subagent/transcript_formatter"
-require_relative "../orchestrator/subagent/transcript_reader"
-require_relative "../orchestrator/subagent/result_archive"
+require_relative "../transcript/transcript_formatter"
+require_relative "../transcript/transcript_reader"
+require_relative "../transcript/result_archive"
 require_relative "output"
 require_relative "../storage"
 
@@ -176,14 +176,14 @@ module Rubik
               supervisor.read_transcript(storage_id, cursor: params["cursor"], limit: params["limit"], snapshot: params["snapshot"])
             else
               storage = Rubik::Coeffects.get(ctx, Rubik::Coeffects::STORAGE_STORE)
-              Rubik::Orchestrator::Subagent::TranscriptReader.read(
+              Rubik::Transcript::TranscriptReader.read(
                 storage_id: storage_id, root_dir: buffer_manager.root_dir, storage: storage,
                 cursor: params["cursor"], limit: params["limit"], snapshot: params["snapshot"]
               )
             end
           return ToolOutput.error(page.message) unless page.ok?
 
-          Rubik::Orchestrator::Subagent::TranscriptReader.render_page(page)
+          Rubik::Transcript::TranscriptReader.render_page(page)
         end
 
         # Fragment grammar: "#cursor=N&limit=N&snapshot=SOURCE:HEX". Unknown
@@ -203,7 +203,7 @@ module Rubik
 
           case key
           when "limit"
-            value.match?(/\A\d+\z/) && value.to_i.between?(1, Rubik::Orchestrator::Subagent::TranscriptReader::MAX_PAGE_CHARS)
+            value.match?(/\A\d+\z/) && value.to_i.between?(1, Rubik::Transcript::TranscriptReader::MAX_PAGE_CHARS)
           else
             FRAGMENT_SHAPES.fetch(key).match?(value)
           end
@@ -229,7 +229,7 @@ module Rubik
           page = archive.read(storage_id: storage_id, run: run)
           return ToolOutput.error(page.message) unless page.ok?
 
-          Rubik::Orchestrator::Subagent::ResultArchive.render_page(page)
+          Rubik::Transcript::ResultArchive.render_page(page)
         rescue StandardError => e
           ToolOutput.error("Result read failed: #{e.class}: #{e.message}")
         end

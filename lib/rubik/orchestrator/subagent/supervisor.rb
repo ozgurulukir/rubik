@@ -11,7 +11,7 @@ require_relative "type_registry"
 require_relative "profile_snapshot"
 require_relative "spawn_transaction"
 require_relative "instance"
-require_relative "result_archive"
+require_relative "../../transcript/result_archive"
 require_relative "execution_reads"
 require_relative "task_ownership"
 require_relative "waiting"
@@ -31,6 +31,7 @@ require_relative "conversation_id"
 module Rubik
   module Orchestrator
     module Subagent
+      ResultArchive = Rubik::Transcript::ResultArchive unless const_defined?(:ResultArchive, false)
       class DepthExceededError < Rubik::Error; end
       class ConcurrencyExceededError < Rubik::Error; end
       # New owned work after task cancellation (issue #125): the owner's token
@@ -113,7 +114,7 @@ module Rubik
           @provider_gate = ConcurrencyGate.new(@provider_concurrency)
           # Retained completed-run results (issue #122): session-scoped,
           # redacted, paginated — see ResultArchive.
-          @result_archive = ResultArchive.new(config: @config)
+          @result_archive = Rubik::Transcript::ResultArchive.new(config: @config)
           # Arms the reaper thread ONLY when auto-resume is configured on
           # (subagents.auto_resume_after > 0; default 0 = today's contract).
           @auto_resume_thread = nil

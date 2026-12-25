@@ -1,10 +1,12 @@
 # frozen_string_literal: true
 
-require_relative "transcript_reader"
+require_relative "../../transcript/transcript_reader"
 
 module Rubik
   module Orchestrator
     module Subagent
+      Paging = Rubik::Transcript::Paging unless const_defined?(:Paging, false)
+      TranscriptReader = Rubik::Transcript::TranscriptReader unless const_defined?(:TranscriptReader, false)
       # Execution-keyed read seams (issues #122/#123): resolve an execution by
       # its unique storage id and serve its canonical transcript pages. Kept
       # out of supervisor.rb to stay under the module-hygiene cap; the
@@ -39,7 +41,7 @@ module Rubik
         # live memory or the persisted snapshot with snapshot-stable pages.
         def read_transcript(storage_id, cursor: 0, limit: nil, snapshot: nil)
           sid = storage_id.to_s
-          Rubik::Orchestrator::Subagent::TranscriptReader.read(
+          Rubik::Transcript::TranscriptReader.read(
             storage_id: sid, instance: find_by_storage_id(sid), root_dir: @root_dir, storage: absorb_storage,
             tracked: execution_tracked?(sid), cursor: cursor, limit: limit, snapshot: snapshot
           )

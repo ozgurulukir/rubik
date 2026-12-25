@@ -28,7 +28,7 @@ class TestComponentBoundaries < Minitest::Test
     "llm" => ["config", "platform", "security", "text"],
     "lsp" => ["platform", "runtime"],
     "mcp" => ["platform", "runtime", "security", "tools"],
-    "orchestrator" => ["buffer", "config", "llm", "platform", "prompt", "storage", "text", "tools"],
+    "orchestrator" => ["buffer", "config", "llm", "platform", "prompt", "storage", "text", "tools", "transcript"],
     "plugin" => ["config", "llm", "platform", "runtime"],
     "prompt" => ["buffer", "context", "llm", "platform", "sandbox", "text"],
     "repair" => ["llm", "orchestrator"],
@@ -46,8 +46,9 @@ class TestComponentBoundaries < Minitest::Test
     "text" => ["platform"],
     "tools" => [
       "adapter", "buffer", "context", "kernel", "llm", "lsp",
-      "orchestrator", "platform", "runtime", "security", "storage", "text", "ui"
+      "orchestrator", "platform", "runtime", "security", "storage", "text", "transcript", "ui"
     ],
+    "transcript" => ["llm", "storage", "text"],
     "ui" => ["config", "llm", "platform"],
     "workspace" => ["platform", "security"]
   }.transform_values(&:freeze).freeze

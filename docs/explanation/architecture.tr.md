@@ -54,8 +54,9 @@ Rubik'in `lib/rubik/` dizini altındaki 27 bağımsız alt sistemi ve kendi dizi
 | 28 | **`storage`** | `Rubik::Storage` | `rubik://storage` dosya-sistemi veritabanı (`Store`, tip.satır.hash16 kimlikleri), URI okuma/yazma yönlendiricisi (`UriReader`, `Render`), transkript otomatik indeksleyici ve Vakanüvis kronikçisinin deterministik düzlemi (`vakanuvis/`: `Harness`, `AnnalWriter`, `MemorySteward`, `WikiSkeleton`, `DistillGate`, `Vocabulary` (ref-grameri ve etiket/durum sözlüğü SSOT'u); LLM damıtıcısı `Subagent::TypeRegistry`'deki `vakanuvis` tipiyle doğar). |
 | 29 | **`text`** | `Rubik::Text` | Paylaşılan yaprak metin yardımcıları (`Truncator`, `FuzzyMatcher`, `FullTextPointer`, `LSPSeverity`, `ContentBlocks`); tools, storage, llm, prompt, orchestrator ve REPL tarafından tüketilir. |
 | 30 | **`tools`** | `Rubik::Tools` | 37 yerleşik araç (+ dinamik `skill` proxy'si), araç kayıt defteri (`Registry`), Elm-tarzı yönlendirici hata formatı, `Services` (araç katmanı triple-chain çözümleme görünümü: kwarg → coeffect → fresh; standalone kurulum fail-closed kalır). |
-| 31 | **`ui`** | `Rubik::UI` | TUI katmanı, canlı spinner, statusline, diff renklendirici, markdown renderer. |
-| 32 | **`uris`** | `Rubik::Uris` | `rubik://` sanal URI gramerinin ve üç şemasının (`storage` = FS-DB, `goal`, `subagent`) tek evi; araçlar `UriResolver` dispatch kaynağı tarafından tüketilir. |
+| 31 | **`transcript`** | `Rubik::Transcript` | Paylaşılan yaprak subagent transkript ve sonuç yardımcıları (`Paging`, `TranscriptFormatter`, `TranscriptReader`, `ResultArchive`); `orchestrator` ve `tools` tarafından tüketilir. |
+| 32 | **`ui`** | `Rubik::UI` | TUI katmanı, canlı spinner, statusline, diff renklendirici, markdown renderer. |
+| 33 | **`uris`** | `Rubik::Uris` | `rubik://` sanal URI gramerinin ve üç şemasının (`storage` = FS-DB, `goal`, `subagent`) tek evi; araçlar `UriResolver` dispatch kaynağı tarafından tüketilir. |
 
 ---
 

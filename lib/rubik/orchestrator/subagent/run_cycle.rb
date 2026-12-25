@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require_relative "transcript_formatter"
+require_relative "../../transcript/transcript_formatter"
 require_relative "narration"
 require_relative "../../config_reader"
 
@@ -17,7 +17,7 @@ module Rubik
         # The human-readable rendering of the current history (public read
         # seam; lives beside the durable-save choreography it mirrors).
         def format_transcript
-          TranscriptFormatter.format(self, @history, @monitor)
+          Rubik::Transcript::TranscriptFormatter.format(self, @history, @monitor)
         end
 
         private
@@ -60,8 +60,8 @@ module Rubik
         # and every save mirrors the in-memory history (redacted at the file
         # boundary) — callers own the retention decision, not the path.
         def save_transcript!
-          saved = TranscriptFormatter.save!(@transcript_uri, @history, @monitor,
-                                            prompt_reconstructible: @prompt_reconstructible)
+          saved = Rubik::Transcript::TranscriptFormatter.save!(@transcript_uri, @history, @monitor,
+                                                               prompt_reconstructible: @prompt_reconstructible)
           @transcript_path = saved
           # A failed save must not be silent: the advertised path would 404 silently.
           @last_error ||= "Transcript save failed for #{@transcript_uri}: see stderr" unless saved

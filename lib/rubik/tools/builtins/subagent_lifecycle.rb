@@ -4,8 +4,8 @@ require_relative "../output"
 require_relative "../../orchestrator/subagent/budget"
 require_relative "../../orchestrator/subagent/notices"
 require_relative "../../orchestrator/subagent/narration"
-require_relative "../../orchestrator/subagent/result_archive"
-require_relative "../../orchestrator/subagent/transcript_reader"
+require_relative "../../transcript/result_archive"
+require_relative "../../transcript/transcript_reader"
 
 module Rubik
   module Tools
@@ -79,7 +79,7 @@ module Rubik
                                    cursor: args["cursor"] || args[:cursor],
                                    limit: args["limit"] || args[:limit],
                                    snapshot: args["snapshot"] || args[:snapshot])
-        page.ok? ? Rubik::Orchestrator::Subagent::TranscriptReader.render_page(page, id: id) : ToolOutput.error(page.message)
+        page.ok? ? Rubik::Transcript::TranscriptReader.render_page(page, id: id) : ToolOutput.error(page.message)
       end
 
       # Retained-result read (issue #122): bounded pages, no redeploy, no
@@ -97,7 +97,7 @@ module Rubik
 
         page = archive.read(storage_id: storage_id, run: args["run"] || args[:run],
                             cursor: args["cursor"] || args[:cursor], limit: args["limit"] || args[:limit])
-        page.ok? ? Rubik::Orchestrator::Subagent::ResultArchive.render_page(page) : ToolOutput.error(page.message)
+        page.ok? ? Rubik::Transcript::ResultArchive.render_page(page) : ToolOutput.error(page.message)
       end
 
       # Blocked states needing maestro action; the set is owned by Lifecycle.
