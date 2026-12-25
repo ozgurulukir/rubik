@@ -28,14 +28,14 @@ class TestComponentBoundaries < Minitest::Test
     "llm" => ["config", "platform", "security", "text"],
     "lsp" => ["platform", "runtime"],
     "mcp" => ["platform", "runtime", "security", "tools"],
-    "orchestrator" => ["buffer", "config", "llm", "platform", "prompt", "storage", "text", "tools", "transcript"],
+    "orchestrator" => ["buffer", "config", "llm", "platform", "prompt", "storage", "subagent_contract", "text", "tools", "transcript"],
     "plugin" => ["config", "llm", "platform", "runtime"],
     "prompt" => ["buffer", "context", "llm", "platform", "sandbox", "text"],
     "repair" => ["llm", "orchestrator"],
     "repl" => [
       "buffer", "concurrency", "config", "connect", "event_bus", "llm",
       "orchestrator", "platform", "prompt", "runtime", "sandbox", "security",
-      "session", "storage", "text", "tools", "ui"
+      "session", "storage", "subagent_contract", "text", "tools", "ui"
     ],
     "runtime" => ["ast", "platform", "security"],
     "sandbox" => ["platform", "security"],
@@ -43,10 +43,11 @@ class TestComponentBoundaries < Minitest::Test
     "session" => ["llm", "platform", "prompt"],
     "skills" => ["config", "platform"],
     "storage" => ["concurrency", "config", "platform", "text"],
+    "subagent_contract" => ["llm", "platform", "text"],
     "text" => ["platform"],
     "tools" => [
       "adapter", "buffer", "context", "kernel", "llm", "lsp",
-      "orchestrator", "platform", "runtime", "security", "storage", "text", "transcript", "ui"
+      "platform", "runtime", "security", "storage", "subagent_contract", "text", "transcript", "ui"
     ],
     "transcript" => ["llm", "storage", "text"],
     "ui" => ["config", "llm", "platform"],

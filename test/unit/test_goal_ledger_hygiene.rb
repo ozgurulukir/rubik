@@ -7,7 +7,7 @@ require_relative "../test_helper"
 # orchestrator/*.rb glob'u shim'i OTOMATİK kapsar (< 400); alt dizin
 # dosyalarının cap'leri burada pinlenir.
 class TestGoalLedgerHygiene < Minitest::Test
-  BASE = File.expand_path("../../lib/rubik/orchestrator", __dir__)
+  BASE = File.expand_path("../../lib/rubik/subagent_contract", __dir__)
 
   def line_count(rel)
     File.readlines(File.join(BASE, rel)).size

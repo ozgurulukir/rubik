@@ -6,7 +6,7 @@ require "rubik/prompt/emergency_compactor"
 require "rubik/repl/pruner/rules"
 require "rubik/orchestrator/continuation_manager"
 require "rubik/orchestrator/subagent/transcript_formatter"
-require "rubik/orchestrator/goal_ledger/observation_projection"
+require "rubik/subagent_contract/goal_ledger/observation_projection"
 
 # Issue #911: block-array content must survive compaction/detection paths as
 # its plain-text projection, never as a Ruby inspect string (`to_s` on the

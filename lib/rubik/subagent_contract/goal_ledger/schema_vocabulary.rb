@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 module Rubik
-  module Orchestrator
+  module SubagentContract
     module GoalLedger
       # Model-yüzü sözlük türetme yüzeyi. SSOT disiplini: Σ şemasının tek
       # gerçek kaynağı Ledger::PRODUCTION_SCHEMA'dır; enum/required/optional

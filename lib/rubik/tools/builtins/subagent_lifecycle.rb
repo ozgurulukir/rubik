@@ -1,9 +1,9 @@
 # frozen_string_literal: true
 
 require_relative "../output"
-require_relative "../../orchestrator/subagent/budget"
-require_relative "../../orchestrator/subagent/notices"
-require_relative "../../orchestrator/subagent/narration"
+require_relative "../../subagent_contract/budget"
+require_relative "../../subagent_contract/notices"
+require_relative "../../subagent_contract/narration"
 require_relative "../../transcript/result_archive"
 require_relative "../../transcript/transcript_reader"
 
@@ -39,8 +39,8 @@ module Rubik
       # Wait surface (issue #126): rows carry state/result/guidance; the
       # header names WHY it returned (deadline/pause/queue/unknown ids).
       def wait_action(sup, args)
-        default = Rubik::Orchestrator::Subagent::Notices::DEFAULT_WAIT_TIMEOUT
-        max = Rubik::Orchestrator::Subagent::Notices::MAX_WAIT_TIMEOUT
+        default = Rubik::SubagentContract::Notices::DEFAULT_WAIT_TIMEOUT
+        max = Rubik::SubagentContract::Notices::MAX_WAIT_TIMEOUT
         timeout = param(args, :timeout, type: :integer, default: default).clamp(1, max)
         ids = resolve_ids(args) # empty = wait for ALL (wait_any_hint contract)
         outcome = sup.respond_to?(:wait) ? sup.wait(ids, timeout: timeout) : nil
@@ -49,14 +49,14 @@ module Rubik
 
         reason_suffix = outcome ? " — wait reason: #{outcome.reason}" : ""
         lines = ["Subagents wait finished (#{results.size} tracked)#{reason_suffix}:"]
-        if outcome && (hint = Rubik::Orchestrator::Subagent::Narration.wait_reason_hint(outcome.reason))
+        if outcome && (hint = Rubik::SubagentContract::Narration.wait_reason_hint(outcome.reason))
           lines << "  #{hint}"
         end
         results.each do |r|
           lines << "  • [#{r[:id]}] '#{r[:role]}' (#{r[:type]}) - #{r[:state].to_s.upcase}"
           res = (r[:result] || r[:result_summary]).to_s.strip
           lines << "    #{truncated_result_line(res, r)}" unless res.empty?
-          guidance = Rubik::Orchestrator::Subagent::Narration.guidance(r[:state], id: r[:id], max_steps: r[:max_steps])
+          guidance = Rubik::SubagentContract::Narration.guidance(r[:state], id: r[:id], max_steps: r[:max_steps])
           lines << "    Guidance: #{guidance}" if guidance
         end
         lines.join("\n")
@@ -122,7 +122,7 @@ module Rubik
             err = i.last_error.to_s
             # Tail-preserving slice: OS/provider errors keep the actionable end.
             detail = err.empty? ? "" : " — #{err[-120, 120]}"
-            guidance = Rubik::Orchestrator::Subagent::Narration.guidance(i.state, id: i.id, max_steps: i.max_steps) ||
+            guidance = Rubik::SubagentContract::Narration.guidance(i.state, id: i.id, max_steps: i.max_steps) ||
                        "Run manage_subagents(action: 'status', conversation_id: '#{i.id}') for details."
             lines << "  • [#{i.id}] '#{i.role}' — #{i.state.to_s.upcase}#{detail}: #{guidance}"
           end

@@ -4,7 +4,7 @@ require_relative "../base"
 require_relative "../output"
 require_relative "subagent" # SubagentToolHelpers (supervisor resolution)
 require_relative "../../coeffects"
-require_relative "../../orchestrator/subagent/conversation_id"
+require_relative "../../subagent_contract/conversation_id"
 
 module Rubik
   module Tools
@@ -53,7 +53,7 @@ module Rubik
         # goes through the shared dialect normalizer (B5). A multi-id list
         # is an explicit error — a messaging tool must never silently drop
         # recipients.
-        list = Rubik::Orchestrator::Subagent::ConversationId.normalize_list(args["recipient"] || args[:recipient])
+        list = Rubik::SubagentContract::ConversationId.normalize_list(args["recipient"] || args[:recipient])
         return ToolOutput.error("Missing required parameter 'recipient'.") if list.empty?
         if list.size > 1
           return ToolOutput.error(
@@ -108,7 +108,7 @@ module Rubik
       # Kök alias'ına giden mesajın yanıtı kök kişisiyle konuşur ("the
       # maestro supervisor"), alıcıyı "subagent" diye adlandırmaz.
       def delivery_text(recipient)
-        root_alias = Rubik::Orchestrator::Subagent::ConversationId.root_alias?(recipient)
+        root_alias = Rubik::SubagentContract::ConversationId.root_alias?(recipient)
         return "Message successfully delivered to the maestro supervisor." if root_alias
 
         "Message successfully delivered to subagent '#{recipient}'."

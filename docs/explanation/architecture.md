@@ -52,11 +52,12 @@ The 29 independent subsystems under Rubik's `lib/rubik/` directory, plus the fiv
 | 28 | **`session`** | `Rubik::Session` | Session recorder (`Recorder`), `Replayer`/`Manager`, JSONL logging, and `rubik -c` resumption. |
 | 29 | **`skills`** | `Rubik::Skills` | Agent Skills infrastructure (agentskills.io): `SKILL.md` discovery and frontmatter validation (`Frontmatter`, `Validator`), project/user-scoped registry (`Registry`), shadowing reports, and the `skill_manager` coeffect lifecycle (`Manager`). |
 | 30 | **`storage`** | `Rubik::Storage` | The `rubik://storage` file-system database (`Store`, type.row.hash16 identities), the URI read/write router (`UriReader`, `Render`), the transcript auto-indexer, and the deterministic plane of the Vakanüvis chronicler (`vakanuvis/`: `Harness`, `AnnalWriter`, `MemorySteward`, `WikiSkeleton`, `DistillGate`, `Vocabulary` (the ref-grammar and tag/status lexicon SSOT); the LLM distiller is born from the `vakanuvis` type in `Subagent::TypeRegistry`). |
-| 31 | **`text`** | `Rubik::Text` | Shared leaf text utilities (`Truncator`, `FuzzyMatcher`, `FullTextPointer`, `LSPSeverity`, `ContentBlocks`), consumed across tools, storage, llm, prompt, orchestrator, and REPL. |
-| 32 | **`tools`** | `Rubik::Tools` | 37 built-in tools (plus the dynamic `skill` proxy), the tool registry (`Registry`), Elm-style router error formatting, and `Services` (the tool layer's triple-chain resolution view: kwarg → coeffect → fresh; standalone installation remains fail-closed). |
-| 33 | **`transcript`** | `Rubik::Transcript` | Shared leaf subagent transcript & result helpers (`Paging`, `TranscriptFormatter`, `TranscriptReader`, `ResultArchive`), consumed by `orchestrator` and `tools`. |
-| 34 | **`ui`** | `Rubik::UI` | TUI layer, live spinner, statusline, diff colorizer, and markdown renderer. |
-| 35 | **`uris`** | `Rubik::Uris` | The single home of the `rubik://` virtual URI grammar and its three schemas (`storage` = FS-DB, `goal`, `subagent`), consumed by the tools `UriResolver` dispatch seam. |
+| 31 | **`subagent_contract`** | `Rubik::SubagentContract` | Shared leaf subagent vocabulary (`AdmissionPolicy`, `ProfileContract`, `ConversationId`, `Budget`, `Notices`, `Narration`, `ModelTiers`, `SpecNormalizer`) and the structured goal-loop `GoalLedger` library (`Patch`, `Schema`, `Validator`, `Ledger`, `Verifier`, `DriftNote`, `ObservationProjection`), consumed by `tools`, `orchestrator`, and `repl` without pulling in `orchestrator`. |
+| 32 | **`text`** | `Rubik::Text` | Shared leaf text utilities (`Truncator`, `FuzzyMatcher`, `FullTextPointer`, `LSPSeverity`, `ContentBlocks`), consumed across tools, storage, llm, prompt, orchestrator, and REPL. |
+| 33 | **`tools`** | `Rubik::Tools` | 37 built-in tools (plus the dynamic `skill` proxy), the tool registry (`Registry`), Elm-style router error formatting, and `Services` (the tool layer's triple-chain resolution view: kwarg → coeffect → fresh; standalone installation remains fail-closed). |
+| 34 | **`transcript`** | `Rubik::Transcript` | Shared leaf subagent transcript & result helpers (`Paging`, `TranscriptFormatter`, `TranscriptReader`, `ResultArchive`), consumed by `orchestrator` and `tools`. |
+| 35 | **`ui`** | `Rubik::UI` | TUI layer, live spinner, statusline, diff colorizer, and markdown renderer. |
+| 36 | **`uris`** | `Rubik::Uris` | The single home of the `rubik://` virtual URI grammar and its three schemas (`storage` = FS-DB, `goal`, `subagent`), consumed by the tools `UriResolver` dispatch seam. |
 
 ---
 

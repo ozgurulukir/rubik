@@ -169,7 +169,7 @@ class TestModuleHygiene < Minitest::Test
   end
 
   def test_subagent_module_hygiene
-    assert line_count("orchestrator/subagent/budget.rb") < 150, "budget.rb must stay under 150 lines"
+    assert line_count("subagent_contract/budget.rb") < 150, "budget.rb must stay under 150 lines"
     assert line_count("orchestrator/subagent/supervisor.rb") < 350, "supervisor.rb must stay under 350 lines"
     # branch_buffer.rb is the issue #828 branch-manager crash-durability
     # wiring (per-instance snapshot store) — a leaf collaborator beside
@@ -197,13 +197,13 @@ class TestModuleHygiene < Minitest::Test
     # markers on repeated budget pauses.
     # 220 (was 210): review follow-up (#595-4) — in_reply_to question-answer
     # pairing vocabulary (question_id notice attr + pairing guidance).
-    assert line_count("orchestrator/subagent/notices.rb") < 220, "notices.rb must stay under 220 lines"
+    assert line_count("subagent_contract/notices.rb") < 220, "notices.rb must stay under 220 lines"
     assert line_count("orchestrator/subagent/resilience.rb") < 150, "resilience.rb must stay under 150 lines"
     assert line_count("orchestrator/subagent/concurrency_gate.rb") < 100, "concurrency_gate.rb must stay under 100 lines"
     assert line_count("orchestrator/subagent/type_registry.rb") < 200, "type_registry.rb must stay under 200 lines"
     # admission_policy.rb is THE subagent tool-admission vocabulary (origin
     # sets, risk ladder, plane rules, capability labels) — a pure policy leaf.
-    assert line_count("orchestrator/subagent/admission_policy.rb") < 170,
+    assert line_count("subagent_contract/admission_policy.rb") < 170,
            "admission_policy.rb must stay the admission vocabulary under 170 lines"
     assert line_count("orchestrator/subagent/builtin_types.rb") < 150, "builtin_types.rb must stay under 150 lines"
     assert line_count("orchestrator/subagent/type_definition.rb") < 120, "type_definition.rb must stay under 120 lines"
@@ -231,12 +231,12 @@ class TestModuleHygiene < Minitest::Test
     # conversation_id.rb is THE subagent conversation-id vocabulary (B5
     # dialect grammar + ROOT_ID + root recipient aliases) — a parse-side
     # leaf with no second home; the naming-doctrine comment is half the file.
-    assert line_count("orchestrator/subagent/conversation_id.rb") < 100,
+    assert line_count("subagent_contract/conversation_id.rb") < 100,
            "conversation_id.rb must stay the id vocabulary under 100 lines"
     # arch-strong 2026-10-08: narration.rb is the pure render seam
     # (lifecycle state -> prose; state_note/guidance + the manage_subagents
     # action vocabulary) — state prose has no second home to grow in.
-    assert line_count("orchestrator/subagent/narration.rb") < 170, "narration.rb must stay the pure render seam under 170 lines"
+    assert line_count("subagent_contract/narration.rb") < 170, "narration.rb must stay the pure render seam under 170 lines"
     # activation.rb is the birth choreography (provides + unit registration
     # order derived from instance state + start) — spawn/redeploy stay thin
     # adapters over it.

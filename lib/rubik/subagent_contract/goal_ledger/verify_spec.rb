@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 module Rubik
-  module Orchestrator
+  module SubagentContract
     module GoalLedger
       # Verify-spec grammar SSOT'u (goal-ledger planı B): tasks[] ve
       # environment_notes[] girdilerinin opsiyonel `verify` alanının kapalı

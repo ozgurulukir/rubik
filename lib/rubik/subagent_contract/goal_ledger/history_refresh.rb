@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 module Rubik
-  module Orchestrator
+  module SubagentContract
     module GoalLedger
       # Step-level Σ pinning (issue #749 extraction): keeps the single
       # current ledger row beside the <user_task> anchor. Ledger includes it

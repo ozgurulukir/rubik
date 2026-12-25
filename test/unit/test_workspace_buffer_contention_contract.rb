@@ -42,7 +42,7 @@ class TestWorkspaceBufferContentionContract < Minitest::Test
 
   def test_every_spawn_path_resolves_the_shared_default
     # Path 1: args normalizer (spec_normalizer.rb) — the model-facing shape.
-    normalizer = Class.new { include Rubik::Orchestrator::Subagent::SpecNormalizer }.new
+    normalizer = Class.new { include Rubik::SubagentContract::SpecNormalizer }.new
     specs = normalizer.send(:extract_subagent_specs, { "role" => "coder", "prompt" => "do the thing" })
     assert_equal WS::DEFAULT, specs.first[:workspace],
                  "an omitted workspace must resolve to the documented shared default"

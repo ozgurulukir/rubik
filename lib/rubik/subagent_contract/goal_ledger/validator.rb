@@ -4,7 +4,7 @@ require_relative "deep_ops"
 require_relative "verify_annotations"
 
 module Rubik
-  module Orchestrator
+  module SubagentContract
     module GoalLedger
       # Atomic validate-then-apply: ops run sequentially on a working copy;
       # a rejected op is rolled back (issue #723), and a patch with no valid

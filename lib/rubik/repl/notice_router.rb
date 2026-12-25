@@ -5,7 +5,7 @@ require_relative "../events"
 require_relative "../log"
 require_relative "../platform"
 require_relative "../redactor"
-require_relative "../orchestrator/subagent/notices"
+require_relative "../subagent_contract/notices"
 require_relative "../llm/conversation_rows"
 require_relative "pending_notice_queue"
 
@@ -126,7 +126,7 @@ module Rubik
         # Plan 109: the idle-turn wake flag, eagerly initialized BEFORE any
         # subscription exists so handlers never race its construction.
         @pending_notice_queue = PendingNoticeQueue.new
-        tokens = Rubik::Orchestrator::Subagent::Notices::EVENTS.keys.map do |event|
+        tokens = Rubik::SubagentContract::Notices::EVENTS.keys.map do |event|
           [event, host_event_bus.subscribe(event) { |payload| handle_subagent_event(event, payload) }]
         end
         tokens << [Rubik::Events::UNIT_STATE_CHANGED, host_event_bus.subscribe(Rubik::Events::UNIT_STATE_CHANGED) { |payload| handle_unit_event(payload) }]
@@ -151,7 +151,7 @@ module Rubik
       def handle_subagent_event(event_name, payload)
         return unless host_running? && host_output && !host_replaying?
 
-        notice = Rubik::Orchestrator::Subagent::Notices.normalize(event_name, payload)
+        notice = Rubik::SubagentContract::Notices.normalize(event_name, payload)
         route_subagent_notice(notice) if notice
       end
 
@@ -177,7 +177,7 @@ module Rubik
       end
 
       def route_subagent_notice(notice)
-        line = Rubik::Orchestrator::Subagent::Notices.user_line(notice)
+        line = Rubik::SubagentContract::Notices.user_line(notice)
         return if host_active_loop && enqueue_to_active_loop(notice, line)
 
         inject_subagent_notice_into_conversation_history!(notice)
@@ -261,7 +261,7 @@ module Rubik
       end
 
       def inject_subagent_notice_into_conversation_history!(notice)
-        xml_payload = Rubik::Orchestrator::Subagent::Notices.history_block([notice])
+        xml_payload = Rubik::SubagentContract::Notices.history_block([notice])
         # The bus thread injects while the turn thread may replace the whole
         # history array in trim_conversation_window!. Share the standby mutex
         # with that mutation so a notice is never written to a stale array

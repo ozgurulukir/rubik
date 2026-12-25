@@ -5,7 +5,7 @@ require "json"
 require_relative "deep_ops"
 
 module Rubik
-  module Orchestrator
+  module SubagentContract
     module GoalLedger
       # ΔΣ patch'i için immutable value object — RFC 6902 alt kümesi
       # (add/replace/remove; move/copy/test bilinçli dışarıda). Parse ASLA

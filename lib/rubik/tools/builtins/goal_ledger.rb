@@ -4,7 +4,7 @@ require "json"
 require_relative "../base"
 require_relative "../output"
 require_relative "../../coeffects"
-require_relative "../../orchestrator/goal_ledger"
+require_relative "../../subagent_contract/goal_ledger"
 
 module Rubik
   module Tools
@@ -22,7 +22,7 @@ module Rubik
       # anında Ledger::PRODUCTION_SCHEMA'dan türetilir — elle yazılan
       # enum/required kopyası YOKTUR; şema değişirse description da değişir.
       # Tükenme feedback'i de aynı sabiti paylaşır (schema_vocabulary).
-      GRAMMAR = Rubik::Orchestrator::GoalLedger::Ledger.schema_vocabulary
+      GRAMMAR = Rubik::SubagentContract::GoalLedger::Ledger.schema_vocabulary
 
       DECLARATION = Declaration.new(
         name: "update_goal_ledger", aliases: ["ledger"],

@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 module Rubik
-  module Orchestrator
+  module SubagentContract
     module GoalLedger
       # Σ ailesinin derin kopya/donma disiplininin TEK evi (aynı iki yordamın
       # ledger/validator/patch'teki beş el kopyası yerine bir sayfa): Hash

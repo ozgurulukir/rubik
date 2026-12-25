@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 module Rubik
-  module Orchestrator
+  module SubagentContract
     module GoalLedger
       # Deklaratif şema VO'ları — hepsi ctor sonunda dondurulur (Struct#freeze
       # shallow kaldığı için kontrol bize ait). MEKANİZMA bu dosyanın işidir;

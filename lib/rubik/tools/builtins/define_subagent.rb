@@ -2,7 +2,7 @@
 
 require_relative "../base"
 require_relative "../output"
-require_relative "../../orchestrator/subagent/profile_contract"
+require_relative "../../subagent_contract/profile_contract"
 require_relative "subagent"
 
 module Rubik
@@ -18,17 +18,17 @@ module Rubik
         params_schema: {
           type: "object",
           properties: {
-            name: { type: "string", maxLength: Rubik::Orchestrator::Subagent::ProfileContract::FIELD_LIMITS.fetch(:name),
+            name: { type: "string", maxLength: Rubik::SubagentContract::ProfileContract::FIELD_LIMITS.fetch(:name),
                     description: "Unique name for archetype" },
-            description: { type: "string", maxLength: Rubik::Orchestrator::Subagent::ProfileContract::FIELD_LIMITS.fetch(:description),
+            description: { type: "string", maxLength: Rubik::SubagentContract::ProfileContract::FIELD_LIMITS.fetch(:description),
                            description: "Human-readable description" },
-            system_prompt: { type: "string", maxLength: Rubik::Orchestrator::Subagent::ProfileContract::FIELD_LIMITS.fetch(:system_prompt),
+            system_prompt: { type: "string", maxLength: Rubik::SubagentContract::ProfileContract::FIELD_LIMITS.fetch(:system_prompt),
                              description: "Detailed system prompt" },
-            requires: { type: "array", maxItems: Rubik::Orchestrator::Subagent::ProfileContract::MAX_COEFFECTS,
-                        items: { type: "string", maxLength: Rubik::Orchestrator::Subagent::ProfileContract::MAX_COEFFECT_LENGTH },
+            requires: { type: "array", maxItems: Rubik::SubagentContract::ProfileContract::MAX_COEFFECTS,
+                        items: { type: "string", maxLength: Rubik::SubagentContract::ProfileContract::MAX_COEFFECT_LENGTH },
                         description: "Runtime coeffect keys required by this profile" },
-            grants: { type: "array", maxItems: Rubik::Orchestrator::Subagent::ProfileContract::MAX_GRANTS,
-                      items: { type: "string", enum: Rubik::Orchestrator::Subagent::ProfileContract::CAPABILITY_GRANTS },
+            grants: { type: "array", maxItems: Rubik::SubagentContract::ProfileContract::MAX_GRANTS,
+                      items: { type: "string", enum: Rubik::SubagentContract::ProfileContract::CAPABILITY_GRANTS },
                       description: "Optional capabilities: write and subagent_spawn (default: none)" },
             replace: { type: "boolean", description: "Explicitly allow replacing an existing dynamic archetype (default: false)" }
           },

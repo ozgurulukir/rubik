@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../../llm/tool_call_id"
-require_relative "../../orchestrator/subagent/admission_policy"
+require_relative "../../subagent_contract/admission_policy"
 
 module Rubik
   module REPL
@@ -63,7 +63,7 @@ module Rubik
           types = sup.type_registry.list
           ctx.out.puts "=== Available Subagent Archetypes (#{types.size}) ==="
           types.each do |t|
-            label = Rubik::Orchestrator::Subagent::AdmissionPolicy.capability_label(t)
+            label = Rubik::SubagentContract::AdmissionPolicy.capability_label(t)
             # Same capability vocabulary the prompt's tools= attribute uses.
             flag_str = t.enable_subagent_tools ? "#{label}, nesting" : label
             ctx.out.puts "  • #{t.name.ljust(12)} [#{flag_str}]: #{t.description}"

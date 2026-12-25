@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 module Rubik
-  module Orchestrator
+  module SubagentContract
     module GoalLedger
       # Per-(rev, item fingerprint) dedup memory for unknown verification
       # results (issue #749): an unprovable read reports once per rev, not on

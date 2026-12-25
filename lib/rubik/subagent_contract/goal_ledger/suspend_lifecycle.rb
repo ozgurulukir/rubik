@@ -5,7 +5,7 @@ require "json"
 require_relative "schema"
 
 module Rubik
-  module Orchestrator
+  module SubagentContract
     module GoalLedger
       # Askı yaşam döngüsü (issue #106): Σ'nın suspend/resume yarısı —
       # Ledger'a include edilir (instance-method mixin; Ledger'ın private

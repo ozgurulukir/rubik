@@ -2,8 +2,7 @@
 
 require "time"
 require "json"
-require_relative "../../config"
-require_relative "../../prompt/context_compactor"
+require_relative "../../config_reader"
 require_relative "../../uris"
 require_relative "deep_ops"
 require_relative "drift"
@@ -13,7 +12,7 @@ require_relative "unknown_memo"
 require_relative "xml_render"
 
 module Rubik
-  module Orchestrator
+  module SubagentContract
     module GoalLedger
       # !goal döngüsünün yapılandırılmış ΔΣ defteri (Σ) — SKILL.state
       # uyarlamasının durumlu yarısı. C kütüphanesi (Patch/Schema/Validator)

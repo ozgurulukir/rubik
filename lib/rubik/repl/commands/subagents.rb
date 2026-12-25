@@ -2,8 +2,8 @@
 
 require_relative "base"
 require_relative "subagents_render"
-require_relative "../../orchestrator/subagent/budget"
-require_relative "../../orchestrator/subagent/notices"
+require_relative "../../subagent_contract/budget"
+require_relative "../../subagent_contract/notices"
 
 module Rubik
   module REPL
@@ -72,7 +72,7 @@ module Rubik
           # Issue #985: Unicode-trim blank check (id payload untouched).
           return ctx.out.puts "Usage: !subagents extend <subagent_id> [additional_steps]" if Rubik::LLM::ToolCallId.trim_unicode_whitespace(id.to_s).to_s.empty?
 
-          steps = Rubik::Orchestrator::Subagent::Budget.normalize_grant(steps_arg)
+          steps = Rubik::SubagentContract::Budget.normalize_grant(steps_arg)
           inst = sup.get(id)
           if sup.extend_budget(id, steps)
             ceiling = inst.respond_to?(:max_total_steps) ? "/#{inst.max_total_steps}" : ""
@@ -125,7 +125,7 @@ module Rubik
 
         def self.handle_wait(ctx, sup, arg1, arg2)
           ids = nil
-          timeout = Rubik::Orchestrator::Subagent::Notices::DEFAULT_WAIT_TIMEOUT
+          timeout = Rubik::SubagentContract::Notices::DEFAULT_WAIT_TIMEOUT
           # Issue #985: digit tokens through ProviderKey.normalize before
           # the regex — a padded timeout is a timeout, not an id.
           normalized_arg1 = Rubik::LLM::ProviderKey.normalize(arg1)

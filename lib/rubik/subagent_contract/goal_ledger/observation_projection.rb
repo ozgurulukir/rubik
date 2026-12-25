@@ -1,12 +1,12 @@
 # frozen_string_literal: true
 
-require_relative "../../config"
+require_relative "../../config_reader"
 require_relative "../../llm/conversation_rows"
 require_relative "../../text/content_blocks"
 require_relative "../../llm/message_shapes"
 
 module Rubik
-  module Orchestrator
+  module SubagentContract
     module GoalLedger
       # Gözlem projeksiyonu (goal-ledger planı D): goal-loop observation'larının
       # Σ üzerinden erken yapısal projeksiyonu — compaction'ın TIER 0'ı.

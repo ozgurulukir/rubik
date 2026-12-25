@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 module Rubik
-  module Orchestrator
+  module SubagentContract
     module GoalLedger
       # Harness-owned annotations on model-supplied verify values (issue
       # #749). verify.last_check is the verifier's sticky-failed record: a

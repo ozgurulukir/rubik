@@ -4,8 +4,8 @@ require_relative "../test_helper"
 require_relative "../../lib/rubik/storage/layout"
 require_relative "../../lib/rubik/orchestrator/subagent/journal"
 require_relative "../../lib/rubik/orchestrator/subagent/result_archive"
-require_relative "../../lib/rubik/orchestrator/goal_ledger/ledger"
-require_relative "../../lib/rubik/orchestrator/goal_ledger/observation_projection"
+require_relative "../../lib/rubik/subagent_contract/goal_ledger/ledger"
+require_relative "../../lib/rubik/subagent_contract/goal_ledger/observation_projection"
 require_relative "../../lib/rubik/repl/pruner/service"
 
 class TestStorageLayoutConfig < Minitest::Test

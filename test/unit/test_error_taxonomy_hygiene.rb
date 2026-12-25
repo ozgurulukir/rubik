@@ -35,7 +35,7 @@ class TestErrorTaxonomyHygiene < Minitest::Test
     # (`tools/builtins/define_subagent.rb`, `repl/commands/subagents.rb`),
     # so retagging would strand those converters while widening nothing
     # the taxonomy needs.
-    "orchestrator/subagent/profile_contract.rb" => "class ProfileValidationError < ArgumentError"
+    "subagent_contract/profile_contract.rb" => "class ProfileValidationError < ArgumentError"
   }.freeze
 
   # Single-line `class X < <builtin exception>` definitions. Multi-line

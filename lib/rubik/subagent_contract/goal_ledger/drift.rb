@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 module Rubik
-  module Orchestrator
+  module SubagentContract
     module GoalLedger
       # Drift işleme (goal-ledger planı B): failed-doğrulamaların iç mutasyona
       # eşlenmesi (flip + last_check annotation), sessiz :ledger_drift

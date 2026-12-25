@@ -4,7 +4,7 @@ require "json"
 require_relative "verify_spec"
 
 module Rubik
-  module Orchestrator
+  module SubagentContract
     module GoalLedger
       # Tri-state FS doğrulaması (goal-ledger planı B). SAF değerlendirme:
       # ledger'ın Monitor'lu SNAPSHOT'ı üzerinde çalışır, tüm FS IO kilit

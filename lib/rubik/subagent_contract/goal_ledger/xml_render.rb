@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 module Rubik
-  module Orchestrator
+  module SubagentContract
     module GoalLedger
       # Σ XML render sayfası: rubik://goal/ledger read_file gövdesi.
       # Ledger'a include edilir — SAF render'dır (durum sahibi Ledger'da
