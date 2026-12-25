@@ -27,7 +27,7 @@ class TestTurnWindowBudget < Minitest::Test
     assert_equal "fresh answer", out.last[:content], "newest pair must always survive"
     refute_equal hist, out
     assert out.size >= 2, "at least one pair survives"
-    assert_operator Rubik::Prompt::TokenEstimator.estimate_history(out), :<=, 400 + 600,
+    assert_operator Rubik::LLM::TokenEstimator.estimate_history(out), :<=, 400 + 600,
                     "trimming must approach the ceiling (min-entries floor may hold it above)"
   end
 

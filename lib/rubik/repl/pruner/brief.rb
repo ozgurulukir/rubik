@@ -2,7 +2,7 @@
 
 require_relative "rules"
 require_relative "../../llm/message_shapes"
-require_relative "../../llm/content_blocks"
+require_relative "../../text/content_blocks"
 
 module Rubik
   module REPL
@@ -77,7 +77,7 @@ module Rubik
 
         def render_row(row)
           role = Rubik::LLM::ConversationRows.role_of(row)
-          content = Rubik::LLM::ContentBlocks.text_of(Rubik::LLM::ConversationRows.content_of(row))
+          content = Rubik::Text::ContentBlocks.text_of(Rubik::LLM::ConversationRows.content_of(row))
           case role
           when "tool", "tool_result"
             "[#{role} #{Rubik::LLM::ConversationRows.value_of(row, :tool_name)} " \

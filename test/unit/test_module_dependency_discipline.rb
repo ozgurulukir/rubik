@@ -10,9 +10,9 @@ require "open3"
 # eklenirse (Ruby'nin re-entrant require'ı NameError riskiyle yarım yüklü
 # sabit bırakır) suite bunu davranışsal semptomdan ÖNCE yakalar.
 #
-# Issue #1092: the Platform ↔ Storage::Layout require cycle is broken by
-# moving the dotted-key read seam to a neutral low-level home
-# (config/reader.rb). Two new guards cover ALL require_relative lines
+# Issue #1092 / #1188: the Platform ↔ Storage::Layout require cycle is broken by
+# moving the dotted-key read seam to a neutral core home
+# (config_reader.rb). Two new guards cover ALL require_relative lines
 # (including method-body requires) on a file-level graph, with a targeted
 # assertion for the platform/layout pair. Issue #1093 breaks the remaining
 # runtime/orchestrator/tools SCC via injected composition-root factories, so

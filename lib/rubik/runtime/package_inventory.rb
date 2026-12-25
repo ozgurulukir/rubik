@@ -5,7 +5,7 @@ require "digest"
 require_relative "../errors"
 
 module Rubik
-  module Plugin
+  module Runtime
     # Containment + inventory policy for directory plugin packages
     # (issue #144). A package is the set of regular files under its root,
     # each identified by a package-relative POSIX path and a SHA-256 of its

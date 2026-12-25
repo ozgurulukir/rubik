@@ -42,10 +42,10 @@ class TestBufferIsolation < Minitest::Test
       assert_empty matches, "rubik/buffer must not load #{fragment}, got: #{matches.inspect}"
     end
 
-    config_loaded = rubik_loaded.select { |f| f.include?("/lib/rubik/config") }
-    assert_equal 1, config_loaded.size, "Expected only config/reader.rb, got: #{config_loaded.inspect}"
-    assert config_loaded.first.end_with?("/lib/rubik/config/reader.rb"),
-           "Expected config/reader.rb, got: #{config_loaded.first}"
+    config_loaded = rubik_loaded.select { |f| f.include?("/lib/rubik/config/") || f.end_with?("/lib/rubik/config.rb") }
+    assert_empty config_loaded, "Expected zero config/ component files, got: #{config_loaded.inspect}"
+    assert(rubik_loaded.any? { |f| f.end_with?("/lib/rubik/config_reader.rb") },
+           "Expected core config_reader.rb to be loaded, got: #{rubik_loaded.inspect}")
   end
 
   def test_headless_manager_uses_path_policy_and_preserves_critical_write_parity

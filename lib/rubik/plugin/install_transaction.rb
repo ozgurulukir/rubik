@@ -3,7 +3,7 @@
 require "fileutils"
 require "securerandom"
 require_relative "../platform"
-require_relative "package_inventory"
+require_relative "../runtime/package_inventory"
 
 module Rubik
   module Plugin
@@ -26,7 +26,7 @@ module Rubik
         staged = "#{dest}.tmp.#{::Process.pid}.#{SecureRandom.hex(8)}"
         begin
           FileUtils.cp(source, staged)
-          store.manifest_store.record_hash(dir, name, PackageInventory.file_hash(staged), scope: scope)
+          store.manifest_store.record_hash(dir, name, Rubik::Runtime::PackageInventory.file_hash(staged), scope: scope)
           FileUtils.mv(staged, dest)
         rescue StandardError
           FileUtils.rm_f(staged)

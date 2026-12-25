@@ -3,7 +3,7 @@
 require_relative "fiber"
 require_relative "../coeffects"
 require_relative "../composition_wiring"
-require_relative "../config/reader"
+require_relative "../config_reader"
 require_relative "service_registration"
 
 module Rubik

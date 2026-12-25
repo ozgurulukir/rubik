@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require_relative "../config/reader"
+require_relative "../config_reader"
 require_relative "../events"
 require_relative "../log"
 require_relative "../platform"

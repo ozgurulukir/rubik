@@ -3,7 +3,7 @@
 require "digest"
 require "monitor"
 require_relative "boot_lifecycle"
-require_relative "../config/reader"
+require_relative "../config_reader"
 require_relative "boot_run"
 require_relative "client"
 require_relative "proxy_tool"

@@ -2,7 +2,7 @@
 
 require_relative "context_compactor"
 require_relative "../llm/conversation_rows"
-require_relative "../llm/content_blocks"
+require_relative "../text/content_blocks"
 require_relative "../text/truncator"
 
 module Rubik
@@ -72,7 +72,7 @@ module Rubik
           # runs when the structural tier could not meet the budget. Size is
           # measured like TokenEstimator does so a large non-text payload is
           # still reduced (to its text projection) instead of passing through.
-          content = Rubik::LLM::ContentBlocks.text_of(msg[content_key])
+          content = Rubik::Text::ContentBlocks.text_of(msg[content_key])
           size = Rubik::Prompt::ContextCompactor.content_size(msg[content_key])
 
           if ["tool", "tool_result"].include?(role)

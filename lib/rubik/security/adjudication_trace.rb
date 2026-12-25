@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require "shellwords"
-require_relative "../config/reader"
+require_relative "../config_reader"
 require_relative "allowlist"
 require_relative "approval_broker"
 require_relative "classifier"

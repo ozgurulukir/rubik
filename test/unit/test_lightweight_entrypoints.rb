@@ -8,14 +8,14 @@ require "rbconfig"
 class TestLightweightEntrypoints < Minitest::Test
   LIB_DIR = File.expand_path("../../lib", __dir__)
 
-  AST_ALLOWED_COMPONENTS = ["ast", "platform", "config", "core"].freeze
+  AST_ALLOWED_COMPONENTS = ["ast", "platform", "core"].freeze
   AST_FORBIDDEN_COMPONENTS = [
     "security", "tools", "repl", "orchestrator", "runtime",
     "lsp", "plugin", "buffer", "llm", "prompt"
   ].freeze
   AST_MAX_FILES = 45
 
-  SECURITY_ALLOWED_COMPONENTS = ["security", "ast", "platform", "config", "core"].freeze
+  SECURITY_ALLOWED_COMPONENTS = ["security", "ast", "platform", "core"].freeze
   SECURITY_FORBIDDEN_COMPONENTS = [
     "storage", "buffer", "tools", "repl", "orchestrator",
     "llm", "prompt", "runtime", "lsp", "plugin", "ui"
@@ -62,6 +62,14 @@ class TestLightweightEntrypoints < Minitest::Test
 
     assert_empty tools_files,
                  "rubik/storage must not load any lib/rubik/tools/* files: #{tools_files.inspect}"
+  end
+
+  def test_storage_entrypoint_loads_no_llm_files
+    loaded = loaded_rubik_files("rubik/storage")
+    llm_files = loaded.select { |path| component_for(path) == "llm" }
+
+    assert_empty llm_files,
+                 "rubik/storage must not load any lib/rubik/llm/* files: #{llm_files.inspect}"
   end
 
   private

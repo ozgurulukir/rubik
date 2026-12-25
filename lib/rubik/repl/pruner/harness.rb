@@ -3,7 +3,7 @@
 require "monitor"
 require_relative "../../concurrency"
 require_relative "../../events"
-require_relative "../../config/reader"
+require_relative "../../config_reader"
 
 module Rubik
   module REPL

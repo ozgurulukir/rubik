@@ -3,7 +3,7 @@
 require_relative "../log"
 
 module Rubik
-  module LLM
+  module Text
     # Internal content-block dialect (issue #889): message content is a
     # String or an Array of typed block hashes with string keys:
     #   {"type" => "text",     "text" => String}

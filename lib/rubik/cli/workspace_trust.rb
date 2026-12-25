@@ -2,12 +2,12 @@
 
 require "fileutils"
 require "tty-prompt"
-require_relative "../security/workspace_trust_store"
+require_relative "../config/workspace_trust_store"
 
 module Rubik
   module CLI
     class WorkspaceTrust
-      TRUSTED_WORKSPACES_KEY = Rubik::Security::WorkspaceTrustStore::TRUSTED_WORKSPACES_KEY
+      TRUSTED_WORKSPACES_KEY = Rubik::Config::WorkspaceTrustStore::TRUSTED_WORKSPACES_KEY
       TRUST_OPTION = "Trust and continue"
       EXIT_OPTION = "Exit"
 
@@ -49,15 +49,15 @@ module Rubik
           false
         end
 
-        # Read side lives in Rubik::Security::WorkspaceTrustStore (issue #772):
+        # Read side lives in Rubik::Config::WorkspaceTrustStore (issue #772):
         # core code must be able to answer "is this workspace trusted?" without
         # loading this interactive CLI module, and the two must not drift.
-        def trusted?(workspace, store_path: Rubik::Security::WorkspaceTrustStore.default_store_path)
-          Rubik::Security::WorkspaceTrustStore.trusted?(workspace, store_path: store_path)
+        def trusted?(workspace, store_path: Rubik::Config::WorkspaceTrustStore.default_store_path)
+          Rubik::Config::WorkspaceTrustStore.trusted?(workspace, store_path: store_path)
         end
 
         # Issue #807: the write itself is delegated to
-        # Rubik::Security::WorkspaceTrustStore.add_trusted_workspace, which
+        # Rubik::Config::WorkspaceTrustStore.add_trusted_workspace, which
         # merges the path and lands the document through
         # Platform.atomic_write — YAML::Store's in-place truncating save left
         # a crash window that tore the store and silently reset trust. The
@@ -68,7 +68,7 @@ module Rubik
           FileUtils.mkdir_p(File.dirname(store_path), mode: 0o700)
           workspace_path = File.realpath(workspace)
           ensure_owner_only_store!(store_path)
-          Rubik::Security::WorkspaceTrustStore.add_trusted_workspace(workspace_path, store_path: store_path)
+          Rubik::Config::WorkspaceTrustStore.add_trusted_workspace(workspace_path, store_path: store_path)
           File.chmod(0o600, store_path)
         end
 
@@ -87,7 +87,7 @@ module Rubik
         end
 
         def default_store_path
-          Rubik::Security::WorkspaceTrustStore.default_store_path
+          Rubik::Config::WorkspaceTrustStore.default_store_path
         end
       end
     end

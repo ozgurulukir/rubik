@@ -109,8 +109,8 @@ class TestModuleHygiene < Minitest::Test
     # Issue #144 extractions: the package inventory/containment policy and
     # the requires: DAG check are pure pages; the caps keep the storage and
     # manager coordinators from re-absorbing their logic.
-    assert line_count("plugin/package_inventory.rb") < 110,
-           "plugin/package_inventory.rb must stay the pure package policy under 110 lines"
+    assert line_count("runtime/package_inventory.rb") < 110,
+           "runtime/package_inventory.rb must stay the pure package policy under 110 lines"
     assert line_count("plugin/requires_dag.rb") < 70,
            "plugin/requires_dag.rb must stay a pure DAG check under 70 lines"
   end

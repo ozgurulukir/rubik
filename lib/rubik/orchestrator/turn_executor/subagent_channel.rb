@@ -3,7 +3,7 @@
 require_relative "../tool_call_id"
 require_relative "../tool_history"
 require_relative "../continuation_manager"
-require_relative "../../llm/content_blocks"
+require_relative "../../text/content_blocks"
 
 module Rubik
   module Orchestrator
@@ -35,7 +35,7 @@ module Rubik
 
         def limits
           reserved = if @inst.respond_to?(:tool_registry) && @inst.tool_registry&.schemas
-                       Rubik::Prompt::TokenEstimator.estimate_tool_schemas(@inst.tool_registry.schemas)
+                       Rubik::LLM::TokenEstimator.estimate_tool_schemas(@inst.tool_registry.schemas)
                      else
                        0
                      end
@@ -189,11 +189,11 @@ module Rubik
           row = @inst.history.reverse_each.find do |m|
             next false unless m.is_a?(Hash) && (m[:role] || m["role"]) == "assistant"
 
-            !Rubik::LLM::ContentBlocks.text_of(m[:content] || m["content"]).strip.empty?
+            !Rubik::Text::ContentBlocks.text_of(m[:content] || m["content"]).strip.empty?
           end
           return nil unless row
 
-          Rubik::LLM::ContentBlocks.text_of(row[:content] || row["content"]).strip
+          Rubik::Text::ContentBlocks.text_of(row[:content] || row["content"]).strip
         end
 
         def continue_truncated(action)

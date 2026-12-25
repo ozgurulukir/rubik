@@ -8,7 +8,7 @@ require_relative "../../security/redactor"
 require_relative "../../storage/layout"
 require_relative "../../text/truncator"
 require_relative "../../llm/message_shapes"
-require_relative "../../llm/content_blocks"
+require_relative "../../text/content_blocks"
 
 module Rubik
   module Orchestrator
@@ -107,7 +107,7 @@ module Rubik
 
         def self.system_prompt_stub(entry)
           content = entry[:content] || entry["content"]
-          digest = Digest::SHA256.hexdigest(Rubik::LLM::ContentBlocks.text_of(content))
+          digest = Digest::SHA256.hexdigest(Rubik::Text::ContentBlocks.text_of(content))
           "[assembled system prompt omitted] prompt_sha256=#{digest[0, 16]}"
         end
 
@@ -144,7 +144,7 @@ module Rubik
 
         def self.format_entry(entry)
           role = entry[:role] || entry["role"]
-          content = Rubik::LLM::ContentBlocks.text_of(entry[:content] || entry["content"])
+          content = Rubik::Text::ContentBlocks.text_of(entry[:content] || entry["content"])
           case role
           when "system" then "[SYSTEM PROMPT]\n#{content}\n---"
           when "user" then "[USER PROMPT]\n#{content}\n---"

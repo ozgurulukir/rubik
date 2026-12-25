@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require_relative "../config/reader"
+require_relative "../config_reader"
 require_relative "../log"
 
 module Rubik

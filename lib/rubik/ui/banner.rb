@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../platform"
-require_relative "../config/reader"
+require_relative "../config_reader"
 
 module Rubik
   module UI

@@ -236,7 +236,7 @@ class TestAdapterCustomCmdValidation < Minitest::Test
     passing_probe = Object.new
     passing_probe.define_singleton_method(:verify) { |*| [true, nil] }
     result = nil
-    Rubik::Runtime::RepairProbe.stub :new, passing_probe do
+    Rubik::LSP::RepairProbe.stub :new, passing_probe do
       result = @tool.execute(
         "target" => target,
         "language_or_type" => "ruby",

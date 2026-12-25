@@ -77,7 +77,7 @@ class TestErrorTaxonomyHygiene < Minitest::Test
     Rubik::Security::BlockedWriteError,
     Rubik::Runtime::CoeffectMissingError,
     Rubik::Runtime::ContextDisposedError,
-    Rubik::Plugin::PackageInventory::Violation,
+    Rubik::Runtime::PackageInventory::Violation,
     Rubik::LLM::ClientError,
     Rubik::Skills::Frontmatter::Error,
     Rubik::Concurrency::Error

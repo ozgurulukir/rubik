@@ -15,7 +15,7 @@ module Rubik
     # Anchors the generated structure in order while tolerating the topic-list
     # content between the header and the depth hint:
     #   <open>\nRecorded topics (N [of M]):\n<topic lines>\n<depth hint>\n<close>
-    # Block-array content joins with "\n" (LLM::ContentBlocks.text_of), which
+    # Block-array content joins with "\n" (Text::ContentBlocks.text_of), which
     # can add an extra newline at a block boundary — hence \n+ between markers.
     # A row missing any structural marker (esp. the depth hint) or with markers
     # out of order is not generated. Markers are text and stay forgeable, so

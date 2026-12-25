@@ -1,7 +1,8 @@
 # frozen_string_literal: true
 
-# Neutral low-level dotted-key read seam: no dependencies on storage or
-# platform, so both layers can consume it without a require cycle.
+# Core low-level dotted-key read seam (not part of the config component):
+# no dependencies on storage, platform, or security, so every layer can
+# consume it without creating a require cycle or a component edge.
 module Rubik
   class Config
     # The read seam for dotted configuration keys. Config values arrive in

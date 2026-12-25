@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require "monitor"
-require_relative "../../config/reader"
+require_relative "../../config_reader"
 require_relative "transcript_formatter"
 require_relative "start_gate"
 require_relative "storage_id"

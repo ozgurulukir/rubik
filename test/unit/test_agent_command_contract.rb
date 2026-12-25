@@ -146,7 +146,7 @@ class TestAgentCommandContract < Minitest::Test
 
   def test_agent_commands_section_token_budget
     xml = Rubik::Prompt::ContextBuilder.build_commands_xml(@shell)
-    tokens = Rubik::Prompt::TokenEstimator.estimate_text(xml)
+    tokens = Rubik::LLM::TokenEstimator.estimate_text(xml)
     assert tokens.positive?, "agent commands XML must be generated"
     assert_operator tokens, :<=, 250, "agent commands section must stay within the Plan 53 D-7 budget, got #{tokens} tokens"
   end

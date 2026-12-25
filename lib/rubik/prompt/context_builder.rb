@@ -7,7 +7,7 @@ require_relative "../context/repo_context_reader"
 # this module is the assembler: structure + service data only.
 require_relative "doctrine"
 require_relative "services"
-require_relative "../tools/builtins/lsp"
+require_relative "../text/lsp_severity"
 require_relative "../buffer/path_validator"
 # Sanctioned prompt→orchestrator reverse edge (see
 # TestArchitecturalBoundaries::SANCTIONED_PROMPT_LEAVES): WorkspaceMode is a
@@ -303,7 +303,7 @@ module Rubik
 
             # Missing severity is an error (matching Diagnostics::Collector),
             # not a hint; malformed payloads must not abort prompt building.
-            sev = d["severity"].nil? ? "error" : Rubik::Tools::LSPSeverity.label(d["severity"])
+            sev = d["severity"].nil? ? "error" : Rubik::Text::LSPSeverity.label(d["severity"])
             total_errors += 1 if sev == "error"
             range = d["range"].is_a?(Hash) ? d["range"] : {}
             start = range["start"].is_a?(Hash) ? range["start"] : {}

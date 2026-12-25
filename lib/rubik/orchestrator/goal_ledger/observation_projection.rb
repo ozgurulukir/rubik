@@ -2,7 +2,7 @@
 
 require_relative "../../config"
 require_relative "../../llm/conversation_rows"
-require_relative "../../llm/content_blocks"
+require_relative "../../text/content_blocks"
 require_relative "../../llm/message_shapes"
 
 module Rubik
@@ -72,7 +72,7 @@ module Rubik
 
         # -> {count:, rev:, reclaimed_tokens:} (rows KOPYASI üzerinde çalışır)
         def apply!(rows)
-          before = Prompt::TokenEstimator.estimate_history(rows)
+          before = Rubik::LLM::TokenEstimator.estimate_history(rows)
           units = Prompt::ContextCompactor.group_atomic_units(rows)
           anchor_idx = anchor_unit_index(units)
           # Her apply! turunda TEK kez hesaplanır (O(n)): eskiden banked?
@@ -91,7 +91,7 @@ module Rubik
           end
           return { count: 0, rev: rev_now, reclaimed_tokens: 0 } if count.zero?
 
-          reclaimed = before - Prompt::TokenEstimator.estimate_history(rows)
+          reclaimed = before - Rubik::LLM::TokenEstimator.estimate_history(rows)
           observe(count, rev_now, reclaimed)
           { count: count, rev: rev_now, reclaimed_tokens: reclaimed }
         end
@@ -148,7 +148,7 @@ module Rubik
           return false if row[:status].to_s == "error" || row["status"].to_s == "error"
 
           key = Rubik::LLM::ConversationRows.content_key_of(row)
-          content = Rubik::LLM::ContentBlocks.text_of(row[key])
+          content = Rubik::Text::ContentBlocks.text_of(row[key])
           return false if content.start_with?("<absorbed_into_ledger")
 
           row[key] = %(<absorbed_into_ledger rev="#{rev_now}" tool="#{Rubik::Platform.xml_escape(name.to_s)}" />)
@@ -165,7 +165,7 @@ module Rubik
           return false if Rubik::LLM::MessageShapes.history_tool_calls(tcs).empty?
 
           key = Rubik::LLM::ConversationRows.content_key_of(row)
-          content = Rubik::LLM::ContentBlocks.text_of(row[key])
+          content = Rubik::Text::ContentBlocks.text_of(row[key])
           return false if content.include?("<user_task>") || content.include?("<goal_ledger>")
 
           modified = false

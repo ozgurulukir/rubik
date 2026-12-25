@@ -137,7 +137,7 @@ class TestLSPManagerAndDiagnostics < Minitest::Test
   # Issue #546: one shared severity mapper drives both the tool output and
   # the prompt builder; Information/Hint must not be reported as WARN.
   def test_shared_lsp_severity_mapper
-    m = Rubik::Tools::LSPSeverity
+    m = Rubik::Text::LSPSeverity
     assert_equal "error", m.label(1)
     assert_equal "warning", m.label(2)
     assert_equal "info", m.label(3)

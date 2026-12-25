@@ -5,7 +5,7 @@ require_relative "driver"
 require_relative "driver/process"
 require_relative "../security/errors"
 require_relative "../platform"
-require_relative "../config/reader"
+require_relative "../config_reader"
 
 module Rubik
   module Sandbox

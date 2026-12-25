@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "base"
-require_relative "../../config/reader"
+require_relative "../../config_reader"
 require_relative "../../buffer/apply_contract"
 
 module Rubik

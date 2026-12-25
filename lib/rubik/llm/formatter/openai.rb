@@ -49,7 +49,7 @@ module Rubik
               }
             end
             msg = { "role" => "assistant", "tool_calls" => formatted_tcs }
-            msg["content"] = ContentBlocks.translate(content, :openai) unless ContentBlocks.empty?(content)
+            msg["content"] = Text::ContentBlocks.translate(content, :openai) unless Text::ContentBlocks.empty?(content)
             formatted << msg
           elsif role == "tool"
             if tool_native
@@ -60,16 +60,16 @@ module Rubik
                 "tool_call_id" => call_id,
                 # OpenAI tool messages accept text only — image/file parts
                 # would be invalid there, so project to plain text.
-                "content" => ContentBlocks.text_of(content)
+                "content" => Text::ContentBlocks.text_of(content)
               }
             else
               # Tool-native olmayan modeller için prefix'li user mesajı (Plan 85 D-5)
               tool_name = (m[:tool_name] || m["tool_name"]).to_s
               label = tool_name.empty? ? "Tool" : tool_name
-              formatted << { "role" => "user", "content" => "[Tool result: #{label}]\n#{ContentBlocks.text_of(content)}" }
+              formatted << { "role" => "user", "content" => "[Tool result: #{label}]\n#{Text::ContentBlocks.text_of(content)}" }
             end
           elsif role == "system"
-            sys_text = ContentBlocks.text_of(content)
+            sys_text = Text::ContentBlocks.text_of(content)
             # Leading system placement follows the first *emitted* row, not
             # the raw history index: a skipped junk row before it must not
             # demote the opening system message to a mid-conversation notice.
@@ -87,7 +87,7 @@ module Rubik
 
             formatted << {
               "role" => role,
-              "content" => ContentBlocks.translate(content, :openai)
+              "content" => Text::ContentBlocks.translate(content, :openai)
             }
           end
         end
@@ -168,7 +168,7 @@ module Rubik
 
         choice = choices[0].is_a?(Hash) ? choices[0] : {}
         delta = choice["delta"].is_a?(Hash) ? choice["delta"] : {}
-        raw_text = ContentBlocks.text_of(delta["content"])
+        raw_text = Text::ContentBlocks.text_of(delta["content"])
         text = raw_text.empty? ? nil : raw_text
 
         reasoning = delta["reasoning_content"] || delta["reasoning"] || delta["thought"]

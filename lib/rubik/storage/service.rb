@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../coeffects"
-require_relative "../config/reader"
+require_relative "../config_reader"
 require_relative "layout"
 require_relative "store"
 require_relative "legacy_migration"

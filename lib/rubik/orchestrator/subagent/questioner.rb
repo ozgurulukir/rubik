@@ -2,7 +2,7 @@
 
 require "securerandom"
 
-require_relative "../../config/reader"
+require_relative "../../config_reader"
 
 module Rubik
   module Orchestrator

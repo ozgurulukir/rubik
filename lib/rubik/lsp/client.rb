@@ -2,7 +2,7 @@
 
 require "json"
 require "uri"
-require_relative "server_command"
+require_relative "../runtime/server_command"
 require_relative "transport"
 require_relative "document_store"
 require_relative "../platform"
@@ -66,7 +66,7 @@ module Rubik
         @server_cmd = cmd
         @command_error = nil
         begin
-          @server_argv = ServerCommand.argv(cmd)
+          @server_argv = Rubik::Runtime::ServerCommand.argv(cmd)
         rescue ArgumentError => e
           # A config typo must become a diagnosis in the provisioner, not an
           # ArgumentError escaping hover/ensure_healthy! (issue #697).

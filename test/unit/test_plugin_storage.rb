@@ -44,7 +44,7 @@ class TestPluginStorage < Minitest::Test
 
   def test_secure_compare_and_timing_safety
     # Issue #313: constant-time hash comparison
-    inv = Rubik::Plugin::PackageInventory
+    inv = Rubik::Runtime::PackageInventory
     assert inv.secure_compare("abc", "abc")
     refute inv.secure_compare("abc", "abd")
     refute inv.secure_compare("abc", "abcd")

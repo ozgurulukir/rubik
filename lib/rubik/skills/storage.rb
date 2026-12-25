@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../platform"
-require_relative "../security/workspace_trust_store"
+require_relative "../config/workspace_trust_store"
 require_relative "frontmatter"
 require_relative "skill"
 require_relative "validator"
@@ -47,7 +47,7 @@ module Rubik
           root = target[:root]
           next unless root && (File.exist?(root) || File.symlink?(root))
 
-          if target[:scope] == SCOPE_PROJECT && !Rubik::Security::WorkspaceTrustStore.trusted?(@root_dir)
+          if target[:scope] == SCOPE_PROJECT && !Rubik::Config::WorkspaceTrustStore.trusted?(@root_dir)
             issues << ValidationIssue.new(path: root, field: :trust, message: "skipped project skills: workspace is not trusted", level: :warning)
             next
           end

@@ -1,8 +1,8 @@
 # frozen_string_literal: true
 
 require_relative "client"
-require_relative "server_command"
-require_relative "../config/reader"
+require_relative "../runtime/server_command"
+require_relative "../config_reader"
 require_relative "../runtime/discovery"
 require_relative "../runtime/diagnostic_engine"
 
@@ -31,7 +31,7 @@ module Rubik
 
         if client.respond_to?(:command_error) && client.command_error
           failure = Runtime::DiagnosticEngine.diagnose(
-            cmd: ServerCommand.display(client.server_cmd),
+            cmd: Rubik::Runtime::ServerCommand.display(client.server_cmd),
             exit_code: 127,
             stderr: "Invalid LSP server command: #{client.command_error}"
           )
@@ -47,9 +47,9 @@ module Rubik
         return { client: client, diagnosis: nil } if client.available?
 
         failure = Runtime::DiagnosticEngine.diagnose(
-          cmd: ServerCommand.display(client.server_cmd),
+          cmd: Rubik::Runtime::ServerCommand.display(client.server_cmd),
           exit_code: 127,
-          stderr: "Server binary '#{ServerCommand.display(client.server_cmd)}' not found in PATH"
+          stderr: "Server binary '#{Rubik::Runtime::ServerCommand.display(client.server_cmd)}' not found in PATH"
         )
         { client: client, diagnosis: failure }
       end

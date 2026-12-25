@@ -4,7 +4,7 @@ require "shellwords"
 require_relative "../platform"
 
 module Rubik
-  module LSP
+  module Runtime
     # Converts configured LSP commands to argv without invoking a shell.
     # Structured commands are portable; legacy strings use the native
     # platform's command-line quoting rules.

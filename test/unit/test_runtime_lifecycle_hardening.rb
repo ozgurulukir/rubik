@@ -51,7 +51,7 @@ class TestRuntimeLifecycleHardening < Minitest::Test
 
   def test_probe_dispose_after_reaping_does_not_signal_process_group
     ctx = Rubik::Runtime::Context.new
-    probe = Rubik::Runtime::RepairProbe.new(root_dir: @temp_dir)
+    probe = Rubik::LSP::RepairProbe.new(root_dir: @temp_dir)
     signals = []
 
     kill_stub = lambda do |signal, pid|

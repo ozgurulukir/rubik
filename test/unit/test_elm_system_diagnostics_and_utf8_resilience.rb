@@ -17,7 +17,7 @@ require_relative "../../lib/rubik/ui/theme"
 require_relative "../../lib/rubik/ui/step_formatter"
 require_relative "../../lib/rubik/llm/client"
 require_relative "../../lib/rubik/llm/formatter"
-require_relative "../../lib/rubik/prompt/token_estimator"
+require_relative "../../lib/rubik/llm/token_estimator"
 require_relative "../../lib/rubik/prompt/context_builder"
 
 class TestElmSystemDiagnosticsAndUtf8Resilience < Minitest::Test
@@ -144,11 +144,11 @@ class TestElmSystemDiagnosticsAndUtf8Resilience < Minitest::Test
   def test_token_estimator_and_context_builder_resilience
     malformed = "\xFF\xFE\xAA".dup.force_encoding("ASCII-8BIT")
     msg = { role: "user", content: malformed, tool_calls: [{ "args" => malformed }] }
-    tokens = Rubik::Prompt::TokenEstimator.estimate_message(msg)
+    tokens = Rubik::LLM::TokenEstimator.estimate_message(msg)
     assert tokens >= 4
 
     schemas = [{ name: "my_tool", description: malformed }]
-    schema_tokens = Rubik::Prompt::TokenEstimator.estimate_tool_schemas(schemas)
+    schema_tokens = Rubik::LLM::TokenEstimator.estimate_tool_schemas(schemas)
     assert schema_tokens >= 0
 
     prompt = Rubik::Prompt::ContextBuilder.build_system_prompt(

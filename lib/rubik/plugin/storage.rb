@@ -8,9 +8,9 @@ require "time"
 require_relative "../platform"
 require_relative "../log"
 require_relative "../runtime/manifest_store"
-require_relative "../security/workspace_trust_store"
+require_relative "../config/workspace_trust_store"
 require_relative "install_transaction"
-require_relative "package_inventory"
+require_relative "../runtime/package_inventory"
 
 module Rubik
   module Plugin
@@ -47,10 +47,10 @@ module Rubik
 
       def record_hash(path, scope: :project)
         dir = scope.to_sym == :global ? global_plugins_dir : project_plugins_dir
-        manifest_store.record_hash(dir, File.basename(path), PackageInventory.file_hash(path), scope: scope)
+        manifest_store.record_hash(dir, File.basename(path), Rubik::Runtime::PackageInventory.file_hash(path), scope: scope)
       end
 
-      def project_plugins_trusted? = Rubik::Security::WorkspaceTrustStore.trusted?(@root_dir)
+      def project_plugins_trusted? = Rubik::Config::WorkspaceTrustStore.trusted?(@root_dir)
 
       def verify_integrity(path, scope: :project, content: nil)
         if scope.to_sym == :project && !project_plugins_trusted?
@@ -69,7 +69,7 @@ module Rubik
         manifest = load_manifest(dir)
 
         current_content = content || (File.exist?(path) ? File.binread(path) : "")
-        current_hash = PackageInventory.content_hash(current_content)
+        current_hash = Rubik::Runtime::PackageInventory.content_hash(current_content)
 
         case manifest_store.verify_entry(manifest, basename, current_hash)
         when :verified
@@ -90,7 +90,7 @@ module Rubik
         target_dir = scope.to_sym == :global ? global_plugins_dir : project_plugins_dir
         # Inventory the staged package before taking the manifest lock: hashing
         # every file can be slow and must not serialise unrelated installs.
-        files = PackageInventory.inventory(plugin_dir)
+        files = Rubik::Runtime::PackageInventory.inventory(plugin_dir)
         # Fail-closed on a corrupt manifest (issue #596, cf. record_hash).
         manifest_store.with_manifest_lock(target_dir) do
           manifest_store.refuse_corrupt_manifest!(target_dir, :record, name.to_s)
@@ -151,7 +151,7 @@ module Rubik
 
           dest_path = File.join(target_dir, plugin_name)
 
-          if (violation = PackageInventory.violation(source_path))
+          if (violation = Rubik::Runtime::PackageInventory.violation(source_path))
             return { ok: false, error: "Plugin package rejected: #{violation}" }
           end
 
@@ -272,14 +272,14 @@ module Rubik
 
         current = nil
         begin
-          current = PackageInventory.inventory(package_dir)
-        rescue PackageInventory::Violation => e
+          current = Rubik::Runtime::PackageInventory.inventory(package_dir)
+        rescue Rubik::Runtime::PackageInventory::Violation => e
           Rubik::Log.warn(:plugin, "[SECURITY] Integrity check failed for plugin package '#{name}': #{e.message}. " \
                                    "Re-add it with '!plugin add' or set RUBIK_TRUST_OVERLAYS=1 to trust it.")
           return :rejected
         end
 
-        drift = PackageInventory.drift(entry["files"], current)
+        drift = Rubik::Runtime::PackageInventory.drift(entry["files"], current)
         return :verified if drift.empty?
 
         Rubik::Log.warn(:plugin, "[SECURITY] Integrity check failed for plugin package '#{name}': #{drift}. " \

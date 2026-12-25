@@ -6,7 +6,7 @@ require_relative "formatter"
 require_relative "message_shapes"
 require_relative "profiles"
 require_relative "provider_key"
-require_relative "content_blocks"
+require_relative "../text/content_blocks"
 require "json"
 
 module Rubik

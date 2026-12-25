@@ -155,7 +155,7 @@ class TestLSPIssue697Hardening < Minitest::Test
   end
 
   def test_empty_string_command_argument_has_accurate_error_message
-    error = assert_raises(ArgumentError) { Rubik::LSP::ServerCommand.argv(["ruby", ""]) }
+    error = assert_raises(ArgumentError) { Rubik::Runtime::ServerCommand.argv(["ruby", ""]) }
     assert_match(/empty strings/, error.message)
     refute_match(/cannot be nil/, error.message)
   end

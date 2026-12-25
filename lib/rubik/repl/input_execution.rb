@@ -5,9 +5,9 @@ require_relative "../log"
 require_relative "../coeffects"
 require_relative "../llm/provider_key"
 require_relative "../text/fuzzy_matcher"
-require_relative "../tools/full_text_pointer"
+require_relative "../text/full_text_pointer"
 require_relative "tee_io"
-require_relative "../config/reader"
+require_relative "../config_reader"
 require_relative "turn_cancellation"
 require_relative "turn_error_handler"
 require_relative "turn_resume"
@@ -122,7 +122,7 @@ module Rubik
               # Coeffects.get is nil-safe: an unwired context yields nil and the
               # pointer seam stays a no-op (byte-identical output).
               store = Rubik::Coeffects.get(store_ctx, Rubik::Coeffects::STORAGE_STORE)
-              pointer = Rubik::Tools::FullTextPointer.attach(
+              pointer = Rubik::Text::FullTextPointer.attach(
                 store: store, full_text: output_text, trunc: trunc, title: "bang command output: #{parsed.command_name}"
               )
               @conversation_history << { role: "user", content: clean_raw.delete_prefix("!") } # bangs stay out of LLM history; recorder keeps the literal

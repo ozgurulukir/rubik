@@ -2,8 +2,8 @@
 
 require "shellwords"
 require_relative "../platform"
-require_relative "../lsp/server_command"
-require_relative "../config/reader"
+require_relative "server_command"
+require_relative "../config_reader"
 
 module Rubik
   module Runtime
@@ -187,7 +187,7 @@ module Rubik
         end
 
         def binary_available?(cmd, root_dir: nil)
-          argv = Rubik::LSP::ServerCommand.argv(cmd)
+          argv = Rubik::Runtime::ServerCommand.argv(cmd)
           return false if argv.empty?
 
           bin = argv.first
@@ -207,7 +207,7 @@ module Rubik
           effective_root = root_dir || dir || Dir.pwd
           lang_key = lang.to_s.downcase
           candidates = []
-          candidates << custom_cmd if custom_cmd && !Rubik::LSP::ServerCommand.argv(custom_cmd).empty?
+          candidates << custom_cmd if custom_cmd && !Rubik::Runtime::ServerCommand.argv(custom_cmd).empty?
           candidates.concat(lsp_candidates(lang_key))
           candidates.uniq!
 

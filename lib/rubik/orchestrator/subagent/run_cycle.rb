@@ -2,7 +2,7 @@
 
 require_relative "transcript_formatter"
 require_relative "narration"
-require_relative "../../config/reader"
+require_relative "../../config_reader"
 
 module Rubik
   module Orchestrator

@@ -3,7 +3,7 @@
 require_relative "../events"
 require_relative "../log"
 require_relative "../platform"
-require_relative "../config/reader"
+require_relative "../config_reader"
 require_relative "../ui/capability"
 require_relative "../connect"
 require_relative "../orchestrator/subagent/notices"

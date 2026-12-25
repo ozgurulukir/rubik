@@ -3,7 +3,7 @@
 require_relative "prompt_grace"
 require_relative "../log"
 require_relative "../llm/provider_key"
-require_relative "../config/reader"
+require_relative "../config_reader"
 
 module Rubik
   module REPL

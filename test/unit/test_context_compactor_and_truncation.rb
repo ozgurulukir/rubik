@@ -16,12 +16,12 @@ class TestContextCompactorAndTruncation < Minitest::Test
   # 1. TokenEstimator Tests
   # ---------------------------------------------------------------------------
   def test_token_estimator_text
-    assert_equal 0, Rubik::Prompt::TokenEstimator.estimate_text(nil)
-    assert_equal 0, Rubik::Prompt::TokenEstimator.estimate_text("")
+    assert_equal 0, Rubik::LLM::TokenEstimator.estimate_text(nil)
+    assert_equal 0, Rubik::LLM::TokenEstimator.estimate_text("")
 
     text = "Hello world! This is a test." # 28 chars
     expected = (28 / 3.8).ceil
-    assert_equal expected, Rubik::Prompt::TokenEstimator.estimate_text(text)
+    assert_equal expected, Rubik::LLM::TokenEstimator.estimate_text(text)
   end
 
   def test_token_estimator_message_and_history
@@ -38,16 +38,16 @@ class TestContextCompactorAndTruncation < Minitest::Test
       content: "class App; end"
     }
 
-    t1 = Rubik::Prompt::TokenEstimator.estimate_message(msg1)
-    t2 = Rubik::Prompt::TokenEstimator.estimate_message(msg2)
-    t3 = Rubik::Prompt::TokenEstimator.estimate_message(msg3)
+    t1 = Rubik::LLM::TokenEstimator.estimate_message(msg1)
+    t2 = Rubik::LLM::TokenEstimator.estimate_message(msg2)
+    t3 = Rubik::LLM::TokenEstimator.estimate_message(msg3)
 
     assert t1.positive?
     assert t2 > t1
     assert t3.positive?
 
     history = [msg1, msg2, msg3]
-    total = Rubik::Prompt::TokenEstimator.estimate_history(history)
+    total = Rubik::LLM::TokenEstimator.estimate_history(history)
     assert_equal (t1 + t2 + t3), total
   end
 
@@ -62,10 +62,10 @@ class TestContextCompactorAndTruncation < Minitest::Test
         }
       }
     ]
-    tokens = Rubik::Prompt::TokenEstimator.estimate_tool_schemas(schemas)
+    tokens = Rubik::LLM::TokenEstimator.estimate_tool_schemas(schemas)
     assert tokens > 10
-    assert_equal 0, Rubik::Prompt::TokenEstimator.estimate_tool_schemas([])
-    assert_equal 0, Rubik::Prompt::TokenEstimator.estimate_tool_schemas(nil)
+    assert_equal 0, Rubik::LLM::TokenEstimator.estimate_tool_schemas([])
+    assert_equal 0, Rubik::LLM::TokenEstimator.estimate_tool_schemas(nil)
   end
 
   def test_token_estimator_serialization_fast_path_and_fallback
@@ -73,16 +73,16 @@ class TestContextCompactorAndTruncation < Minitest::Test
     tool_calls = [
       { id: "call_123", name: "bash", args: { "cmd" => "ls -la" } }
     ]
-    fast_json = Rubik::Prompt::TokenEstimator.serialize_for_estimation(tool_calls)
+    fast_json = Rubik::LLM::TokenEstimator.serialize_for_estimation(tool_calls)
     assert_equal JSON.generate(tool_calls), fast_json
 
     # String input pass-through
-    assert_equal "plain text", Rubik::Prompt::TokenEstimator.serialize_for_estimation("plain text")
+    assert_equal "plain text", Rubik::LLM::TokenEstimator.serialize_for_estimation("plain text")
 
     # Fallback path: malformed UTF-8 triggers rescue to safe_json_generate
     malformed = "\xFF\xFE\xAA".dup.force_encoding("ASCII-8BIT")
     bad_tool_calls = [{ "name" => "tool", "arg" => malformed }]
-    fallback_json = Rubik::Prompt::TokenEstimator.serialize_for_estimation(bad_tool_calls)
+    fallback_json = Rubik::LLM::TokenEstimator.serialize_for_estimation(bad_tool_calls)
     assert_equal Rubik::Platform.safe_json_generate(bad_tool_calls), fallback_json
   end
 
@@ -311,9 +311,9 @@ class TestContextCompactorAndTruncation < Minitest::Test
       { role: "tool", tool_call_id: "c2", content: large_str }
     ]
 
-    before_tokens = Rubik::Prompt::TokenEstimator.estimate_history(history)
+    before_tokens = Rubik::LLM::TokenEstimator.estimate_history(history)
     Rubik::Prompt::EmergencyCompactor.compact!(history)
-    after_tokens = Rubik::Prompt::TokenEstimator.estimate_history(history)
+    after_tokens = Rubik::LLM::TokenEstimator.estimate_history(history)
 
     assert after_tokens < (before_tokens * 0.5), "Emergency compact should reduce token count by >50%"
     assert history[3][:content].length <= 500

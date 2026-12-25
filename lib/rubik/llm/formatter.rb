@@ -2,7 +2,7 @@
 
 require "json"
 require_relative "../platform"
-require_relative "content_blocks"
+require_relative "../text/content_blocks"
 require_relative "formatter/collision_ids"
 require_relative "message_shapes"
 require_relative "in_band_error"
@@ -177,7 +177,7 @@ module Rubik
       # sending it earns a strict-provider 400, so formatters skip it.
       # Issue #889: an empty Array must count as empty (its to_s never is).
       def empty_assistant_shell?(role, content, tcs)
-        role == "assistant" && !tool_calls_present?(history_tool_calls(tcs)) && ContentBlocks.empty?(content)
+        role == "assistant" && !tool_calls_present?(history_tool_calls(tcs)) && Text::ContentBlocks.empty?(content)
       end
     end
 

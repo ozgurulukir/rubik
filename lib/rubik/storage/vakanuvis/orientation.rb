@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
-require_relative "../../config/reader"
-require_relative "../../llm/content_blocks"
+require_relative "../../config_reader"
+require_relative "../../text/content_blocks"
 require_relative "../../orientation_shape"
 
 module Rubik
@@ -232,7 +232,7 @@ module Rubik
           role = (msg[:role] || msg["role"]).to_s
           return false unless role == "user"
 
-          content = Rubik::LLM::ContentBlocks.text_of(msg[:content] || msg["content"])
+          content = Rubik::Text::ContentBlocks.text_of(msg[:content] || msg["content"])
           Rubik::OrientationShape.generated?(content)
         end
 

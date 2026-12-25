@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require_relative "../../config/reader"
+require_relative "../../config_reader"
 
 module Rubik
   module REPL
@@ -74,7 +74,7 @@ module Rubik
           end
           return [nil, skip] if skip
 
-          est = Prompt::TokenEstimator.estimate_history(Array(window))
+          est = LLM::TokenEstimator.estimate_history(Array(window))
           return [nil, :under_ratio] if !forced && est < (ceiling * @trigger_ratio).to_i
 
           units = Rules.build_units(window, config: @bands)

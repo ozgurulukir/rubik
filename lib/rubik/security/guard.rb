@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "audit_log"
-require_relative "../config/reader"
+require_relative "../config_reader"
 require_relative "allowlist"
 require_relative "command_gate"
 require_relative "path_policy"

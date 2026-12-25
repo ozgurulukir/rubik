@@ -6,9 +6,10 @@ require_relative "../../composition_wiring"
 require_relative "../../runtime/context"
 require_relative "../../runtime/discovery"
 require_relative "../../runtime/diagnostic_engine"
-require_relative "../../runtime/repair_probe"
+require_relative "../../runtime/server_command"
+require_relative "../../lsp/repair_probe"
 require_relative "../../buffer/apply_contract"
-require_relative "../../config/reader"
+require_relative "../../config_reader"
 
 module Rubik
   module Tools
@@ -333,14 +334,14 @@ module Rubik
       end
 
       def verify_binary(target, lang, proposed_cmd, sub_ctx, probe_args: nil)
-        Rubik::Runtime::RepairProbe.new(root_dir: @root_dir, guard: @guard).verify(target, lang, proposed_cmd, sub_ctx, probe_args: probe_args)
+        Rubik::LSP::RepairProbe.new(root_dir: @root_dir, guard: @guard).verify(target, lang, proposed_cmd, sub_ctx, probe_args: probe_args)
       end
 
       def command_provided?(command)
         if command.is_a?(String)
           !command.strip.empty?
         elsif command.is_a?(Hash) || command.is_a?(Array)
-          !Rubik::LSP::ServerCommand.argv(command).empty?
+          !Rubik::Runtime::ServerCommand.argv(command).empty?
         else
           false
         end
@@ -349,7 +350,7 @@ module Rubik
       end
 
       def display_command(command)
-        command.is_a?(Hash) || command.is_a?(Array) ? Rubik::LSP::ServerCommand.display(command) : command.to_s
+        command.is_a?(Hash) || command.is_a?(Array) ? Rubik::Runtime::ServerCommand.display(command) : command.to_s
       end
     end
 

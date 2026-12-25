@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
-require_relative "../config/reader"
-require_relative "../llm/content_blocks"
+require_relative "../config_reader"
+require_relative "../text/content_blocks"
 require_relative "../llm/message_shapes"
 
 module Rubik
@@ -179,7 +179,7 @@ module Rubik
 
           role = row[:role] || row["role"]
           tool_calls = row[:tool_calls] || row["tool_calls"]
-          content = Rubik::LLM::ContentBlocks.text_of(row[:content] || row["content"])
+          content = Rubik::Text::ContentBlocks.text_of(row[:content] || row["content"])
           # Issue #959: junk-only tool_calls ([42], 42) carry no calls,
           # so the partial row still absorbs instead of duplicating.
           next unless role == "assistant" && Rubik::LLM::MessageShapes.history_tool_calls(tool_calls).empty?
@@ -201,7 +201,7 @@ module Rubik
       def continuation_nudge_row?(row)
         return false unless row.is_a?(Hash)
 
-        content = Rubik::LLM::ContentBlocks.text_of(row[:content] || row["content"])
+        content = Rubik::Text::ContentBlocks.text_of(row[:content] || row["content"])
         (row[:role] || row["role"]) == "user" && NUDGE_PREFIXES.any? { |prefix| content.start_with?(prefix) }
       end
 

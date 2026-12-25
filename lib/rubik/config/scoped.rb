@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require_relative "reader"
+require_relative "../config_reader"
 
 module Rubik
   class Config

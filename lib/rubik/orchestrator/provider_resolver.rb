@@ -3,7 +3,7 @@
 require_relative "../config/defaults"
 require_relative "../llm/provider_key"
 require_relative "../llm/session_header"
-require_relative "../config/reader"
+require_relative "../config_reader"
 
 module Rubik
   module Orchestrator

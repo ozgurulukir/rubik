@@ -3,7 +3,7 @@
 require "json"
 require_relative "provider"
 require_relative "formatter"
-require_relative "content_blocks"
+require_relative "../text/content_blocks"
 require_relative "in_band_error"
 require_relative "../log"
 
@@ -42,19 +42,19 @@ module Rubik
           tcs = history_tool_calls(m[:tool_calls] || m["tool_calls"])
           case role
           when "system"
-            text = ContentBlocks.text_of(content)
+            text = Text::ContentBlocks.text_of(content)
             instructions << text unless text.empty?
           when "tool"
             call_id = resolve_tool_result_id(m, pending_call_ids, idx, seen_call_ids)
             items << { "type" => "function_call_output", "call_id" => call_id,
-                       "output" => ContentBlocks.text_of(content) }
+                       "output" => Text::ContentBlocks.text_of(content) }
           when "assistant"
             blocks = replay_blocks(m, capabilities)
             items.concat(blocks)
             if tcs.empty?
-              items << message_item("assistant", content) unless ContentBlocks.empty?(content)
+              items << message_item("assistant", content) unless Text::ContentBlocks.empty?(content)
             else
-              unless ContentBlocks.empty?(content)
+              unless Text::ContentBlocks.empty?(content)
                 item = message_item("assistant", content)
                 items << item unless item["content"].empty?
               end
@@ -74,7 +74,7 @@ module Rubik
               end
             end
           else
-            items << message_item("user", content) unless ContentBlocks.empty?(content)
+            items << message_item("user", content) unless Text::ContentBlocks.empty?(content)
           end
         end
         [instructions.empty? ? nil : instructions.join("\n\n"), items]
@@ -458,9 +458,9 @@ module Rubik
       end
 
       def document_part(block, role)
-        if ContentBlocks.present?(block["data"])
-          { "type" => "input_file", "file_data" => ContentBlocks.data_uri(block["data"], block["media_type"], "application/pdf") }
-        elsif ContentBlocks.present?(block["text"])
+        if Text::ContentBlocks.present?(block["data"])
+          { "type" => "input_file", "file_data" => Text::ContentBlocks.data_uri(block["data"], block["media_type"], "application/pdf") }
+        elsif Text::ContentBlocks.present?(block["text"])
           { "type" => role == "assistant" ? "output_text" : "input_text", "text" => block["text"].to_s }
         end
       end

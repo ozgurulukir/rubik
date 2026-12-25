@@ -22,7 +22,7 @@ module Rubik
             content_blocks = []
             content_blocks.concat(rblocks)
             if content.is_a?(Array)
-              content_blocks.concat(ContentBlocks.translate(content, :anthropic))
+              content_blocks.concat(Text::ContentBlocks.translate(content, :anthropic))
             elsif content && !content.empty?
               content_blocks << { "type" => "text", "text" => content }
             end
@@ -42,7 +42,7 @@ module Rubik
             formatted << { "role" => "assistant", "content" => content_blocks }
           elsif role == "tool"
             call_id = resolve_tool_result_id(m, pending_call_ids, idx, seen_call_ids)
-            block = { "type" => "tool_result", "tool_use_id" => call_id, "content" => ContentBlocks.translate(content, :anthropic) }
+            block = { "type" => "tool_result", "tool_use_id" => call_id, "content" => Text::ContentBlocks.translate(content, :anthropic) }
             prev = formatted.last
             # Plan 61 D-6: parallel tool results must land in ONE user
             # message — the API rejects consecutive user turns.
@@ -56,7 +56,7 @@ module Rubik
           else
             next if empty_assistant_shell?(role, content, tcs)
 
-            wire = ContentBlocks.translate(content, :anthropic)
+            wire = Text::ContentBlocks.translate(content, :anthropic)
             prev = formatted.last
             # Consecutive plain same-role turns (compaction summaries,
             # restored histories) are merged to keep strict role alternation.

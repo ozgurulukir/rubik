@@ -21,7 +21,7 @@ module Rubik
             # Prefix ile modelin tool sonucunu kullanıcı mesajıyla karıştırmaması
             # sağlanır. Ollama native tool calling'i olmayan modeller için açık
             # etiket kritik (Plan 85 D-1).
-            prefixed_content = "[Tool result: #{label}]\n#{ContentBlocks.text_of(content)}"
+            prefixed_content = "[Tool result: #{label}]\n#{Text::ContentBlocks.text_of(content)}"
             formatted << {
               "role" => "user",
               "content" => prefixed_content
@@ -37,14 +37,14 @@ module Rubik
               }
             end
             msg = { "role" => "assistant", "tool_calls" => formatted_tcs }
-            msg["content"] = ContentBlocks.text_of(content) unless ContentBlocks.empty?(content)
+            msg["content"] = Text::ContentBlocks.text_of(content) unless Text::ContentBlocks.empty?(content)
             formatted << msg
           elsif empty_assistant_shell?(role, content, tcs)
             next
           else
             formatted << {
               "role" => role,
-              "content" => ContentBlocks.text_of(content)
+              "content" => Text::ContentBlocks.text_of(content)
             }
           end
         end

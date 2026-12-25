@@ -4,7 +4,7 @@ require "securerandom"
 require "time"
 
 require_relative "../log"
-require_relative "../config/reader"
+require_relative "../config_reader"
 require_relative "../platform"
 require_relative "goal_state"
 require_relative "goal_registry"

@@ -3,7 +3,7 @@
 require_relative "provider_key"
 require_relative "profiles"
 require_relative "tool_call_id"
-require_relative "content_blocks"
+require_relative "../text/content_blocks"
 require_relative "message_shapes"
 require_relative "../log"
 
@@ -332,11 +332,10 @@ module Rubik
 
       public
 
-      # Token estimator: 3.8 chars/token mirrors the prompt layer's
-      # TokenEstimator (CHARS_PER_TOKEN) without a live dependency on prompt.
-      # Both live in the context-budget path; keeping them in agreement
-      # prevents one side from over- or under-counting against the model's
-      # window. The previous 4.0 ratio understated token counts.
+      # Token estimator: 3.8 chars/token mirrors LLM::TokenEstimator
+      # (CHARS_PER_TOKEN). Both live in the context-budget path; keeping them in
+      # agreement prevents one side from over- or under-counting against the
+      # model's window. The previous 4.0 ratio understated token counts.
       def estimate_tokens(text)
         return 0 if text.nil? || text.to_s.empty?
 
@@ -350,7 +349,7 @@ module Rubik
       # by every provider's batch fallback; per-dialect usage keys stay at
       # the call sites.
       def history_text(messages)
-        MessageShapes.history_rows(messages).grep(Hash).map { |m| ContentBlocks.text_of(m[:content] || m["content"]) }.join
+        MessageShapes.history_rows(messages).grep(Hash).map { |m| Text::ContentBlocks.text_of(m[:content] || m["content"]) }.join
       end
     end
   end

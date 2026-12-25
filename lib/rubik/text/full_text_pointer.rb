@@ -6,7 +6,7 @@ require_relative "../security/redactor"
 require_relative "../uris"
 
 module Rubik
-  module Tools
+  module Text
     # Truncated text shown to the model carries a pointer to the full copy in
     # rubik://storage so the agent can retrieve it in band. Redaction runs
     # before any durable write; raw tool output is never persisted. With no

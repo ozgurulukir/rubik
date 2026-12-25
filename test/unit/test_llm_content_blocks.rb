@@ -137,7 +137,7 @@ class TestLLMContentBlocks < Minitest::Test
       { "type" => "document" }
     ]
 
-    openai = Rubik::LLM::ContentBlocks.translate(content, :openai)
+    openai = Rubik::Text::ContentBlocks.translate(content, :openai)
     assert_equal [
       { "type" => "text", "text" => "plain" },
       { "type" => "text", "text" => "hi" },
@@ -145,7 +145,7 @@ class TestLLMContentBlocks < Minitest::Test
       { "type" => "text", "text" => "sym" }
     ], openai
 
-    anthropic = Rubik::LLM::ContentBlocks.translate(content, :anthropic)
+    anthropic = Rubik::Text::ContentBlocks.translate(content, :anthropic)
     assert_equal [
       { "type" => "text", "text" => "plain" },
       { "type" => "text", "text" => "hi" },
@@ -159,30 +159,30 @@ class TestLLMContentBlocks < Minitest::Test
   def test_base64_image_and_document_data_paths_both_dialects
     image_data = [{ "type" => "image", "data" => "AAA", "media_type" => "image/jpeg" }]
     assert_equal "data:image/jpeg;base64,AAA",
-                 Rubik::LLM::ContentBlocks.translate(image_data, :openai).first.dig("image_url", "url")
+                 Rubik::Text::ContentBlocks.translate(image_data, :openai).first.dig("image_url", "url")
     assert_equal({ "type" => "image", "source" => { "type" => "base64", "media_type" => "image/jpeg", "data" => "AAA" } },
-                 Rubik::LLM::ContentBlocks.translate(image_data, :anthropic).first)
+                 Rubik::Text::ContentBlocks.translate(image_data, :anthropic).first)
 
     already_uri = [{ "type" => "image", "data" => "data:image/png;base64,AAA" }]
     assert_equal "data:image/png;base64,AAA",
-                 Rubik::LLM::ContentBlocks.translate(already_uri, :openai).first.dig("image_url", "url")
+                 Rubik::Text::ContentBlocks.translate(already_uri, :openai).first.dig("image_url", "url")
 
     doc_data = [{ "type" => "document", "data" => "BBB" }]
     assert_equal "data:application/pdf;base64,BBB",
-                 Rubik::LLM::ContentBlocks.translate(doc_data, :openai).first.dig("file", "file_data")
+                 Rubik::Text::ContentBlocks.translate(doc_data, :openai).first.dig("file", "file_data")
     assert_equal({ "type" => "document", "source" => { "type" => "base64", "media_type" => "application/pdf", "data" => "BBB" } },
-                 Rubik::LLM::ContentBlocks.translate(doc_data, :anthropic).first)
+                 Rubik::Text::ContentBlocks.translate(doc_data, :anthropic).first)
 
     doc_uri = [{ "type" => "document", "data" => "data:application/pdf;base64,BBB" }]
     assert_equal "data:application/pdf;base64,BBB",
-                 Rubik::LLM::ContentBlocks.translate(doc_uri, :openai).first.dig("file", "file_data")
+                 Rubik::Text::ContentBlocks.translate(doc_uri, :openai).first.dig("file", "file_data")
   end
 
   def test_ollama_formatter_is_text_only
     formatted = Rubik::LLM::OllamaFormatter.new.format_messages([{ role: "user", content: [*IMAGE_BLOCKS, "plain"] }])
 
     assert_equal "look\nattached notes\nplain", formatted.first["content"]
-    assert_equal "look\nattached notes", Rubik::LLM::ContentBlocks.translate(IMAGE_BLOCKS, :ollama)
+    assert_equal "look\nattached notes", Rubik::Text::ContentBlocks.translate(IMAGE_BLOCKS, :ollama)
   end
 
   # S11: OpenAI tool rows project to text; Anthropic keeps block translation.
@@ -199,7 +199,7 @@ class TestLLMContentBlocks < Minitest::Test
     tool_result = anthropic.last["content"].first
     assert_equal "tool_result", tool_result["type"]
     assert_equal({ "type" => "image_url", "image_url" => { "url" => "https://example.com/cat.png" } },
-                 Rubik::LLM::ContentBlocks.translate(IMAGE_BLOCKS, :openai)[1])
+                 Rubik::Text::ContentBlocks.translate(IMAGE_BLOCKS, :openai)[1])
     assert_equal "image", tool_result["content"][1]["type"]
   end
 

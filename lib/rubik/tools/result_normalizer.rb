@@ -1,8 +1,8 @@
 # frozen_string_literal: true
 
 require_relative "../text/truncator"
+require_relative "../text/full_text_pointer"
 require_relative "result"
-require_relative "full_text_pointer"
 
 module Rubik
   module Tools
@@ -57,7 +57,7 @@ module Rubik
 
         if raw.is_a?(Result)
           trunc = Rubik::Text::Truncator.truncate(raw.output, max_chars: max_chars, max_lines: max_lines, strategy: strategy)
-          pointer = FullTextPointer.attach(store: store, full_text: raw.output, trunc: trunc, title: "tool output: #{tool_name}")
+          pointer = Rubik::Text::FullTextPointer.attach(store: store, full_text: raw.output, trunc: trunc, title: "tool output: #{tool_name}")
           # Truncation only shortens the display text — status, exit code,
           # metadata and the original truncation flag all survive it.
           effective_dur = raw.duration_ms.positive? ? raw.duration_ms : duration_ms.to_f
@@ -74,7 +74,7 @@ module Rubik
         elsif raw.respond_to?(:status) && raw.respond_to?(:output)
           out_str = raw.output.to_s
           trunc = Rubik::Text::Truncator.truncate(out_str, max_chars: max_chars, max_lines: max_lines, strategy: strategy)
-          pointer = FullTextPointer.attach(store: store, full_text: out_str, trunc: trunc, title: "tool output: #{tool_name}")
+          pointer = Rubik::Text::FullTextPointer.attach(store: store, full_text: out_str, trunc: trunc, title: "tool output: #{tool_name}")
           status = raw.status.to_sym
           first_line = first_line_of(out_str)
           err = (raw.respond_to?(:error) && raw.error) || (status == :error ? first_line : nil)
@@ -88,7 +88,7 @@ module Rubik
         else
           out_str = raw.to_s
           trunc = Rubik::Text::Truncator.truncate(out_str, max_chars: max_chars, max_lines: max_lines, strategy: strategy)
-          pointer = FullTextPointer.attach(store: store, full_text: out_str, trunc: trunc, title: "tool output: #{tool_name}")
+          pointer = Rubik::Text::FullTextPointer.attach(store: store, full_text: out_str, trunc: trunc, title: "tool output: #{tool_name}")
           # elsif chain (not two independent checks): a carrier answering
           # error? takes that verdict even when failed? would disagree —
           # root-plane precedence, pinned by the hardening tests.

@@ -6,7 +6,7 @@ require "time"
 # require edilmesi durumunda da çözümlenebilsin diye açık yüklenir.
 require_relative "../errors"
 require_relative "../platform"
-require_relative "../plugin/package_inventory"
+require_relative "package_inventory"
 
 module Rubik
   module Runtime
@@ -14,7 +14,7 @@ module Rubik
     # Runtime::OverlayStorage (issue #426): path resolution, load/save (atomic
     # write via Platform.atomic_write), per-basename hash recording, hash
     # verification (ONE comparison policy — constant-time, via
-    # Plugin::PackageInventory.secure_compare), the RUBIK_TRUST_OVERLAYS
+    # Runtime::PackageInventory.secure_compare), the RUBIK_TRUST_OVERLAYS
     # trust-mode seam, and the fail-closed corrupt-manifest contract.
     #
     # A store is directory-agnostic: callers resolve which directory a scope
@@ -96,7 +96,7 @@ module Rubik
 
         entry = manifest[basename]
         return :drift unless entry.is_a?(Hash) && entry["sha256"].is_a?(String)
-        return :verified if Rubik::Plugin::PackageInventory.secure_compare(current_hash, entry["sha256"])
+        return :verified if Rubik::Runtime::PackageInventory.secure_compare(current_hash, entry["sha256"])
 
         :drift
       end

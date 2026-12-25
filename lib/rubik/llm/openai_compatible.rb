@@ -7,7 +7,7 @@ require_relative "message_sanitizer"
 require_relative "message_shapes"
 require_relative "profiles"
 require_relative "provider_key"
-require_relative "content_blocks"
+require_relative "../text/content_blocks"
 require_relative "chunk_assembler"
 require "json"
 
@@ -353,7 +353,7 @@ module Rubik
         choices = root_json["choices"].is_a?(Array) ? root_json["choices"] : []
         choice = choices[0].is_a?(Hash) ? choices[0] : {}
         msg = choice["message"].is_a?(Hash) ? choice["message"] : {}
-        text = ContentBlocks.text_of(msg["content"])
+        text = Text::ContentBlocks.text_of(msg["content"])
         thought = msg["reasoning_content"] || msg["reasoning"] || msg["thought"]
         thought = nil if thought.to_s.empty?
         usage = root_json["usage"]

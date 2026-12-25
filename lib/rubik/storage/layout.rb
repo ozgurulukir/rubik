@@ -2,7 +2,7 @@
 
 require "digest"
 require "fileutils"
-require_relative "../config/reader"
+require_relative "../config_reader"
 require_relative "../platform"
 require_relative "../uris"
 

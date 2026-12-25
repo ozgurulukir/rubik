@@ -4,8 +4,8 @@ require "monitor"
 require_relative "client"
 require_relative "circuit_breaker"
 require_relative "client_provisioner"
-require_relative "server_command"
-require_relative "../config/reader"
+require_relative "../runtime/server_command"
+require_relative "../config_reader"
 require_relative "../runtime/context"
 require_relative "../runtime/discovery"
 require_relative "../runtime/diagnostic_engine"
@@ -148,7 +148,7 @@ module Rubik
           if (failure = outcome[:diagnosis])
             return {
               ok: false,
-              error: "Server binary '#{ServerCommand.display(client.server_cmd)}' not found",
+              error: "Server binary '#{Rubik::Runtime::ServerCommand.display(client.server_cmd)}' not found",
               diagnostic: failure,
               suggestion: failure.suggestion
             }
@@ -165,11 +165,11 @@ module Rubik
               reset_circuit!(lang_str)
               @monitor.synchronize { @recovery_errors.delete(lang_str) }
               register_client_guarded(lang_str, client)
-              { ok: true, message: "Started LSP server for '#{lang_str}' (#{ServerCommand.display(client.server_cmd)})" }
+              { ok: true, message: "Started LSP server for '#{lang_str}' (#{Rubik::Runtime::ServerCommand.display(client.server_cmd)})" }
             else
               restart_failed(lang_str, client, drop_stored: true)
               failure = Runtime::DiagnosticEngine.diagnose(
-                cmd: ServerCommand.display(client.server_cmd),
+                cmd: Rubik::Runtime::ServerCommand.display(client.server_cmd),
                 exit_code: 1,
                 stderr: "Failed to initialize LSP server handshake for '#{lang_str}'"
               )
@@ -351,7 +351,7 @@ module Rubik
           # A malformed configured command is a real error, not a reason to
           # advertise a probed fallback as "available" (issue #697).
           config_error = begin
-            ServerCommand.argv(cmd)
+            Rubik::Runtime::ServerCommand.argv(cmd)
             nil
           rescue ArgumentError => e
             e.message
@@ -366,7 +366,7 @@ module Rubik
           probed = avail ? cmd : Runtime::Discovery.probe_lsp(lang, root_dir: @root_dir)
 
           client_statuses[lang] = {
-            server_cmd: ServerCommand.display(cmd),
+            server_cmd: Rubik::Runtime::ServerCommand.display(cmd),
             probed_cmd: probed,
             available: avail || (!config_error && !probed.nil?),
             config_error: config_error,

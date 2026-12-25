@@ -2,7 +2,7 @@
 
 require_relative "../tools/catalog"
 require_relative "tool_history"
-require_relative "../config/reader"
+require_relative "../config_reader"
 
 module Rubik
   module Orchestrator

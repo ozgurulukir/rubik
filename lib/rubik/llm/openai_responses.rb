@@ -2,7 +2,7 @@
 
 require_relative "provider"
 require_relative "client"
-require_relative "content_blocks"
+require_relative "../text/content_blocks"
 require_relative "message_sanitizer"
 require_relative "profiles"
 require_relative "provider_key"

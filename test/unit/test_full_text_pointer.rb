@@ -27,7 +27,7 @@ class TestFullTextPointer < Minitest::Test
 
   def test_attach_persists_redacted_full_text_and_returns_recovery_uri
     full_text = "public header\napi_key=supersecret-1234567890\n#{SECRET}\n" + ("body line\n" * 40)
-    pointer = Rubik::Tools::FullTextPointer.attach(store: @store, full_text: full_text, trunc: trunc("preview"), title: "tool output: probe")
+    pointer = Rubik::Text::FullTextPointer.attach(store: @store, full_text: full_text, trunc: trunc("preview"), title: "tool output: probe")
 
     assert_includes pointer, "rubik://storage/pointer-test/note/"
     assert_includes pointer, "[Rubik] Full text:"
@@ -42,15 +42,15 @@ class TestFullTextPointer < Minitest::Test
   end
 
   def test_attach_is_nil_without_a_store_or_without_truncation
-    assert_nil Rubik::Tools::FullTextPointer.attach(store: nil, full_text: "x", trunc: trunc("x"), title: "t")
-    assert_nil Rubik::Tools::FullTextPointer.attach(store: @store, full_text: "x", trunc: trunc("x", truncated: false), title: "t")
+    assert_nil Rubik::Text::FullTextPointer.attach(store: nil, full_text: "x", trunc: trunc("x"), title: "t")
+    assert_nil Rubik::Text::FullTextPointer.attach(store: @store, full_text: "x", trunc: trunc("x", truncated: false), title: "t")
   end
 
   def test_attach_is_a_noop_when_full_text_already_carries_a_pointer
-    pointer_bearing = "header\n#{Rubik::Tools::FullTextPointer::MARKER} rubik://storage/pointer-test/note/note.1.abc\n"
+    pointer_bearing = "header\n#{Rubik::Text::FullTextPointer::MARKER} rubik://storage/pointer-test/note/note.1.abc\n"
     notes_before = @store.list(type: "note").size
 
-    result = Rubik::Tools::FullTextPointer.attach(store: @store, full_text: pointer_bearing, trunc: trunc("preview"), title: "t")
+    result = Rubik::Text::FullTextPointer.attach(store: @store, full_text: pointer_bearing, trunc: trunc("preview"), title: "t")
 
     assert_nil result
     assert_equal notes_before, @store.list(type: "note").size, "pointer-bearing full text must not create a nested note"
@@ -61,7 +61,7 @@ class TestFullTextPointer < Minitest::Test
     normalized = Rubik::Tools::ResultNormalizer.normalize(full_text, tool_name: "probe", store: @store)
 
     assert normalized.truncated
-    assert_equal 1, normalized.output.scan(Rubik::Tools::FullTextPointer::MARKER).size
+    assert_equal 1, normalized.output.scan(Rubik::Text::FullTextPointer::MARKER).size
 
     history = [
       { role: "system", content: "System" },
@@ -79,7 +79,7 @@ class TestFullTextPointer < Minitest::Test
     tool_row = compacted.find { |m| m[:role] == "tool" }
 
     assert tool_row, "the intermediate tool row must survive pruning"
-    assert_equal 1, tool_row[:content].scan(Rubik::Tools::FullTextPointer::MARKER).size, "compaction must not append a second pointer"
+    assert_equal 1, tool_row[:content].scan(Rubik::Text::FullTextPointer::MARKER).size, "compaction must not append a second pointer"
     assert_equal normalized.output, tool_row[:content], "an already-pointered row must be left intact"
 
     notes = @store.list(type: "note")
@@ -88,7 +88,7 @@ class TestFullTextPointer < Minitest::Test
     note = @store.get(type: "note", id: notes.first.id)
 
     assert_equal Rubik::Security::Redactor.redact(full_text), note["body"], "the full copy must be the original redacted text, not the truncated window"
-    refute_includes note["body"], Rubik::Tools::FullTextPointer::MARKER
+    refute_includes note["body"], Rubik::Text::FullTextPointer::MARKER
   end
 
   def test_attach_swallows_store_failures_and_logs_a_warning
@@ -97,7 +97,7 @@ class TestFullTextPointer < Minitest::Test
     warns = []
     result = nil
     Rubik::Log.stub(:warn, ->(*args) { warns << args }) do
-      result = Rubik::Tools::FullTextPointer.attach(store: broken, full_text: "x", trunc: trunc("x"), title: "t")
+      result = Rubik::Text::FullTextPointer.attach(store: broken, full_text: "x", trunc: trunc("x"), title: "t")
     end
 
     assert_nil result

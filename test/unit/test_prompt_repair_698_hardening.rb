@@ -77,15 +77,15 @@ class TestPromptRepair698Hardening < Minitest::Test
 
   # Issue #949: junk tool_calls add zero tokens and never raise.
   def test_estimate_message_treats_junk_tool_calls_as_zero_tokens
-    bare = Rubik::Prompt::TokenEstimator.estimate_message({ role: "assistant", content: "hi" })
+    bare = Rubik::LLM::TokenEstimator.estimate_message({ role: "assistant", content: "hi" })
     [42, "junk", [42, "x", nil]].each do |shape|
-      est = Rubik::Prompt::TokenEstimator.estimate_message({ role: "assistant", content: "hi", tool_calls: shape })
+      est = Rubik::LLM::TokenEstimator.estimate_message({ role: "assistant", content: "hi", tool_calls: shape })
       assert_equal bare, est, "shape #{shape.inspect} must add 0 tokens"
     end
 
     valid = { "id" => "t1" }
-    with_valid = Rubik::Prompt::TokenEstimator.estimate_message({ role: "assistant", content: "hi", tool_calls: [valid] })
-    mixed = Rubik::Prompt::TokenEstimator.estimate_message({ role: "assistant", content: "hi", tool_calls: [valid, "junk", 42, nil] })
+    with_valid = Rubik::LLM::TokenEstimator.estimate_message({ role: "assistant", content: "hi", tool_calls: [valid] })
+    mixed = Rubik::LLM::TokenEstimator.estimate_message({ role: "assistant", content: "hi", tool_calls: [valid, "junk", 42, nil] })
     assert_equal with_valid, mixed, "non-Hash entries add nothing beside a valid call"
     assert_operator with_valid, :>, bare
   end
@@ -94,22 +94,22 @@ class TestPromptRepair698Hardening < Minitest::Test
   # and Hash-subclass entries estimate like their string-keyed twins.
   # Issue #969: a malformed-inside [{}] adds zero tokens like junk.
   def test_estimate_message_tool_calls_shape_matrix
-    bare = Rubik::Prompt::TokenEstimator.estimate_message({ role: "assistant", content: "hi" })
+    bare = Rubik::LLM::TokenEstimator.estimate_message({ role: "assistant", content: "hi" })
     [nil, [], :missing].each do |shape|
       msg = { role: "assistant", content: "hi" }
       msg[:tool_calls] = shape unless shape == :missing
-      assert_equal bare, Rubik::Prompt::TokenEstimator.estimate_message(msg), "shape #{shape.inspect} must add 0 tokens"
+      assert_equal bare, Rubik::LLM::TokenEstimator.estimate_message(msg), "shape #{shape.inspect} must add 0 tokens"
     end
 
-    with_valid = Rubik::Prompt::TokenEstimator.estimate_message({ role: "assistant", content: "hi", tool_calls: [{ "id" => "t1" }] })
+    with_valid = Rubik::LLM::TokenEstimator.estimate_message({ role: "assistant", content: "hi", tool_calls: [{ "id" => "t1" }] })
     subclass_entry = Class.new(Hash).new
     subclass_entry["id"] = "t1"
     [{ id: "t1" }, { "id" => "t1" }.freeze, subclass_entry].each do |entry|
-      est = Rubik::Prompt::TokenEstimator.estimate_message({ role: "assistant", content: "hi", tool_calls: [entry] })
+      est = Rubik::LLM::TokenEstimator.estimate_message({ role: "assistant", content: "hi", tool_calls: [entry] })
       assert_equal with_valid, est, "entry #{entry.inspect} must estimate like its string-keyed twin"
     end
 
-    malformed = Rubik::Prompt::TokenEstimator.estimate_message({ role: "assistant", content: "hi", tool_calls: [{}] })
+    malformed = Rubik::LLM::TokenEstimator.estimate_message({ role: "assistant", content: "hi", tool_calls: [{}] })
     assert_equal bare, malformed, "a malformed-inside [{}] adds no tokens"
   end
 

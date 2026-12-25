@@ -1,8 +1,9 @@
 # frozen_string_literal: true
 
 require_relative "base"
+require_relative "../../text/lsp_severity"
 require_relative "../../tools"
-require_relative "../../config/reader"
+require_relative "../../config_reader"
 
 module Rubik
   module REPL
@@ -80,7 +81,7 @@ module Rubik
 
         private_class_method def self.render_diagnostics(ctx, diags)
           diags.each do |d|
-            sev = Rubik::Tools::LSPSeverity.display(d["severity"])
+            sev = Rubik::Text::LSPSeverity.display(d["severity"])
             line = (d.dig("range", "start", "line") || 0) + 1
             ctx.out.puts "  • [#{sev}] Line #{line}: #{d['message']}"
           end

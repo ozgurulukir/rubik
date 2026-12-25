@@ -2,7 +2,7 @@
 
 require_relative "provider"
 require_relative "client"
-require_relative "content_blocks"
+require_relative "../text/content_blocks"
 require_relative "formatter"
 require_relative "message_sanitizer"
 require_relative "message_shapes"
@@ -109,7 +109,7 @@ module Rubik
         # never sent inline.
         system_msgs, user_msgs = messages.partition { |m| m[:role] == "system" || m["role"] == "system" }
 
-        system_text = system_msgs.map { |m| ContentBlocks.text_of(m[:content] || m["content"]) }.join("\n\n")
+        system_text = system_msgs.map { |m| Text::ContentBlocks.text_of(m[:content] || m["content"]) }.join("\n\n")
         caps = capabilities_for(target_model, opts)
         log_capabilities(caps, target_model)
         payload = build_payload(target_model, user_msgs, system_text, opts, stream: false, capabilities: caps)
@@ -242,7 +242,7 @@ module Rubik
         # `system` field is allowed, so multiple system messages are
         # deliberately joined here rather than passed inline.
         system_msgs, user_msgs = messages.partition { |m| m[:role] == "system" || m["role"] == "system" }
-        system_text = system_msgs.map { |m| ContentBlocks.text_of(m[:content] || m["content"]) }.join("\n\n")
+        system_text = system_msgs.map { |m| Text::ContentBlocks.text_of(m[:content] || m["content"]) }.join("\n\n")
 
         caps = capabilities_for(target_model, opts)
         log_capabilities(caps, target_model)

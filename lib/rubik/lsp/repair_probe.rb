@@ -3,13 +3,13 @@
 require "shellwords"
 require "tempfile"
 require "timeout"
-require_relative "discovery"
-require_relative "diagnostic_engine"
+require_relative "../runtime/discovery"
+require_relative "../runtime/diagnostic_engine"
 require_relative "../platform"
-require_relative "../lsp/client"
+require_relative "client"
 
 module Rubik
-  module Runtime
+  module LSP
     # Functional checks own their resources through the caller's probe context.
     class RepairProbe
       ALLOWED_PROBE_FLAGS = ["--help", "-h", "help", "--version", "-v", "-V", "version", "--status"].freeze

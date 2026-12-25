@@ -4,7 +4,7 @@ require_relative "../log"
 require_relative "../platform"
 require_relative "conversation_rows"
 require_relative "../security/redactor"
-require_relative "content_blocks"
+require_relative "../text/content_blocks"
 require_relative "message_shapes"
 require_relative "tool_call_id"
 
@@ -116,7 +116,7 @@ module Rubik
         tc_key = ConversationRows.resolve_key(copy, :tool_calls)
         if kept.empty?
           content = ConversationRows.content_of(copy)
-          if ContentBlocks.empty?(content) || (content.is_a?(String) && content.strip.empty?)
+          if Text::ContentBlocks.empty?(content) || (content.is_a?(String) && content.strip.empty?)
             reasoning = MessageShapes.restorable_reasoning_blocks(copy[:reasoning_blocks] || copy["reasoning_blocks"])
             return nil if reasoning.empty?
           end
@@ -158,7 +158,7 @@ module Rubik
         content_key = ConversationRows.content_key_of(prev)
         first = prev[content_key]
         if first.is_a?(Array)
-          { content_key: content_key, mode: :blocks, buf: ContentBlocks.to_blocks(first), tc_key: nil, tc_buf: nil }
+          { content_key: content_key, mode: :blocks, buf: Text::ContentBlocks.to_blocks(first), tc_key: nil, tc_buf: nil }
         else
           first_str = first.to_s
           buf = first_str.strip.empty? ? [] : [first_str]
@@ -207,11 +207,11 @@ module Rubik
 
       def append_content!(acc, second)
         if acc[:mode] == :blocks
-          acc[:buf].concat(ContentBlocks.to_blocks(second))
+          acc[:buf].concat(Text::ContentBlocks.to_blocks(second))
         elsif second.is_a?(Array)
           acc[:mode] = :blocks
-          acc[:buf] = ContentBlocks.to_blocks(acc[:buf].join("\n\n"))
-          acc[:buf].concat(ContentBlocks.to_blocks(second))
+          acc[:buf] = Text::ContentBlocks.to_blocks(acc[:buf].join("\n\n"))
+          acc[:buf].concat(Text::ContentBlocks.to_blocks(second))
         else
           second_str = second.to_s
           acc[:buf] << second_str unless second_str.strip.empty?
@@ -235,7 +235,7 @@ module Rubik
       # would corrupt them into a Ruby inspect string); String+String
       # keeps the historical blank-line join byte-identical.
       def join_content(first, second)
-        return ContentBlocks.to_blocks(first) + ContentBlocks.to_blocks(second) if first.is_a?(Array) || second.is_a?(Array)
+        return Text::ContentBlocks.to_blocks(first) + Text::ContentBlocks.to_blocks(second) if first.is_a?(Array) || second.is_a?(Array)
 
         first_str = first.to_s
         second_str = second.to_s

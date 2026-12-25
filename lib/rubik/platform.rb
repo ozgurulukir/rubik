@@ -6,7 +6,7 @@ require "fileutils"
 require "cgi"
 require "json"
 
-require_relative "config/reader"
+require_relative "config_reader"
 require_relative "platform/path"
 require_relative "platform/process"
 require_relative "platform/filesystem"

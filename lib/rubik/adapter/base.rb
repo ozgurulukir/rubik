@@ -3,7 +3,7 @@
 require "shellwords"
 require_relative "process"
 require_relative "../errors"
-require_relative "../config/reader"
+require_relative "../config_reader"
 require_relative "../platform"
 require_relative "../runtime/discovery"
 require_relative "../runtime/diagnostic_engine"

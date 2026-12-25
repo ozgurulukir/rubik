@@ -3,7 +3,7 @@
 require "fileutils"
 require "securerandom"
 require_relative "../platform"
-require_relative "../config/reader"
+require_relative "../config_reader"
 require_relative "temp_dir_boundary"
 
 module Rubik

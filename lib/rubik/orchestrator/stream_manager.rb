@@ -2,7 +2,7 @@
 
 require_relative "../llm/chunk_assembler"
 require_relative "provider_recovery"
-require_relative "../config/reader"
+require_relative "../config_reader"
 
 module Rubik
   module Orchestrator

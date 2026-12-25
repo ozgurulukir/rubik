@@ -1,10 +1,10 @@
 # frozen_string_literal: true
 
 require_relative "../events"
-require_relative "../config/reader"
+require_relative "../config_reader"
 require_relative "../prompt/context_compactor"
 require_relative "../coeffects"
-require_relative "../llm/content_blocks"
+require_relative "../text/content_blocks"
 require_relative "../llm/message_shapes"
 
 module Rubik
@@ -291,7 +291,7 @@ module Rubik
       end
 
       def compacted_summary_content(row)
-        Rubik::LLM::ContentBlocks.text_of(row[:content] || row["content"])
+        Rubik::Text::ContentBlocks.text_of(row[:content] || row["content"])
       end
     end
   end

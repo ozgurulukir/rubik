@@ -5,7 +5,7 @@ require "time"
 require_relative "base"
 require_relative "../../llm"
 require_relative "../../security/approval_broker"
-require_relative "../../config/reader"
+require_relative "../../config_reader"
 require_relative "path_requests"
 require_relative "workspace_approval"
 

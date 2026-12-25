@@ -237,8 +237,6 @@ class TestConfig < Minitest::Test
     loaded = JSON.parse(stdout)
     llm_files = loaded.select { |path| path.start_with?("llm/") }
     assert_empty llm_files, "rubik/config must not load llm/ files: #{llm_files.inspect}"
-    refute_includes loaded, "security/workspace_trust_store.rb",
-                    "rubik/config must not load security/workspace_trust_store.rb"
   end
 
   def test_env_loader_capability_override_fields_sync

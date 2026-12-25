@@ -5,7 +5,7 @@ require "tty-spinner"
 require_relative "../log"
 require_relative "capability"
 require_relative "frame"
-require_relative "../config/reader"
+require_relative "../config_reader"
 
 module Rubik
   module UI

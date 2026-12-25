@@ -16,12 +16,12 @@ class TestLspIssues245251Regressions < Minitest::Test
   def test_structured_command_and_legacy_quoted_string_become_argv_without_shell
     structured = { "executable" => "/opt/Ruby SDK/bin/ruby", "args" => ["server file.rb", "value; $(literal)"] }
     assert_equal ["/opt/Ruby SDK/bin/ruby", "server file.rb", "value; $(literal)"],
-                 Rubik::LSP::ServerCommand.argv(structured)
+                 Rubik::Runtime::ServerCommand.argv(structured)
     assert_equal ["ruby", "server file.rb", "value; $(literal)"],
-                 Rubik::LSP::ServerCommand.argv("ruby 'server file.rb' 'value; $(literal)'")
-    assert_raises(ArgumentError) { Rubik::LSP::ServerCommand.argv("ruby 'unclosed") }
+                 Rubik::Runtime::ServerCommand.argv("ruby 'server file.rb' 'value; $(literal)'")
+    assert_raises(ArgumentError) { Rubik::Runtime::ServerCommand.argv("ruby 'unclosed") }
     assert_equal ["C:\\Program Files\\LSP\\server.exe", "--label", "argument with spaces", "literal; $(value)"],
-                 Rubik::LSP::ServerCommand.send(
+                 Rubik::Runtime::ServerCommand.send(
                    :split_windows,
                    '"C:\Program Files\LSP\server.exe" --label "argument with spaces" "literal; $(value)"'
                  )
