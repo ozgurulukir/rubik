@@ -446,7 +446,7 @@ class TestLLMProfilesResponsesHardening < Minitest::Test
       reasoning_blocks: [{ "type" => "reasoning", "id" => "rs_1", "encrypted_content" => "e" }]
     }
 
-    sanitized = Rubik::Prompt::ConversationRows.sanitize_dialogue_turn(row)
+    sanitized = Rubik::LLM::ConversationRows.sanitize_dialogue_turn(row)
 
     refute_nil sanitized
     assert_equal "rs_1", sanitized[:reasoning_blocks].first["id"]

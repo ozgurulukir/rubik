@@ -1,0 +1,188 @@
+# frozen_string_literal: true
+
+require_relative "../test_helper"
+
+# Issue #1178: Cross-component require-edge ratchet and kernel/layout boundary guards.
+# Keeps component-level coupling frozen so new cross-component dependencies require
+# explicit review and an intentional update to ALLOWED_EDGES.
+class TestComponentBoundaries < Minitest::Test
+  LIB = File.expand_path("../../lib/rubik", __dir__)
+
+  # Frozen cross-component require graph under lib/rubik/**/*.rb.
+  # Files directly under lib/rubik/ that do not have a matching component directory
+  # are classified as "(core)" and exempt from edge tracking. The top-level
+  # lib/rubik.rb aggregator is excluded by scanning only lib/rubik/**/*.rb.
+  ALLOWED_EDGES = {
+    "adapter" => ["config", "platform", "runtime", "security"],
+    "ast" => ["platform"],
+    "benchmark" => ["storage", "tools"],
+    "buffer" => ["config", "platform", "security"],
+    "cli" => ["connect", "security"],
+    "config" => ["llm", "platform", "security"],
+    "connect" => ["llm", "platform", "repl", "ui"],
+    "context" => ["platform", "security"],
+    "diagnostics" => ["buffer"],
+    "event_bus" => ["kernel"],
+    "kernel" => ["config", "platform"],
+    "llm" => ["config", "platform", "prompt", "security"],
+    "lsp" => ["config", "platform", "runtime"],
+    "mcp" => ["config", "platform", "runtime", "security", "tools"],
+    "orchestrator" => ["buffer", "config", "llm", "platform", "prompt", "security", "storage", "tools"],
+    "platform" => ["config"],
+    "plugin" => ["llm", "platform", "runtime", "security"],
+    "prompt" => ["buffer", "context", "llm", "orchestrator", "platform", "sandbox", "tools"],
+    "repair" => ["llm", "orchestrator"],
+    "repl" => [
+      "buffer", "concurrency", "config", "connect", "event_bus", "llm",
+      "orchestrator", "platform", "prompt", "runtime", "sandbox", "security",
+      "session", "storage", "tools", "ui"
+    ],
+    "runtime" => ["ast", "config", "lsp", "platform", "plugin", "security"],
+    "sandbox" => ["config", "platform", "security"],
+    "security" => ["ast", "config", "platform"],
+    "session" => ["llm", "platform", "prompt", "security"],
+    "skills" => ["config", "platform", "security"],
+    "storage" => ["concurrency", "config", "llm", "platform", "runtime", "security", "tools"],
+    "tools" => [
+      "adapter", "buffer", "config", "context", "kernel", "llm",
+      "orchestrator", "platform", "runtime", "security", "storage", "ui"
+    ],
+    "ui" => ["config", "platform", "prompt", "repl", "runtime", "security"],
+    "workspace" => ["config", "platform", "security"]
+  }.transform_values(&:freeze).freeze
+
+  RUNTIME_KERNEL_FILES = [
+    "context",
+    "fiber",
+    "manager",
+    "fiber_ordering",
+    "fiber_retry_gate",
+    "manager_disposal",
+    "kernel"
+  ].freeze
+
+  RUNTIME_KERNEL_ALLOWED_CORE = ["coeffects", "errors", "log", "platform", "uris"].freeze
+
+  def test_component_require_edges_are_allowlisted
+    discovered = discover_component_edges
+    violations = []
+
+    discovered.each do |src_comp, targets|
+      allowed = ALLOWED_EDGES.fetch(src_comp, [])
+      targets.each do |target_comp, example|
+        next if allowed.include?(target_comp)
+
+        violations << "#{src_comp} -> #{target_comp} (e.g. #{example})"
+      end
+    end
+
+    assert_empty violations,
+                 "Unallowlisted cross-component require edges detected. " \
+                 "Avoid adding new component coupling, or justify and update ALLOWED_EDGES:\n" \
+                 "#{violations.join("\n")}"
+  end
+
+  def test_runtime_kernel_only_requires_core
+    violations = []
+
+    RUNTIME_KERNEL_FILES.each do |name|
+      file = File.join(LIB, "runtime", "#{name}.rb")
+      assert File.file?(file), "Expected runtime kernel file to exist: #{file}"
+
+      File.readlines(file).each_with_index do |line, idx|
+        target_rel = extract_internal_require_rel(file, line)
+        next unless target_rel
+        next if allowed_runtime_kernel_target?(target_rel)
+
+        violations << "runtime/#{name}.rb:#{idx + 1}: #{line.strip} (resolves to #{target_rel})"
+      end
+    end
+
+    assert_empty violations,
+                 "Runtime kernel files may only require core leaves (#{RUNTIME_KERNEL_ALLOWED_CORE.join(', ')}) " \
+                 "or kernel siblings:\n#{violations.join("\n")}"
+  end
+
+  def test_no_layout_config_get_callers_in_lib
+    layout_rel = File.join("storage", "layout.rb")
+    violations = []
+
+    Dir.glob(File.join(LIB, "**", "*.rb")).each do |file|
+      rel = file.sub("#{LIB}#{File::SEPARATOR}", "")
+      next if rel == layout_rel
+
+      File.readlines(file).each_with_index do |line, idx|
+        next if line.strip.start_with?("#")
+
+        violations << "#{rel}:#{idx + 1}: #{line.strip}" if line.match?(/\bLayout\.config_get\b/)
+      end
+    end
+
+    assert_empty violations,
+                 "Layout.config_get must not be called outside storage/layout.rb:\n#{violations.join("\n")}"
+  end
+
+  private
+
+  def component_dirs
+    @component_dirs ||= Dir.children(LIB).select { |entry| File.directory?(File.join(LIB, entry)) }
+  end
+
+  def component_for(rel)
+    if rel.include?("/")
+      rel.split("/").first
+    else
+      base = File.basename(rel, ".rb")
+      component_dirs.include?(base) ? base : "(core)"
+    end
+  end
+
+  def discover_component_edges
+    edges = Hash.new { |h, k| h[k] = {} }
+
+    Dir.glob(File.join(LIB, "**", "*.rb")).each do |file|
+      rel = file.sub("#{LIB}#{File::SEPARATOR}", "")
+      src_comp = component_for(rel)
+      next if src_comp == "(core)"
+
+      File.readlines(file).each_with_index do |line, idx|
+        target_rel = extract_internal_require_rel(file, line)
+        next unless target_rel
+
+        target_comp = component_for(target_rel)
+        next if target_comp == "(core)" || target_comp == src_comp
+
+        edges[src_comp][target_comp] ||= "#{rel}:#{idx + 1}"
+      end
+    end
+
+    edges
+  end
+
+  def extract_internal_require_rel(file, line)
+    if (m = line.match(/^\s*require_relative\s+["'](.+?)["']/))
+      resolved = File.expand_path(m[1], File.dirname(file))
+      return nil unless resolved.start_with?("#{LIB}#{File::SEPARATOR}")
+
+      resolved.sub("#{LIB}#{File::SEPARATOR}", "")
+    elsif (m = line.match(/^\s*require\s+["'](.+?)["']/))
+      target = m[1]
+      return nil unless target.start_with?("rubik/")
+
+      target.sub("rubik/", "")
+    end
+  end
+
+  def allowed_runtime_kernel_target?(target_rel)
+    normalized = target_rel.sub(/\.rb\z/, "")
+
+    return true if RUNTIME_KERNEL_ALLOWED_CORE.any? do |core|
+      normalized == core || normalized.start_with?("#{core}/")
+    end
+
+    return true if normalized.start_with?("runtime/") &&
+                   RUNTIME_KERNEL_FILES.include?(normalized.sub("runtime/", ""))
+
+    false
+  end
+end

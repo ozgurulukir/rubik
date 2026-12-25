@@ -2,7 +2,7 @@
 
 require_relative "../tools/catalog"
 require_relative "tool_history"
-require_relative "../storage/layout"
+require_relative "../config/reader"
 
 module Rubik
   module Orchestrator
@@ -39,11 +39,11 @@ module Rubik
                         !["start"].include?((tool_args["action"] || tool_args[:action]).to_s.downcase.strip)
 
         # Kapıyı çalışma anında config'den oku (!config set ile operatör
-        # aç/kapa mümkün). config_get (Storage::Layout) gerçek Config'in
+        # aç/kapa mümkün). Rubik::Config.get gerçek Config'in
         # dotted fetch'ini ve düz Hash'in nested (dig) şeklini tek evde
         # çözer.
         cfg = @deps.shell&.config
-        raw = Rubik::Storage::Layout.config_get(cfg, "subagents.maestro_gate", nil)
+        raw = Rubik::Config.get(cfg, "subagents.maestro_gate", nil)
         raw != false
       end
 

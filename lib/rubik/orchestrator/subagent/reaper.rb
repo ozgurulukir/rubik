@@ -2,7 +2,7 @@
 
 require_relative "../../log"
 require_relative "../../platform"
-require_relative "../../storage/layout"
+require_relative "../../config/reader"
 
 module Rubik
   module Orchestrator
@@ -118,12 +118,12 @@ module Rubik
         private
 
         def reap_grace_seconds
-          raw = Rubik::Storage::Layout.config_get(@config, "subagents.reap_finished_after", 300)
+          raw = Rubik::Config.get(@config, "subagents.reap_finished_after", 300)
           raw.to_f <= 0 ? nil : raw.to_f
         end
 
         def tombstone_limit
-          Rubik::Storage::Layout.config_get(@config, "subagents.tombstone_limit", 25).to_i
+          Rubik::Config.get(@config, "subagents.tombstone_limit", 25).to_i
         end
 
         # FIFO taşma: en eski mezar taşları evict edilir ve CALLING SIDE'a

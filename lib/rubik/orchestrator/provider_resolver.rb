@@ -3,7 +3,7 @@
 require_relative "../config/defaults"
 require_relative "../llm/provider_key"
 require_relative "../llm/session_header"
-require_relative "../storage/layout"
+require_relative "../config/reader"
 
 module Rubik
   module Orchestrator
@@ -53,7 +53,7 @@ module Rubik
       def llm_config(key, default)
         prov_key = registry_key
         if prov_key.is_a?(String) && !prov_key.empty? && @config.respond_to?(:fetch)
-          val = Rubik::Storage::Layout.config_get(@config, "providers.#{prov_key}.#{key}", nil)
+          val = Rubik::Config.get(@config, "providers.#{prov_key}.#{key}", nil)
           return val unless val.nil?
         end
 
@@ -63,7 +63,7 @@ module Rubik
         # KeyError instead of falling through.
         return default unless @config.respond_to?(:fetch)
 
-        Rubik::Storage::Layout.config_get(@config, "llm.#{key}", default)
+        Rubik::Config.get(@config, "llm.#{key}", default)
       rescue StandardError
         default
       end

@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require_relative "../layout"
+require_relative "../../config/reader"
 require_relative "../../llm/content_blocks"
 require_relative "../../orientation_shape"
 
@@ -53,12 +53,12 @@ module Rubik
             cfg = override_config || @config || @harness.config
             return false unless Service.enabled?(cfg)
 
-            Layout.config_get(cfg, "subagents.vakanuvis.orientation", true) != false
+            Rubik::Config.get(cfg, "subagents.vakanuvis.orientation", true) != false
           end
 
           def max_topics(override_config = nil)
             cfg = override_config || @config || @harness.config
-            raw = Layout.config_get(cfg, "subagents.vakanuvis.orientation_max_topics", DEFAULT_MAX_TOPICS)
+            raw = Rubik::Config.get(cfg, "subagents.vakanuvis.orientation_max_topics", DEFAULT_MAX_TOPICS)
             val = raw.to_i
             val.positive? ? val : DEFAULT_MAX_TOPICS
           end
@@ -151,7 +151,7 @@ module Rubik
 
           cfg = config || harness.config
           return nil unless Service.enabled?(cfg)
-          return nil if Layout.config_get(cfg, "subagents.vakanuvis.orientation", true) == false
+          return nil if Rubik::Config.get(cfg, "subagents.vakanuvis.orientation", true) == false
 
           hook = Rubik::Coeffects.get(ctx, HOOK_KEY)
           return hook if hook.is_a?(Hook) && !hook.disposed? && hook.harness.equal?(harness)

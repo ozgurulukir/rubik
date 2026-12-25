@@ -2,7 +2,7 @@
 
 require_relative "../../llm/backoff"
 require_relative "../../llm/transient"
-require_relative "../../storage/layout"
+require_relative "../../config/reader"
 
 module Rubik
   module Orchestrator
@@ -70,10 +70,10 @@ module Rubik
 
         def retry_transient(config: nil, gate: nil, max_retries: nil, backoff_base: nil, on_retry: nil, &block)
           retries_limit = max_retries ||
-                          Rubik::Storage::Layout.config_get(config, "subagents.network_retry_count", nil) ||
+                          Rubik::Config.get(config, "subagents.network_retry_count", nil) ||
                           DEFAULT_NETWORK_RETRIES
           base_delay = backoff_base ||
-                       Rubik::Storage::Layout.config_get(config, "subagents.network_backoff_base", nil) ||
+                       Rubik::Config.get(config, "subagents.network_backoff_base", nil) ||
                        DEFAULT_BACKOFF_BASE
 
           attempt = 0

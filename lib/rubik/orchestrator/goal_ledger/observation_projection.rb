@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../../config"
-require_relative "../../prompt/conversation_rows"
+require_relative "../../llm/conversation_rows"
 require_relative "../../llm/content_blocks"
 require_relative "../../llm/message_shapes"
 
@@ -105,9 +105,9 @@ module Rubik
         end
 
         def anchor_row?(row)
-          return false unless Prompt::ConversationRows.row?(row)
+          return false unless Rubik::LLM::ConversationRows.row?(row)
 
-          Prompt::ConversationRows.role_of(row) == "tool" &&
+          Rubik::LLM::ConversationRows.role_of(row) == "tool" &&
             tool_name_of(row) == ObservationProjection::MODULE_NAME &&
             row[:status].to_s != "error" && row["status"].to_s != "error"
         end
@@ -130,16 +130,16 @@ module Rubik
         end
 
         def assistant_row?(row)
-          Prompt::ConversationRows.row?(row) && Prompt::ConversationRows.role_of(row) == "assistant"
+          Rubik::LLM::ConversationRows.row?(row) && Rubik::LLM::ConversationRows.role_of(row) == "assistant"
         end
 
         # Muafiyetler: ledger tool satırları (Σ denetim izi), skill gövdeleri,
         # goal-pinned birimler, user/assistant/system satırları (kural gereği
         # zaten aday değil), hâlihazırda tombstone taşıyanlar (idempotence).
         def tombstone!(row, rev_now)
-          return false unless Prompt::ConversationRows.row?(row)
+          return false unless Rubik::LLM::ConversationRows.row?(row)
 
-          role = Prompt::ConversationRows.role_of(row)
+          role = Rubik::LLM::ConversationRows.role_of(row)
           return false unless ["tool", "tool_result"].include?(role)
 
           name = tool_name_of(row)
@@ -147,7 +147,7 @@ module Rubik
           return false if name == ObservationProjection::SKILL_TOOL_NAME
           return false if row[:status].to_s == "error" || row["status"].to_s == "error"
 
-          key = Prompt::ConversationRows.content_key_of(row)
+          key = Rubik::LLM::ConversationRows.content_key_of(row)
           content = Rubik::LLM::ContentBlocks.text_of(row[key])
           return false if content.start_with?("<absorbed_into_ledger")
 
@@ -156,15 +156,15 @@ module Rubik
         end
 
         def prune_banked_assistant!(row)
-          return false unless Prompt::ConversationRows.row?(row)
-          return false unless Prompt::ConversationRows.role_of(row) == "assistant"
+          return false unless Rubik::LLM::ConversationRows.row?(row)
+          return false unless Rubik::LLM::ConversationRows.role_of(row) == "assistant"
 
           tcs = row[:tool_calls] || row["tool_calls"]
           # Issue #959: a junk-only tool_calls array carries no calls, so
           # it must not prune thought/content like a real tool-bearing row.
           return false if Rubik::LLM::MessageShapes.history_tool_calls(tcs).empty?
 
-          key = Prompt::ConversationRows.content_key_of(row)
+          key = Rubik::LLM::ConversationRows.content_key_of(row)
           content = Rubik::LLM::ContentBlocks.text_of(row[key])
           return false if content.include?("<user_task>") || content.include?("<goal_ledger>")
 

@@ -2,7 +2,7 @@
 
 require_relative "../log"
 require_relative "../coeffects"
-require_relative "../storage/layout"
+require_relative "../config/reader"
 
 module Rubik
   module REPL
@@ -37,7 +37,7 @@ module Rubik
         supervisor = Rubik::Coeffects.get(@runtime_manager&.context, Rubik::Coeffects::SUBAGENT_SUPERVISOR)
         return nil unless task && supervisor.respond_to?(:cancel_owned)
 
-        configured = Rubik::Storage::Layout.config_get(@config, "subagents.cancel_timeout", CANCEL_TIMEOUT_DEFAULT)
+        configured = Rubik::Config.get(@config, "subagents.cancel_timeout", CANCEL_TIMEOUT_DEFAULT)
         supervisor.cancel_owned(task, timeout: normalize_cancel_timeout(configured))
       rescue StandardError => e
         Rubik::Log.warn(:repl, "[rubik] task cancellation failed: #{e.class}: #{e.message}")

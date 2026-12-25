@@ -4,7 +4,7 @@ require "fileutils"
 require "securerandom"
 require "shellwords"
 require_relative "base"
-require_relative "../../storage/layout"
+require_relative "../../config/reader"
 require_relative "../../runtime"
 require_relative "../../sandbox"
 require_relative "../../tools/diagnostic_reporter"
@@ -288,10 +288,10 @@ module Rubik
             registered_keys = registered_map.keys.uniq
 
             if clean_args.empty? || subcmd == "status"
-              enabled = Rubik::Storage::Layout.config_get(ctx.config, "sandbox.enabled", false)
+              enabled = Rubik::Config.get(ctx.config, "sandbox.enabled", false)
               state_str = enabled ? "Enabled" : "Disabled - direct safe execution"
-              driver_name = ctx.sandbox_runner&.driver&.name || Rubik::Storage::Layout.config_get(ctx.config, "sandbox.driver", "bwrap")
-              net_str = Rubik::Storage::Layout.config_get(ctx.config, "sandbox.allow_network", false) ? "allowed" : "blocked"
+              driver_name = ctx.sandbox_runner&.driver&.name || Rubik::Config.get(ctx.config, "sandbox.driver", "bwrap")
+              net_str = Rubik::Config.get(ctx.config, "sandbox.allow_network", false) ? "allowed" : "blocked"
 
               ctx.out.puts "=== Sandbox Status ==="
               ctx.out.puts "Status:        #{state_str}"

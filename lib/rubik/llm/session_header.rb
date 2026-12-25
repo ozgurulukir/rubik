@@ -4,7 +4,7 @@ require "digest"
 require_relative "../coeffects"
 require_relative "../log"
 require_relative "../platform"
-require_relative "../storage/layout"
+require_relative "../config/reader"
 
 module Rubik
   module LLM
@@ -71,12 +71,12 @@ module Rubik
       # Knob: providers.<key>.session_header — the header NAME to inject.
       # Deliberately provider-scoped ONLY (no llm.session_header global
       # spelling): a global would silently route every provider through one
-      # header name. Same two-arg Layout read as ProviderResolver#llm_config
+      # header name. Same Config.get read as ProviderResolver#llm_config
       # (safe_config's false-coercion / KeyError traps do not apply here).
       def header_name(config, provider_key)
         return nil unless provider_key.is_a?(String) && !provider_key.empty?
 
-        name = Rubik::Storage::Layout.config_get(config, "providers.#{provider_key}.session_header", nil)
+        name = Rubik::Config.get(config, "providers.#{provider_key}.session_header", nil)
         name.is_a?(String) && !name.strip.empty? ? name.strip : nil
       end
 
@@ -86,10 +86,10 @@ module Rubik
       def explicit_header_names(config, provider_key)
         names = []
         if provider_key.is_a?(String) && !provider_key.empty?
-          scoped = Rubik::Storage::Layout.config_get(config, "providers.#{provider_key}.headers", nil)
+          scoped = Rubik::Config.get(config, "providers.#{provider_key}.headers", nil)
           names += scoped.keys if scoped.is_a?(Hash)
         end
-        global = Rubik::Storage::Layout.config_get(config, "llm.headers", nil)
+        global = Rubik::Config.get(config, "llm.headers", nil)
         names += global.keys if global.is_a?(Hash)
         names.map { |k| k.to_s.downcase }
       end

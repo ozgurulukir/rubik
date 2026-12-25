@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../../errors"
-require_relative "../../storage/layout"
+require_relative "../../config/reader"
 require_relative "workspace_mode"
 
 module Rubik
@@ -171,7 +171,7 @@ module Rubik
           prov, effective_model = resolve_provider_and_model(model)
           prov = provider if provider
 
-          context_limit = Rubik::Storage::Layout.config_get(@config, "context.max_tokens", 32_768)
+          context_limit = Rubik::Config.get(@config, "context.max_tokens", 32_768)
           effective_steps = Budget.normalize_max_steps(max_steps, default: @default_max_steps)
           child_config = if @config.is_a?(Rubik::Config)
                            @config.extend(

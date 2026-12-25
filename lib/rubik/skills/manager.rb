@@ -3,7 +3,7 @@
 require "monitor"
 require_relative "../log"
 require_relative "frontmatter"
-require_relative "../storage/layout"
+require_relative "../config/reader"
 require_relative "storage"
 require_relative "registry"
 
@@ -226,7 +226,7 @@ module Rubik
       # fetch-with-default without the `|| default` idiom: an explicit
       # config value of false/nil must survive (see Loop#safe_config hazard).
       def fetch(key, default)
-        Rubik::Storage::Layout.config_get(@config, key, default)
+        Rubik::Config.get(@config, key, default)
       end
 
       # Encoding hygiene for File.read output reaching the model/history

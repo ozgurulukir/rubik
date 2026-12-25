@@ -4,7 +4,7 @@ require_relative "../config"
 require_relative "../log"
 require_relative "openai_compatible"
 require_relative "../security/secret_store"
-require_relative "../storage/layout"
+require_relative "../config/reader"
 require_relative "ollama"
 require_relative "openai"
 require_relative "anthropic"
@@ -160,7 +160,7 @@ module Rubik
           )
         end
 
-        custom_providers = Rubik::Storage::Layout.config_get(config, "providers", {})
+        custom_providers = Rubik::Config.get(config, "providers", {})
         unless custom_providers.is_a?(Hash)
           evict_removed_providers(previous_spec_keys, [])
           return
@@ -376,7 +376,7 @@ module Rubik
       # Parsed llm.fallback entries: [[provider_key, model_or_nil, breaker_key], ...]
       # Malformed entries are logged and dropped instead of vanishing.
       def fallback_entries
-        raw = Rubik::Storage::Layout.config_get(@config, "llm.fallback", [])
+        raw = Rubik::Config.get(@config, "llm.fallback", [])
         unless raw.is_a?(Array)
           Rubik::Log.warn(:llm, "failover: llm.fallback #{raw.inspect} is malformed (expected an array of \"provider/model\" strings); ignoring") if raw
           return []
@@ -407,8 +407,8 @@ module Rubik
       end
 
       def build_circuit_breaker(config)
-        threshold = Rubik::Storage::Layout.config_get(config, "llm.breaker.threshold", nil)
-        cooldown = Rubik::Storage::Layout.config_get(config, "llm.breaker.cooldown_seconds", nil)
+        threshold = Rubik::Config.get(config, "llm.breaker.threshold", nil)
+        cooldown = Rubik::Config.get(config, "llm.breaker.cooldown_seconds", nil)
         CircuitBreaker.new(
           threshold: threshold.nil? ? CircuitBreaker::DEFAULT_THRESHOLD : threshold,
           cooldown_seconds: cooldown.nil? ? CircuitBreaker::DEFAULT_COOLDOWN_SECONDS : cooldown

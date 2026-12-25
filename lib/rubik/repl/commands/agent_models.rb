@@ -2,7 +2,7 @@
 
 require_relative "base"
 require_relative "../../security/approval_broker"
-require_relative "../../storage/layout"
+require_relative "../../config/reader"
 require_relative "../../llm"
 
 module Rubik
@@ -120,7 +120,7 @@ module Rubik
         def self.registered_provider_names(ctx)
           names = []
           names += ctx.llm_registry.list if ctx.llm_registry
-          names += Rubik::Storage::Layout.config_get(ctx.config, "providers", {}).keys if ctx.config
+          names += Rubik::Config.get(ctx.config, "providers", {}).keys if ctx.config
           # Issue #974: canonical provider spelling so padded/invalid
           # registry or config keys cannot miss their comparisons.
           # Issue #979: blank entries are dropped — "" is nameless
@@ -201,7 +201,7 @@ module Rubik
         end
 
         private_class_method def self.handle_list_models(ctx)
-          mode = Rubik::Storage::Layout.config_get(ctx.config, "router.mode", "auto")
+          mode = Rubik::Config.get(ctx.config, "router.mode", "auto")
           def_spec = ctx.config.model_spec(:default)
           fast_spec = ctx.config.model_spec(:fast)
           adv_spec = ctx.config.model_spec(:advanced)

@@ -2,7 +2,7 @@
 
 require "securerandom"
 
-require_relative "../../storage/layout"
+require_relative "../../config/reader"
 
 module Rubik
   module Orchestrator
@@ -120,7 +120,7 @@ module Rubik
           ov = parse_positive_timeout(override)
           return ov if ov
 
-          raw = Rubik::Storage::Layout.config_get(@config, "subagents.question_timeout", DEFAULT_QUESTION_TIMEOUT)
+          raw = Rubik::Config.get(@config, "subagents.question_timeout", DEFAULT_QUESTION_TIMEOUT)
           parse_positive_timeout(raw) || DEFAULT_QUESTION_TIMEOUT
         end
 

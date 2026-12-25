@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require_relative "../storage/layout"
+require_relative "../config/reader"
 
 module Rubik
   module REPL
@@ -22,7 +22,7 @@ module Rubik
       # Bir yapıştırma bloğunun satırlarının "aynı burst" sayılması için
       # iki readline dönüşü arasındaki maksimum süre (ms).
       def paste_join_window_ms
-        @config ? Rubik::Storage::Layout.config_get(@config, "ui.paste_join_window_ms", 120).to_f : 120.0
+        @config ? Rubik::Config.get(@config, "ui.paste_join_window_ms", 120).to_f : 120.0
       end
 
       # Monotonic saniye sayacı; testler singleton ile ezebilir.

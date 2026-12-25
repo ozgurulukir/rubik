@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "token_estimator"
-require_relative "conversation_rows"
+require_relative "../llm/conversation_rows"
 require_relative "../llm/message_shapes"
 require_relative "../llm/content_blocks"
 require_relative "../tools/truncator"
@@ -72,7 +72,7 @@ module Rubik
         return [] if history.nil? || history.empty?
 
         strategy = (config["compaction_strategy"] || config[:compaction_strategy] || "hybrid").to_s
-        return history.map { |m| ConversationRows.row?(m) ? m.dup : m } if strategy == "off"
+        return history.map { |m| LLM::ConversationRows.row?(m) ? m.dup : m } if strategy == "off"
 
         ratio = resolve_budget_value(config, "max_tokens_ratio", max_tokens_ratio, DEFAULT_MAX_TOKENS_RATIO).to_f
         tool_result_prune_chars = (config["tool_result_prune_chars"] || config[:tool_result_prune_chars] || 1500).to_i
@@ -92,10 +92,10 @@ module Rubik
 
         # Return duplicate if under threshold and not forced
         if !force && TokenEstimator.estimate_history(history) <= threshold
-          return history.map { |m| ConversationRows.row?(m) ? m.dup : m }
+          return history.map { |m| LLM::ConversationRows.row?(m) ? m.dup : m }
         end
 
-        compacted = history.map { |m| ConversationRows.row?(m) ? m.dup : m }
+        compacted = history.map { |m| LLM::ConversationRows.row?(m) ? m.dup : m }
 
         # Tier 0 (plan D): absorption — generic drop'lardan ÖNCE; absorb
         # tek başına eşiği karşıladıysa (force yoksa) generic tier'lar hiç
@@ -140,9 +140,9 @@ module Rubik
 
         history.each_with_index do |msg, idx|
           next unless idx >= first_end_idx && idx < last_start_idx
-          next unless ConversationRows.row?(msg)
+          next unless LLM::ConversationRows.row?(msg)
 
-          role = ConversationRows.role_of(msg)
+          role = LLM::ConversationRows.role_of(msg)
           next unless ["tool", "tool_result"].include?(role)
 
           # A loaded skill body is the task's standing instruction payload
@@ -152,7 +152,7 @@ module Rubik
           # emergency; the <skills> index lets the agent re-invoke `skill`.
           next if (msg[:tool_name] || msg["tool_name"]) == Rubik::Tools::SkillTool::NAME
 
-          content_key = ConversationRows.content_key_of(msg)
+          content_key = LLM::ConversationRows.content_key_of(msg)
           raw = msg[content_key]
           # Issue #911: block-array content must never go through #to_s (that
           # turns it into a Ruby inspect string). This is a last-resort prune,
@@ -190,13 +190,13 @@ module Rubik
           msg = history[i]
           # Restored sessions can carry non-hash junk rows (issue #698).
           # Treat each as its own atomic unit instead of indexing it as a Hash.
-          unless ConversationRows.row?(msg)
+          unless LLM::ConversationRows.row?(msg)
             units << [msg]
             i += 1
             next
           end
 
-          role = ConversationRows.role_of(msg)
+          role = LLM::ConversationRows.role_of(msg)
           tool_calls = Rubik::LLM::MessageShapes.history_tool_calls(msg[:tool_calls] || msg["tool_calls"])
 
           if role == "assistant" && !tool_calls.empty?
@@ -204,7 +204,7 @@ module Rubik
             j = i + 1
             while j < history.size
               next_msg = history[j]
-              next_role = ConversationRows.role_of(next_msg)
+              next_role = LLM::ConversationRows.role_of(next_msg)
               break unless ["tool", "tool_result"].include?(next_role)
 
               unit << next_msg
@@ -228,10 +228,10 @@ module Rubik
       # kalıcı olarak sabitleyip düşürülemez/devrilinemez hale getirirdi.
       # String/symbol anahtar farkı umursanmaz.
       def goal_message?(msg)
-        return false unless ConversationRows.row?(msg)
+        return false unless LLM::ConversationRows.row?(msg)
 
-        role = ConversationRows.role_of(msg)
-        content = Rubik::LLM::ContentBlocks.text_of(ConversationRows.content_of(msg))
+        role = LLM::ConversationRows.role_of(msg)
+        content = Rubik::LLM::ContentBlocks.text_of(LLM::ConversationRows.content_of(msg))
         role == "user" && content.include?("<user_task>") && content.include?("</user_task>")
       end
 
@@ -249,20 +249,20 @@ module Rubik
       # mesajına yapıştırılan tek etiket mesajı pınleyemez. Role "user"
       # zorunludur (EmergencyCompactor hard tier user satırlarına dokunmaz).
       def ledger_message?(msg)
-        return false unless ConversationRows.row?(msg)
+        return false unless LLM::ConversationRows.row?(msg)
 
-        role = ConversationRows.role_of(msg)
-        content = Rubik::LLM::ContentBlocks.text_of(ConversationRows.content_of(msg))
+        role = LLM::ConversationRows.role_of(msg)
+        content = Rubik::LLM::ContentBlocks.text_of(LLM::ConversationRows.content_of(msg))
         role == "user" && content.start_with?("<#{GOAL_LEDGER_TAG} ") && content.include?("</#{GOAL_LEDGER_TAG}>")
       end
 
       # Drift yeniden-enjeksiyon taşıyıcısı (DriftNote) — ledger_message?
       # ile aynı alıntı-tek-etiket disiplini; etiket adı LEDGER_DRIFT_TAG.
       def drift_message?(msg)
-        return false unless ConversationRows.row?(msg)
+        return false unless LLM::ConversationRows.row?(msg)
 
-        role = ConversationRows.role_of(msg)
-        content = Rubik::LLM::ContentBlocks.text_of(ConversationRows.content_of(msg))
+        role = LLM::ConversationRows.role_of(msg)
+        content = Rubik::LLM::ContentBlocks.text_of(LLM::ConversationRows.content_of(msg))
         role == "user" && content.start_with?("<#{LEDGER_DRIFT_TAG} ") && content.include?("</#{LEDGER_DRIFT_TAG}>")
       end
 
@@ -361,16 +361,16 @@ module Rubik
         max_passes.times do
           break if TokenEstimator.estimate_history(history) <= threshold
 
-          candidates = history.each_index.select { |i| ConversationRows.row?(history[i]) && !pinned_indexes.include?(i) }
+          candidates = history.each_index.select { |i| LLM::ConversationRows.row?(history[i]) && !pinned_indexes.include?(i) }
           eligible = candidates.select do |i|
-            role = ConversationRows.role_of(history[i])
-            content_key = ConversationRows.content_key_of(history[i])
+            role = LLM::ConversationRows.role_of(history[i])
+            content_key = LLM::ConversationRows.content_key_of(history[i])
             ["user", "assistant"].include?(role) && content_size(history[i][content_key]) > min_len
           end
-          idx = eligible.max_by { |i| content_size(history[i][ConversationRows.content_key_of(history[i])]) }
+          idx = eligible.max_by { |i| content_size(history[i][LLM::ConversationRows.content_key_of(history[i])]) }
           break if idx.nil?
 
-          content_key = ConversationRows.content_key_of(history[idx])
+          content_key = LLM::ConversationRows.content_key_of(history[idx])
           str = Rubik::LLM::ContentBlocks.text_of(history[idx][content_key])
           history[idx][content_key] = if str.empty?
                                         ""
@@ -396,7 +396,7 @@ module Rubik
         limit = ceiling&.positive? ? ceiling : nil
         trimmed = trimmed.last(trimmed.size - 1) while limit && trimmed.size > min_entries && TokenEstimator.estimate_history(trimmed) > limit
 
-        trimmed = trimmed.last(trimmed.size - 1) while trimmed.size > 1 && ConversationRows.role_of(trimmed.first) != "user"
+        trimmed = trimmed.last(trimmed.size - 1) while trimmed.size > 1 && LLM::ConversationRows.role_of(trimmed.first) != "user"
         trimmed
       end
 

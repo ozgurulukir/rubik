@@ -5,6 +5,7 @@ require "fileutils"
 require "time"
 require_relative "../log"
 require_relative "../platform"
+require_relative "../config/reader"
 require_relative "layout"
 require_relative "jsonl"
 require_relative "store"
@@ -74,8 +75,8 @@ module Rubik
       # storage.auto_migrate_legacy=false ise hiç çalışmaz. Tek özet satırı
       # yalnız GERÇEKTEN bir şey taşındığında loglanır (sessiz no-op).
       def auto(config: nil, root_dir: Dir.pwd, root: nil, project: nil, legacy_project: nil)
-        return nil unless Layout.config_get(config, "storage.enabled", true)
-        return nil unless Layout.config_get(config, "storage.auto_migrate_legacy", true)
+        return nil unless Rubik::Config.get(config, "storage.enabled", true)
+        return nil unless Rubik::Config.get(config, "storage.auto_migrate_legacy", true)
 
         result = run(
           root: root || Layout.storage_root(config),

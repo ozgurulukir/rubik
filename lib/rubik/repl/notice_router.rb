@@ -1,11 +1,12 @@
 # frozen_string_literal: true
 
+require_relative "../config/reader"
 require_relative "../events"
 require_relative "../log"
 require_relative "../platform"
 require_relative "../security/redactor"
 require_relative "../orchestrator/subagent/notices"
-require_relative "../prompt/conversation_rows"
+require_relative "../llm/conversation_rows"
 require_relative "pending_notice_queue"
 
 module Rubik
@@ -233,7 +234,7 @@ module Rubik
       end
 
       def reactive_wakeup_enabled?
-        Rubik::Storage::Layout.config_get(host_config, "subagents.reactive_wakeup", true) != false
+        Rubik::Config.get(host_config, "subagents.reactive_wakeup", true) != false
       end
 
       # Eager init happens in wire_subagent_events! (before any
@@ -271,7 +272,7 @@ module Rubik
             history = []
             write_conversation_history(history)
           end
-          Rubik::Prompt::ConversationRows.append_notice!(history, xml_payload)
+          Rubik::LLM::ConversationRows.append_notice!(history, xml_payload)
         end
       end
 

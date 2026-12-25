@@ -2,7 +2,7 @@
 
 require_relative "base"
 require_relative "../../tools"
-require_relative "../../storage/layout"
+require_relative "../../config/reader"
 
 module Rubik
   module REPL
@@ -173,7 +173,7 @@ module Rubik
 
         private_class_method def self.handle_lsp_start(lang, ctx)
           if lang.nil? || lang.empty?
-            supported = (Rubik::LSP::Client::SERVERS.keys + (Rubik::Storage::Layout.config_get(ctx.config, "lsp.servers", {})&.keys || [])).map(&:to_s).uniq.sort
+            supported = (Rubik::LSP::Client::SERVERS.keys + (Rubik::Config.get(ctx.config, "lsp.servers", {})&.keys || [])).map(&:to_s).uniq.sort
             ctx.out.puts "Usage: !lsp start <#{supported.join('|')}>"
           else
             res = ctx.lsp_manager.start_client(lang)

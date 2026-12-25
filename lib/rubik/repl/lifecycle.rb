@@ -3,11 +3,11 @@
 require_relative "../events"
 require_relative "../log"
 require_relative "../platform"
-require_relative "../storage/layout"
+require_relative "../config/reader"
 require_relative "../ui/capability"
 require_relative "../connect"
 require_relative "../orchestrator/subagent/notices"
-require_relative "../prompt/conversation_rows"
+require_relative "../llm/conversation_rows"
 require_relative "pending_notice_queue"
 require_relative "notice_router"
 require_relative "shell_state_readers"
@@ -124,11 +124,11 @@ module Rubik
       def load_plugins(parts)
         return unless @plugin_manager
 
-        Array(Rubik::Storage::Layout.config_get(@config, "plugins.load", [])).each { |g| @plugin_manager.load_plugin_gem(g, runtime_manager: @runtime_manager) }
-        if Rubik::Storage::Layout.config_get(@config, "plugins.autoload_dropin", true) && parts.respond_to?(:plugin_storage) && parts.plugin_storage
+        Array(Rubik::Config.get(@config, "plugins.load", [])).each { |g| @plugin_manager.load_plugin_gem(g, runtime_manager: @runtime_manager) }
+        if Rubik::Config.get(@config, "plugins.autoload_dropin", true) && parts.respond_to?(:plugin_storage) && parts.plugin_storage
           @plugin_manager.load_dropin_plugins(runtime_manager: @runtime_manager, storage: parts.plugin_storage)
         end
-        aliases_cfg = Rubik::Storage::Layout.config_get(@config, "plugins.aliases", {})
+        aliases_cfg = Rubik::Config.get(@config, "plugins.aliases", {})
         aliases_cfg.each { |s, f| @plugin_manager.register_alias(s, f) } if aliases_cfg.is_a?(Hash)
       end
 
@@ -198,7 +198,7 @@ module Rubik
         return unless @config && @output && @input
         return unless respond_to?(:ask_yes_no)
         return unless Rubik::UI::Capability.interactive?(input: @input, output: @output)
-        return unless Rubik::Storage::Layout.config_get(@config, "connect.first_run_offer", true)
+        return unless Rubik::Config.get(@config, "connect.first_run_offer", true)
         return unless llm_client_pending?
 
         answer = ask_yes_no("No LLM provider is configured yet. Run the connect wizard?", default: "n")
@@ -290,7 +290,7 @@ module Rubik
       # '!context scan' (strong_only: false). Memoized so the scan reuses
       # the assessment without a second git spawn.
       def maybe_warn_huge_root!(strong_only: true)
-        return unless @config.nil? || Rubik::Storage::Layout.config_get(@config, "context.huge_root_notice", true)
+        return unless @config.nil? || Rubik::Config.get(@config, "context.huge_root_notice", true)
         return if @huge_root_notice_shown
 
         assessment = huge_root_assessment
@@ -320,7 +320,7 @@ module Rubik
       def huge_root_boot_scan_skipped?
         return false unless huge_root_assessment.strong
 
-        !Rubik::Storage::Layout.config_get(@config, "context.boot_scan_on_huge_root", false)
+        !Rubik::Config.get(@config, "context.boot_scan_on_huge_root", false)
       end
 
       # Boot-time config observability (issue #399): Config#warnings

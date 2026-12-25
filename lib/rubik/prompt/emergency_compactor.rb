@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "context_compactor"
-require_relative "conversation_rows"
+require_relative "../llm/conversation_rows"
 require_relative "../llm/content_blocks"
 require_relative "../tools/truncator"
 
@@ -63,10 +63,10 @@ module Rubik
         )
 
         history.each do |msg|
-          next unless ConversationRows.row?(msg)
+          next unless LLM::ConversationRows.row?(msg)
 
-          role = ConversationRows.role_of(msg)
-          content_key = ConversationRows.content_key_of(msg)
+          role = LLM::ConversationRows.role_of(msg)
+          content_key = LLM::ConversationRows.content_key_of(msg)
           # Issue #911: project block-array content to text instead of
           # #to_s (which yields a Ruby inspect string); this hard tier only
           # runs when the structural tier could not meet the budget. Size is

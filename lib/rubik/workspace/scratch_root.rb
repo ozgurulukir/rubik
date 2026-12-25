@@ -3,7 +3,7 @@
 require "fileutils"
 require "securerandom"
 require_relative "../platform"
-require_relative "../storage/layout"
+require_relative "../config/reader"
 require_relative "temp_dir_boundary"
 
 module Rubik
@@ -33,7 +33,7 @@ module Rubik
       # Resolve (and create) the session scratch root from the config.
       # Returns the absolute path, or nil when scratch is disabled or unsafe.
       def prepare(config:, root_dir: Dir.pwd)
-        raw = Rubik::Storage::Layout.config_get(config, "workspace.scratch_dir", nil)
+        raw = Rubik::Config.get(config, "workspace.scratch_dir", nil)
         path = case raw
                when nil, false then derived_disabled? ? nil : default_path
                when String

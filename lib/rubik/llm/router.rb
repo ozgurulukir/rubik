@@ -4,7 +4,7 @@ require_relative "provider_key"
 require_relative "registry"
 require_relative "session_header"
 require_relative "../log"
-require_relative "../storage/layout"
+require_relative "../config/reader"
 
 module Rubik
   module LLM
@@ -47,7 +47,7 @@ module Rubik
       end
 
       def route(task_type: :auto, prompt: "")
-        mode = Rubik::Storage::Layout.config_get(@config, "router.mode", "auto").to_s.downcase
+        mode = Rubik::Config.get(@config, "router.mode", "auto").to_s.downcase
         role = determine_role(task_type, prompt, mode)
         spec = @config.model_spec(role)
 

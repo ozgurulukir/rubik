@@ -2,7 +2,7 @@
 
 require_relative "../llm/chunk_assembler"
 require_relative "provider_recovery"
-require_relative "../storage/layout"
+require_relative "../config/reader"
 
 module Rubik
   module Orchestrator
@@ -140,7 +140,7 @@ module Rubik
         capture_reasoning = if @deps.respond_to?(:safe_config)
                               @deps.safe_config("llm.capture_reasoning", true) != false
                             elsif @deps.respond_to?(:config) && @deps.config.respond_to?(:fetch)
-                              Rubik::Storage::Layout.config_get(@deps.config, "llm.capture_reasoning", true) != false
+                              Rubik::Config.get(@deps.config, "llm.capture_reasoning", true) != false
                             else
                               true
                             end

@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative "../../config/reader"
 require_relative "../../coeffects"
 require_relative "../../log"
 require_relative "../../uris"
@@ -20,7 +21,7 @@ module Rubik
           ctx.recorder&.record_user_turn("!plan #{task}")
           record_pair = build_record_pair(ctx, task)
 
-          plan_steps = custom_steps || Rubik::Storage::Layout.config_get(ctx.config, "agent.plan_max_steps", 15).to_i
+          plan_steps = custom_steps || Rubik::Config.get(ctx.config, "agent.plan_max_steps", 15).to_i
           routed = ctx.router.route(task_type: :plan, prompt: task)
           ctx.runtime_manager.provide(:llm_client, routed[:provider]) if routed[:provider]
 
@@ -52,10 +53,10 @@ module Rubik
 
             if res[:ok]
               full_plan_text = res[:output].to_s
-              max_chars = Rubik::Storage::Layout.config_get(ctx.config, "tools.max_output_chars", Rubik::Tools::Truncator::DEFAULT_MAX_CHARS)
-              max_lines = Rubik::Storage::Layout.config_get(ctx.config, "tools.max_output_lines", Rubik::Tools::Truncator::DEFAULT_MAX_LINES)
+              max_chars = Rubik::Config.get(ctx.config, "tools.max_output_chars", Rubik::Tools::Truncator::DEFAULT_MAX_CHARS)
+              max_lines = Rubik::Config.get(ctx.config, "tools.max_output_lines", Rubik::Tools::Truncator::DEFAULT_MAX_LINES)
               strategy = Rubik::Tools::Truncator.resolve_strategy(
-                Rubik::Storage::Layout.config_get(ctx.config, "tools.truncation_strategy", Rubik::Tools::Truncator::DEFAULT_STRATEGY)
+                Rubik::Config.get(ctx.config, "tools.truncation_strategy", Rubik::Tools::Truncator::DEFAULT_STRATEGY)
               )
               trunc = Rubik::Tools::Truncator.truncate(full_plan_text, max_chars: max_chars, max_lines: max_lines, strategy: strategy)
               # Display stays bounded for readability, but execution uses the
@@ -141,7 +142,7 @@ module Rubik
         # the plan prompt and the tool-free request (issue #1073).
         def continue_on_budget_exhaustion(ctx, orchestrator, res)
           while !res[:ok] && res[:reason] == :budget_exhausted &&
-                Rubik::Storage::Layout.config_get(ctx.config, "agent.ask_continue_on_limit", true)
+                Rubik::Config.get(ctx.config, "agent.ask_continue_on_limit", true)
             ctx.out.puts "\n[Rubik::Plan] #{res[:error]}"
             ans = ctx.ask_yes_no("[Rubik::Plan] Continue with +20 steps?", default: "n")
             break unless ["y", "yes", "evet"].include?(ans)

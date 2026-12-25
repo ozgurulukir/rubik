@@ -12,7 +12,7 @@ require_relative "hooks"
 require_relative "commands"
 require_relative "config_wiring"
 require_relative "tee_io"
-require_relative "../storage/layout"
+require_relative "../config/reader"
 require_relative "interrupt_handler"
 require_relative "confirmations"
 require_relative "presentation"
@@ -70,7 +70,7 @@ module Rubik
         @terminal_guard = terminal_guard || TerminalGuard.new(
           output: @output,
           reline: @reline,
-          quiet: Rubik::Storage::Layout.config_get(@config, "ui.quiet_notices", false) == true
+          quiet: Rubik::Config.get(@config, "ui.quiet_notices", false) == true
         )
         @hooks = Hooks.new
         @commands = {}
@@ -212,7 +212,7 @@ module Rubik
         run_step = ->(label, &block) { signals << isolate_stop_step(label, &block) }
 
         run_step.call("dirty-buffer warning") do
-          if @buffer_manager&.dirty? && (@config.nil? || Rubik::Storage::Layout.config_get(@config, "buffer.exit_guard", true) != false)
+          if @buffer_manager&.dirty? && (@config.nil? || Rubik::Config.get(@config, "buffer.exit_guard", true) != false)
             count = @buffer_manager.dirty_files.size
             @output.puts "⚠️ Warning: You have #{count} unapplied dirty buffer change(s)! Run '!apply' to persist or '!diff' to review."
           end
@@ -305,7 +305,7 @@ module Rubik
 
         if @buffer_manager.dirty?
           @dirty_turns += 1
-          interval = Rubik::Storage::Layout.config_get(@config, "buffer.reminder_interval", 3).to_i
+          interval = Rubik::Config.get(@config, "buffer.reminder_interval", 3).to_i
           if interval.positive? && @dirty_turns >= interval
             count = @buffer_manager.dirty_files.size
             @output.puts "💡 [Rubik::Buffer] #{count} unapplied file modification(s) in buffer. Run '!diff' to review or '!apply' to persist to disk."

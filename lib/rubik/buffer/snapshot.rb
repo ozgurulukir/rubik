@@ -7,7 +7,8 @@ require "securerandom"
 require "monitor"
 require_relative "../log"
 require_relative "../platform"
-require_relative "../security/guard"
+require_relative "../security/audit_log"
+require_relative "../security/path_policy"
 require_relative "../uris"
 require_relative "apply_intent_log"
 
@@ -129,6 +130,8 @@ module Rubik
       # other shape on load so a crafted .zdeflate cannot steer file deletion.
       SNAPSHOT_ID_PATTERN = /\A[0-9a-f]{12}\z/
 
+      # @param guard [#verify_path_write!, nil] path verifier; defaults to a
+      #   narrow Security::PathPolicy + Security::AuditLog when omitted.
       def initialize(storage_dir: File.join(Rubik::Platform.home_dir, ".rubik", "snapshots", "default"),
                      min_interval: DEFAULT_MIN_INTERVAL,
                      max_snapshots: DEFAULT_MAX_SNAPSHOTS,
@@ -138,7 +141,7 @@ module Rubik
         @legacy_storage_dir = normalized_legacy_dir(legacy_storage_dir, storage_dir)
         @min_interval = min_interval.to_f
         @max_snapshots = [max_snapshots.to_i, 1].max
-        @guard = guard || Rubik::Security::Guard.new
+        @guard = guard || Rubik::Security::PathPolicy.new(audit: Rubik::Security::AuditLog.new)
         @snapshots = []
         # id => path for snapshots restored from disk, so rotation can clean
         # up a legacy-directory file instead of looking only canonical.

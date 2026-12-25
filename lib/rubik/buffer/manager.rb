@@ -8,13 +8,14 @@ require "monitor"
 require_relative "apply_transaction"
 require_relative "apply_intent_log"
 require_relative "path_validator"
-require_relative "../config"
+require_relative "../config/reader"
 require_relative "diff"
 require_relative "../errors"
 require_relative "../log"
 require_relative "../platform"
 require_relative "../uris"
-require_relative "../security/guard"
+require_relative "../security/audit_log"
+require_relative "../security/path_policy"
 
 module Rubik
   module Buffer
@@ -48,6 +49,8 @@ module Rubik
                   :guard, :last_conflicts, :last_skipped, :last_scope_skipped
       attr_accessor :allow_external_writes, :config, :snapshot_store, :staging_scope
 
+      # @param guard [#verify_path_write!, nil] path verifier; defaults to a
+      #   narrow Security::PathPolicy + Security::AuditLog when omitted.
       def initialize(root_dir: Dir.pwd, additional_roots: [], allowed_external_dirs: [], allow_external_writes: false,
                      event_bus: nil, guard: nil, config: nil)
         @monitor = Monitor.new
@@ -66,7 +69,7 @@ module Rubik
                              Set.new(Array(persisted_rw).map { |d| File.expand_path(d.to_s, @root_dir) })
                            end
         @event_bus = event_bus
-        @guard = guard || Rubik::Security::Guard.new
+        @guard = guard || Rubik::Security::PathPolicy.new(audit: Rubik::Security::AuditLog.new)
         @config = config
         @buffer = {}
         @dirty_files = {}

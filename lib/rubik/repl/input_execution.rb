@@ -7,7 +7,7 @@ require_relative "../llm/provider_key"
 require_relative "../tools/fuzzy_matcher"
 require_relative "../tools/full_text_pointer"
 require_relative "tee_io"
-require_relative "../storage/layout"
+require_relative "../config/reader"
 require_relative "turn_cancellation"
 require_relative "turn_error_handler"
 require_relative "turn_resume"
@@ -113,7 +113,7 @@ module Rubik
               # iterating. Every sibling recorder write carries the guard.
               @recorder&.record_repl_command(clean_raw, output_text) unless @replaying
               # Plan 61 D-8: bound what a bang command leaves in LLM memory; the recorder keeps the full text.
-              max_chars = Rubik::Storage::Layout.config_get(@config, "tools.max_output_chars", Rubik::Tools::Truncator::DEFAULT_MAX_CHARS)
+              max_chars = Rubik::Config.get(@config, "tools.max_output_chars", Rubik::Tools::Truncator::DEFAULT_MAX_CHARS)
               # Deliberately context-scoped (issue #349 F8): truncation_strategy is a
               # tool-output contract (the two orchestrator planes); bang-command echo
               # is REPL history capture and stays head_tail, outside the knob's promise.
@@ -227,8 +227,8 @@ module Rubik
         # turn'leri buradan geçer).
         apply_staged_prune_plan!
 
-        max_steps = Rubik::Storage::Layout.config_get(@config, "agent.max_steps", 40).to_i
-        warn_ratio = Rubik::Storage::Layout.config_get(@config, "agent.warn_at_ratio", 0.75).to_f
+        max_steps = Rubik::Config.get(@config, "agent.max_steps", 40).to_i
+        warn_ratio = Rubik::Config.get(@config, "agent.warn_at_ratio", 0.75).to_f
         theme = self.theme
         renderer, md_stream, md_enabled = build_turn_display(theme, max_steps)
         orchestrator = build_turn_orchestrator(routed, max_steps, warn_ratio, renderer, md_stream)
@@ -284,7 +284,7 @@ module Rubik
       # batch-render path in settle_free_text_result!.
       def build_turn_display(theme, max_steps)
         renderer = @ui_renderer || Rubik::UI::Renderer.new(config: @config, max_steps: max_steps, output: @output, theme: theme)
-        md_enabled = Rubik::Storage::Layout.config_get(@config, "ui.markdown", "live") != "off"
+        md_enabled = Rubik::Config.get(@config, "ui.markdown", "live") != "off"
         md_stream = Rubik::UI::MarkdownStream.new(theme, enabled: md_enabled)
         [renderer, md_stream, md_enabled]
       end
@@ -363,7 +363,7 @@ module Rubik
       # the same recovery wrapper — a transient error during a resumed turn
       # no longer ends the turn when its full allowance remains.
       def run_free_text_loop_with_auto_continue!(orchestrator, text, renderer, md_stream, resume_first: false)
-        max_continues = Rubik::Storage::Layout.config_get(@config, "llm.max_transient_auto_continues", 0).to_i
+        max_continues = Rubik::Config.get(@config, "llm.max_transient_auto_continues", 0).to_i
         attempts = 0
         # The rescue lives INSIDE the loop so a transient error raised by a
         # resumed turn is caught again and consumes the next allowance; a
@@ -387,7 +387,7 @@ module Rubik
       # Budget-continue döngüsü (run_free_text_loop'tan çıkarıldı): taze
       # turn ile resume koşusu aynı devam-sorusu kalıbını paylaşır.
       def drive_budget_continuations!(orchestrator, res)
-        while !res[:ok] && res[:reason] == :budget_exhausted && Rubik::Storage::Layout.config_get(@config, "agent.ask_continue_on_limit", true)
+        while !res[:ok] && res[:reason] == :budget_exhausted && Rubik::Config.get(@config, "agent.ask_continue_on_limit", true)
           @output.puts "\n⚠️ [Rubik::Agent] #{res[:error]}"
           ans = ask_yes_no(" [Rubik::Agent] Continue with +20 steps?", default: "n")
           break unless ["y", "yes", "evet"].include?(ans)
@@ -471,7 +471,7 @@ module Rubik
 
         merge_turn_tool_history!(
           unseen,
-          max_entries: Rubik::Storage::Layout.config_get(@config, "context.merge_turn_tool_max_entries", 20).to_i
+          max_entries: Rubik::Config.get(@config, "context.merge_turn_tool_max_entries", 20).to_i
         )
       end
     end

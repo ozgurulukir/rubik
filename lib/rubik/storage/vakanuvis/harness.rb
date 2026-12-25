@@ -3,7 +3,7 @@
 require "monitor"
 require_relative "../../concurrency"
 require_relative "../../events"
-require_relative "../layout"
+require_relative "../../config/reader"
 require_relative "lease_watchdog"
 
 module Rubik
@@ -380,7 +380,7 @@ module Rubik
         def event_key(payload) = "subagent.#{payload[:storage_id].to_s.empty? ? payload[:id] : payload[:storage_id]}.#{payload[:state]}"
 
         def fetch_cfg(key, default)
-          Rubik::Storage::Layout.config_get(@config, key, default)
+          Rubik::Config.get(@config, key, default)
         end
       end
     end

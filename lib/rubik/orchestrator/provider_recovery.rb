@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require_relative "../storage/layout"
+require_relative "../config/reader"
 
 module Rubik
   module Orchestrator
@@ -72,14 +72,14 @@ module Rubik
       # compaction call site: nil config, fetch-less objects, and null YAML
       # sections all collapse to {}. One spelling replaces five.
       def compaction_config(config)
-        cfg = Rubik::Storage::Layout.config_get(config, COMPACTION_CONFIG_KEY, {})
+        cfg = Rubik::Config.get(config, COMPACTION_CONFIG_KEY, {})
         cfg.is_a?(Hash) ? cfg : {}
       end
 
       # ── implementation details (not interface) ────────────────────────
 
       def auto_recover?(config)
-        Rubik::Storage::Layout.config_get(config, AUTO_RECOVER_KEY, true)
+        Rubik::Config.get(config, AUTO_RECOVER_KEY, true)
       end
 
       def overflow_error?(err)

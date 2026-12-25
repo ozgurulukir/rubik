@@ -3,7 +3,7 @@
 require_relative "fiber"
 require_relative "../coeffects"
 require_relative "../composition_wiring"
-require_relative "../storage/layout"
+require_relative "../config/reader"
 require_relative "service_registration"
 
 module Rubik
@@ -48,13 +48,13 @@ module Rubik
         app_config = config[:config] || shell&.config ||
                      (ctx.respond_to?(:get) ? Rubik::Coeffects.get(ctx, Rubik::Coeffects::CONFIG) : nil)
 
-        max_steps = config[:max_steps] || Rubik::Storage::Layout.config_get(app_config, "agent.max_steps", 40).to_i
-        warn_ratio = config[:warn_at_ratio] || Rubik::Storage::Layout.config_get(app_config, "agent.warn_at_ratio", 0.75).to_f
+        max_steps = config[:max_steps] || Rubik::Config.get(app_config, "agent.max_steps", 40).to_i
+        warn_ratio = config[:warn_at_ratio] || Rubik::Config.get(app_config, "agent.warn_at_ratio", 0.75).to_f
         model = config[:model]
         on_step = config[:on_step]
         context_limit = config[:context_limit]
         max_output_tokens = config[:max_output_tokens] ||
-                            Rubik::Storage::Layout.config_get(app_config, "llm.default_max_output_tokens", 4_096).to_i
+                            Rubik::Config.get(app_config, "llm.default_max_output_tokens", 4_096).to_i
 
         builder = loop_builder || ->(**kwargs) { Rubik::CompositionWiring.build_loop(**kwargs) }
 

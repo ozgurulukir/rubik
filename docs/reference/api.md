@@ -12,8 +12,10 @@ gem "rubik"          # Gem name from rubik.gemspec; version follows the release.
 ```
 
 ```ruby
-require "rubik"      # lib/rubik.rb requires the full stack: Config, LLM,
-                     # Tools, Orchestrator, Runtime, Buffer, Security, Sandbox.
+require "rubik"                # lib/rubik.rb requires the full stack: Config, LLM,
+                               # Tools, Orchestrator, Runtime, Buffer, Security, Sandbox.
+require "rubik/runtime/kernel" # Minimal entrypoint for Context / ComponentFiber / Manager
+                               # only (no LSP, plugin, storage, security, tools, or orchestrator).
 ```
 
 The gem root exposes `Rubik::Error` (base class) and `Rubik::StateError < Rubik::Error`
@@ -138,9 +140,11 @@ error-isolated: it is recorded (see `last_dispose_errors`) without aborting
 the drain (§5). Raising a factory mid-activation rolls its partial inverses
 back atomically (§2 — fiber `Active → Failed`).
 
-Host-side reactive wiring:
+Host-side reactive wiring (embeddable standalone via `require "rubik/runtime/kernel"` without pulling the rest of the agent stack):
 
 ```ruby
+require "rubik/runtime/kernel"
+
 manager = Rubik::Runtime::Manager.new
 manager.register_component("cache", inject: ["config"], provides: []) do |ctx, cfg|
   svc = CacheService.new(ctx.require("config"))

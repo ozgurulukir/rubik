@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require_relative "../../storage/layout"
+require_relative "../../config/reader"
 require_relative "../../llm/tool_call_id"
 require_relative "../../security/approval_broker"
 require_relative "../../security/adjudication_trace"
@@ -53,7 +53,7 @@ module Rubik
 
           sync_index_if_enabled!
 
-          current_roots = Array(Rubik::Storage::Layout.config_get(@config, "workspace.additional_roots", [])).dup
+          current_roots = Array(Rubik::Config.get(@config, "workspace.additional_roots", [])).dup
           # Persist the expanded path so `~/x` and its absolute form cannot
           # both accumulate as separate entries (issue #689).
           current_roots << expanded unless current_roots.include?(expanded)
@@ -73,12 +73,12 @@ module Rubik
           @sandbox_runner&.add_allowed_dir(@path, rw: @rw)
           @sandbox_runner&.reconfigure!
 
-          current_dirs = Array(Rubik::Storage::Layout.config_get(@config, "workspace.allowed_external_dirs", [])).dup
+          current_dirs = Array(Rubik::Config.get(@config, "workspace.allowed_external_dirs", [])).dup
           current_dirs << expanded unless current_dirs.include?(expanded)
           res = @config.set("workspace.allowed_external_dirs", current_dirs, persist: @scope)
           return if Base.report_persist_failure(@out, res, @scope)
 
-          rw_dirs = Array(Rubik::Storage::Layout.config_get(@config, "workspace.rw_allowed_dirs", [])).dup
+          rw_dirs = Array(Rubik::Config.get(@config, "workspace.rw_allowed_dirs", [])).dup
           if @rw
             rw_dirs << expanded unless rw_dirs.include?(expanded)
           else
@@ -95,7 +95,7 @@ module Rubik
         # !workspace remove <path>: unregister an additional root, re-index,
         # and prune persisted entries (matched by resolved path or raw arg).
         def remove_root!
-          current_roots = Array(Rubik::Storage::Layout.config_get(@config, "workspace.additional_roots", [])).dup
+          current_roots = Array(Rubik::Config.get(@config, "workspace.additional_roots", [])).dup
           expanded = File.expand_path(@path.to_s, @effective_root)
           unless current_roots.any? { |r| File.expand_path(r.to_s, @effective_root) == expanded || r == @path }
             @out.puts "[Rubik::Workspace] '#{@path}' is not a configured additional root."
@@ -116,7 +116,7 @@ module Rubik
         # !allow-dir remove <path>: retract an allowed external directory
         # from Buffer and Sandbox, then prune persisted entries.
         def remove_allowed_dir!
-          current_dirs = Array(Rubik::Storage::Layout.config_get(@config, "workspace.allowed_external_dirs", [])).dup
+          current_dirs = Array(Rubik::Config.get(@config, "workspace.allowed_external_dirs", [])).dup
           expanded = File.expand_path(@path.to_s, @effective_root)
           unless current_dirs.any? { |d| File.expand_path(d.to_s, @effective_root) == expanded || d == @path }
             @out.puts "[Rubik::Allow] '#{@path}' is not a configured allowed external directory."
@@ -130,7 +130,7 @@ module Rubik
           res = @config.set("workspace.allowed_external_dirs", current_dirs, persist: @scope)
           return if Base.report_persist_failure(@out, res, @scope)
 
-          rw_dirs = Array(Rubik::Storage::Layout.config_get(@config, "workspace.rw_allowed_dirs", [])).dup
+          rw_dirs = Array(Rubik::Config.get(@config, "workspace.rw_allowed_dirs", [])).dup
           rw_dirs.reject! { |d| File.expand_path(d.to_s, @effective_root) == expanded }
           rw_res = @config.set("workspace.rw_allowed_dirs", rw_dirs, persist: @scope)
           return if Base.report_persist_failure(@out, rw_res, @scope)
@@ -143,7 +143,7 @@ module Rubik
         # Sync context index & AST coeffects when auto-indexing is on
         # (workspace.auto_index_additional, default true).
         def sync_index_if_enabled!
-          auto_idx = Rubik::Storage::Layout.config_get(@config, "workspace.auto_index_additional", true)
+          auto_idx = Rubik::Config.get(@config, "workspace.auto_index_additional", true)
           @index_sync&.call if auto_idx
         end
       end
@@ -185,7 +185,7 @@ module Rubik
 
           return if catastrophic_pattern_blocked?(entry)
 
-          current = Array(Rubik::Storage::Layout.config_get(@config, "security.command_allowlist", [])).dup
+          current = Array(Rubik::Config.get(@config, "security.command_allowlist", [])).dup
           if current.include?(entry)
             @out.puts "[Rubik::AllowCmd] '#{entry}' is already allowlisted."
             return
@@ -208,7 +208,7 @@ module Rubik
         end
 
         def remove(entry, scope)
-          current = Array(Rubik::Storage::Layout.config_get(@config, "security.command_allowlist", [])).dup
+          current = Array(Rubik::Config.get(@config, "security.command_allowlist", [])).dup
           unless current.include?(entry)
             @out.puts "[Rubik::AllowCmd] '#{entry}' is not in the allowlist."
             return
@@ -228,7 +228,7 @@ module Rubik
         # a blocked add — this is presentation, not authorization.
         def envelope_covering(entry)
           normalized = Rubik::Security::ApprovalBroker.normalize_capability(entry)
-          entries = Array(Rubik::Storage::Layout.config_get(@config, "security.auto_approve", []))
+          entries = Array(Rubik::Config.get(@config, "security.auto_approve", []))
           Rubik::Security::ApprovalBroker.new(mode: "auto", envelope: entries).envelope_match(normalized)
         rescue StandardError, SystemStackError => e
           Rubik::Log.warn(:security, "envelope cross-valve check failed: #{e.class}: #{e.message}")
@@ -297,9 +297,9 @@ module Rubik
         # Read-only: approval_mode, every envelope entry numbered, the
         # command-allowlist entries, and the one-line phase hint.
         def show
-          mode = Rubik::Storage::Layout.config_get(@config, "security.approval_mode", "deny")
-          envelope = Array(Rubik::Storage::Layout.config_get(@config, "security.auto_approve", []))
-          allowlist = Array(Rubik::Storage::Layout.config_get(@config, "security.command_allowlist", []))
+          mode = Rubik::Config.get(@config, "security.approval_mode", "deny")
+          envelope = Array(Rubik::Config.get(@config, "security.auto_approve", []))
+          allowlist = Array(Rubik::Config.get(@config, "security.command_allowlist", []))
 
           @out.puts "=== Approval Broker (operator envelope) ==="
           @out.puts "  approval_mode (security.approval_mode): #{mode}"
@@ -361,7 +361,7 @@ module Rubik
         end
 
         def remove(entry, scope)
-          current = Array(Rubik::Storage::Layout.config_get(@config, "security.auto_approve", [])).dup
+          current = Array(Rubik::Config.get(@config, "security.auto_approve", [])).dup
           unless current.include?(entry)
             @out.puts "[Rubik::Broker] '#{entry}' is not in the auto_approve envelope."
             return
@@ -379,7 +379,7 @@ module Rubik
         # Issue #1002: read live config so a mid-session !config set is
         # reflected without restart; deny is the fail-closed default.
         def deny_mode?
-          Rubik::Storage::Layout.config_get(@config, "security.approval_mode", "deny").to_s == "deny"
+          Rubik::Config.get(@config, "security.approval_mode", "deny").to_s == "deny"
         end
 
         # Issue #860: the operator's typing shortcut source — the
@@ -414,7 +414,7 @@ module Rubik
 
           return if catastrophic_pattern_blocked?(entry)
 
-          current = Array(Rubik::Storage::Layout.config_get(@config, "security.auto_approve", [])).dup
+          current = Array(Rubik::Config.get(@config, "security.auto_approve", [])).dup
           if current.include?(entry)
             @out.puts "[Rubik::Broker] '#{entry}' is already in the auto_approve envelope."
             return
@@ -496,7 +496,7 @@ module Rubik
           argv = normalized.split(/\s+/)
           return nil if argv.empty?
 
-          entries = Array(Rubik::Storage::Layout.config_get(@config, "security.command_allowlist", []))
+          entries = Array(Rubik::Config.get(@config, "security.command_allowlist", []))
           matched = Rubik::Security::Allowlist.new(entries).allowlist_match_entry(argv)
           Rubik::Security::Allowlist.entry_text(matched) if matched
         rescue StandardError, SystemStackError => e

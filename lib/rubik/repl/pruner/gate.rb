@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require_relative "../../storage/layout"
+require_relative "../../config/reader"
 
 module Rubik
   module REPL
@@ -291,7 +291,7 @@ module Rubik
         end
 
         def fetch_cfg(key, default)
-          Rubik::Storage::Layout.config_get(@config, key, default)
+          Rubik::Config.get(@config, key, default)
         end
       end
     end

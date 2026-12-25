@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require "shellwords"
-require_relative "../storage/layout"
+require_relative "../config/reader"
 require_relative "allowlist"
 require_relative "approval_broker"
 require_relative "classifier"
@@ -30,7 +30,7 @@ module Rubik
         allowlist_entry = matching_allowlist_entry(cmd, config)
         envelope_prefix = matching_envelope_prefix(cmd, config, phase)
         fallback = CommandGate.fallback_regex_match?(cmd)
-        mode = Rubik::Storage::Layout.config_get(config, "security.approval_mode", "deny").to_s
+        mode = Rubik::Config.get(config, "security.approval_mode", "deny").to_s
         decision = decide(phase: phase, allowlist_entry: allowlist_entry, envelope_prefix: envelope_prefix,
                           fallback: fallback, mode: mode)
 
@@ -65,7 +65,7 @@ module Rubik
         argv = Shellwords.split(cmd)
         return nil if argv.empty?
 
-        entries = Array(Rubik::Storage::Layout.config_get(config, "security.command_allowlist", []))
+        entries = Array(Rubik::Config.get(config, "security.command_allowlist", []))
         matched = Allowlist.new(entries).allowlist_match_entry(argv)
         Allowlist.entry_text(matched) if matched
       rescue StandardError, SystemStackError

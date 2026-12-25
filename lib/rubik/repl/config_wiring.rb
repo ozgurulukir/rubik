@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative "../config/reader"
 require_relative "../log"
 
 module Rubik
@@ -105,7 +106,7 @@ module Rubik
             removed_roots.each { |r| shell.buffer_manager&.remove_root(r) }
 
             if (new_roots.any? || removed_roots.any?) &&
-               Rubik::Storage::Layout.config_get(shell.config, "workspace.auto_index_additional", true) && shell.context_index
+               Rubik::Config.get(shell.config, "workspace.auto_index_additional", true) && shell.context_index
               shell.context_index.additional_roots = shell.buffer_manager&.additional_roots
               shell.context_index.full_scan
               shell.warm_ast_graph(async: false) if shell.respond_to?(:warm_ast_graph)
@@ -154,8 +155,8 @@ module Rubik
           return unless ["context.include", "context.exclude"].include?(key)
           return unless shell.context_index.respond_to?(:update_file_filters)
 
-          inc = Rubik::Storage::Layout.config_get(shell.config, "context.include", [])
-          exc = Rubik::Storage::Layout.config_get(shell.config, "context.exclude", [])
+          inc = Rubik::Config.get(shell.config, "context.include", [])
+          exc = Rubik::Config.get(shell.config, "context.exclude", [])
           shell.context_index.update_file_filters(includes: inc, excludes: exc)
           shell.warm_ast_graph(async: false) if shell.respond_to?(:warm_ast_graph)
         end

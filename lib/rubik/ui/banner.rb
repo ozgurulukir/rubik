@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../platform"
-require_relative "../storage/layout"
+require_relative "../config/reader"
 
 module Rubik
   module UI
@@ -12,7 +12,7 @@ module Rubik
       module_function
 
       def render(shell, theme)
-        return nil unless Rubik::Storage::Layout.config_get(shell.config, "ui.banner", true)
+        return nil unless Rubik::Config.get(shell.config, "ui.banner", true)
         return nil unless Capability.interactive?(input: shell.input, output: shell.output)
 
         routed = Statusline.current_route(shell)
@@ -28,8 +28,8 @@ module Rubik
         ]
 
         if Rubik::Platform.linux? && Rubik::Platform.which("bwrap") &&
-           !Rubik::Storage::Layout.config_get(shell.config, "sandbox.enabled", false) &&
-           Rubik::Storage::Layout.config_get(shell.config, "sandbox.prompt_on_startup", true)
+           !Rubik::Config.get(shell.config, "sandbox.enabled", false) &&
+           Rubik::Config.get(shell.config, "sandbox.prompt_on_startup", true)
           lines << theme.paint("💡 Linux & bwrap detected: hardware OS isolation can be enabled with '!sandbox on'", :warn)
         end
 

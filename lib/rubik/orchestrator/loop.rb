@@ -2,7 +2,7 @@
 
 require "json"
 require_relative "../prompt"
-require_relative "../prompt/conversation_rows"
+require_relative "../llm/conversation_rows"
 require_relative "activity_log"
 require_relative "shell_deps"
 require_relative "step_executor"
@@ -14,7 +14,7 @@ require_relative "../llm/session_header"
 require_relative "continuation_manager"
 require_relative "goal_wait"
 require_relative "resume_window"
-require_relative "../storage/layout"
+require_relative "../config/reader"
 require_relative "subagent_notice_inbox"
 require_relative "turn_executor"
 require_relative "turn_executor/user_channel"
@@ -52,7 +52,7 @@ module Rubik
         @root_dir = File.expand_path(shell&.buffer_manager&.root_dir || Dir.pwd)
         @runtime_manager = shell&.runtime_manager
         @context_limit = context_limit || 32_768
-        @max_output_tokens = (max_output_tokens || Rubik::Storage::Layout.config_get(@config, "llm.default_max_output_tokens", 4_096)).to_i
+        @max_output_tokens = (max_output_tokens || Rubik::Config.get(@config, "llm.default_max_output_tokens", 4_096)).to_i
         @loop_context = nil
         @step_count = 0
         @history = []
@@ -91,9 +91,9 @@ module Rubik
         notices
       end
 
-      # The merge policy lives in Prompt::ConversationRows (the row-dialect
+      # The merge policy lives in Rubik::LLM::ConversationRows (the row-dialect
       # single home, shared with the REPL injector and the compaction layer).
-      def merge_notice_block_into_history!(xml_payload) = Prompt::ConversationRows.append_notice!(@history, xml_payload)
+      def merge_notice_block_into_history!(xml_payload) = Rubik::LLM::ConversationRows.append_notice!(@history, xml_payload)
 
       def goal_mode? = @goal_mode == true
 
@@ -140,7 +140,7 @@ module Rubik
 
           # Inject prior dialogue turns if provided (sanitized against unauthorized system injection and unescaped pin tags)
           Array(conversation_history).each do |turn|
-            sanitized = Prompt::ConversationRows.sanitize_dialogue_turn(turn)
+            sanitized = Rubik::LLM::ConversationRows.sanitize_dialogue_turn(turn)
             @history << sanitized if sanitized
           end
 
@@ -255,7 +255,7 @@ module Rubik
       end
 
       def safe_config(key, default)
-        Rubik::Storage::Layout.config_get(@config, key, default)
+        Rubik::Config.get(@config, key, default)
       rescue KeyError, TypeError, NoMethodError
         default
       end
@@ -323,11 +323,11 @@ module Rubik
       # Updates @history[0] in-place when tools, skills, subagents, dirty files
       # or LSP change mid-execution; keeps the prompt cache intact on no-change.
       def refresh_system_prompt_if_needed!(mode:, plan_only:, extra_context: nil)
-        return unless @history&.first && Prompt::ConversationRows.role_of(@history.first) == "system"
+        return unless @history&.first && Rubik::LLM::ConversationRows.role_of(@history.first) == "system"
         return if (current_fp = prompt_state_fingerprint(plan_only: plan_only)) == @last_prompt_fingerprint
 
         extra = extra_context || @initial_context
-        @history.first[Prompt::ConversationRows.content_key_of(@history.first)] = render_system_prompt(mode: mode, plan_only: plan_only, extra_context: extra)
+        @history.first[Rubik::LLM::ConversationRows.content_key_of(@history.first)] = render_system_prompt(mode: mode, plan_only: plan_only, extra_context: extra)
         @last_prompt_fingerprint = current_fp
       rescue StandardError => e
         Rubik::Log.warn(:orchestrator, "system prompt refresh failed (#{e.class}: #{e.message}); keeping previous system prompt")

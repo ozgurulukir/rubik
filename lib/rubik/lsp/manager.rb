@@ -5,7 +5,7 @@ require_relative "client"
 require_relative "circuit_breaker"
 require_relative "client_provisioner"
 require_relative "server_command"
-require_relative "../storage/layout"
+require_relative "../config/reader"
 require_relative "../runtime/context"
 require_relative "../runtime/discovery"
 require_relative "../runtime/diagnostic_engine"
@@ -90,11 +90,11 @@ module Rubik
       end
 
       def enabled?
-        Rubik::Storage::Layout.config_get(@config, "lsp.enabled", false) == true
+        Rubik::Config.get(@config, "lsp.enabled", false) == true
       end
 
       def auto_diagnostics?
-        Rubik::Storage::Layout.config_get(@config, "lsp.auto_diagnostics", true) == true
+        Rubik::Config.get(@config, "lsp.auto_diagnostics", true) == true
       end
 
       def detect_language(file_path)
@@ -346,7 +346,7 @@ module Rubik
         snapshot = @monitor.synchronize { @clients.dup }
         client_statuses = {}
         Client::SERVERS.each do |lang, def_cmd|
-          cmd = Rubik::Storage::Layout.config_get(@config, "lsp.servers.#{lang}", nil) || def_cmd
+          cmd = Rubik::Config.get(@config, "lsp.servers.#{lang}", nil) || def_cmd
           active_c = snapshot[lang]
           # A malformed configured command is a real error, not a reason to
           # advertise a probed fallback as "available" (issue #697).
@@ -513,7 +513,7 @@ module Rubik
       end
 
       def auto_start?
-        Rubik::Storage::Layout.config_get(@config, "lsp.auto_start", true)
+        Rubik::Config.get(@config, "lsp.auto_start", true)
       end
 
       def remember_recovery_error(lang, message)
@@ -652,7 +652,7 @@ module Rubik
       end
 
       def initialize_timeout
-        value = Rubik::Storage::Layout.config_get(@config, "lsp.initialize_timeout", 30)
+        value = Rubik::Config.get(@config, "lsp.initialize_timeout", 30)
         value.is_a?(Numeric) && value.positive? ? value : 30
       end
 

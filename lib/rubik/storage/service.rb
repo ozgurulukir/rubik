@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../coeffects"
+require_relative "../config/reader"
 require_relative "layout"
 require_relative "store"
 require_relative "legacy_migration"
@@ -19,7 +20,7 @@ module Rubik
       def enabled?(config = nil)
         return true if config.nil?
 
-        Layout.config_get(config, "storage.enabled", true)
+        Rubik::Config.get(config, "storage.enabled", true)
       end
 
       def build(config: nil, root_dir: Dir.pwd, legacy: false)

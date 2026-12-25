@@ -3,7 +3,7 @@
 require_relative "prompt_grace"
 require_relative "../log"
 require_relative "../llm/provider_key"
-require_relative "../storage/layout"
+require_relative "../config/reader"
 
 module Rubik
   module REPL
@@ -329,7 +329,7 @@ module Rubik
         return execute_input(text) unless prompt_grace_interactive?
 
         if CommandParser.parse(text).type == :prompt
-          milliseconds = Rubik::Storage::Layout.config_get(@config, "ui.prompt_grace_window_ms", 1000)
+          milliseconds = Rubik::Config.get(@config, "ui.prompt_grace_window_ms", 1000)
           outcome = PromptGrace.new(input: @input, output: @output,
                                     context: @runtime_manager&.context).wait(milliseconds)
           if outcome == :edit

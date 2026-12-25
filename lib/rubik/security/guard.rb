@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "audit_log"
-require_relative "../storage/layout"
+require_relative "../config/reader"
 require_relative "allowlist"
 require_relative "command_gate"
 require_relative "path_policy"
@@ -50,7 +50,7 @@ module Rubik
       def self.for_config(config, root_dir: nil, shell: nil)
         return new if config.nil? || !config.respond_to?(:fetch)
 
-        # Deliberate bare fetch (not Layout.config_get): config_get folds an
+        # Deliberate bare fetch (not Config.get): Config.get folds an
         # explicit nil into the default, but here an explicit nil DISABLES
         # auditing — the absent/nil distinction is load-bearing.
         raw_audit = config.fetch("security.audit_log_path", default_audit_log_path)
@@ -71,13 +71,13 @@ module Rubik
 
         new(
           audit_log_path: audit_path,
-          command_allowlist: Array(Rubik::Storage::Layout.config_get(config, "security.command_allowlist", [])),
+          command_allowlist: Array(Rubik::Config.get(config, "security.command_allowlist", [])),
           # Stringy "false" from persisted config must disable probes too.
-          allow_safe_probes: Rubik::Storage::Layout.config_get(config, "security.allow_safe_probes", true).to_s.downcase != "false",
+          allow_safe_probes: Rubik::Config.get(config, "security.allow_safe_probes", true).to_s.downcase != "false",
           # Issue #809 selectable permission gate + operator envelope; the
           # broker fails an unrecognized mode closed to deny.
-          approval_mode: Rubik::Storage::Layout.config_get(config, "security.approval_mode", "deny"),
-          auto_approve: Array(Rubik::Storage::Layout.config_get(config, "security.auto_approve", [])),
+          approval_mode: Rubik::Config.get(config, "security.approval_mode", "deny"),
+          auto_approve: Array(Rubik::Config.get(config, "security.auto_approve", [])),
           root_dir: effective_root,
           shell: shell
         )

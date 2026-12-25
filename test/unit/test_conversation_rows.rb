@@ -6,7 +6,7 @@ require_relative "../test_helper"
 # symbol/string key probes and the notice-merge policy that was previously
 # duplicated byte-level in Loop and the REPL lifecycle injector.
 class TestConversationRows < Minitest::Test
-  Rows = Rubik::Prompt::ConversationRows
+  Rows = Rubik::LLM::ConversationRows
 
   def test_appends_to_a_trailing_symbol_key_user_row
     history = [{ role: "user", content: "original" }]

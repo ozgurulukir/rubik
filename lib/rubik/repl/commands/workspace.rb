@@ -5,7 +5,7 @@ require "time"
 require_relative "base"
 require_relative "../../llm"
 require_relative "../../security/approval_broker"
-require_relative "../../storage/layout"
+require_relative "../../config/reader"
 require_relative "path_requests"
 require_relative "workspace_approval"
 
@@ -97,7 +97,7 @@ module Rubik
         end
 
         private_class_method def self.handle_allow_cmd_list(ctx)
-          entries = Array(Rubik::Storage::Layout.config_get(ctx.config, "security.command_allowlist", []))
+          entries = Array(Rubik::Config.get(ctx.config, "security.command_allowlist", []))
           ctx.out.puts "=== Allowed Command Prefixes (operator allowlist) ==="
           if entries.empty?
             ctx.out.puts "  (No command prefixes allowlisted — unknown/dangerous commands stay blocked)"
@@ -240,8 +240,8 @@ module Rubik
           allowed_ext = ctx.buffer_manager&.allowed_external_dirs || []
           rw_allowed_set = ctx.buffer_manager&.rw_allowed_dirs || Set.new
           glob_rw = ctx.buffer_manager&.allow_external_writes || false
-          allow_tmp = Rubik::Storage::Layout.config_get(ctx.config, "workspace.allow_temp_dir", true)
-          auto_idx = Rubik::Storage::Layout.config_get(ctx.config, "workspace.auto_index_additional", true)
+          allow_tmp = Rubik::Config.get(ctx.config, "workspace.allow_temp_dir", true)
+          auto_idx = Rubik::Config.get(ctx.config, "workspace.auto_index_additional", true)
 
           ctx.out.puts "=== Configured Workspace Roots ==="
           ctx.out.puts "  • [PRIMARY] #{effective_root} (Read-Write)"

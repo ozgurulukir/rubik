@@ -2,7 +2,7 @@
 
 require_relative "client"
 require_relative "server_command"
-require_relative "../storage/layout"
+require_relative "../config/reader"
 require_relative "../runtime/discovery"
 require_relative "../runtime/diagnostic_engine"
 
@@ -26,7 +26,7 @@ module Rubik
       # a Runtime::ExecutionFailure when no server binary could be found,
       # nil when the client is available.
       def provision(lang, existing: nil)
-        configured_cmd = Rubik::Storage::Layout.config_get(@config, "lsp.servers.#{lang}", nil) || Client::SERVERS[lang]
+        configured_cmd = Rubik::Config.get(@config, "lsp.servers.#{lang}", nil) || Client::SERVERS[lang]
         client = existing || Client.new(lang, root_dir: @root_dir, server_cmd: configured_cmd)
 
         if client.respond_to?(:command_error) && client.command_error

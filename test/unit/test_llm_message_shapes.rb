@@ -143,8 +143,8 @@ class TestLLMMessageShapes < Minitest::Test
   end
 
   def test_conversation_rows_loads_standalone_without_base_formatter
-    assert_standalone_loads("rubik/prompt/conversation_rows", <<~RUBY)
-      row = Rubik::Prompt::ConversationRows.sanitize_dialogue_turn({ role: "assistant", content: "hi", tool_calls: [42] })
+    assert_standalone_loads("rubik/llm/conversation_rows", <<~RUBY)
+      row = Rubik::LLM::ConversationRows.sanitize_dialogue_turn({ role: "assistant", content: "hi", tool_calls: [42] })
       abort "unexpected row: \#{row.inspect}" unless row == { role: "assistant", content: "hi" }
     RUBY
   end

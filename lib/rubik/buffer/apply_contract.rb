@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require_relative "../storage/layout"
+require_relative "../config/reader"
 
 module Rubik
   module Buffer
@@ -21,7 +21,7 @@ module Rubik
       # documented default (true).
       def model_can_apply?(shell_config:, manager_config:)
         cfg = shell_config || manager_config
-        Rubik::Storage::Layout.config_get(cfg, "buffer.model_can_apply", true) != false
+        Rubik::Config.get(cfg, "buffer.model_can_apply", true) != false
       end
 
       # Partial-apply report lines. `sync` (when given) receives the applied

@@ -1,10 +1,10 @@
 # frozen_string_literal: true
 
-require_relative "../llm/message_shapes"
+require_relative "message_shapes"
 require_relative "../orientation_shape"
 
 module Rubik
-  module Prompt
+  module LLM
     # Single owner of the conversation-row wire dialect (Candidate 7, arch-deepening 2026-10-08).
     # History rows arrive in two dialects: symbol-keyed ({ role:, content: } — everything this
     # runtime pushes) and string-keyed (restored sessions, external providers). Every probe below

@@ -76,12 +76,12 @@ module Rubik
         end
 
         def render_row(row)
-          role = Prompt::ConversationRows.role_of(row)
-          content = Rubik::LLM::ContentBlocks.text_of(Prompt::ConversationRows.content_of(row))
+          role = Rubik::LLM::ConversationRows.role_of(row)
+          content = Rubik::LLM::ContentBlocks.text_of(Rubik::LLM::ConversationRows.content_of(row))
           case role
           when "tool", "tool_result"
-            "[#{role} #{Prompt::ConversationRows.value_of(row, :tool_name)} " \
-            "status=#{Prompt::ConversationRows.value_of(row, :status)}] #{content}"
+            "[#{role} #{Rubik::LLM::ConversationRows.value_of(row, :tool_name)} " \
+            "status=#{Rubik::LLM::ConversationRows.value_of(row, :status)}] #{content}"
           when "assistant"
             calls = Rubik::LLM::MessageShapes.history_tool_calls(row[:tool_calls] || row["tool_calls"])
             names = names_of(calls)

@@ -4,7 +4,7 @@ require "tmpdir"
 require_relative "../log"
 require_relative "../platform"
 require_relative "../security/errors"
-require_relative "../storage/layout"
+require_relative "../config/reader"
 
 module Rubik
   module Workspace
@@ -31,7 +31,7 @@ module Rubik
       def enabled?(config, force: false)
         return false if test_isolation_disabled?(force: force)
 
-        parse_boolean(Rubik::Storage::Layout.config_get(config, "workspace.allow_temp_dir", true))
+        parse_boolean(Rubik::Config.get(config, "workspace.allow_temp_dir", true))
       end
 
       # Returns validated, deduplicated absolute OS temp directory paths safe to
@@ -120,7 +120,7 @@ module Rubik
           dirs
         else
           root_dir = buffer&.root_dir || runner&.root_dir || Dir.pwd
-          configured = Array(Rubik::Storage::Layout.config_get(config, "workspace.allowed_external_dirs", [])).map do |d|
+          configured = Array(Rubik::Config.get(config, "workspace.allowed_external_dirs", [])).map do |d|
             File.expand_path(d.to_s, root_dir)
           end
           dirs.each do |dir|

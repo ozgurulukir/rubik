@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../prompt/token_estimator"
-require_relative "../storage/layout"
+require_relative "../config/reader"
 
 module Rubik
   module UI
@@ -13,9 +13,9 @@ module Rubik
       module_function
 
       def render(shell, theme)
-        return nil unless Rubik::Storage::Layout.config_get(shell.config, "ui.statusline", true)
+        return nil unless Rubik::Config.get(shell.config, "ui.statusline", true)
 
-        template = Rubik::Storage::Layout.config_get(shell.config, "ui.statusline_template", default_template)
+        template = Rubik::Config.get(shell.config, "ui.statusline_template", default_template)
         # `!config set ui.statusline_template "{a} {b}"` can arrive parsed as
         # a YAML flow-mapping Hash; coerce any non-String back to the default.
         template = default_template unless template.is_a?(String)
@@ -29,7 +29,7 @@ module Rubik
           "ctx" => context_usage(shell, routed),
           "dirty" => dirty_segment(shell, theme),
           "sandbox" => sandbox_segment(shell),
-          "verbosity" => Rubik::Storage::Layout.config_get(shell.config, "ui.verbosity", "normal"),
+          "verbosity" => Rubik::Config.get(shell.config, "ui.verbosity", "normal"),
           "units" => units_str
         }
 
@@ -80,8 +80,8 @@ module Rubik
       end
 
       def sandbox_segment(shell)
-        if Rubik::Storage::Layout.config_get(shell.config, "sandbox.enabled", false)
-          net_str = Rubik::Storage::Layout.config_get(shell.config, "sandbox.allow_network", false) ? "network-open" : "isolated"
+        if Rubik::Config.get(shell.config, "sandbox.enabled", false)
+          net_str = Rubik::Config.get(shell.config, "sandbox.allow_network", false) ? "network-open" : "isolated"
           "#{shell.sandbox_runner&.driver&.name || 'sandbox'}:#{net_str}"
         else
           "off"

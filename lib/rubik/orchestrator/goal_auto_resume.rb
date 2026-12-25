@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../log"
-require_relative "../storage/layout"
+require_relative "../config/reader"
 
 module Rubik
   module Orchestrator
@@ -16,7 +16,7 @@ module Rubik
       def maybe_resume!(ctx, goal_id, transient:)
         return unless transient
 
-        max = Rubik::Storage::Layout.config_get(ctx.config, "llm.max_transient_auto_continues", 0).to_i
+        max = Rubik::Config.get(ctx.config, "llm.max_transient_auto_continues", 0).to_i
         return unless max.positive?
 
         registry = Rubik::Coeffects.get(ctx.runtime_manager&.context, Rubik::Coeffects::GOAL_REGISTRY)

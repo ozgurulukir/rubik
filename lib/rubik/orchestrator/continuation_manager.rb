@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require_relative "../storage/layout"
+require_relative "../config/reader"
 require_relative "../llm/content_blocks"
 require_relative "../llm/message_shapes"
 
@@ -223,7 +223,7 @@ module Rubik
       private
 
       def safe_config(key, default)
-        Rubik::Storage::Layout.config_get(@config, key, default)
+        Rubik::Config.get(@config, key, default)
       rescue KeyError, TypeError, NoMethodError
         default
       end

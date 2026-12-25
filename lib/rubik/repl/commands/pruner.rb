@@ -2,7 +2,7 @@
 
 require_relative "base"
 require_relative "../../coeffects"
-require_relative "../../storage/layout"
+require_relative "../../config/reader"
 
 module Rubik
   module REPL
@@ -56,7 +56,7 @@ module Rubik
         # sokardı — teşhis (boot warn + dmesg) adı adına söylenir.
         def self.unbound_message(ctx)
           knob = begin
-            Rubik::Storage::Layout.config_get(ctx.config, "subagents.pruner.enabled", true)
+            Rubik::Config.get(ctx.config, "subagents.pruner.enabled", true)
           rescue StandardError
             true
           end

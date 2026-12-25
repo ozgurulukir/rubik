@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require_relative "../layout"
+require_relative "../../config/reader"
 
 module Rubik
   module Storage
@@ -23,7 +23,7 @@ module Rubik
         def enabled?(config = nil)
           return false if ENV["RUBIK_TEST"] == "1" && ENV["RUBIK_VAKANUIS_FORCE"] != "1"
 
-          Layout.config_get(config, "subagents.vakanuvis.enabled", true)
+          Rubik::Config.get(config, "subagents.vakanuvis.enabled", true)
         end
 
         def bind(context_or_manager, config: nil, event_bus: nil)

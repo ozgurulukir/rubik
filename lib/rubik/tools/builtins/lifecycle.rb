@@ -8,7 +8,7 @@ require_relative "../../runtime/discovery"
 require_relative "../../runtime/diagnostic_engine"
 require_relative "../../runtime/repair_probe"
 require_relative "../../buffer/apply_contract"
-require_relative "../../storage/layout"
+require_relative "../../config/reader"
 
 module Rubik
   module Tools
@@ -95,7 +95,7 @@ module Rubik
       def auto_apply_mode
         return nil unless @shell.respond_to?(:config)
 
-        Rubik::Storage::Layout.config_get(@shell.config, "buffer.auto_apply", "manual")
+        Rubik::Config.get(@shell.config, "buffer.auto_apply", "manual")
       end
     end
 

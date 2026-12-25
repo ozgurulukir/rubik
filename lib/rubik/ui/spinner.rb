@@ -5,7 +5,7 @@ require "tty-spinner"
 require_relative "../log"
 require_relative "capability"
 require_relative "frame"
-require_relative "../storage/layout"
+require_relative "../config/reader"
 
 module Rubik
   module UI
@@ -30,7 +30,7 @@ module Rubik
       end
 
       def enabled?
-        @config ? Rubik::Storage::Layout.config_get(@config, "ui.spinner", true) != false : true
+        @config ? Rubik::Config.get(@config, "ui.spinner", true) != false : true
       end
 
       def spinning?

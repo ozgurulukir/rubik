@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require_relative "../storage/layout"
+require_relative "../config/reader"
 
 module Rubik
   module Security
@@ -304,8 +304,8 @@ module Rubik
       # with zero restart). audit is any object responding to log_audit.
       def self.from_config(config, audit: nil, prompt: nil)
         new(
-          mode: Rubik::Storage::Layout.config_get(config, "security.approval_mode", "deny"),
-          envelope: Array(Rubik::Storage::Layout.config_get(config, "security.auto_approve", [])),
+          mode: Rubik::Config.get(config, "security.approval_mode", "deny"),
+          envelope: Array(Rubik::Config.get(config, "security.auto_approve", [])),
           audit: audit,
           prompt: prompt
         )

@@ -3,7 +3,7 @@
 require_relative "../errors"
 require_relative "../log"
 require_relative "subagent/notices"
-require_relative "../storage/layout"
+require_relative "../config/reader"
 
 module Rubik
   module Orchestrator
@@ -61,7 +61,7 @@ module Rubik
       # overrides config resolution entirely — the StepExecutor injection
       # seam (its tests pass explicit modes positionally).
       def apply?(config, trigger:, subagent: false, tool: nil, mode: nil)
-        return false if Rubik::Storage::Layout.config_get(config, "buffer.model_can_apply", true) == false
+        return false if Rubik::Config.get(config, "buffer.model_can_apply", true) == false
 
         return false if trigger == :pre_execution && !tool.nil? && !test_class_tool?(tool)
 
@@ -156,11 +156,11 @@ module Rubik
       # -- one defensive spelling each (replaced eight) -------------------
 
       def mode(config)
-        Rubik::Storage::Layout.config_get(config, MODE_KEY, DEFAULT_MODE).to_s.downcase
+        Rubik::Config.get(config, MODE_KEY, DEFAULT_MODE).to_s.downcase
       end
 
       def subagent_flag_on?(config)
-        Rubik::Storage::Layout.config_get(config, FLAG_KEY, DEFAULT_FLAG) == true
+        Rubik::Config.get(config, FLAG_KEY, DEFAULT_FLAG) == true
       end
 
       def test_class_tool?(canonical_name)

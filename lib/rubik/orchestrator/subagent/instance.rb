@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require "monitor"
-require_relative "../../storage/layout"
+require_relative "../../config/reader"
 require_relative "transcript_formatter"
 require_relative "start_gate"
 require_relative "storage_id"
@@ -90,15 +90,15 @@ module Rubik
           @provider = provider
           @buffer_manager = buffer_manager
           @buffer_scope = buffer_scope
-          max_total_steps = Rubik::Storage::Layout.config_get(config, "subagents.max_total_steps",
-                                                              Budget::DEFAULT_MAX_TOTAL_STEPS)
+          max_total_steps = Rubik::Config.get(config, "subagents.max_total_steps",
+                                              Budget::DEFAULT_MAX_TOTAL_STEPS)
           @budget = Budget.new(max_steps: max_steps, max_total_steps: max_total_steps)
           @root_dir = root_dir
           @config = config
           @event_bus = event_bus
           @provider_gate = provider_gate
-          @context_limit = (context_limit || Rubik::Storage::Layout.config_get(@config, "context.max_tokens", 32_768) || 32_768).to_i
-          @max_output_tokens = Rubik::Storage::Layout.config_get(@config, "llm.default_max_output_tokens", 4_096).to_i
+          @context_limit = (context_limit || Rubik::Config.get(@config, "context.max_tokens", 32_768) || 32_768).to_i
+          @max_output_tokens = Rubik::Config.get(@config, "llm.default_max_output_tokens", 4_096).to_i
 
           @state = :pending
           # Auto-resume sweep vocabulary (issue #800): parked-since (monotonic)

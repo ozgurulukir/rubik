@@ -3,7 +3,7 @@
 require_relative "base"
 require_relative "../../llm"
 require_relative "../../platform"
-require_relative "../../storage/layout"
+require_relative "../../config/reader"
 require_relative "../step_formatter"
 require_relative "../../prompt"
 require_relative "../../tools/diagnostic_reporter"
@@ -132,7 +132,7 @@ module Rubik
           spec = ctx.current_model_spec
           context_limit = ctx.llm_registry.context_limit_for(spec["provider"], spec["name"])
           max_output = ctx.llm_registry.max_output_tokens_for(spec["provider"], spec["name"])
-          context_cfg = Rubik::Storage::Layout.config_get(ctx.config, "context", {})
+          context_cfg = Rubik::Config.get(ctx.config, "context", {})
 
           ctx.conversation_history = Rubik::Prompt::ContextCompactor.compact_history(
             ctx.conversation_history,
@@ -188,7 +188,7 @@ module Rubik
           context_limit = ctx.llm_registry.context_limit_for(p_name, m_name)
           max_output = ctx.llm_registry.max_output_tokens_for(p_name, m_name)
           ceiling = ctx.llm_registry.effective_input_limit_for(p_name, m_name)
-          context_cfg = Rubik::Storage::Layout.config_get(ctx.config, "context", {})
+          context_cfg = Rubik::Config.get(ctx.config, "context", {})
           strategy = context_cfg["compaction_strategy"] || "hybrid"
 
           est_tokens = Rubik::Prompt::TokenEstimator.estimate_history(ctx.conversation_history)
@@ -241,11 +241,11 @@ module Rubik
             end
 
             if clean_args.empty? || keyword == "status"
-              cur_max = Rubik::Storage::Layout.config_get(ctx.config, "agent.max_steps", 40)
-              goal_max = Rubik::Storage::Layout.config_get(ctx.config, "agent.goal_max_steps", 100)
-              plan_max = Rubik::Storage::Layout.config_get(ctx.config, "agent.plan_max_steps", 15)
-              warn_r = Rubik::Storage::Layout.config_get(ctx.config, "agent.warn_at_ratio", 0.75)
-              ask_c = Rubik::Storage::Layout.config_get(ctx.config, "agent.ask_continue_on_limit", true)
+              cur_max = Rubik::Config.get(ctx.config, "agent.max_steps", 40)
+              goal_max = Rubik::Config.get(ctx.config, "agent.goal_max_steps", 100)
+              plan_max = Rubik::Config.get(ctx.config, "agent.plan_max_steps", 15)
+              warn_r = Rubik::Config.get(ctx.config, "agent.warn_at_ratio", 0.75)
+              ask_c = Rubik::Config.get(ctx.config, "agent.ask_continue_on_limit", true)
 
               ctx.out.puts "=== Agentic Step Budget Configuration ==="
               ctx.out.puts "  • Default Task Max Steps : #{cur_max}"
