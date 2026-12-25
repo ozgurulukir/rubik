@@ -1,10 +1,8 @@
 # frozen_string_literal: true
 
 require_relative "../platform"
-# Vocabulary leaf ONLY, never the orchestrator barrel: orchestrator sits
-# above the prompt layer; this pure platform-only module renders the
-# manage_subagents snippets the rules below teach. Do not widen this edge.
-require_relative "../orchestrator/subagent/notices"
+# Core vocabulary leaf: renders the manage_subagents hint snippets taught below.
+require_relative "../subagent_hints"
 require_relative "tool_teachings"
 
 module Rubik
@@ -104,18 +102,18 @@ module Rubik
           "waits for active subagents and wakes you with their notices — the goal is never complete while they " \
           "run. Completion, pause, error, and message notices arrive reactively in your inbox and " \
           "automatically wake you with a notification-evaluation turn while you are idle. Call " \
-          "`#{Rubik::Orchestrator::Subagent::Notices.wait_hint_template}` only if you have an immediate blocking " \
+          "`#{Rubik::SubagentHints.wait_hint_template}` only if you have an immediate blocking " \
           "dependency within the current turn. Do NOT poll 'status' in a loop.",
           "Workspace isolation: 'inherit' (the default) is the SAME mutable buffer as the root and every other " \
           "concurrently running subagent — an apply by one can flush another's staged (unfinished) files to disk. " \
           "'branch' = a private buffer, merged conflict-aware at completion: non-conflicting paths are written, " \
           "conflicting paths are reported (never overwritten) and both sides retained for recovery.",
           "Budget escalation: A subagent paused at its step budget (WAITING_BUDGET) is NOT terminal: " \
-          "`#{Rubik::Orchestrator::Subagent::Notices.extend_budget_hint('[...]')}` resumes it with context intact. " \
+          "`#{Rubik::SubagentHints.extend_budget_hint('[...]')}` resumes it with context intact. " \
           "Extend BEFORE absorbing the task yourself; allocate sufficient steps (e.g. max_steps: 100-140) up front " \
           "for heavy tasks to avoid mid-run pauses; re-spawn only if its transcript shows the objective changed.",
           "Error recovery: A subagent paused on a provider/network error (PAUSED_ERROR) is also NOT terminal: " \
-          "`#{Rubik::Orchestrator::Subagent::Notices.resume_hint('[...]')}` retries it with context intact. " \
+          "`#{Rubik::SubagentHints.resume_hint('[...]')}` retries it with context intact. " \
           "Kill only if its transcript shows the error is permanent.",
           "Context reuse: A finished (completed/failed) subagent not yet reaped holds its accumulated context — hand " \
           "it a follow-up with `manage_subagents(action: 'redeploy', conversation_id: '<id>', prompt: '<new task>')` " \
@@ -215,7 +213,7 @@ module Rubik
             "ask YOU questions mid-flight via `ask_question` — a question notification means that subagent is BLOCKED until " \
             "you reply: answer it promptly with `send_message(recipient: '<id>', message: '<your answer>', " \
             "in_reply_to: '<question_id>')` — echo the question_id from the notification, it times out otherwise. " \
-            "Call `#{Rubik::Orchestrator::Subagent::Notices.wait_hint_template}` only when synchronous waiting " \
+            "Call `#{Rubik::SubagentHints.wait_hint_template}` only when synchronous waiting " \
             "is strictly required. Never poll 'status' repeatedly in a loop."
         end
       end

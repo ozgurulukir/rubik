@@ -3,6 +3,7 @@
 require_relative "../../log"
 require_relative "../../events"
 require_relative "../../platform"
+require_relative "../../subagent_hints"
 require_relative "budget"
 require_relative "notices/conflicts"
 
@@ -197,10 +198,8 @@ module Rubik
           "Subagent reached step budget#{count} and halted: task was NOT completed. Inspect transcript or spawn a new subagent."
         end
 
-        DEFAULT_WAIT_TIMEOUT = 30
-        # Model-supplied wait/status timeouts are clamped to this ceiling:
-        # an unbounded value would hold the turn (and the supervisor) open
-        # for as long as the model asks.
+        DEFAULT_WAIT_TIMEOUT = Rubik::SubagentHints::DEFAULT_WAIT_TIMEOUT
+        # Clamps model-supplied wait/status timeouts so the turn cannot be held open indefinitely.
         MAX_WAIT_TIMEOUT = 600
         def render_ids(ids) = "[#{Array(ids).map { |id| "'#{id}'" }.join(', ')}]"
 
@@ -208,11 +207,11 @@ module Rubik
 
         def wait_any_hint(timeout: DEFAULT_WAIT_TIMEOUT) = "manage_subagents(action: 'wait', timeout: #{timeout})"
 
-        def wait_hint_template = "manage_subagents(action: 'wait', conversation_ids: [...], timeout: #{DEFAULT_WAIT_TIMEOUT})"
+        def wait_hint_template = Rubik::SubagentHints.wait_hint_template
 
-        def extend_budget_hint(id, steps: Budget::DEFAULT_GRANT_STEPS) = "manage_subagents(action: 'extend_budget', conversation_id: '#{id}', steps: #{steps})"
+        def extend_budget_hint(id, steps: Budget::DEFAULT_GRANT_STEPS) = Rubik::SubagentHints.extend_budget_hint(id, steps: steps)
 
-        def resume_hint(id) = "manage_subagents(action: 'resume', conversation_id: '#{id}')"
+        def resume_hint(id) = Rubik::SubagentHints.resume_hint(id)
       end
     end
   end

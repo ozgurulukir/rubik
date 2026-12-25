@@ -18,7 +18,7 @@ require_relative "../../lib/rubik/tools/builtins/subagent"
 #      That subtlety is the clause most likely to be silently lost in a future
 #      edit, so it gets its own positive assertions.
 class TestWorkspaceBufferContentionContract < Minitest::Test
-  WS = Rubik::Orchestrator::Subagent::WorkspaceMode
+  WS = Rubik::WorkspaceMode
 
   def test_single_source_of_truth_for_workspace_default
     assert_equal "inherit", WS::DEFAULT,

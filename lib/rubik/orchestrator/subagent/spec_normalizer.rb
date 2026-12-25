@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require_relative "workspace_mode"
+require_relative "../../workspace_mode"
 
 module Rubik
   module Orchestrator
@@ -62,7 +62,7 @@ module Rubik
           [normalize_spec(
             type_name: args["type_name"] || args[:type_name], role: role, prompt: prompt,
             system_prompt: args["system_prompt"] || args[:system_prompt],
-            workspace: args["workspace"] || args[:workspace] || WorkspaceMode::DEFAULT,
+            workspace: args["workspace"] || args[:workspace] || Rubik::WorkspaceMode::DEFAULT,
             model: args["model"] || args[:model] || "inherit", max_steps: args["max_steps"] || args[:max_steps],
             detach: args["detach"] || args[:detach],
             depends_on: args["depends_on"] || args[:depends_on]

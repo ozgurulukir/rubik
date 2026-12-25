@@ -11,7 +11,7 @@ require_relative "../../orchestrator/subagent/narration"
 require_relative "../../orchestrator/subagent/conversation_id"
 require_relative "../../orchestrator/subagent/model_tiers"
 require_relative "../../orchestrator/subagent/spec_normalizer"
-require_relative "../../orchestrator/subagent/workspace_mode"
+require_relative "../../workspace_mode"
 
 module Rubik
   module Tools
@@ -51,7 +51,7 @@ module Rubik
                   role: { type: "string", description: "2-5 word job title" },
                   prompt: { type: "string", description: "Actionable task description" },
                   system_prompt: { type: "string", description: "Optional custom system prompt" },
-                  workspace: { type: "string", enum: Rubik::Orchestrator::Subagent::WorkspaceMode::VALID,
+                  workspace: { type: "string", enum: Rubik::WorkspaceMode::VALID,
                                description: "'inherit' (default) = the SAME mutable buffer as the root and every concurrently " \
                                             "running subagent — an apply by one can flush another's staged files; 'branch' = " \
                                             "private buffer, merged conflict-aware at completion (conflicts reported, not overwritten)" },

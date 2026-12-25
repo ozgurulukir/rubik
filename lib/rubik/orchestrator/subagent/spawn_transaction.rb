@@ -2,7 +2,7 @@
 
 require_relative "../../errors"
 require_relative "../../config_reader"
-require_relative "workspace_mode"
+require_relative "../../workspace_mode"
 
 module Rubik
   module Orchestrator
@@ -15,7 +15,7 @@ module Rubik
           "context pruner" => "pruner"
         }.freeze
 
-        VALID_WORKSPACES = WorkspaceMode::VALID
+        VALID_WORKSPACES = Rubik::WorkspaceMode::VALID
 
         CHILD_CONTEXT_COEFFECTS = [
           Rubik::Coeffects::SUBAGENT_QUESTION_ASKER,
@@ -135,7 +135,7 @@ module Rubik
         end
 
         def normalize_workspace!(workspace)
-          value = (workspace || WorkspaceMode::DEFAULT).to_s.downcase.strip
+          value = (workspace || Rubik::WorkspaceMode::DEFAULT).to_s.downcase.strip
           unless VALID_WORKSPACES.include?(value)
             raise ArgumentError, "Unknown subagent workspace '#{workspace}' " \
                                  "(expected one of: #{VALID_WORKSPACES.join(', ')})"
