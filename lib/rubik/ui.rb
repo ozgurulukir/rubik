@@ -14,7 +14,7 @@ require_relative "ui/approvals"
 require_relative "ui/panel"
 require_relative "ui/diff_viewer"
 
-require_relative "runtime/service_registration"
+require_relative "service_registration"
 
 module Rubik
   # Terminal display layer (Plan 51): theme, capability detection, agent-flow
@@ -36,7 +36,7 @@ module Rubik
       # `output:` lets callers bind to the real terminal when the shell's
       # current @output is a transient capture TeeIO.
       def register(context_or_manager, shell:, output: nil)
-        Rubik::Runtime::ServiceRegistration.call(context_or_manager) do |ctx|
+        Rubik::ServiceRegistration.call(context_or_manager) do |ctx|
           next nil unless ctx
 
           out = output || shell.output

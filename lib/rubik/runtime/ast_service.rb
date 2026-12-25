@@ -3,7 +3,7 @@
 require_relative "../log"
 require_relative "../ast"
 require_relative "../coeffects"
-require_relative "service_registration"
+require_relative "../service_registration"
 
 require_relative "../platform"
 
@@ -13,7 +13,7 @@ module Rubik
       module_function
 
       def register(context_or_manager, ast_graph, cache_store: nil)
-        ServiceRegistration.call(context_or_manager) do |ctx|
+        Rubik::ServiceRegistration.call(context_or_manager) do |ctx|
           next ast_graph unless ctx
 
           ctx.provide(Rubik::Coeffects::AST_GRAPH, ast_graph)

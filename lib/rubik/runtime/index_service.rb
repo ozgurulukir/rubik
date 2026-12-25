@@ -2,7 +2,7 @@
 
 require "pathname"
 require_relative "../coeffects"
-require_relative "service_registration"
+require_relative "../service_registration"
 
 module Rubik
   module Runtime
@@ -10,7 +10,7 @@ module Rubik
       module_function
 
       def register(context_or_manager, index)
-        ServiceRegistration.call(context_or_manager) do |ctx|
+        Rubik::ServiceRegistration.call(context_or_manager) do |ctx|
           next index unless ctx
 
           ctx.provide(Rubik::Coeffects::CONTEXT_INDEX, index)

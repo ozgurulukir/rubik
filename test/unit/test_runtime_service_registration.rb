@@ -27,7 +27,7 @@ class TestRuntimeServiceRegistration < Minitest::Test
     manager = FakeManager.new(ctx)
 
     seen = nil
-    result = Rubik::Runtime::ServiceRegistration.call(manager) do |yielded|
+    result = Rubik::ServiceRegistration.call(manager) do |yielded|
       seen = yielded
       :block_value
     end
@@ -41,7 +41,7 @@ class TestRuntimeServiceRegistration < Minitest::Test
     ctx = Rubik::Runtime::Context.new
 
     seen = nil
-    result = Rubik::Runtime::ServiceRegistration.call(ctx) do |yielded|
+    result = Rubik::ServiceRegistration.call(ctx) do |yielded|
       seen = yielded
       42
     end
@@ -52,7 +52,7 @@ class TestRuntimeServiceRegistration < Minitest::Test
 
   def test_nil_carrier_yields_nil_without_raising
     seen = :unset
-    result = Rubik::Runtime::ServiceRegistration.call(nil) do |yielded|
+    result = Rubik::ServiceRegistration.call(nil) do |yielded|
       seen = yielded
       :fallback
     end
@@ -64,7 +64,7 @@ class TestRuntimeServiceRegistration < Minitest::Test
   def test_reconcile_false_suppresses_the_trailing_reconcile
     manager = FakeManager.new(Rubik::Runtime::Context.new)
 
-    Rubik::Runtime::ServiceRegistration.call(manager, reconcile: false) { |_ctx| nil }
+    Rubik::ServiceRegistration.call(manager, reconcile: false) { |_ctx| nil }
 
     assert_equal 0, manager.reconcile_count
   end
@@ -73,7 +73,7 @@ class TestRuntimeServiceRegistration < Minitest::Test
     manager = Rubik::Runtime::Manager.new
 
     value = Object.new
-    returned = Rubik::Runtime::ServiceRegistration.call(manager) do |ctx|
+    returned = Rubik::ServiceRegistration.call(manager) do |ctx|
       ctx.provide("spine_probe", value)
       value
     end

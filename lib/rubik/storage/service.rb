@@ -5,7 +5,7 @@ require_relative "../config_reader"
 require_relative "layout"
 require_relative "store"
 require_relative "legacy_migration"
-require_relative "../runtime/service_registration"
+require_relative "../service_registration"
 
 module Rubik
   module Storage
@@ -44,7 +44,7 @@ module Rubik
       def register(context_or_manager, store)
         return nil unless store
 
-        Runtime::ServiceRegistration.call(context_or_manager) do |ctx|
+        Rubik::ServiceRegistration.call(context_or_manager) do |ctx|
           next store unless ctx
 
           ctx.provide(Rubik::Coeffects::STORAGE_STORE, store)

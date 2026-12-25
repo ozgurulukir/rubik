@@ -4,7 +4,7 @@ require_relative "fiber"
 require_relative "../coeffects"
 require_relative "../composition_wiring"
 require_relative "../config_reader"
-require_relative "service_registration"
+require_relative "../service_registration"
 
 module Rubik
   module Runtime
@@ -28,7 +28,7 @@ module Rubik
         fiber = AgentLoopFiber.new(name: name, inject: inject, config: config, shell: shell)
         # Fiber registration is not a plain provide: Manager#register_fiber
         # reconciles itself, so the spine's trailing reconcile is suppressed.
-        ServiceRegistration.call(runtime_manager_or_context, reconcile: false) do |ctx|
+        Rubik::ServiceRegistration.call(runtime_manager_or_context, reconcile: false) do |ctx|
           if runtime_manager_or_context.respond_to?(:register_fiber)
             runtime_manager_or_context.register_fiber(fiber)
           elsif ctx && fiber.satisfiable?(ctx)
