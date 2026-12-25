@@ -3,7 +3,7 @@
 require "monitor"
 require_relative "../../config"
 require_relative "paging"
-require_relative "../../security/redactor"
+require_relative "../../redactor"
 require_relative "../../uris"
 
 module Rubik
@@ -64,7 +64,7 @@ module Rubik
           seq = [run.to_i, 1].max
           now = @clock.call
           entry = Entry.new(ref: Rubik::Uris.subagent_result(sid, run: seq), storage_id: sid, id: id.to_s,
-                            run: seq, state: state.to_s, body: Rubik::Security::Redactor.redact(body.to_s),
+                            run: seq, state: state.to_s, body: Rubik::Redactor.redact(body.to_s),
                             retained_at: now, expires_at: now + @ttl_seconds)
           @monitor.synchronize do
             sweep_expired!(now)

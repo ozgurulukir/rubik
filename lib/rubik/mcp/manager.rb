@@ -10,7 +10,7 @@ require_relative "proxy_tool"
 require_relative "errors"
 require_relative "../runtime/context"
 require_relative "../security/secret_store"
-require_relative "../security/redactor"
+require_relative "../redactor"
 
 module Rubik
   module MCP
@@ -405,7 +405,7 @@ module Rubik
           # A credential flag with no value must not swallow the next flag:
           # re-classify it so both values stay masked (issue #676).
           if mask_next && !(separator.empty? && flag.start_with?("-") && credential_flag?(flag))
-            masked << Rubik::Security::Redactor::MASK_STRING
+            masked << Rubik::Redactor::MASK_STRING
             mask_next = false
             next
           end
@@ -416,10 +416,10 @@ module Rubik
               mask_next = true
               masked << flag
             else
-              masked << "#{flag}=#{Rubik::Security::Redactor::MASK_STRING}"
+              masked << "#{flag}=#{Rubik::Redactor::MASK_STRING}"
             end
           else
-            masked << Rubik::Security::Redactor.redact(token)
+            masked << Rubik::Redactor.redact(token)
           end
         end
         masked.join(" ")

@@ -9,7 +9,7 @@ require_relative "task_registry"
 require_relative "task_retention"
 require_relative "task_watchers"
 require_relative "../security/guard" unless defined?(Rubik::Security::Guard)
-require_relative "../security/redactor" unless defined?(Rubik::Security::Redactor)
+require_relative "../redactor" unless defined?(Rubik::Redactor)
 
 module Rubik
   module Runtime
@@ -27,7 +27,7 @@ module Rubik
       def push(line)
         text = line.to_s
         text = text.byteslice(0, MAX_LINE_BYTES).scrub if text.bytesize > MAX_LINE_BYTES
-        clean = Rubik::Security::Redactor.redact(text)
+        clean = Rubik::Redactor.redact(text)
         @monitor.synchronize do
           @buffer << clean
           @buffer.shift while @buffer.size > @capacity

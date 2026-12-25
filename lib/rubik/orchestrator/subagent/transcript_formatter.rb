@@ -4,7 +4,7 @@ require "fileutils"
 require "json"
 require "digest"
 require_relative "../../log"
-require_relative "../../security/redactor"
+require_relative "../../redactor"
 require_relative "../../storage/layout"
 require_relative "../../text/truncator"
 require_relative "../../llm/message_shapes"
@@ -96,7 +96,7 @@ module Rubik
             if prompt_reconstructible && index.zero? && system_row?(entry)
               { role: "system", content: system_prompt_stub(entry) }
             else
-              Rubik::Security::Redactor.mask_value(entry)
+              Rubik::Redactor.mask_value(entry)
             end
           end
         end

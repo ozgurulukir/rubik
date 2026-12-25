@@ -16,8 +16,8 @@ module Rubik
       def render(shell, theme, diff_text)
         return if diff_text.to_s.empty?
 
-        require_relative "../security/redactor" unless defined?(Rubik::Security::Redactor)
-        clean_diff = Capability.strip_ansi(Rubik::Security::Redactor.redact(diff_text.to_s))
+        require_relative "../redactor" unless defined?(Rubik::Redactor)
+        clean_diff = Capability.strip_ansi(Rubik::Redactor.redact(diff_text.to_s))
 
         if theme.color?
           shell.output.puts colorize(clean_diff, theme)

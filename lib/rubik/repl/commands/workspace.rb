@@ -560,7 +560,7 @@ module Rubik
           if display_secret_key?(key)
             return val if Rubik::Security::SecretStore.reference?(val)
 
-            return Rubik::Security::Redactor::MASK_STRING
+            return Rubik::Redactor::MASK_STRING
           end
 
           case val
@@ -575,7 +575,7 @@ module Rubik
             # A raw string (e.g. the argument echoed by `!config set`) can
             # itself carry a credential-shaped JSON/`key: value` payload;
             # redact it like the structured walk does for hash leaves.
-            val.is_a?(String) ? Rubik::Security::Redactor.redact(val) : val
+            val.is_a?(String) ? Rubik::Redactor.redact(val) : val
           end
         end
 
@@ -583,7 +583,7 @@ module Rubik
           return true if Rubik::Config::SecretPolicy.secret_key?(key)
 
           match = key.match(HEADER_LEAF_PATTERN)
-          match && Rubik::Security::Redactor.secret_key?(match[1])
+          match && Rubik::Redactor.secret_key?(match[1])
         end
 
         private_class_method def self.register_config_command(shell)

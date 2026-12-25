@@ -356,7 +356,7 @@ module Rubik
           ctx.refresh_llm_registry!
           return if Base.report_persist_failure(ctx, res, scope)
 
-          shown_val = ["key", "api_key"].include?(field) ? Rubik::Security::Redactor::MASK_STRING : val
+          shown_val = ["key", "api_key"].include?(field) ? Rubik::Redactor::MASK_STRING : val
           ctx.out.puts "Updated provider '#{p_name}' field '#{field}' to '#{shown_val}' [#{Base.scope_label(scope)}]."
           render_secret_stored_line(res, ctx) if ["key", "api_key", "key-env", "key_env", "api_key_env"].include?(field)
         end

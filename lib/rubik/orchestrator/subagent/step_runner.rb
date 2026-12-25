@@ -4,7 +4,7 @@ require "json"
 require_relative "../../errors"
 require_relative "../../prompt"
 require_relative "../../platform"
-require_relative "../../security/redactor"
+require_relative "../../redactor"
 require_relative "../../text/truncator"
 require_relative "../../uris"
 require_relative "../provider_recovery"
@@ -195,7 +195,7 @@ module Rubik
         # snapshot (issue #126): credentials are masked before they can reach
         # status/wait output, and long payloads are bounded.
         def tool_detail(args)
-          json = Rubik::Platform.safe_json_generate(Rubik::Security::Redactor.mask_value(args))
+          json = Rubik::Platform.safe_json_generate(Rubik::Redactor.mask_value(args))
           Rubik::Text::Truncator.clip(json, 120, counted: false)
         end
 

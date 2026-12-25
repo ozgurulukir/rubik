@@ -70,9 +70,9 @@ module Rubik
         # result through this one home.
         # NOTE: integrity hygiene, NOT a secret-confinement boundary.
         def finalize_result(res, driver: name, stderr: nil, extra: {})
-          require_relative "../../security/redactor" unless defined?(Rubik::Security::Redactor)
-          stdout = Rubik::Security::Redactor.redact(res[:stdout])
-          stderr = Rubik::Security::Redactor.redact(stderr || res[:stderr])
+          require_relative "../../redactor" unless defined?(Rubik::Redactor)
+          stdout = Rubik::Redactor.redact(res[:stdout])
+          stderr = Rubik::Redactor.redact(stderr || res[:stderr])
           {
             ok: res[:ok],
             exit_code: res[:exit_code],

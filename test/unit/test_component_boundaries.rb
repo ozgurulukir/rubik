@@ -18,17 +18,17 @@ class TestComponentBoundaries < Minitest::Test
     "benchmark" => ["storage", "tools"],
     "buffer" => ["platform", "security"],
     "cli" => ["config", "connect"],
-    # security remains solely for config/secret_policy.rb (SecretStore + Redactor)
+    # security remains solely for config/secret_policy.rb (SecretStore)
     "config" => ["platform", "security"],
     "connect" => ["llm", "platform", "ui"],
-    "context" => ["platform", "security"],
+    "context" => ["platform"],
     "diagnostics" => ["buffer"],
     "event_bus" => ["kernel"],
     "kernel" => ["config", "platform"],
     "llm" => ["config", "platform", "security", "text"],
     "lsp" => ["platform", "runtime"],
     "mcp" => ["platform", "runtime", "security", "tools"],
-    "orchestrator" => ["buffer", "config", "llm", "platform", "prompt", "security", "storage", "text", "tools"],
+    "orchestrator" => ["buffer", "config", "llm", "platform", "prompt", "storage", "text", "tools"],
     "plugin" => ["config", "llm", "platform", "runtime"],
     "prompt" => ["buffer", "context", "llm", "platform", "sandbox", "text"],
     "repair" => ["llm", "orchestrator"],
@@ -40,15 +40,15 @@ class TestComponentBoundaries < Minitest::Test
     "runtime" => ["ast", "platform", "security"],
     "sandbox" => ["platform", "security"],
     "security" => ["ast", "platform"],
-    "session" => ["llm", "platform", "prompt", "security"],
+    "session" => ["llm", "platform", "prompt"],
     "skills" => ["config", "platform"],
-    "storage" => ["concurrency", "config", "platform", "runtime", "security", "text"],
-    "text" => ["platform", "security"],
+    "storage" => ["concurrency", "config", "platform", "runtime", "text"],
+    "text" => ["platform"],
     "tools" => [
       "adapter", "buffer", "context", "kernel", "llm", "lsp",
       "orchestrator", "platform", "runtime", "security", "storage", "text", "ui"
     ],
-    "ui" => ["config", "llm", "platform", "runtime", "security"],
+    "ui" => ["config", "llm", "platform", "runtime"],
     "workspace" => ["platform", "security"]
   }.transform_values(&:freeze).freeze
 

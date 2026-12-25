@@ -6,7 +6,7 @@ require "time"
 require "uri"
 require_relative "../errors"
 require_relative "../platform"
-require_relative "../security/redactor"
+require_relative "../redactor"
 require_relative "backoff"
 require_relative "sse_parser"
 require_relative "connection_pool"
@@ -184,7 +184,7 @@ module Rubik
         return text if ENV["RUBIK_DEBUG"]
         return text if text.empty?
 
-        redacted = Rubik::Security::Redactor.redact(text)
+        redacted = Rubik::Redactor.redact(text)
         return redacted if redacted.length <= MAX_ERROR_BODY_CHARS
 
         "#{redacted[0, MAX_ERROR_BODY_CHARS]}… (truncated #{redacted.length - MAX_ERROR_BODY_CHARS} chars; " \

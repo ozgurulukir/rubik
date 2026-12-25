@@ -3,7 +3,7 @@
 require "open3"
 require "shellwords"
 require "json"
-require_relative "../security/redactor"
+require_relative "../redactor"
 
 module Rubik
   module Context
@@ -271,7 +271,7 @@ module Rubik
       # char boundary would no longer match a credential pattern and would
       # leak its visible prefix verbatim.
       def error_detail(text)
-        cleaned = Rubik::Security::Redactor.redact(gh_stderr_text(text).strip)
+        cleaned = Rubik::Redactor.redact(gh_stderr_text(text).strip)
         return cleaned if cleaned.length <= MAX_ERROR_DETAIL
 
         "#{cleaned[0, MAX_ERROR_DETAIL]}…"

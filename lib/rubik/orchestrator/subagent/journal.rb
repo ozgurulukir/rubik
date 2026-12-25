@@ -6,7 +6,7 @@ require "time"
 require "fileutils"
 require_relative "../../config"
 require_relative "../../platform"
-require_relative "../../security/redactor"
+require_relative "../../redactor"
 require_relative "../../storage/jsonl"
 require_relative "../../text/truncator"
 
@@ -79,7 +79,7 @@ module Rubik
 
             @last_run = run.to_i
             row = { "seq" => @seq + 1, "run" => @last_run, "ts" => Time.now.utc.iso8601(3),
-                    "event" => event_name, "data" => Rubik::Security::Redactor.mask_value(data) }
+                    "event" => event_name, "data" => Rubik::Redactor.mask_value(data) }
             row["call_id"] = call_id.to_s if call_id
 
             return append_terminal!(row) if @closed
@@ -135,7 +135,7 @@ module Rubik
             metrics[:tool_usage][name] = metrics[:tool_usage].fetch(name, 0) + 1
           end
 
-          json = Rubik::Platform.safe_json_generate(Rubik::Security::Redactor.mask_value(args))
+          json = Rubik::Platform.safe_json_generate(Rubik::Redactor.mask_value(args))
           data = { "tool" => tool.to_s, "args_chars" => json.length }
           if json.length > ARGS_CHARS
             data["args_truncated"] = true
@@ -316,7 +316,7 @@ module Rubik
         end
 
         def clip(text, limit)
-          value = Rubik::Security::Redactor.redact(text.to_s)
+          value = Rubik::Redactor.redact(text.to_s)
           Rubik::Text::Truncator.clip(value, limit)
         end
       end

@@ -2,7 +2,7 @@
 
 require_relative "../log"
 require_relative "../platform"
-require_relative "../security/redactor"
+require_relative "../redactor"
 require_relative "../uris"
 
 module Rubik
@@ -36,7 +36,7 @@ module Rubik
       end
 
       def persist(store, full_text, title)
-        redacted = Rubik::Security::Redactor.redact(full_text.to_s)
+        redacted = Rubik::Redactor.redact(full_text.to_s)
         record = store.put(type: ENTITY_TYPE, title: title.to_s, body: redacted, tags: [TAG])
         Rubik::Uris.storage_entity(project: record["project"], type: ENTITY_TYPE, id: record["id"])
       rescue StandardError => e

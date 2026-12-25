@@ -5,12 +5,12 @@ require "fileutils"
 require "time"
 require_relative "../log"
 require_relative "../platform"
-require_relative "../security/redactor"
+require_relative "../redactor"
 
 module Rubik
   module Session
     class Recorder
-      MASK_PATTERNS = Rubik::Security::Redactor::PATTERNS
+      MASK_PATTERNS = Rubik::Redactor::PATTERNS
 
       MAX_RECENT_EVENTS = 500
       MAX_SESSION_FILE_BYTES = 32 * 1024 * 1024
@@ -145,7 +145,7 @@ module Rubik
       end
 
       def mask_text(text)
-        Rubik::Security::Redactor.redact(text)
+        Rubik::Redactor.redact(text)
       end
 
       def read_history(limit = 20)
@@ -223,7 +223,7 @@ module Rubik
       # copy of the key vocabulary drifts (camelCase, counter exclusions,
       # env-style assignments) the moment one side is hardened (issue #542).
       def mask_payload(payload)
-        Rubik::Security::Redactor.mask_value(payload)
+        Rubik::Redactor.mask_value(payload)
       end
     end
   end

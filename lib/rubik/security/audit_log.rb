@@ -5,7 +5,7 @@ require "time"
 require "fileutils"
 require_relative "../log"
 require_relative "../platform"
-require_relative "redactor"
+require_relative "../redactor"
 
 module Rubik
   module Security
@@ -15,7 +15,7 @@ module Rubik
     # receives an instance of this class and routes its log_audit calls
     # through it — the audit trail has exactly one home.
     class AuditLog
-      MASK_PATTERNS = Rubik::Security::Redactor::PATTERNS
+      MASK_PATTERNS = Rubik::Redactor::PATTERNS
 
       attr_reader :audit_log_path
 
@@ -40,7 +40,7 @@ module Rubik
       end
 
       def mask_text(text)
-        Rubik::Security::Redactor.redact(text)
+        Rubik::Redactor.redact(text)
       end
 
       def log_audit(action, details = {})

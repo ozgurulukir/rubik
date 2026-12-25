@@ -2,7 +2,7 @@
 
 require "json"
 require_relative "../log"
-require_relative "../security/redactor"
+require_relative "../redactor"
 require_relative "../text/truncator"
 require_relative "../uris"
 require_relative "../text/content_blocks"
@@ -88,7 +88,7 @@ module Rubik
       end
 
       def redact(text)
-        Rubik::Security::Redactor.redact(text)
+        Rubik::Redactor.redact(text)
       end
 
       # foreach: task için tüm dosyayı belleğe almak yok; ilk user satırında

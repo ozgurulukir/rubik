@@ -50,7 +50,7 @@ module Rubik
       rescue SystemExit, NoMemoryError
         raise
       rescue ::Exception => e # rubocop:disable Lint/RescueException -- isolate subscriber faults including non-StandardError
-        safe_msg = Rubik::Security::Redactor.redact(e.message.to_s)
+        safe_msg = Rubik::Redactor.redact(e.message.to_s)
         begin
           @dmesg&.log(:kernel, :err, "Subscriber error on #{event.name}: #{e.class}: #{safe_msg}")
         rescue StandardError

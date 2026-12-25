@@ -2,7 +2,7 @@
 
 require_relative "../log"
 require_relative "../security/secret_store"
-require_relative "../security/redactor"
+require_relative "../redactor"
 
 module Rubik
   class Config
@@ -45,7 +45,7 @@ module Rubik
         return true if str.match?(SECRET_LEAF_PATTERN)
 
         env_var = str.match(MCP_ENV_SECRET_PATTERN)
-        env_var ? Rubik::Security::Redactor.secret_key?(env_var[1]) : false
+        env_var ? Rubik::Redactor.secret_key?(env_var[1]) : false
       end
 
       # Mask secret-bearing values before they leave Config in an event.

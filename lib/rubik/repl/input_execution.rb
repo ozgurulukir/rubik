@@ -105,7 +105,7 @@ module Rubik
             end
             output_text = captured.string.strip
             if !cmd_interrupted && !output_text.empty?
-              clean_raw = Rubik::Security::Redactor.redact(parsed.raw)
+              clean_raw = Rubik::Redactor.redact(parsed.raw)
               # Issue #757: replay re-executes recorded commands for history
               # hydration, but must not re-record them into the live session
               # — this is the only recorder write without the @replaying

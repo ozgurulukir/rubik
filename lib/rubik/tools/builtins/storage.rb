@@ -5,7 +5,7 @@ require_relative "../output"
 require_relative "../../coeffects"
 require_relative "../../uris"
 require_relative "../../storage"
-require_relative "../../security/redactor"
+require_relative "../../redactor"
 
 module Rubik
   module Tools
@@ -129,8 +129,8 @@ module Rubik
         # fields on update-by-id (issue #714), so forwarding a default here
         # would silently wipe them.
         fields = { type: param(args, :type), id: param(args, :id), ref: param(args, :ref) }
-        fields[:title] = Rubik::Security::Redactor.redact(field(args, "title").to_s) if supplied?(args, "title")
-        fields[:body] = Rubik::Security::Redactor.redact(field(args, "body").to_s) if supplied?(args, "body")
+        fields[:title] = Rubik::Redactor.redact(field(args, "title").to_s) if supplied?(args, "title")
+        fields[:body] = Rubik::Redactor.redact(field(args, "body").to_s) if supplied?(args, "body")
         fields[:tags] = normalize_tags(args) if supplied?(args, "tags")
         fields[:links] = field(args, "links") || {} if supplied?(args, "links")
         if supplied?(args, "status")

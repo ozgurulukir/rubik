@@ -7,7 +7,7 @@ require_relative "../log"
 require_relative "replayer"
 require_relative "../llm/message_sanitizer"
 require_relative "../prompt/context_compactor"
-require_relative "../security/redactor"
+require_relative "../redactor"
 
 module Rubik
   module Session
@@ -205,7 +205,7 @@ module Rubik
             # A corrupt line is dropped from the replayed history — say so
             # instead of losing the row in silence (persistence-path
             # honesty; partial writes after a crash are the normal cause).
-            redacted = Rubik::Security::Redactor.redact(e.message.to_s)
+            redacted = Rubik::Redactor.redact(e.message.to_s)
             Rubik::Log.warn(:session, "session restore: dropping unparseable line #{line_number} from #{session_file} (#{e.class}: #{redacted.chars.first(80).join})")
             next
           end

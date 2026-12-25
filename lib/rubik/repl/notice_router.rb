@@ -4,7 +4,7 @@ require_relative "../config_reader"
 require_relative "../events"
 require_relative "../log"
 require_relative "../platform"
-require_relative "../security/redactor"
+require_relative "../redactor"
 require_relative "../orchestrator/subagent/notices"
 require_relative "../llm/conversation_rows"
 require_relative "pending_notice_queue"
@@ -109,7 +109,7 @@ module Rubik
       # bytes before the terminal write and mask embedded credentials, the
       # same hygiene handle_llm_client_error! applies to HTTP error bodies.
       def safe_notice_text(value)
-        Rubik::UI::Capability.strip_ansi(Rubik::Security::Redactor.redact(Rubik::Platform.safe_utf8(value.to_s)).to_s)
+        Rubik::UI::Capability.strip_ansi(Rubik::Redactor.redact(Rubik::Platform.safe_utf8(value.to_s)).to_s)
       end
 
       def wire_subagent_events!

@@ -274,7 +274,7 @@ module Rubik
         # CLI forms (`--key=…`, `set <name> key <value>`) are accepted here and
         # must never land in the JSONL even if a recorder wrapper changes
         # (issue #542). The recorder masks again as defence in depth.
-        clean_input = Rubik::Security::Redactor.redact(input_text)
+        clean_input = Rubik::Redactor.redact(input_text)
         @recorder.record(parsed.type, clean_input) if !@replaying && parsed.type != :empty && parsed.type != :prompt
 
         case parsed.type
