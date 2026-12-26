@@ -28,13 +28,15 @@ require "rubik/config"            # Yapılandırma yükleme, şema ve varsayıla
 require "rubik/buffer"            # Bellek içi sanal tampon ve snapshot deposu
                                   # (llm, repl, orchestrator, tools, prompt, storage, runtime, ui, lsp, plugin veya mcp yok).
 require "rubik/storage"           # Kalıcı artifact depolama ve yerleşim
-                                  # (llm, security, runtime, tools, orchestrator veya repl yok).
+                                  # (config, llm, security, runtime, tools, orchestrator veya repl yok).
 require "rubik/prompt"            # İstem (prompt) birleştirme ve şablonlar
-                                  # (orchestrator, tools, repl, ui, runtime, storage, session, security, mcp veya cli yok).
+                                  # (llm, buffer, context, sandbox, orchestrator, tools, repl, ui, runtime, storage, session, security, mcp veya cli yok).
+require "rubik/session"           # Oturum kaydı, yeniden oynatma ve devamlılık
+                                  # (llm, prompt, buffer, context, sandbox, orchestrator, tools, repl, ui, runtime, storage, security, mcp veya cli yok).
 require "rubik/transcript"        # Konuşma transkripti kalıcılığı ve biçimlendirme
-                                  # (orchestrator, tools, repl, ui, prompt, security, buffer, context, runtime, lsp, plugin veya mcp yok).
+                                  # (llm, config, orchestrator, tools, repl, ui, prompt, security, buffer, context, runtime, lsp, plugin veya mcp yok).
 require "rubik/subagent_contract" # Alt-ajan sözleşme şemaları ve doğrulama
-                                  # (orchestrator, tools, repl, ui, prompt, security, storage, buffer, context, runtime, lsp, plugin veya mcp yok).
+                                  # (llm, config, orchestrator, tools, repl, ui, prompt, security, storage, buffer, context, runtime, lsp, plugin veya mcp yok).
 ```
 
 `require "rubik/security"` bilinçli olarak `ast` ayrıştırıcı yardımcılarını

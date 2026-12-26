@@ -31,12 +31,12 @@ The 32 directory-backed subsystems in this matrix under Rubik's `lib/rubik/` dir
 | 7 | **`concurrency`** | `Rubik::Concurrency` | Silent concurrency: a pure-stdlib Ruby Fiber Scheduler event loop (`EventLoop` + `Scheduler`) and the `silently`/`map` boundary API — runs existing blocking I/O call sites (Net::HTTP, sleep, Open3 pipe reads/writes, Mutex/CV/Thread#join) concurrently and cooperatively on a single thread WITHOUT changing them (thousands of concurrent I/O operations; not CPU parallelism, due to the GVL). Kill-switch: `RUBIK_FIBER_SCHEDULER=off`. |
 | 8 | **`config`** | `Rubik::Config` | Layered YAML configuration (defaults, deep ops, store, schema validation, secret policy). |
 | 9 | **`connect`** | `Rubik::Connect` | Interactive provider setup wizard (`!connect` / `rubik connect`), live key/endpoint validation, and cached models.dev catalog lookup. |
-| 10 | **`context`** | `Rubik::Context` | Code map (`Index`), workspace scanning (`Scanner`), and git metadata (`GitInfo`). |
+| 10 | **`context`** | `Rubik::Context` | Code map (`Index`) and workspace scanning (`Scanner`); git metadata lives in the top-level core leaf `lib/rubik/git_info.rb` (`Rubik::GitInfo`, aliased as `Rubik::Context::GitInfo`). |
 | 11 | **`diagnostics`**| `Rubik::Diagnostics` | Elm-style error formatter, `ExecutionFailure` classification, and feedback. |
 | 12 | **`errors`** | `Rubik::Error` | Unified exception taxonomy root (`Rubik::Error`, `Rubik::StateError`) shared across subsystems. |
 | 13 | **`event_bus`**| `Rubik::EventBus` | Backward-compatible event facade (`Pub/Sub`) over `Rubik::Kernel::Dispatcher`. |
 | 14 | **`kernel`** | `Rubik::Kernel` | Kernel telemetry ring (`Dmesg`), deterministic event dispatcher (`Dispatcher`), root supervisor (`Init` - PID 1), unified execution units (`Unit`, `ProcessUnit`, `SubagentUnit`), `Record`, the kworker queue, and the micro-kernel operational backbone. |
-| 15 | **`llm`** | `Rubik::LLM` | Provider abstractions (Anthropic, OpenAI, OpenAI-compatible, Ollama), the model router (`Router`), the provider `Registry`, `ProviderResolver`, token estimation (`TokenEstimator`), and the shared `Client` (streaming, chunk assembly, message sanitization, connection pool). |
+| 15 | **`llm`** | `Rubik::LLM` | Provider abstractions (Anthropic, OpenAI, OpenAI-compatible, Ollama), the model router (`Router`), the provider `Registry`, `ProviderResolver` (canonical home; aliased as `Rubik::Orchestrator::ProviderResolver`), and the shared `Client` (streaming, chunk assembly, connection pool). |
 | 16 | **`log`** | `Rubik::Log` | Central leveled logging core — the single seam for runtime diagnostics, replacing ad-hoc `Kernel#warn` call sites. |
 | 17 | **`lsp`** | `Rubik::LSP` | Language server manager, RFC 8089 URI support, and in-memory live diagnostics. |
 | 18 | **`mcp`** | `Rubik::MCP` | Model Context Protocol client: stdio transport, multi-server manager (`Manager`, parallel startup with overlapping boot fan-out), `BaseTool` proxy admission for discovered tools (`ProxyTool`), and zero-residue process teardown via LIFO. |
@@ -53,7 +53,7 @@ The 32 directory-backed subsystems in this matrix under Rubik's `lib/rubik/` dir
 | 29 | **`skills`** | `Rubik::Skills` | Agent Skills infrastructure (agentskills.io): `SKILL.md` discovery and frontmatter validation (`Frontmatter`, `Validator`), project/user-scoped registry (`Registry`), shadowing reports, and the `skill_manager` coeffect lifecycle (`Manager`). |
 | 30 | **`storage`** | `Rubik::Storage` | The `rubik://storage` file-system database (`Store`, type.row.hash16 identities), the URI read/write router (`UriReader`, `Render`), the transcript auto-indexer, and the deterministic plane of the Vakanüvis chronicler (`vakanuvis/`: `Harness`, `AnnalWriter`, `MemorySteward`, `WikiSkeleton`, `DistillGate`, `Vocabulary` (the ref-grammar and tag/status lexicon SSOT); the LLM distiller is born from the `vakanuvis` type in `Subagent::TypeRegistry`). |
 | 31 | **`subagent_contract`** | `Rubik::SubagentContract` | Shared leaf subagent vocabulary (`AdmissionPolicy`, `ProfileContract`, `ConversationId`, `Budget`, `Notices`, `Narration`, `ModelTiers`, `SpecNormalizer`) and the structured goal-loop `GoalLedger` library (`Patch`, `Schema`, `Validator`, `Ledger`, `Verifier`, `DriftNote`, `ObservationProjection`), consumed by `tools`, `orchestrator`, and `repl` without pulling in `orchestrator`. |
-| 32 | **`text`** | `Rubik::Text` | Shared leaf text utilities (`Truncator`, `FuzzyMatcher`, `FullTextPointer`, `LSPSeverity`, `ContentBlocks`, `MessageShapes`, `ConversationRows`), consumed across tools, storage, llm, prompt, orchestrator, subagent_contract, transcript, and REPL. |
+| 32 | **`text`** | `Rubik::Text` | Shared leaf text utilities (`Truncator`, `FuzzyMatcher`, `FullTextPointer`, `LSPSeverity`, `ContentBlocks`, `MessageShapes`, `ConversationRows`, `TokenEstimator`, `MessageSanitizer`, `HistoryWindow`, `InputBudget`), consumed across tools, storage, llm, prompt, session, orchestrator, subagent_contract, transcript, and REPL. |
 | 33 | **`tools`** | `Rubik::Tools` | 37 built-in tools (plus the dynamic `skill` proxy), the tool registry (`Registry`), Elm-style router error formatting, and `Services` (the tool layer's triple-chain resolution view: kwarg → coeffect → fresh; standalone installation remains fail-closed). |
 | 34 | **`transcript`** | `Rubik::Transcript` | Shared leaf subagent transcript & result helpers (`Paging`, `TranscriptFormatter`, `TranscriptReader`, `ResultArchive`), consumed by `orchestrator` and `tools`. |
 | 35 | **`ui`** | `Rubik::UI` | TUI layer, live spinner, statusline, diff colorizer, and markdown renderer. |
@@ -85,6 +85,34 @@ See the [testing guide](../development/testing.md) for the full verification mat
 - `orchestrator -> tools`, `orchestrator -> prompt`: the agent loop dispatches built-in/custom tools and assembles system prompts.
 - `repl` fan-out: top-level composition root wiring the interactive shell and command modules.
 - `llm -> config`: provider registry and model-spec resolution.
+
+#### Compatibility shims
+
+When neutral helpers or leaf contracts are extracted out of higher subsystems into core leaves (`lib/rubik/*.rb`) or component leaves (`text/`, `subagent_contract/`, `transcript/`), thin compatibility shims remain at the legacy paths so external embedders and existing tests keep working:
+
+| Canonical home | Canonical constant | Compatibility shim path(s) | Legacy alias(es) |
+| :--- | :--- | :--- | :--- |
+| `lib/rubik/git_info.rb` | `Rubik::GitInfo` | `lib/rubik/context/git_info.rb` (and `lib/rubik/context.rb`) | `Rubik::Context::GitInfo` |
+| `lib/rubik/path_validator.rb` | `Rubik::PathValidator` | `lib/rubik/buffer/path_validator.rb` | `Rubik::Buffer::PathValidator` |
+| `lib/rubik/provider_key.rb` | `Rubik::ProviderKey` | `lib/rubik/config/provider_key.rb`, `lib/rubik/llm/provider_key.rb` | `Rubik::Config::ProviderKey`, `Rubik::LLM::ProviderKey` |
+| `lib/rubik/redactor.rb` | `Rubik::Redactor` | `lib/rubik/security/redactor.rb` | `Rubik::Security::Redactor` |
+| `lib/rubik/repo_context_reader.rb` | `Rubik::RepoContextReader` | `lib/rubik/context/repo_context_reader.rb` | `Rubik::Context::RepoContextReader` |
+| `lib/rubik/shell_resolver.rb` | `Rubik::ShellResolver` | `lib/rubik/sandbox/shell_resolver.rb` | `Rubik::Sandbox::ShellResolver` |
+| `lib/rubik/tool_call_id.rb` | `Rubik::ToolCallId` | `lib/rubik/config/tool_call_id.rb`, `lib/rubik/llm/tool_call_id.rb` | `Rubik::Config::ToolCallId`, `Rubik::LLM::ToolCallId` |
+| `lib/rubik/tool_output.rb` | `Rubik::ToolOutput` | `lib/rubik/tools/output.rb` | `Rubik::Tools::ToolOutput` |
+| `lib/rubik/text/history_window.rb` | `Rubik::Text::HistoryWindow` | `lib/rubik/llm/history_window.rb` | `Rubik::LLM::HistoryWindow` |
+| `lib/rubik/text/input_budget.rb` | `Rubik::Text::InputBudget` | `lib/rubik/llm/input_budget.rb` | `Rubik::LLM::InputBudget` |
+| `lib/rubik/text/message_sanitizer.rb` | `Rubik::Text::MessageSanitizer` | `lib/rubik/llm/message_sanitizer.rb` | `Rubik::LLM::MessageSanitizer` |
+| `lib/rubik/text/token_estimator.rb` | `Rubik::Text::TokenEstimator` | `lib/rubik/llm/token_estimator.rb` | `Rubik::LLM::TokenEstimator` |
+| `lib/rubik/text/message_shapes.rb`, `lib/rubik/text/conversation_rows.rb` | `Rubik::Text::MessageShapes`, `Rubik::Text::ConversationRows` | `lib/rubik/llm.rb` (constant re-exports) | `Rubik::LLM::MessageShapes`, `Rubik::LLM::ConversationRows` |
+| `lib/rubik/text/truncator.rb`, `lib/rubik/text/fuzzy_matcher.rb` | `Rubik::Text::Truncator`, `Rubik::Text::FuzzyMatcher` | `lib/rubik/tools.rb` (constant re-exports) | `Rubik::Tools::Truncator`, `Rubik::Tools::FuzzyMatcher` |
+| `lib/rubik/llm/provider_resolver.rb` | `Rubik::LLM::ProviderResolver` | `lib/rubik/orchestrator/provider_resolver.rb` | `Rubik::Orchestrator::ProviderResolver` |
+| `lib/rubik/subagent_contract/goal_ledger.rb` | `Rubik::SubagentContract::GoalLedger` | `lib/rubik/orchestrator/goal_ledger.rb` | `Rubik::Orchestrator::GoalLedger` |
+| `lib/rubik/subagent_contract/*.rb` | `Rubik::SubagentContract::{AdmissionPolicy,Budget,ConversationId,ModelTiers,Narration,Notices,ProfileContract,ProfileValidationError,SpecNormalizer}` | `lib/rubik/orchestrator/subagent/{admission_policy,budget,conversation_id,model_tiers,narration,notices,profile_contract,spec_normalizer}.rb` | `Rubik::Orchestrator::Subagent::*` |
+| `lib/rubik/transcript/*.rb` | `Rubik::Transcript::{Paging,ResultArchive,TranscriptFormatter,TranscriptReader}` | `lib/rubik/orchestrator/subagent/{paging,result_archive,transcript_formatter,transcript_reader}.rb` | `Rubik::Orchestrator::Subagent::*` |
+
+- **Internal usage rule:** New internal code under `lib/rubik/` must `require` and reference the **canonical home** directly; compatibility shims exist solely for external callers and existing tests.
+- **Deprecation & removal policy:** Compatibility shims remain in place indefinitely until a documented breaking major release. Aliases are never silently dropped in minor or patch releases.
 
 ---
 

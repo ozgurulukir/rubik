@@ -25,13 +25,15 @@ require "rubik/config"            # Configuration loading, schema, and defaults
 require "rubik/buffer"            # In-memory virtual buffer and snapshot store
                                   # (no llm, repl, orchestrator, tools, prompt, storage, runtime, ui, lsp, plugin, or mcp).
 require "rubik/storage"           # Persistent artifact storage and layout
-                                  # (no llm, security, runtime, tools, orchestrator, or repl).
+                                  # (no config, llm, security, runtime, tools, orchestrator, or repl).
 require "rubik/prompt"            # Prompt assembly and templates
-                                  # (no orchestrator, tools, repl, ui, runtime, storage, session, security, mcp, or cli).
+                                  # (no llm, buffer, context, sandbox, orchestrator, tools, repl, ui, runtime, storage, session, security, mcp, or cli).
+require "rubik/session"           # Session recording, replay, and resumption
+                                  # (no llm, prompt, buffer, context, sandbox, orchestrator, tools, repl, ui, runtime, storage, security, mcp, or cli).
 require "rubik/transcript"        # Conversation transcript persistence and formatting
-                                  # (no orchestrator, tools, repl, ui, prompt, security, buffer, context, runtime, lsp, plugin, or mcp).
+                                  # (no llm, config, orchestrator, tools, repl, ui, prompt, security, buffer, context, runtime, lsp, plugin, or mcp).
 require "rubik/subagent_contract" # Subagent contract schemas and validation
-                                  # (no orchestrator, tools, repl, ui, prompt, security, storage, buffer, context, runtime, lsp, plugin, or mcp).
+                                  # (no llm, config, orchestrator, tools, repl, ui, prompt, security, storage, buffer, context, runtime, lsp, plugin, or mcp).
 ```
 
 Note that `require "rubik/security"` intentionally loads `ast` parser helpers
