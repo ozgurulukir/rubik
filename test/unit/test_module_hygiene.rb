@@ -121,6 +121,13 @@ class TestModuleHygiene < Minitest::Test
     # ApplyBufferTool and the !apply REPL plane.
     assert line_count("buffer/apply_contract.rb") < 100,
            "buffer/apply_contract.rb must stay the apply-contract vocabulary under 100 lines"
+    # Issue #1235: DiskIO, WorkspacePolicy, and WorkingTree extracted from
+    # buffer/manager.rb; keep Manager a thin facade/transaction coordinator
+    # and each collaborator bounded.
+    assert line_count("buffer/manager.rb") < 400, "buffer/manager.rb must stay a coordinator under 400 lines"
+    assert line_count("buffer/disk_io.rb") < 70, "buffer/disk_io.rb must stay under 70 lines"
+    assert line_count("buffer/workspace_policy.rb") < 230, "buffer/workspace_policy.rb must stay under 230 lines"
+    assert line_count("buffer/working_tree.rb") < 90, "buffer/working_tree.rb must stay under 90 lines"
   end
 
   def test_runtime_manager_module_hygiene
