@@ -478,6 +478,16 @@ class TestModuleHygiene < Minitest::Test
     assert line_count("runtime/overlay_kinds.rb") < 200, "runtime/overlay_kinds.rb must stay under 200 lines"
   end
 
+  def test_mcp_transport_stdio_hygiene
+    # Issue #1237: StdioSpawner, StdioLineFramer, and StdioInbound extracted
+    # from mcp/transport/stdio.rb; keep Stdio a thin facade/lifecycle owner
+    # and each collaborator bounded.
+    assert line_count("mcp/transport/stdio.rb") < 400, "mcp/transport/stdio.rb must stay a coordinator under 400 lines"
+    assert line_count("mcp/transport/stdio_spawner.rb") < 180, "mcp/transport/stdio_spawner.rb must stay under 180 lines"
+    assert line_count("mcp/transport/stdio_line_framer.rb") < 130, "mcp/transport/stdio_line_framer.rb must stay under 130 lines"
+    assert line_count("mcp/transport/stdio_inbound.rb") < 100, "mcp/transport/stdio_inbound.rb must stay under 100 lines"
+  end
+
   private
 
   def lib_root
