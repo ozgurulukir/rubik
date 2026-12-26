@@ -78,12 +78,17 @@ class TestModuleHygiene < Minitest::Test
   end
 
   def test_goal_session_stays_the_goal_driver
-    # 520 (was the collaborators' 400 cap): issue #404 extraction —
-    # goal_session.rb is the goal-session driver (the 21 !goal lifecycle
-    # methods moved verbatim from repl/commands/agent_execution.rb); it
-    # takes its own cap like loop.rb instead of the collaborators glob.
-    lines = line_count("orchestrator/goal_session.rb")
-    assert lines < 520, "orchestrator/goal_session.rb must stay the goal-session driver under 520 lines, got #{lines}"
+    # Issue #1244: Start, Turn, and Resume collaborators extracted from
+    # orchestrator/goal_session.rb; keep GoalSession a thin public facade
+    # under 150 lines and each collaborator bounded.
+    assert line_count("orchestrator/goal_session.rb") < 150,
+           "orchestrator/goal_session.rb must stay a thin facade under 150 lines"
+    assert line_count("orchestrator/goal_session/start.rb") < 160,
+           "orchestrator/goal_session/start.rb must stay under 160 lines"
+    assert line_count("orchestrator/goal_session/turn.rb") < 220,
+           "orchestrator/goal_session/turn.rb must stay under 220 lines"
+    assert line_count("orchestrator/goal_session/resume.rb") < 220,
+           "orchestrator/goal_session/resume.rb must stay under 220 lines"
   end
 
   def test_config_module_hygiene
