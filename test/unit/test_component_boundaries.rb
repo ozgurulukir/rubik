@@ -29,7 +29,7 @@ class TestComponentBoundaries < Minitest::Test
     "mcp" => ["platform", "runtime", "security", "tools"],
     "orchestrator" => ["buffer", "config", "llm", "platform", "prompt", "storage", "subagent_contract", "text", "tools", "transcript"],
     "plugin" => ["config", "platform", "runtime"],
-    "prompt" => ["llm", "platform", "text"],
+    "prompt" => ["platform", "text"],
     "repair" => ["llm"],
     "repl" => [
       "buffer", "concurrency", "config", "connect", "event_bus", "llm",

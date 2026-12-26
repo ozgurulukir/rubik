@@ -3,7 +3,7 @@
 require_relative "../text/token_estimator"
 require_relative "../text/history_window"
 require_relative "../text/conversation_rows"
-require_relative "../llm/input_budget"
+require_relative "../text/input_budget"
 require_relative "../text/message_shapes"
 require_relative "../text/content_blocks"
 require_relative "../text/truncator"
@@ -17,10 +17,10 @@ module Rubik
       DEFAULT_MAX_CONVERSATION_ENTRIES = Text::HistoryWindow::DEFAULT_MAX_CONVERSATION_ENTRIES
 
       DEFAULT_MAX_TOKENS_RATIO = 0.85
-      DEFAULT_SAFETY_MARGIN_TOKENS = LLM::InputBudget::DEFAULT_SAFETY_MARGIN_TOKENS
-      DEFAULT_MAX_OUTPUT_TOKENS = LLM::InputBudget::DEFAULT_MAX_OUTPUT_TOKENS
-      DEFAULT_RESERVED_TOKENS = LLM::InputBudget::DEFAULT_RESERVED_TOKENS
-      MIN_INPUT_CEILING = LLM::InputBudget::MIN_INPUT_CEILING
+      DEFAULT_SAFETY_MARGIN_TOKENS = Text::InputBudget::DEFAULT_SAFETY_MARGIN_TOKENS
+      DEFAULT_MAX_OUTPUT_TOKENS = Text::InputBudget::DEFAULT_MAX_OUTPUT_TOKENS
+      DEFAULT_RESERVED_TOKENS = Text::InputBudget::DEFAULT_RESERVED_TOKENS
+      MIN_INPUT_CEILING = Text::InputBudget::MIN_INPUT_CEILING
 
       module_function
 
@@ -30,7 +30,7 @@ module Rubik
         context_limit:, max_output_tokens: DEFAULT_MAX_OUTPUT_TOKENS,
         safety_margin: DEFAULT_SAFETY_MARGIN_TOKENS, reserved_tokens: DEFAULT_RESERVED_TOKENS
       )
-        LLM::InputBudget.effective_input_ceiling(
+        Text::InputBudget.effective_input_ceiling(
           context_limit: context_limit,
           max_output_tokens: max_output_tokens,
           safety_margin: safety_margin,
