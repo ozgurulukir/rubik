@@ -85,7 +85,6 @@ See the [testing guide](../development/testing.md) for the full verification mat
 - `orchestrator -> tools`, `orchestrator -> prompt`: the agent loop dispatches built-in/custom tools and assembles system prompts.
 - `repl` fan-out: top-level composition root wiring the interactive shell and command modules.
 - `llm -> config`: provider registry and model-spec resolution.
-- `tools -> ui`: interactive tool output formatting (tracked for future decoupling).
 
 ---
 

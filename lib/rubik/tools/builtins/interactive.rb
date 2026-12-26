@@ -2,7 +2,6 @@
 
 require_relative "../base"
 require_relative "../output"
-require_relative "../../ui/dialog"
 require_relative "../../coeffects"
 
 module Rubik
@@ -47,10 +46,21 @@ module Rubik
           required: ["questions"]
         }
       )
+      ANSI_ESCAPE_RE = %r{
+        \e\][^\a\e]*(?:\a|\e\\|\z|(?=\e))
+        | \u009d[^\a\u009c]*(?:\a|\u009c|\z)
+        | (?:\e[PX^_]|\u0090|\u0098|\u009e|\u009f)[^\e\u009c]*(?:\e\\|\u009c|\z)
+        | (?:\e\[|\u009b)[0-?]*[ -/]*[@-~]
+        | \e[()*+-][\x20-\x7e]
+        | \e[0-~]
+        | [\e\u0080-\u009f]
+      }x
+      CONTROL_CHARS_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/
+
       def initialize(shell: nil, dialog: nil, runtime_context: nil)
         super(DECLARATION)
         @shell = shell
-        @dialog = dialog || Rubik::UI::Dialog.new(shell: shell)
+        @dialog = dialog
         @runtime_context = runtime_context
       end
 
@@ -68,9 +78,17 @@ module Rubik
         asker = init0_asker
         return ask_init0(asker, raw_questions) if asker
 
+        active_dialog = resolved_dialog
+        unless active_dialog
+          return ToolOutput.error(
+            "Cannot ask human operator because no UI dialog is available in this runtime context. " \
+            "Provide the '#{Rubik::Coeffects::UI_DIALOG}' coeffect or pass dialog: to AskQuestionTool.new."
+          )
+        end
+
         results = []
         raw_questions.each_with_index do |q_data, idx|
-          res = process_single_question(q_data, index: idx + 1)
+          res = process_single_question(q_data, index: idx + 1, dialog: active_dialog)
           return res if res.is_a?(ToolOutput) && res.error?
 
           results << res[:text]
@@ -115,12 +133,16 @@ module Rubik
         end
       end
 
-      def process_single_question(q_data, index:)
+      def resolved_dialog
+        @dialog || service(:ui_dialog)
+      end
+
+      def process_single_question(q_data, index:, dialog:)
         parsed = validate_question(q_data, index: index)
         return parsed if parsed.is_a?(ToolOutput)
 
-        if @dialog.interactive?
-          ask_interactively(parsed[:question], parsed[:options], parsed[:is_multi])
+        if dialog.interactive?
+          ask_interactively(parsed[:question], parsed[:options], parsed[:is_multi], dialog: dialog)
         else
           { text: auto_select_fallback(parsed[:question], parsed[:options], parsed[:is_multi]), cancelled: false }
         end
@@ -134,7 +156,7 @@ module Rubik
         # Question text and options are model-controlled; strip CSI/OSC
         # escapes (issue #592) so prompt-injected sequences cannot reach the
         # raw terminal through the dialog card or the echoed response.
-        q_text = Rubik::UI::Capability.strip_ansi((q_data["question"] || q_data[:question]).to_s.strip)
+        q_text = strip_ansi((q_data["question"] || q_data[:question]).to_s.strip)
         raw_options = q_data["options"] || q_data[:options]
         raw_multi = q_data.key?("is_multi_select") ? q_data["is_multi_select"] : q_data[:is_multi_select]
         is_multi = raw_multi.nil? ? false : raw_multi
@@ -143,22 +165,29 @@ module Rubik
         return ToolOutput.error("Invalid question #{index}: question text cannot be blank.") if q_text.empty?
         return ToolOutput.error("Invalid question #{index}: must provide an array of selectable options.") unless raw_options.is_a?(Array)
 
-        options = raw_options.map { |o| Rubik::UI::Capability.strip_ansi(o.to_s.strip) }.reject(&:empty?).uniq
+        options = raw_options.map { |o| strip_ansi(o.to_s.strip) }.reject(&:empty?).uniq
         return ToolOutput.error("Invalid question #{index}: must provide at least 2 distinct non-empty selectable options.") if options.size < 2
 
         { question: q_text, options: options, is_multi: is_multi }
       end
 
-      def ask_interactively(q_text, options, is_multi)
+      def strip_ansi(str)
+        return Rubik::UI::Capability.strip_ansi(str) if defined?(Rubik::UI::Capability)
+
+        cleaned = str.encoding == Encoding::UTF_8 && str.valid_encoding? ? str : str.dup.force_encoding(Encoding::UTF_8).scrub
+        cleaned.gsub(ANSI_ESCAPE_RE, "").gsub(CONTROL_CHARS_RE, "")
+      end
+
+      def ask_interactively(q_text, options, is_multi, dialog:)
         if is_multi
-          ans = @dialog.ask_multi(q_text, options)
+          ans = dialog.ask_multi(q_text, options)
           if ans == :cancelled
             { text: "User cancelled question prompt without selection: \"#{q_text}\"", cancelled: true }
           else
             { text: "Question: \"#{q_text}\"\nUser response: #{Array(ans).inspect}", cancelled: false }
           end
         else
-          ans = @dialog.ask_single(q_text, options)
+          ans = dialog.ask_single(q_text, options)
           if ans == :cancelled
             { text: "User cancelled question prompt without selection: \"#{q_text}\"", cancelled: true }
           elsif ans.to_s.start_with?("Other (write-in): ")

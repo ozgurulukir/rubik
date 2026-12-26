@@ -59,7 +59,7 @@ class TestServiceCatalog < Minitest::Test
     expected = [
       "config", "events", "guard", "buffer_manager", "snapshot_store",
       "lsp_manager", "mcp_manager", "skill_manager", "sandbox",
-      "adapter_registry", "shell", "plugin_manager", "plugin_storage",
+      "adapter_registry", "shell", "ui_dialog", "plugin_manager", "plugin_storage",
       "task_manager", "subagent_supervisor", "router", "dmesg", "dispatcher", "init"
     ]
     assert_equal expected.sort, CATALOG.provided.map(&:provide).sort
@@ -220,6 +220,11 @@ class TestServiceCatalog < Minitest::Test
     ctx = shell.runtime_manager.context
 
     CATALOG.provided.each do |entry|
+      if entry.provide_from == :wire
+        assert_kind_of Rubik::UI::Dialog, ctx.get(entry.provide), "wire row #{entry.provide}"
+        next
+      end
+
       expected =
         case entry.provide_from
         when :self  then shell

@@ -1,12 +1,14 @@
 # frozen_string_literal: true
 
+require "open3"
+require "rbconfig"
 require_relative "../test_helper"
 require_relative "../../lib/rubik/tools/builtins/interactive"
 require_relative "../../lib/rubik/ui/dialog"
 
 class TestAskQuestionTool < Minitest::Test
   def setup
-    @tool = Rubik::Tools::AskQuestionTool.new
+    @tool = Rubik::Tools::AskQuestionTool.new(dialog: Rubik::UI::Dialog.new)
   end
 
   def test_tool_metadata_and_schema
@@ -342,5 +344,65 @@ class TestAskQuestionTool < Minitest::Test
     refute_includes card, "\e[2J"
     assert_includes card, "Pick many"
     assert_includes card, "Multi-Select", "the subtitle renders next to the sanitized question"
+  end
+
+  def test_resolves_dialog_from_ui_dialog_coeffect
+    mock_dialog = Class.new do
+      def interactive? = true
+      def ask_single(_question, _options) = "PostgreSQL"
+    end.new
+
+    ctx = Rubik::Runtime::Context.new
+    ctx.provide(Rubik::Coeffects::UI_DIALOG, mock_dialog)
+
+    tool = Rubik::Tools::AskQuestionTool.new(runtime_context: ctx)
+    res = tool.execute("questions" => [{ "question" => "Which DB?", "options" => ["PostgreSQL", "SQLite"] }])
+
+    refute res.error?
+    assert_equal "Question: \"Which DB?\"\nUser response: PostgreSQL", res.to_s
+  end
+
+  def test_explicit_dialog_kwarg_overrides_ui_dialog_coeffect
+    ctx_dialog = Class.new do
+      def interactive? = true
+      def ask_single(_question, _options) = "FromCoeffect"
+    end.new
+    kwarg_dialog = Class.new do
+      def interactive? = true
+      def ask_single(_question, _options) = "FromKwarg"
+    end.new
+
+    ctx = Rubik::Runtime::Context.new
+    ctx.provide(Rubik::Coeffects::UI_DIALOG, ctx_dialog)
+
+    tool = Rubik::Tools::AskQuestionTool.new(dialog: kwarg_dialog, runtime_context: ctx)
+    res = tool.execute("questions" => [{ "question" => "Which?", "options" => ["FromKwarg", "FromCoeffect"] }])
+
+    refute res.error?
+    assert_equal "Question: \"Which?\"\nUser response: FromKwarg", res.to_s
+  end
+
+  def test_missing_dialog_in_headless_context_returns_clear_error
+    tool = Rubik::Tools::AskQuestionTool.new
+    res = tool.execute("questions" => [{ "question" => "Which DB?", "options" => ["PostgreSQL", "SQLite"] }])
+
+    assert res.error?
+    assert_includes res.to_s, "no UI dialog is available"
+    assert_includes res.to_s, Rubik::Coeffects::UI_DIALOG
+  end
+
+  def test_requiring_interactive_tool_does_not_load_ui_dialog
+    root = File.expand_path("../..", __dir__)
+    script = <<~RUBY
+      require_relative "lib/rubik/tools/builtins/interactive"
+      abort("UI::Dialog should not be loaded") if defined?(Rubik::UI::Dialog)
+      tool = Rubik::Tools::AskQuestionTool.new
+      res = tool.execute("questions" => [{ "question" => "Pick?", "options" => ["A", "B"] }])
+      abort("expected error ToolOutput") unless res.error?
+      puts "OK"
+    RUBY
+    stdout, stderr, status = Open3.capture3(RbConfig.ruby, "-e", script, chdir: root)
+    assert status.success?, "subprocess failed: #{stderr}"
+    assert_equal "OK", stdout.strip
   end
 end

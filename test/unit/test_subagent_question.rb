@@ -212,6 +212,7 @@ class TestSubagentQuestion < Minitest::Test
   end
 
   def test_root_plane_keeps_human_dialog_behavior
+    @root_context.provide(Rubik::Coeffects::UI_DIALOG, Rubik::UI::Dialog.new)
     tool = Rubik::Tools::AskQuestionTool.new(shell: nil, runtime_context: @root_context)
 
     res = tool.execute("questions" => [{ "question" => "Which?", "options" => ["A", "B"] }])

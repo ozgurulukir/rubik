@@ -46,7 +46,7 @@ class TestComponentBoundaries < Minitest::Test
     "text" => ["platform"],
     "tools" => [
       "adapter", "buffer", "context", "kernel", "lsp",
-      "platform", "runtime", "security", "storage", "subagent_contract", "text", "transcript", "ui"
+      "platform", "runtime", "security", "storage", "subagent_contract", "text", "transcript"
     ],
     "transcript" => ["storage", "text"],
     "ui" => ["llm", "platform"],

@@ -71,6 +71,7 @@ module Rubik
     # provided per turn and inherited by spawned subagent contexts — spawn tools
     # resolve the OWNING task; detached subtrees carry a never-cancelled token.
     TASK_CANCELLATION = "task_cancellation"
+    UI_DIALOG = "ui_dialog" # human interactive dialog (UI::Dialog), provided by REPL ServiceCatalog; unsatisfied headless
 
     # Read-side bridge: third-party providers may still register services
     # under these legacy alias keys; canonical keys are always tried first.

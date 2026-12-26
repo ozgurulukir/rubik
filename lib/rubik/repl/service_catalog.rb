@@ -4,6 +4,7 @@ require_relative "../coeffects"
 require_relative "../event_bus" unless defined?(Rubik::EventBus)
 require_relative "../orchestrator/subagent/supervisor"
 require_relative "../runtime/service_definition"
+require_relative "../ui/dialog"
 
 module Rubik
   module REPL
@@ -304,13 +305,10 @@ module Rubik
           end
         ),
         # The shell identity itself — provided at wire time, never built.
-        DEFINITION.new(
-          name: :shell,
-          parts_member: false,
-          builder: nil,
-          provide: Rubik::Coeffects::SHELL,
-          provide_from: :self
-        )
+        DEFINITION.new(name: :shell, parts_member: false, builder: nil, provide: Rubik::Coeffects::SHELL, provide_from: :self),
+        # Human interactive dialog — built from shell at wire time (unsatisfied headless).
+        DEFINITION.new(name: :ui_dialog, parts_member: false, builder: ->(shell) { Rubik::UI::Dialog.new(shell: shell) },
+                       provide: Rubik::Coeffects::UI_DIALOG, provide_from: :wire)
       ].each(&:freeze).freeze
 
       class << self
@@ -369,6 +367,7 @@ module Rubik
                       (r = WIRE_READERS.fetch(entry.name)) ? shell.public_send(r) : parts[entry.name]
                     when :parts then parts.respond_to?(entry.name) ? parts[entry.name] : nil
                     when :self  then shell
+                    when :wire  then entry.builder&.call(shell)
                     end
             [entry.provide, value]
           end
