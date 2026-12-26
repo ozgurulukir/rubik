@@ -586,6 +586,19 @@ class TestModuleHygiene < Minitest::Test
            "repl/commands/workspace_approval/broker_envelope_approval.rb must stay under 290 lines"
   end
 
+  def test_concurrency_event_loop_hygiene
+    # Issue #1248: IoInterest, TimersAndParking, and Lifecycle extracted from
+    # concurrency/event_loop.rb; keep EventLoop a thin reactor facade under
+    # 300 lines and each collaborator bounded.
+    assert line_count("concurrency/event_loop.rb") < 300, "concurrency/event_loop.rb must stay under 300 lines"
+    assert line_count("concurrency/event_loop/io_interest.rb") < 210,
+           "concurrency/event_loop/io_interest.rb must stay under 210 lines"
+    assert line_count("concurrency/event_loop/timers_and_parking.rb") < 130,
+           "concurrency/event_loop/timers_and_parking.rb must stay under 130 lines"
+    assert line_count("concurrency/event_loop/lifecycle.rb") < 150,
+           "concurrency/event_loop/lifecycle.rb must stay under 150 lines"
+  end
+
   private
 
   def lib_root
