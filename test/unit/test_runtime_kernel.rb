@@ -38,21 +38,16 @@ class TestRuntimeKernel < Minitest::Test
   def test_runtime_kernel_loads_only_core_and_kernel_files
     script = <<~RUBY
       require "json"
+      before = $LOADED_FEATURES.map { |path| File.expand_path(path) }
       require "rubik/runtime/kernel"
       lib_prefix = File.expand_path("rubik", #{LIB_DIR.inspect}) + "/"
-      loaded = $LOADED_FEATURES
-        .map { |path| File.expand_path(path) }
+      loaded = ($LOADED_FEATURES.map { |path| File.expand_path(path) } - before)
         .select { |path| path.start_with?(lib_prefix) }
         .map { |path| path.delete_prefix(lib_prefix) }
       puts JSON.generate(loaded)
     RUBY
 
-    stdout, stderr, status =
-      if defined?(Bundler)
-        Bundler.with_unbundled_env { Open3.capture3(RbConfig.ruby, "-I#{LIB_DIR}", "-e", script) }
-      else
-        Open3.capture3(RbConfig.ruby, "-I#{LIB_DIR}", "-e", script)
-      end
+    stdout, stderr, status = Open3.capture3(RbConfig.ruby, "-I#{LIB_DIR}", "-e", script)
     assert status.success?, "subprocess failed: #{stderr}"
 
     loaded = JSON.parse(stdout)
