@@ -2,8 +2,8 @@
 
 require "json"
 require_relative "../platform"
-require_relative "message_shapes"
-require_relative "conversation_rows"
+require_relative "../text/message_shapes"
+require_relative "../text/conversation_rows"
 
 module Rubik
   module LLM
@@ -25,26 +25,26 @@ module Rubik
 
       # PERF: Fast-path message token estimator respecting ConversationRows abstraction.
       def estimate_message(msg)
-        return 0 unless ConversationRows.row?(msg)
+        return 0 unless Text::ConversationRows.row?(msg)
 
         tokens = 4 # Base message overhead (role delimiter, headers)
 
-        if (role = ConversationRows.value_of(msg, :role))
+        if (role = Text::ConversationRows.value_of(msg, :role))
           tokens += estimate_text(role)
         end
 
-        if (content = ConversationRows.value_of(msg, :content))
+        if (content = Text::ConversationRows.value_of(msg, :content))
           tokens += estimate_text(content)
         end
 
-        tool_calls = MessageShapes.history_tool_calls(ConversationRows.value_of(msg, :tool_calls))
+        tool_calls = Text::MessageShapes.history_tool_calls(Text::ConversationRows.value_of(msg, :tool_calls))
         tokens += estimate_text(serialize_for_estimation(tool_calls)) unless tool_calls.empty?
 
-        if (tool_call_id = ConversationRows.value_of(msg, :tool_call_id))
+        if (tool_call_id = Text::ConversationRows.value_of(msg, :tool_call_id))
           tokens += estimate_text(tool_call_id)
         end
 
-        if (tool_name = ConversationRows.value_of(msg, :tool_name))
+        if (tool_name = Text::ConversationRows.value_of(msg, :tool_name))
           tokens += estimate_text(tool_name)
         end
 

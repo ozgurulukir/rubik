@@ -4,7 +4,7 @@ require_relative "provider_key"
 require_relative "profiles"
 require_relative "tool_call_id"
 require_relative "../text/content_blocks"
-require_relative "message_shapes"
+require_relative "../text/message_shapes"
 require_relative "../log"
 
 module Rubik
@@ -25,7 +25,7 @@ module Rubik
         # Issue #969: post-parse entries additionally need a non-blank
         # id/tool/name — malformed-inside shells ([{}]) never become
         # minted nil-tool dispatches downstream.
-        @tool_calls = MessageShapes.history_tool_calls(tool_calls)
+        @tool_calls = Text::MessageShapes.history_tool_calls(tool_calls)
         @streamed = streamed == true
         @thought = thought
         # Verbatim provider reasoning blocks (issue #888: Anthropic thinking
@@ -349,7 +349,7 @@ module Rubik
       # by every provider's batch fallback; per-dialect usage keys stay at
       # the call sites.
       def history_text(messages)
-        MessageShapes.history_rows(messages).grep(Hash).map { |m| Text::ContentBlocks.text_of(m[:content] || m["content"]) }.join
+        Text::MessageShapes.history_rows(messages).grep(Hash).map { |m| Text::ContentBlocks.text_of(m[:content] || m["content"]) }.join
       end
     end
   end

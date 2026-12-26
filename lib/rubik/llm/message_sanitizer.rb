@@ -2,10 +2,10 @@
 
 require_relative "../log"
 require_relative "../platform"
-require_relative "conversation_rows"
+require_relative "../text/conversation_rows"
 require_relative "../redactor"
 require_relative "../text/content_blocks"
-require_relative "message_shapes"
+require_relative "../text/message_shapes"
 require_relative "tool_call_id"
 
 module Rubik
@@ -34,13 +34,13 @@ module Rubik
         run_acc = nil
         seen_output_ids = {}
         seen_call_ids = {}
-        MessageShapes.history_rows(messages).each do |msg|
-          unless ConversationRows.row?(msg)
+        Text::MessageShapes.history_rows(messages).each do |msg|
+          unless Text::ConversationRows.row?(msg)
             Rubik::Platform.debug_warn(rejection_detail(msg))
             next
           end
 
-          role = ConversationRows.role_of(msg)
+          role = Text::ConversationRows.role_of(msg)
           # Duplicate pairing repair (see module docs): a second tool row
           # for an already-answered call_id would reach the wire as a
           # duplicate function_call_output and 400 the whole request.
@@ -102,7 +102,7 @@ module Rubik
       # removed.
       def dedupe_tool_calls(msg, seen)
         raw = extract_tool_calls(msg)
-        tcs = MessageShapes.history_tool_calls(raw)
+        tcs = Text::MessageShapes.history_tool_calls(raw)
         kept = tcs.each_with_object([]) do |tc, out|
           id = extract_call_id(tc)
           next if id && !id.empty? && seen.key?(id)
@@ -113,11 +113,11 @@ module Rubik
         return msg if raw.is_a?(Array) && kept.size == raw.size
 
         copy = msg.dup
-        tc_key = ConversationRows.resolve_key(copy, :tool_calls)
+        tc_key = Text::ConversationRows.resolve_key(copy, :tool_calls)
         if kept.empty?
-          content = ConversationRows.content_of(copy)
+          content = Text::ConversationRows.content_of(copy)
           if Text::ContentBlocks.empty?(content) || (content.is_a?(String) && content.strip.empty?)
-            reasoning = MessageShapes.restorable_reasoning_blocks(copy[:reasoning_blocks] || copy["reasoning_blocks"])
+            reasoning = Text::MessageShapes.restorable_reasoning_blocks(copy[:reasoning_blocks] || copy["reasoning_blocks"])
             return nil if reasoning.empty?
           end
 
@@ -142,7 +142,7 @@ module Rubik
 
       def mergeable?(prev, role, msg)
         return false if prev.nil? || prev.empty?
-        return false if ConversationRows.role_of(prev) != role
+        return false if Text::ConversationRows.role_of(prev) != role
         return false if role == "tool" || role.empty?
 
         # An assistant message carrying tool_calls always opens a fresh
@@ -155,7 +155,7 @@ module Rubik
       end
 
       def build_run_acc(prev)
-        content_key = ConversationRows.content_key_of(prev)
+        content_key = Text::ConversationRows.content_key_of(prev)
         first = prev[content_key]
         if first.is_a?(Array)
           { content_key: content_key, mode: :blocks, buf: Text::ContentBlocks.to_blocks(first), tc_key: nil, tc_buf: nil }
@@ -175,25 +175,25 @@ module Rubik
 
       def merge_into!(prev, msg, acc = nil)
         if acc
-          append_content!(acc, ConversationRows.content_of(msg))
+          append_content!(acc, Text::ConversationRows.content_of(msg))
           tcs = msg[:tool_calls] || msg["tool_calls"]
           return if tcs.nil? || (tcs.is_a?(Array) && tcs.empty?)
 
           unless acc[:tc_buf]
-            acc[:tc_key] = ConversationRows.resolve_key(prev, :tool_calls)
+            acc[:tc_key] = Text::ConversationRows.resolve_key(prev, :tool_calls)
             acc[:tc_buf] = Array(prev[acc[:tc_key]] || []).dup
           end
           acc[:tc_buf].concat(Array(tcs))
           return
         end
 
-        content_key = ConversationRows.content_key_of(prev)
-        prev[content_key] = join_content(prev[content_key], ConversationRows.content_of(msg))
+        content_key = Text::ConversationRows.content_key_of(prev)
+        prev[content_key] = join_content(prev[content_key], Text::ConversationRows.content_of(msg))
 
         tcs = msg[:tool_calls] || msg["tool_calls"]
         return if tcs.nil? || (tcs.is_a?(Array) && tcs.empty?)
 
-        tc_key = ConversationRows.resolve_key(prev, :tool_calls)
+        tc_key = Text::ConversationRows.resolve_key(prev, :tool_calls)
         prev[tc_key] = Array(prev[tc_key] || []) + Array(tcs)
       rescue StandardError => e
         # Warn once per process: normalize runs on every provider call, so an

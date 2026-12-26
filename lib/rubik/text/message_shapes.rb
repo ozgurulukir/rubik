@@ -1,10 +1,10 @@
 # frozen_string_literal: true
 
 require_relative "../log"
-require_relative "tool_call_id"
+require_relative "../tool_call_id"
 
 module Rubik
-  module LLM
+  module Text
     # Pure message-shape helpers shared by the formatters, the message
     # sanitizer, the provider base, and conversation-row restoration
     # (issue #950): history-row unwrapping, tool-call/tool-definition

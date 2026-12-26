@@ -2,7 +2,7 @@
 
 require_relative "../config_reader"
 require_relative "../text/content_blocks"
-require_relative "../llm/message_shapes"
+require_relative "../text/message_shapes"
 
 module Rubik
   module Orchestrator
@@ -182,7 +182,7 @@ module Rubik
           content = Rubik::Text::ContentBlocks.text_of(row[:content] || row["content"])
           # Issue #959: junk-only tool_calls ([42], 42) carry no calls,
           # so the partial row still absorbs instead of duplicating.
-          next unless role == "assistant" && Rubik::LLM::MessageShapes.history_tool_calls(tool_calls).empty?
+          next unless role == "assistant" && Rubik::Text::MessageShapes.history_tool_calls(tool_calls).empty?
 
           match_index = remaining.index { |partial| content == partial }
           next unless match_index

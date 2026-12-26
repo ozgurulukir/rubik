@@ -2,7 +2,7 @@
 
 require "json"
 require_relative "../platform"
-require_relative "../llm/message_shapes"
+require_relative "../text/message_shapes"
 require_relative "tool_call_id"
 require_relative "tool_history"
 require_relative "provider_recovery"
@@ -136,7 +136,7 @@ module Rubik
         # Response) degrade to no calls instead of crashing on #to_a or
         # Hash lookups. (.to_a was a false guard: NoMethodError on
         # Integer/String, key/value pairs on Hash.) #969: [{}] shells degrade here too.
-        raw_calls = Rubik::LLM::MessageShapes.history_tool_calls(channel.raw_tool_calls(res))
+        raw_calls = Rubik::Text::MessageShapes.history_tool_calls(channel.raw_tool_calls(res))
         if raw_calls.empty?
           parsed = self.class.parse_tool_call(text_resp)
           raw_calls = [parsed] if parsed.is_a?(Hash) && (parsed["tool"] || parsed[:tool]).to_s.match?(/\S/) # only {"tool": ...} is a call (issue #678)

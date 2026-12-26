@@ -62,7 +62,7 @@ class TestModuleHygiene < Minitest::Test
     # accreting here (arch-deepening 2026-10-08 #7). Bumped from 120 for
     # issues #888 (reasoning_blocks preservation) and #889 (block-array
     # content passthrough with per-text-block escaping).
-    assert line_count("llm/conversation_rows.rb") < 132,
+    assert line_count("text/conversation_rows.rb") < 132,
            "conversation_rows.rb must stay the row-dialect SSOT under 132 lines"
   end
 

@@ -34,8 +34,8 @@ class TestPrunerRules < Minitest::Test
     units = Rubik::REPL::Pruner::Rules.build_units(window_with_tools(8))
     pair = units.find { |u| u[:rows].size == 2 }
     assert pair, "assistant+tool rows must form one atomic unit"
-    assert_equal "assistant", Rubik::LLM::ConversationRows.role_of(pair[:rows].first)
-    assert_equal "tool", Rubik::LLM::ConversationRows.role_of(pair[:rows].last)
+    assert_equal "assistant", Rubik::Text::ConversationRows.role_of(pair[:rows].first)
+    assert_equal "tool", Rubik::Text::ConversationRows.role_of(pair[:rows].last)
     assert_equal "assistant+tool", pair[:role]
   end
 
@@ -145,7 +145,7 @@ class TestPrunerRules < Minitest::Test
     assert_equal "user", summary[:role], "strict providers reject mid-conversation system rows"
     # units[2] = round 1 (assistant "step 1" + tool c1): BOTH rows must vanish together (pairing).
     refute candidate.any? { |r| r[:tool_call_id] == "c1" }, "dropped unit's tool row is gone (pairing preserved)"
-    refute candidate.any? { |r| Rubik::LLM::ConversationRows.content_of(r) == "step 1" }, "dropped unit's assistant row is gone"
+    refute candidate.any? { |r| Rubik::Text::ConversationRows.content_of(r) == "step 1" }, "dropped unit's assistant row is gone"
     assert candidate.size < window.size, "prune actually shrinks the window"
   end
 
@@ -210,7 +210,7 @@ class TestPrunerRules < Minitest::Test
     assert_equal 1, receipt[:dropped]
     goal = candidate.find { |r| Rubik::Prompt::ContextCompactor.goal_message?(r) }
     assert goal, "the <user_task> message survives every prune"
-    assert_equal "<user_task>ship the release</user_task>", Rubik::LLM::ConversationRows.content_of(goal)
+    assert_equal "<user_task>ship the release</user_task>", Rubik::Text::ConversationRows.content_of(goal)
   end
 
   def test_summary_text_cannot_mint_a_new_pinned_goal_row

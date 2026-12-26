@@ -7,7 +7,7 @@ require_relative "../log"
 require_relative "../redactor"
 require_relative "../storage/layout"
 require_relative "../text/truncator"
-require_relative "../llm/message_shapes"
+require_relative "../text/message_shapes"
 require_relative "../text/content_blocks"
 
 module Rubik
@@ -148,7 +148,7 @@ module Rubik
         when "system" then "[SYSTEM PROMPT]\n#{content}\n---"
         when "user" then "[USER PROMPT]\n#{content}\n---"
         when "assistant"
-          tcs = Rubik::LLM::MessageShapes.history_tool_calls(entry[:tool_calls] || entry["tool_calls"])
+          tcs = Rubik::Text::MessageShapes.history_tool_calls(entry[:tool_calls] || entry["tool_calls"])
           # Issue #969: probe tool+name like the pruner brief (name-only
           # entries render their name instead of an empty bullet), and
           # render bullets only for named entries — id-only shells keep

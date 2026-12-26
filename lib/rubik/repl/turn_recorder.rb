@@ -5,7 +5,7 @@ require_relative "../config_reader"
 require_relative "../prompt/context_compactor"
 require_relative "../coeffects"
 require_relative "../text/content_blocks"
-require_relative "../llm/message_shapes"
+require_relative "../text/message_shapes"
 
 module Rubik
   module REPL
@@ -192,7 +192,7 @@ module Rubik
           # malformed-inside ([{}]) tool_calls carry no calls — route the
           # presence check through the history predicate every other
           # consumer uses instead of raw truthiness ([] is truthy).
-          role == "tool" || !Rubik::LLM::MessageShapes.history_tool_calls(m[:tool_calls] || m["tool_calls"]).empty?
+          role == "tool" || !Rubik::Text::MessageShapes.history_tool_calls(m[:tool_calls] || m["tool_calls"]).empty?
         end.last(max_entries)
         return false if tool_msgs.empty?
 

@@ -4,7 +4,7 @@ require "json"
 require "digest"
 require_relative "../../platform"
 require_relative "../../prompt/context_compactor"
-require_relative "../../llm/message_shapes"
+require_relative "../../text/message_shapes"
 require_relative "../../text/content_blocks"
 
 module Rubik
@@ -36,7 +36,7 @@ module Rubik
         def build_units(window, config: {})
           groups = Prompt::ContextCompactor.group_atomic_units(Array(window))
           units = groups.map do |rows|
-            { rows: rows.map { |r| Rubik::LLM::ConversationRows.row?(r) ? r.dup : r } }
+            { rows: rows.map { |r| Rubik::Text::ConversationRows.row?(r) ? r.dup : r } }
           end
           units.each { |u| u[:pinned_goal?] = Prompt::ContextCompactor.unit_pins_goal?(u[:rows]) }
 
@@ -62,14 +62,14 @@ module Rubik
         # metni taşıyorsa aynı digest'i paylaşır; text_of(String) == to_s
         # olduğundan String satırların digest'i değişmez.
         def canonical_row(row)
-          return { "row" => "" } unless Rubik::LLM::ConversationRows.row?(row)
+          return { "row" => "" } unless Rubik::Text::ConversationRows.row?(row)
 
           {
-            "role" => Rubik::LLM::ConversationRows.role_of(row),
-            "content" => Rubik::Text::ContentBlocks.text_of(Rubik::LLM::ConversationRows.content_of(row)),
-            "tool_call_id" => Rubik::LLM::ConversationRows.value_of(row, :tool_call_id).to_s,
-            "tool_name" => Rubik::LLM::ConversationRows.value_of(row, :tool_name).to_s,
-            "status" => Rubik::LLM::ConversationRows.value_of(row, :status).to_s,
+            "role" => Rubik::Text::ConversationRows.role_of(row),
+            "content" => Rubik::Text::ContentBlocks.text_of(Rubik::Text::ConversationRows.content_of(row)),
+            "tool_call_id" => Rubik::Text::ConversationRows.value_of(row, :tool_call_id).to_s,
+            "tool_name" => Rubik::Text::ConversationRows.value_of(row, :tool_name).to_s,
+            "status" => Rubik::Text::ConversationRows.value_of(row, :status).to_s,
             "tool_calls" => tool_calls_json(row)
           }
         end
@@ -183,17 +183,17 @@ module Rubik
 
           units.each_with_index do |u, idx|
             u[:protected?] = protected_idx.key?(idx) || u[:pinned_goal?] ||
-                             u[:rows].any? { |r| Rubik::LLM::ConversationRows.role_of(r) == "system" }
+                             u[:rows].any? { |r| Rubik::Text::ConversationRows.role_of(r) == "system" }
           end
         end
 
         def role_label(rows)
-          first = Rubik::LLM::ConversationRows.role_of(rows.first)
+          first = Rubik::Text::ConversationRows.role_of(rows.first)
           rows.size > 1 ? "#{first}+tool" : first
         end
 
         def tool_calls_json(row)
-          calls = Rubik::LLM::MessageShapes.history_tool_calls(row[:tool_calls] || row["tool_calls"])
+          calls = Rubik::Text::MessageShapes.history_tool_calls(row[:tool_calls] || row["tool_calls"])
           return "" if calls.empty?
 
           Platform.safe_json_generate(calls)
@@ -297,7 +297,7 @@ module Rubik
         # nil = ihlal yok; String = insan-okur ihlal sebebi.
         def post_invariant_reason(original, candidate, target_tokens)
           return "pruned window would be empty" if candidate.empty?
-          return "pruned window must open with a user turn (strict providers)" unless Rubik::LLM::ConversationRows.role_of(candidate.first) == "user"
+          return "pruned window must open with a user turn (strict providers)" unless Rubik::Text::ConversationRows.role_of(candidate.first) == "user"
           return "pruned window would be too small (< #{MIN_WINDOW_ENTRIES} entries)" if candidate.size < MIN_WINDOW_ENTRIES
           if LLM::TokenEstimator.estimate_history(candidate) > target_tokens
             return "pruned window still over target (#{LLM::TokenEstimator.estimate_history(candidate)} > #{target_tokens} tokens)"

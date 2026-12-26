@@ -4,7 +4,7 @@ module Rubik
   # Single home for the deterministic vakanuvis orientation-message shape
   # (issue #340 generator, #1034/#1050 integrity guard). Both the generator
   # (Storage::Vakanuvis::Orientation) and the restoration escape exemption
-  # (Rubik::LLM::ConversationRows) read these markers and this predicate, so the
+  # (Rubik::Text::ConversationRows) read these markers and this predicate, so the
   # escaping exemption and injection detection cannot drift apart.
   module OrientationShape
     OPEN_TAG = "<vakanuvis_orientation>"

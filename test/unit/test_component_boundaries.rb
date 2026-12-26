@@ -44,13 +44,13 @@ class TestComponentBoundaries < Minitest::Test
     "session" => ["llm", "platform", "prompt"],
     "skills" => ["config", "platform"],
     "storage" => ["concurrency", "platform", "text"],
-    "subagent_contract" => ["llm", "platform", "text"],
+    "subagent_contract" => ["platform", "text"],
     "text" => ["platform"],
     "tools" => [
       "adapter", "buffer", "context", "kernel", "llm", "lsp",
       "platform", "runtime", "security", "storage", "subagent_contract", "text", "transcript", "ui"
     ],
-    "transcript" => ["llm", "storage", "text"],
+    "transcript" => ["storage", "text"],
     "ui" => ["llm", "platform"],
     "workspace" => ["platform", "security"]
   }.transform_values(&:freeze).freeze

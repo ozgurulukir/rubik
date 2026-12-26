@@ -2,7 +2,7 @@
 
 require "json"
 require_relative "../prompt"
-require_relative "../llm/conversation_rows"
+require_relative "../text/conversation_rows"
 require_relative "activity_log"
 require_relative "shell_deps"
 require_relative "step_executor"
@@ -91,9 +91,9 @@ module Rubik
         notices
       end
 
-      # The merge policy lives in Rubik::LLM::ConversationRows (the row-dialect
+      # The merge policy lives in Rubik::Text::ConversationRows (the row-dialect
       # single home, shared with the REPL injector and the compaction layer).
-      def merge_notice_block_into_history!(xml_payload) = Rubik::LLM::ConversationRows.append_notice!(@history, xml_payload)
+      def merge_notice_block_into_history!(xml_payload) = Rubik::Text::ConversationRows.append_notice!(@history, xml_payload)
 
       def goal_mode? = @goal_mode == true
 
@@ -140,7 +140,7 @@ module Rubik
 
           # Inject prior dialogue turns if provided (sanitized against unauthorized system injection and unescaped pin tags)
           Array(conversation_history).each do |turn|
-            sanitized = Rubik::LLM::ConversationRows.sanitize_dialogue_turn(turn)
+            sanitized = Rubik::Text::ConversationRows.sanitize_dialogue_turn(turn)
             @history << sanitized if sanitized
           end
 
@@ -323,11 +323,11 @@ module Rubik
       # Updates @history[0] in-place when tools, skills, subagents, dirty files
       # or LSP change mid-execution; keeps the prompt cache intact on no-change.
       def refresh_system_prompt_if_needed!(mode:, plan_only:, extra_context: nil)
-        return unless @history&.first && Rubik::LLM::ConversationRows.role_of(@history.first) == "system"
+        return unless @history&.first && Rubik::Text::ConversationRows.role_of(@history.first) == "system"
         return if (current_fp = prompt_state_fingerprint(plan_only: plan_only)) == @last_prompt_fingerprint
 
         extra = extra_context || @initial_context
-        @history.first[Rubik::LLM::ConversationRows.content_key_of(@history.first)] = render_system_prompt(mode: mode, plan_only: plan_only, extra_context: extra)
+        @history.first[Rubik::Text::ConversationRows.content_key_of(@history.first)] = render_system_prompt(mode: mode, plan_only: plan_only, extra_context: extra)
         @last_prompt_fingerprint = current_fp
       rescue StandardError => e
         Rubik::Log.warn(:orchestrator, "system prompt refresh failed (#{e.class}: #{e.message}); keeping previous system prompt")

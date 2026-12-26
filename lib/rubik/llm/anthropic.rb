@@ -5,7 +5,7 @@ require_relative "client"
 require_relative "../text/content_blocks"
 require_relative "formatter"
 require_relative "message_sanitizer"
-require_relative "message_shapes"
+require_relative "../text/message_shapes"
 require_relative "profiles"
 require_relative "provider_key"
 require_relative "../log"
@@ -418,10 +418,10 @@ module Rubik
           next true unless (m[:role] || m["role"]).to_s == "assistant"
 
           tcs = m[:tool_calls] || m["tool_calls"]
-          next true if MessageShapes.history_tool_calls(tcs).empty?
+          next true if Text::MessageShapes.history_tool_calls(tcs).empty?
 
           blocks = m[:reasoning_blocks] || m["reasoning_blocks"]
-          !MessageShapes.valid_reasoning_blocks(blocks).empty?
+          !Text::MessageShapes.valid_reasoning_blocks(blocks).empty?
         end
       end
 

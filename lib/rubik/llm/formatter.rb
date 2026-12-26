@@ -4,7 +4,7 @@ require "json"
 require_relative "../platform"
 require_relative "../text/content_blocks"
 require_relative "formatter/collision_ids"
-require_relative "message_shapes"
+require_relative "../text/message_shapes"
 require_relative "in_band_error"
 require_relative "tool_call_id"
 
@@ -67,21 +67,21 @@ module Rubik
 
       # Pure message-shape helpers live in MessageShapes (issue #950);
       # these class methods delegate so existing callers are unchanged.
-      def self.valid_reasoning_blocks(blocks) = MessageShapes.valid_reasoning_blocks(blocks)
+      def self.valid_reasoning_blocks(blocks) = Text::MessageShapes.valid_reasoning_blocks(blocks)
 
-      def self.valid_reasoning_block?(block) = MessageShapes.valid_reasoning_block?(block)
+      def self.valid_reasoning_block?(block) = Text::MessageShapes.valid_reasoning_block?(block)
 
-      def self.history_rows(messages) = MessageShapes.history_rows(messages)
+      def self.history_rows(messages) = Text::MessageShapes.history_rows(messages)
 
-      def self.valid_tool_calls(tool_calls) = MessageShapes.valid_tool_calls(tool_calls)
+      def self.valid_tool_calls(tool_calls) = Text::MessageShapes.valid_tool_calls(tool_calls)
 
-      def self.history_tool_calls(tool_calls) = MessageShapes.history_tool_calls(tool_calls)
+      def self.history_tool_calls(tool_calls) = Text::MessageShapes.history_tool_calls(tool_calls)
 
-      def self.tool_definitions(tools) = MessageShapes.tool_definitions(tools)
+      def self.tool_definitions(tools) = Text::MessageShapes.tool_definitions(tools)
 
-      def self.restorable_reasoning_blocks(blocks) = MessageShapes.restorable_reasoning_blocks(blocks)
+      def self.restorable_reasoning_blocks(blocks) = Text::MessageShapes.restorable_reasoning_blocks(blocks)
 
-      def self.valid_responses_reasoning_block?(block) = MessageShapes.valid_responses_reasoning_block?(block)
+      def self.valid_responses_reasoning_block?(block) = Text::MessageShapes.valid_responses_reasoning_block?(block)
 
       protected
 
@@ -98,32 +98,32 @@ module Rubik
       end
 
       def history_rows(messages)
-        MessageShapes.history_rows(messages)
+        Text::MessageShapes.history_rows(messages)
       end
 
       def valid_tool_calls(tool_calls)
-        MessageShapes.valid_tool_calls(tool_calls)
+        Text::MessageShapes.valid_tool_calls(tool_calls)
       end
 
       def history_tool_calls(tool_calls)
-        MessageShapes.history_tool_calls(tool_calls)
+        Text::MessageShapes.history_tool_calls(tool_calls)
       end
 
       def tool_definitions(tools)
-        MessageShapes.tool_definitions(tools)
+        Text::MessageShapes.tool_definitions(tools)
       end
 
       # Verbatim reasoning blocks for replay (issue #888), string-keyed for
       # the wire. Only emitted when the resolved profile sets
       # replay_reasoning — the Anthropic formatter is the sole consumer.
       # Only blocks passing the canonical validity rule
-      # (MessageShapes.valid_reasoning_blocks) are emitted; a streamed
+      # (Text::MessageShapes.valid_reasoning_blocks) are emitted; a streamed
       # thinking block whose signature never arrived is dropped here.
       def extract_reasoning_blocks(message, capabilities)
         return [] unless capabilities&.replay_reasoning
 
         blocks = message[:reasoning_blocks] || message["reasoning_blocks"]
-        MessageShapes.valid_reasoning_blocks(blocks).map do |b|
+        Text::MessageShapes.valid_reasoning_blocks(blocks).map do |b|
           b.each_with_object({}) { |(k, v), h| h[k.to_s] = v }
         end
       end

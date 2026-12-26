@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "rules"
-require_relative "../../llm/message_shapes"
+require_relative "../../text/message_shapes"
 require_relative "../../text/content_blocks"
 
 module Rubik
@@ -76,14 +76,14 @@ module Rubik
         end
 
         def render_row(row)
-          role = Rubik::LLM::ConversationRows.role_of(row)
-          content = Rubik::Text::ContentBlocks.text_of(Rubik::LLM::ConversationRows.content_of(row))
+          role = Rubik::Text::ConversationRows.role_of(row)
+          content = Rubik::Text::ContentBlocks.text_of(Rubik::Text::ConversationRows.content_of(row))
           case role
           when "tool", "tool_result"
-            "[#{role} #{Rubik::LLM::ConversationRows.value_of(row, :tool_name)} " \
-            "status=#{Rubik::LLM::ConversationRows.value_of(row, :status)}] #{content}"
+            "[#{role} #{Rubik::Text::ConversationRows.value_of(row, :tool_name)} " \
+            "status=#{Rubik::Text::ConversationRows.value_of(row, :status)}] #{content}"
           when "assistant"
-            calls = Rubik::LLM::MessageShapes.history_tool_calls(row[:tool_calls] || row["tool_calls"])
+            calls = Rubik::Text::MessageShapes.history_tool_calls(row[:tool_calls] || row["tool_calls"])
             names = names_of(calls)
             suffix = names.empty? ? "" : " (tool_calls: #{names})"
             "[assistant]#{suffix} #{content}"

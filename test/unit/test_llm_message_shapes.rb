@@ -4,13 +4,13 @@ require_relative "../test_helper"
 require "open3"
 require "rbconfig"
 require "rubik/llm/formatter"
-require "rubik/llm/message_shapes"
+require "rubik/text/message_shapes"
 
 # Issue #950: the pure message-shape helpers moved from BaseFormatter to
 # MessageShapes; the BaseFormatter class methods delegate, so both
 # spellings must behave identically on junk shapes.
 class TestLLMMessageShapes < Minitest::Test
-  Shapes = Rubik::LLM::MessageShapes
+  Shapes = Rubik::Text::MessageShapes
   Base = Rubik::LLM::BaseFormatter
 
   def test_history_rows_handles_nil_hash_array_and_enumerable_histories
@@ -132,19 +132,19 @@ class TestLLMMessageShapes < Minitest::Test
   end
 
   def test_message_shapes_loads_standalone_without_base_formatter
-    assert_standalone_loads("rubik/llm/message_shapes", <<~RUBY)
-      calls = Rubik::LLM::MessageShapes.valid_tool_calls([42, { "id" => "c1" }])
+    assert_standalone_loads("rubik/text/message_shapes", <<~RUBY)
+      calls = Rubik::Text::MessageShapes.valid_tool_calls([42, { "id" => "c1" }])
       abort "unexpected calls: \#{calls.inspect}" unless calls == [{ "id" => "c1" }]
-      history = Rubik::LLM::MessageShapes.history_tool_calls([{}, { "id" => "c1" }])
+      history = Rubik::Text::MessageShapes.history_tool_calls([{}, { "id" => "c1" }])
       abort "unexpected history calls: \#{history.inspect}" unless history == [{ "id" => "c1" }]
-      defs = Rubik::LLM::MessageShapes.tool_definitions(["junk"])
+      defs = Rubik::Text::MessageShapes.tool_definitions(["junk"])
       abort "unexpected defs: \#{defs.inspect}" unless defs == []
     RUBY
   end
 
   def test_conversation_rows_loads_standalone_without_base_formatter
-    assert_standalone_loads("rubik/llm/conversation_rows", <<~RUBY)
-      row = Rubik::LLM::ConversationRows.sanitize_dialogue_turn({ role: "assistant", content: "hi", tool_calls: [42] })
+    assert_standalone_loads("rubik/text/conversation_rows", <<~RUBY)
+      row = Rubik::Text::ConversationRows.sanitize_dialogue_turn({ role: "assistant", content: "hi", tool_calls: [42] })
       abort "unexpected row: \#{row.inspect}" unless row == { role: "assistant", content: "hi" }
     RUBY
   end

@@ -43,7 +43,7 @@ class TestLLMContentBlocks < Minitest::Test
   end
 
   def test_conversation_rows_preserve_and_escape_block_arrays
-    row = Rubik::LLM::ConversationRows.sanitize_dialogue_turn(
+    row = Rubik::Text::ConversationRows.sanitize_dialogue_turn(
       { role: "user", content: [{ "type" => "text", "text" => "a <b> tag" }, { "type" => "image", "url" => "u" }] }
     )
 

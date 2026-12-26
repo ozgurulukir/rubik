@@ -4,7 +4,7 @@ require_relative "message_shapes"
 require_relative "../orientation_shape"
 
 module Rubik
-  module LLM
+  module Text
     # Single owner of the conversation-row wire dialect (Candidate 7, arch-deepening 2026-10-08).
     # History rows arrive in two dialects: symbol-keyed ({ role:, content: } — everything this
     # runtime pushes) and string-keyed (restored sessions, external providers). Every probe below
@@ -54,7 +54,7 @@ module Rubik
         return nil unless ["user", "assistant", "tool"].include?(role)
 
         raw_content = content_of(turn)
-        tool_calls = Rubik::LLM::MessageShapes.history_tool_calls(value_of(turn, :tool_calls))
+        tool_calls = Rubik::Text::MessageShapes.history_tool_calls(value_of(turn, :tool_calls))
         tool_call_id = value_of(turn, :tool_call_id)
         tool_name = value_of(turn, :tool_name)
 
@@ -78,7 +78,7 @@ module Rubik
         sanitized[:tool_calls] = tool_calls unless tool_calls.empty?
         # Issue #888/#909: thinking and Responses reasoning items survive
         # restore; each formatter narrows to its own dialect on replay.
-        blocks = Rubik::LLM::MessageShapes.restorable_reasoning_blocks(value_of(turn, :reasoning_blocks))
+        blocks = Rubik::Text::MessageShapes.restorable_reasoning_blocks(value_of(turn, :reasoning_blocks))
         sanitized[:reasoning_blocks] = blocks unless blocks.empty?
         sanitized[:tool_call_id] = tool_call_id.to_s if tool_call_id
         sanitized[:tool_name] = tool_name.to_s if tool_name

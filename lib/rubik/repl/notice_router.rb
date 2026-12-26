@@ -6,7 +6,7 @@ require_relative "../log"
 require_relative "../platform"
 require_relative "../redactor"
 require_relative "../subagent_contract/notices"
-require_relative "../llm/conversation_rows"
+require_relative "../text/conversation_rows"
 require_relative "pending_notice_queue"
 
 module Rubik
@@ -272,7 +272,7 @@ module Rubik
             history = []
             write_conversation_history(history)
           end
-          Rubik::LLM::ConversationRows.append_notice!(history, xml_payload)
+          Rubik::Text::ConversationRows.append_notice!(history, xml_payload)
         end
       end
 

@@ -38,12 +38,14 @@ class TestLightweightEntrypoints < Minitest::Test
       max_files: 45
     },
     "rubik/transcript" => {
-      forbidden: ["orchestrator", "tools", "repl", "ui", "prompt", "security", "buffer", "context", "runtime", "lsp", "plugin", "mcp"],
-      max_files: 30
+      allowed: ["transcript", "storage", "text", "platform", "core"],
+      forbidden: ["llm", "config", "orchestrator", "tools", "repl", "ui", "prompt", "security", "buffer", "context", "runtime", "lsp", "plugin", "mcp"],
+      max_files: 25
     },
     "rubik/subagent_contract" => {
-      forbidden: ["orchestrator", "tools", "repl", "ui", "prompt", "security", "storage", "buffer", "context", "runtime", "lsp", "plugin", "mcp"],
-      max_files: 60
+      allowed: ["subagent_contract", "text", "platform", "core"],
+      forbidden: ["llm", "config", "orchestrator", "tools", "repl", "ui", "prompt", "security", "storage", "buffer", "context", "runtime", "lsp", "plugin", "mcp"],
+      max_files: 50
     }
   }.transform_values { |spec| spec.transform_values(&:freeze).freeze }.freeze
 
