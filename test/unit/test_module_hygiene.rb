@@ -412,6 +412,14 @@ class TestModuleHygiene < Minitest::Test
     assert line_count("storage/index_repository.rb") < 110, "storage/index_repository.rb must stay under 110 lines"
   end
 
+  def test_lsp_client_hygiene
+    # Issues #1227/#1228: Diagnostics and DocumentSync extracted from
+    # lsp/client.rb; keep Client a thin coordinator and each collaborator bounded.
+    assert line_count("lsp/client.rb") < 400, "lsp/client.rb must stay a coordinator under 400 lines"
+    assert line_count("lsp/diagnostics.rb") < 350, "lsp/diagnostics.rb must stay under 350 lines"
+    assert line_count("lsp/document_sync.rb") < 350, "lsp/document_sync.rb must stay under 350 lines"
+  end
+
   private
 
   def lib_root
