@@ -508,6 +508,16 @@ class TestModuleHygiene < Minitest::Test
     assert line_count("llm/client/streaming.rb") < 220, "llm/client/streaming.rb must stay under 220 lines"
   end
 
+  def test_connect_wizard_hygiene
+    # Issue #1240: ProviderSelector, ModelMenu, and Committer extracted from
+    # connect/wizard.rb; keep Wizard a flow/validation facade and each
+    # collaborator bounded.
+    assert line_count("connect/wizard.rb") < 350, "connect/wizard.rb must stay a facade under 350 lines"
+    assert line_count("connect/wizard/provider_selector.rb") < 130, "connect/wizard/provider_selector.rb must stay under 130 lines"
+    assert line_count("connect/wizard/model_menu.rb") < 140, "connect/wizard/model_menu.rb must stay under 140 lines"
+    assert line_count("connect/wizard/committer.rb") < 190, "connect/wizard/committer.rb must stay under 190 lines"
+  end
+
   private
 
   def lib_root
