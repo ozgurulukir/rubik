@@ -488,6 +488,16 @@ class TestModuleHygiene < Minitest::Test
     assert line_count("mcp/transport/stdio_inbound.rb") < 100, "mcp/transport/stdio_inbound.rb must stay under 100 lines"
   end
 
+  def test_mcp_manager_hygiene
+    # Issue #1238: CommandDisplay, ServerConnection, and BootControl extracted
+    # from mcp/manager.rb; keep Manager a thin facade/lifecycle coordinator
+    # and each collaborator bounded.
+    assert line_count("mcp/manager.rb") < 400, "mcp/manager.rb must stay a coordinator under 400 lines"
+    assert line_count("mcp/manager/command_display.rb") < 100, "mcp/manager/command_display.rb must stay under 100 lines"
+    assert line_count("mcp/manager/server_connection.rb") < 250, "mcp/manager/server_connection.rb must stay under 250 lines"
+    assert line_count("mcp/manager/boot_control.rb") < 200, "mcp/manager/boot_control.rb must stay under 200 lines"
+  end
+
   private
 
   def lib_root
