@@ -2,6 +2,7 @@
 
 require_relative "../base"
 require_relative "../output"
+require_relative "../../ansi_sanitizer"
 require_relative "../../coeffects"
 
 module Rubik
@@ -46,16 +47,6 @@ module Rubik
           required: ["questions"]
         }
       )
-      ANSI_ESCAPE_RE = %r{
-        \e\][^\a\e]*(?:\a|\e\\|\z|(?=\e))
-        | \u009d[^\a\u009c]*(?:\a|\u009c|\z)
-        | (?:\e[PX^_]|\u0090|\u0098|\u009e|\u009f)[^\e\u009c]*(?:\e\\|\u009c|\z)
-        | (?:\e\[|\u009b)[0-?]*[ -/]*[@-~]
-        | \e[()*+-][\x20-\x7e]
-        | \e[0-~]
-        | [\e\u0080-\u009f]
-      }x
-      CONTROL_CHARS_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/
 
       def initialize(shell: nil, dialog: nil, runtime_context: nil)
         super(DECLARATION)
@@ -172,10 +163,7 @@ module Rubik
       end
 
       def strip_ansi(str)
-        return Rubik::UI::Capability.strip_ansi(str) if defined?(Rubik::UI::Capability)
-
-        cleaned = str.encoding == Encoding::UTF_8 && str.valid_encoding? ? str : str.dup.force_encoding(Encoding::UTF_8).scrub
-        cleaned.gsub(ANSI_ESCAPE_RE, "").gsub(CONTROL_CHARS_RE, "")
+        Rubik::AnsiSanitizer.strip(str)
       end
 
       def ask_interactively(q_text, options, is_multi, dialog:)
