@@ -573,6 +573,19 @@ class TestModuleHygiene < Minitest::Test
     assert line_count("llm/anthropic/request_prep.rb") < 130, "llm/anthropic/request_prep.rb must stay under 130 lines"
   end
 
+  def test_repl_workspace_approval_hygiene
+    # Issue #1247: WorkspaceApproval, CommandPrefixApproval, and
+    # BrokerEnvelopeApproval extracted from repl/commands/workspace_approval.rb;
+    # keep the top-level file a thin require hub and each collaborator bounded.
+    assert line_count("repl/commands/workspace_approval.rb") < 80, "repl/commands/workspace_approval.rb must stay under 80 lines"
+    assert line_count("repl/commands/workspace_approval/workspace_approval.rb") < 170,
+           "repl/commands/workspace_approval/workspace_approval.rb must stay under 170 lines"
+    assert line_count("repl/commands/workspace_approval/command_prefix_approval.rb") < 160,
+           "repl/commands/workspace_approval/command_prefix_approval.rb must stay under 160 lines"
+    assert line_count("repl/commands/workspace_approval/broker_envelope_approval.rb") < 290,
+           "repl/commands/workspace_approval/broker_envelope_approval.rb must stay under 290 lines"
+  end
+
   private
 
   def lib_root
