@@ -553,6 +553,16 @@ class TestModuleHygiene < Minitest::Test
     assert line_count("lsp/transport/message_writer.rb") < 60, "lsp/transport/message_writer.rb must stay under 60 lines"
   end
 
+  def test_llm_responses_formatter_hygiene
+    # Issue #1245: InputFormatter, ResponseParser, and StreamParser extracted
+    # from llm/responses_formatter.rb; keep ResponsesFormatter a thin public
+    # facade and each collaborator bounded.
+    assert line_count("llm/responses_formatter.rb") < 180, "llm/responses_formatter.rb must stay under 180 lines"
+    assert line_count("llm/responses_formatter/input_formatter.rb") < 180, "llm/responses_formatter/input_formatter.rb must stay under 180 lines"
+    assert line_count("llm/responses_formatter/response_parser.rb") < 160, "llm/responses_formatter/response_parser.rb must stay under 160 lines"
+    assert line_count("llm/responses_formatter/stream_parser.rb") < 330, "llm/responses_formatter/stream_parser.rb must stay under 330 lines"
+  end
+
   private
 
   def lib_root
