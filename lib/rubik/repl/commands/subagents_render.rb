@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require_relative "../../llm/tool_call_id"
+require_relative "../../tool_call_id"
 require_relative "../../subagent_contract/admission_policy"
 
 module Rubik
@@ -34,7 +34,7 @@ module Rubik
 
         def self.render_status(ctx, sup, id)
           # Issue #985: Unicode-trim blank check (id payload untouched).
-          if Rubik::LLM::ToolCallId.trim_unicode_whitespace(id.to_s).to_s.empty?
+          if Rubik::ToolCallId.trim_unicode_whitespace(id.to_s).to_s.empty?
             ctx.out.puts "Usage: !subagents status <subagent_id>"
             return
           end

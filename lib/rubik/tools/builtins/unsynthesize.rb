@@ -11,7 +11,7 @@ require_relative "../base"
 require_relative "../output"
 require_relative "../../runtime/context"
 require_relative "../../runtime/overlay_storage"
-require_relative "../../llm/provider_key"
+require_relative "../../provider_key"
 
 module Rubik
   module Tools
@@ -79,7 +79,7 @@ module Rubik
 
       def execute(args = {})
         # One canonical spelling, mirroring SynthesizeCommandTool (Issue #985: ProviderKey.normalize).
-        name = Rubik::LLM::ProviderKey.normalize(args["name"] || args[:name]).delete_prefix("!")
+        name = Rubik::ProviderKey.normalize(args["name"] || args[:name]).delete_prefix("!")
         kind = (args["kind"] || args[:kind]).to_s.downcase.to_sym
         scope = (args["scope"] || args[:scope] || "session").to_s.downcase.to_sym
 
@@ -93,7 +93,7 @@ module Rubik
       private
 
       def delete_command(name, scope)
-        clean = Rubik::LLM::ProviderKey.normalize(name).delete_prefix("!")
+        clean = Rubik::ProviderKey.normalize(name).delete_prefix("!")
         previous_meta = @shell&.commands&.[](clean)
 
         # Fail-closed: never unsynthesize a built-in command (custom: false).

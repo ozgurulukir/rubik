@@ -3,7 +3,7 @@
 require "stringio"
 require_relative "../log"
 require_relative "../coeffects"
-require_relative "../llm/provider_key"
+require_relative "../provider_key"
 require_relative "../text/fuzzy_matcher"
 require_relative "../text/full_text_pointer"
 require_relative "tee_io"
@@ -62,7 +62,7 @@ module Rubik
         # Issue #985: normalize once before lookup in both branches — NBSP-
         # padded names reach their handler/alias, invalid counts as ""
         # and falls to the unknown-command path below.
-        normalized = Rubik::LLM::ProviderKey.normalize(parsed.command_name).delete_prefix("!")
+        normalized = Rubik::ProviderKey.normalize(parsed.command_name).delete_prefix("!")
         cmd_name = @plugin_manager ? @plugin_manager.resolve_alias(normalized) : normalized
         cmd_meta = @commands[cmd_name]
 

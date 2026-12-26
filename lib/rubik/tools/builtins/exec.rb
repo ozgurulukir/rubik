@@ -5,7 +5,7 @@ require_relative "../base"
 require_relative "../output"
 require_relative "../symbol_tool_support"
 require_relative "../../security/blocked_guidance"
-require_relative "../../llm/provider_key"
+require_relative "../../provider_key"
 
 module Rubik
   module Tools
@@ -38,12 +38,12 @@ module Rubik
         lang = args["language"] || args[:language]
         path = args["path"] || args[:path]
         timeout = args["timeout"] || args[:timeout]
-        if lang.nil? || Rubik::LLM::ToolCallId.trim_unicode_whitespace(lang.to_s).to_s.empty?
+        if lang.nil? || Rubik::ToolCallId.trim_unicode_whitespace(lang.to_s).to_s.empty?
           langs = @context_index&.languages || []
           lang = langs.first || "ruby"
         end
 
-        lang_key = Rubik::LLM::ToolCallId.trim_unicode_whitespace(lang.to_s).to_s.downcase
+        lang_key = Rubik::ToolCallId.trim_unicode_whitespace(lang.to_s).to_s.downcase
         adapter = @adapter_registry&.get(lang_key)
         adapter ||= synthesize_adapter(lang_key)
 
@@ -62,7 +62,7 @@ module Rubik
           )
         end
 
-        clean_path = Rubik::LLM::ToolCallId.trim_unicode_whitespace(path.to_s).to_s
+        clean_path = Rubik::ToolCallId.trim_unicode_whitespace(path.to_s).to_s
         clean_path = nil if clean_path.empty?
         eff_timeout = timeout.to_i.clamp(1, 600) if timeout&.to_i&.positive?
 
@@ -88,7 +88,7 @@ module Rubik
 
       def synthesize_adapter(lang_key)
         configured_cmd = @config&.fetch("test.runners.#{lang_key}")
-        candidate_cmd = if configured_cmd && !Rubik::LLM::ToolCallId.trim_unicode_whitespace(configured_cmd.to_s).to_s.empty?
+        candidate_cmd = if configured_cmd && !Rubik::ToolCallId.trim_unicode_whitespace(configured_cmd.to_s).to_s.empty?
                           configured_cmd
                         else
                           require_relative "../../runtime/discovery" unless defined?(Rubik::Runtime::Discovery)
@@ -150,7 +150,7 @@ module Rubik
       end
 
       def execute(args = {})
-        cmd = Rubik::LLM::ToolCallId.trim_unicode_whitespace((args["command"] || args[:command]).to_s).to_s
+        cmd = Rubik::ToolCallId.trim_unicode_whitespace((args["command"] || args[:command]).to_s).to_s
         return ToolOutput.error("Error: `command` parameter is required and must not be empty.") if cmd.empty?
 
         background, flag_error = SymbolToolSupport.boolean_argument(args, "background")
@@ -309,7 +309,7 @@ module Rubik
         # Issue #991: trim through the Unicode leaf BEFORE any ASCII
         # strip/split — invalid UTF-8 counts as "" (clean refusal)
         # instead of raising Encoding::CompatibilityError here.
-        cmd = Rubik::LLM::ToolCallId.trim_unicode_whitespace((args["command"] || args[:command]).to_s).to_s
+        cmd = Rubik::ToolCallId.trim_unicode_whitespace((args["command"] || args[:command]).to_s).to_s
         return ToolOutput.error("No command provided.") if cmd.empty?
         return ToolOutput.error("REPL shell is not connected.") unless @shell
 
@@ -320,7 +320,7 @@ module Rubik
         # NBSP-padded "!quit\u00A0" still hits the session-control block
         # below instead of slipping past it to execute_input.
         first_token = cmd.split.first.to_s
-        base_cmd = Rubik::LLM::ProviderKey.normalize(first_token).delete_prefix("!")
+        base_cmd = Rubik::ProviderKey.normalize(first_token).delete_prefix("!")
 
         # Issue #990: human dispatch resolves plugin aliases before
         # lookup (REPL::InputExecution), so every guard below must see

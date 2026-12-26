@@ -1,8 +1,8 @@
 # frozen_string_literal: true
 
 require "shellwords"
-require_relative "../llm/provider_key"
-require_relative "../llm/tool_call_id"
+require_relative "../provider_key"
+require_relative "../tool_call_id"
 
 module Rubik
   module REPL
@@ -18,7 +18,7 @@ module Rubik
         # strip — an NBSP-leading "!help" now classifies as a command
         # (was :prompt), an NBSP-only line is :empty, and invalid UTF-8
         # (leaf nil) keeps the #985 fail-safe below instead of raising.
-        raw_text = Rubik::LLM::ToolCallId.trim_unicode_whitespace(input.to_s)
+        raw_text = Rubik::ToolCallId.trim_unicode_whitespace(input.to_s)
         if raw_text.nil?
           # Invalid UTF-8: keep the #985 fail-safe — a bang line becomes
           # an empty-named command (unknown at dispatch), anything else
@@ -50,7 +50,7 @@ module Rubik
       # the per-line leaf can run, so the whole block fails safe to []
       # (predicates false; #parse then fail-safes the whole block).
       def self.command_block_lines(text)
-        text.to_s.split("\n").map { |line| Rubik::LLM::ToolCallId.trim_unicode_whitespace(line).to_s }.reject(&:empty?)
+        text.to_s.split("\n").map { |line| Rubik::ToolCallId.trim_unicode_whitespace(line).to_s }.reject(&:empty?)
       rescue ArgumentError, EncodingError
         []
       end
@@ -86,7 +86,7 @@ module Rubik
         # Issue #985: command_name carries no "!" (text[1..] dropped it);
         # ProviderKey.normalize trims NBSP padding and counts invalid
         # UTF-8 as "" instead of raising.
-        cmd_name = Rubik::LLM::ProviderKey.normalize(name_part)
+        cmd_name = Rubik::ProviderKey.normalize(name_part)
         args = parse_args(arg_str)
 
         ParsedInput.new(
@@ -117,7 +117,7 @@ module Rubik
       end
 
       def unicode_whitespace?(char)
-        Rubik::LLM::ToolCallId::UNICODE_WHITESPACE.include?(char.ord)
+        Rubik::ToolCallId::UNICODE_WHITESPACE.include?(char.ord)
       end
     end
   end

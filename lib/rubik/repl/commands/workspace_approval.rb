@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../../config_reader"
-require_relative "../../llm/tool_call_id"
+require_relative "../../tool_call_id"
 require_relative "../../security/approval_broker"
 require_relative "../../security/adjudication_trace"
 require_relative "../../security/allowlist"
@@ -162,7 +162,7 @@ module Rubik
 
         def add(tokens_to_add, scope)
           entry_tokens = tokens_to_add.reject { |a| a == "--force" }
-          entry = Rubik::LLM::ToolCallId.trim_unicode_whitespace(entry_tokens.join(" ")).to_s
+          entry = Rubik::ToolCallId.trim_unicode_whitespace(entry_tokens.join(" ")).to_s
           if entry.empty?
             @out.puts 'Usage: !allow-cmd add "<command prefix>" [--project|--global] [--force]'
             return
@@ -203,7 +203,7 @@ module Rubik
         def blocked_shorthand?(tokens)
           # Issue #984: Unicode trim — ASCII strip raises
           # Encoding::CompatibilityError on invalid UTF-8 tokens.
-          entry = Rubik::LLM::ToolCallId.trim_unicode_whitespace(tokens.reject { |token| token == "--force" }.join(" ")).to_s
+          entry = Rubik::ToolCallId.trim_unicode_whitespace(tokens.reject { |token| token == "--force" }.join(" ")).to_s
           broad_token_blocked?(entry) || catastrophic_pattern_blocked?(entry)
         end
 
@@ -344,7 +344,7 @@ module Rubik
         # input — never a fast-path insert.
         def add(tokens_to_add, scope)
           entry_tokens = tokens_to_add.reject { |a| a == "--force" }
-          entry = Rubik::LLM::ToolCallId.trim_unicode_whitespace(entry_tokens.join(" ")).to_s
+          entry = Rubik::ToolCallId.trim_unicode_whitespace(entry_tokens.join(" ")).to_s
           if entry.empty?
             recalled = recallable_capability
             if recalled

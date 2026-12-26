@@ -4,7 +4,7 @@ require_relative "../test_helper"
 
 # Tests for PR-J: PROTOCOL_CANDIDATES moved out of ContextBuilder.
 # The single source of truth is now in
-# Rubik::Context::RepoContextReader::DEFAULT_PROTOCOL_CANDIDATES.
+# Rubik::RepoContextReader::DEFAULT_PROTOCOL_CANDIDATES.
 class TestProtocolCandidatesLocation < Minitest::Test
   def test_context_builder_no_longer_defines_protocol_candidates
     src = File.read("lib/rubik/prompt/context_builder.rb")
@@ -19,14 +19,14 @@ class TestProtocolCandidatesLocation < Minitest::Test
   end
 
   def test_repo_context_reader_defines_default_protocol_candidates
-    assert defined?(Rubik::Context::RepoContextReader::DEFAULT_PROTOCOL_CANDIDATES)
-    candidates = Rubik::Context::RepoContextReader::DEFAULT_PROTOCOL_CANDIDATES
+    assert defined?(Rubik::RepoContextReader::DEFAULT_PROTOCOL_CANDIDATES)
+    candidates = Rubik::RepoContextReader::DEFAULT_PROTOCOL_CANDIDATES
     assert_kind_of Array, candidates
     assert_includes candidates, "AGENTS.md"
   end
 
   def test_default_protocol_candidates_are_frozen
-    candidates = Rubik::Context::RepoContextReader::DEFAULT_PROTOCOL_CANDIDATES
+    candidates = Rubik::RepoContextReader::DEFAULT_PROTOCOL_CANDIDATES
     assert candidates.frozen?, "DEFAULT_PROTOCOL_CANDIDATES should be frozen"
   end
 

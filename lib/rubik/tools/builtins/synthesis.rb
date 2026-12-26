@@ -7,7 +7,7 @@ require_relative "../base"
 require_relative "../output"
 require_relative "../preflight_runner"
 require_relative "../schema_validator"
-require_relative "../../llm/provider_key"
+require_relative "../../provider_key"
 require_relative "../../log"
 require_relative "../../runtime/context"
 require_relative "../../runtime/overlay_storage"
@@ -47,7 +47,7 @@ module Rubik
       end
 
       def execute(args = {})
-        name = Rubik::LLM::ProviderKey.normalize(args["name"] || args[:name]).delete_prefix("!")
+        name = Rubik::ProviderKey.normalize(args["name"] || args[:name]).delete_prefix("!")
         description = (args["description"] || args[:description] || "Custom dynamic command").to_s.strip
         scope = (args["scope"] || args[:scope] || "session").to_s.downcase.to_sym
         code = (args["code"] || args[:code]).to_s.strip

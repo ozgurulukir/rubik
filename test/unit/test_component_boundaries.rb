@@ -28,7 +28,7 @@ class TestComponentBoundaries < Minitest::Test
     "lsp" => ["platform", "runtime"],
     "mcp" => ["platform", "runtime", "security", "tools"],
     "orchestrator" => ["buffer", "config", "llm", "platform", "prompt", "storage", "subagent_contract", "text", "tools", "transcript"],
-    "plugin" => ["config", "llm", "platform", "runtime"],
+    "plugin" => ["config", "platform", "runtime"],
     "prompt" => ["llm", "platform", "text"],
     "repair" => ["llm"],
     "repl" => [
@@ -45,7 +45,7 @@ class TestComponentBoundaries < Minitest::Test
     "subagent_contract" => ["platform", "text"],
     "text" => ["platform"],
     "tools" => [
-      "adapter", "buffer", "context", "kernel", "llm", "lsp",
+      "adapter", "buffer", "context", "kernel", "lsp",
       "platform", "runtime", "security", "storage", "subagent_contract", "text", "transcript", "ui"
     ],
     "transcript" => ["storage", "text"],

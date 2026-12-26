@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../log"
-require_relative "../llm/provider_key"
+require_relative "../provider_key"
 require_relative "../storage/layout"
 
 module Rubik
@@ -45,7 +45,7 @@ module Rubik
 
         # Issue #985: Unicode trim + downcase — NBSP-padded intents match,
         # invalid UTF-8 counts as "" (no match) instead of raising.
-        s = Rubik::LLM::ProviderKey.normalize(raw)
+        s = Rubik::ProviderKey.normalize(raw)
         idx = s.length - 1
         idx -= 1 while idx >= 0 && RESUME_TRAILING_PUNCT.include?(s[idx])
         # s[0, idx + 1] — NOT s[0..idx]: with idx == -1 a range slice returns
