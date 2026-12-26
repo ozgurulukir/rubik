@@ -518,6 +518,16 @@ class TestModuleHygiene < Minitest::Test
     assert line_count("connect/wizard/committer.rb") < 190, "connect/wizard/committer.rb must stay under 190 lines"
   end
 
+  def test_prompt_context_builder_hygiene
+    # Issue #1241: WorkspaceSections, ToolingSections, and DiagnosticsSections
+    # extracted from prompt/context_builder.rb; keep ContextBuilder an
+    # assembler facade and each collaborator bounded.
+    assert line_count("prompt/context_builder.rb") < 300, "prompt/context_builder.rb must stay a facade under 300 lines"
+    assert line_count("prompt/context_builder/workspace_sections.rb") < 150, "prompt/context_builder/workspace_sections.rb must stay under 150 lines"
+    assert line_count("prompt/context_builder/tooling_sections.rb") < 190, "prompt/context_builder/tooling_sections.rb must stay under 190 lines"
+    assert line_count("prompt/context_builder/diagnostics_sections.rb") < 190, "prompt/context_builder/diagnostics_sections.rb must stay under 190 lines"
+  end
+
   private
 
   def lib_root
