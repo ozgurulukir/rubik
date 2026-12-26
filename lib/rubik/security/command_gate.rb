@@ -1,11 +1,11 @@
 # frozen_string_literal: true
 
-require "shellwords"
 require_relative "../log"
 require_relative "allowlist"
 require_relative "approval_broker"
 require_relative "classifier"
 require_relative "errors"
+require_relative "probe_policy"
 require_relative "segment_report"
 
 module Rubik
@@ -74,11 +74,9 @@ module Rubik
         /%0\|%0/
       ].freeze
 
-      # Salt version/help probe'ları (Plan: safe-probe muafiyeti): a command
-      # whose ONLY arguments are these flags is read-only by construction.
-      SAFE_PROBE_FLAGS = ["--version", "-v", "--help", "-h"].freeze
-
-      SHELL_METACHAR_PATTERN = /[;&|`$<>(){}\n\r]/
+      # Re-exported from ProbePolicy (#1229) for backward compatibility.
+      SAFE_PROBE_FLAGS = ProbePolicy::SAFE_PROBE_FLAGS
+      SHELL_METACHAR_PATTERN = ProbePolicy::SHELL_METACHAR_PATTERN
 
       attr_accessor :shell, :root_dir
       attr_reader :approval_broker
@@ -169,30 +167,12 @@ module Rubik
 
       # True when the command's arguments are exclusively version/help flags
       # (e.g. `bash --version`, `node -v`, `git --help`); no other arguments.
-      # Gate is the operator toggle; shape detection lives in probe_shape? so
-      # blocked-error annotation can label probe-shaped commands even when the
-      # exemption is disabled — otherwise the variant-(a) probe guidance would
-      # be unreachable (a probe only reaches the block path when disabled).
       def safe_probe?(cmd_str)
-        return false unless @allow_safe_probes
-
-        probe_shape?(cmd_str)
+        ProbePolicy.safe_probe?(cmd_str, allow_safe_probes: @allow_safe_probes)
       end
 
       def probe_shape?(cmd_str)
-        str = cmd_str.to_s
-        return false if str.match?(/[\r\n]/)
-        # ShellResolver passes the raw string to `sh -c`/`bash -c`, while this
-        # detector tokenizes with Shellwords. Exact-flag allowlisting already
-        # excludes metacharacters; keep the explicit check so a future flag
-        # addition cannot reopen the gap.
-        return false if str.match?(SHELL_METACHAR_PATTERN)
-
-        tokens = shell_tokens(str)
-        return false unless tokens
-        return false if tokens.size < 2
-
-        tokens[1..].all? { |t| SAFE_PROBE_FLAGS.include?(t) }
+        ProbePolicy.probe_shape?(cmd_str)
       end
 
       # allow_unknown: synthesis verification no longer routes through the
@@ -366,16 +346,6 @@ module Rubik
         Rubik::Security.display_command(value)
       end
 
-      # Shellword tokenization for probe-shape detection; nil when the string
-      # has none (unbalanced quotes). The caller fails closed on nil rather
-      # than guessing with whitespace splitting — a quote-corrupted command
-      # (rm "--version) must not shape as a read-only probe.
-      def shell_tokens(str)
-        Shellwords.split(str)
-      rescue ArgumentError
-        nil
-      end
-
       # Single home for the operator allowlist valve, evaluated fail-closed:
       # a bug in the gate itself must deny, never pass, and must stay loud on
       # $stderr — a security-observable downgrade nobody should need
@@ -397,9 +367,7 @@ module Rubik
       # AST fast-path check for the safe-probe exemption: strictly single,
       # isolated command without inner commands or chains.
       def isolated_single_command?(ast)
-        ast.respond_to?(:commands) && ast.commands.to_a.size == 1 &&
-          ast.respond_to?(:parse_warnings) && ast.parse_warnings.to_a.empty? &&
-          (!ast.commands.first.respond_to?(:inner_commands) || ast.commands.first.inner_commands.nil? || ast.commands.first.inner_commands.empty?)
+        ProbePolicy.isolated_single_command?(ast)
       end
 
       # Operator allowlist valve pass, shared by the dangerous / unknown /
