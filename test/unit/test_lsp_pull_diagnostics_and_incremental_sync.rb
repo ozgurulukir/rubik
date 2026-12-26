@@ -190,13 +190,13 @@ class TestLspPullDiagnosticsAndIncrementalSync < Minitest::Test
       "diagnosticProvider" => true
     )
     abs = client.send(:normalized_document_path, "doc.rb")
-    client.instance_variable_get(:@pull_mutex).synchronize do
-      client.instance_variable_get(:@pull_in_flight)[abs] = 99
+    client.diagnostics.instance_variable_get(:@pull_mutex).synchronize do
+      client.diagnostics.instance_variable_get(:@pull_in_flight)[abs] = 99
     end
-    assert_equal 99, client.instance_variable_get(:@pull_in_flight)[abs]
+    assert_equal 99, client.diagnostics.instance_variable_get(:@pull_in_flight)[abs]
 
     client.stop
-    assert_empty client.instance_variable_get(:@pull_in_flight)
+    assert_empty client.diagnostics.instance_variable_get(:@pull_in_flight)
   end
 
   def test_push_only_server_never_pulls_and_push_still_records

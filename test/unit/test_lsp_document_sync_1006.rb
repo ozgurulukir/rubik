@@ -70,11 +70,11 @@ class TestLspDocumentSync1006 < Minitest::Test
     abs = @client.send(:normalized_document_path, path)
     assert @client.did_open(path, "v1")
     version = @client.instance_variable_get(:@document_store).version_for(abs)
-    old_generation = @client.instance_variable_get(:@pull_generation)
+    old_generation = @client.diagnostics.instance_variable_get(:@pull_generation)
 
     # Simulate stop/start invalidation: same document, same version, new epoch.
-    @client.instance_variable_get(:@pull_mutex).synchronize do
-      @client.instance_variable_set(:@pull_generation, old_generation + 1)
+    @client.diagnostics.instance_variable_get(:@pull_mutex).synchronize do
+      @client.diagnostics.instance_variable_set(:@pull_generation, old_generation + 1)
     end
 
     item = { "range" => { "start" => { "line" => 0, "character" => 0 }, "end" => { "line" => 0, "character" => 1 } },
@@ -96,10 +96,10 @@ class TestLspDocumentSync1006 < Minitest::Test
 
   def test_stop_bumps_pull_generation_and_clears_in_flight
     abs = @client.send(:normalized_document_path, "epoch.rb")
-    @client.instance_variable_get(:@pull_mutex).synchronize do
-      @client.instance_variable_get(:@pull_in_flight)[abs] = 99
+    @client.diagnostics.instance_variable_get(:@pull_mutex).synchronize do
+      @client.diagnostics.instance_variable_get(:@pull_in_flight)[abs] = 99
     end
-    before = @client.instance_variable_get(:@pull_generation)
+    before = @client.diagnostics.instance_variable_get(:@pull_generation)
     # A dead waiter double keeps stop() off kill_tree's pid lookup.
     dead_waiter = Object.new
     dead_waiter.define_singleton_method(:alive?) { false }
@@ -109,8 +109,8 @@ class TestLspDocumentSync1006 < Minitest::Test
 
     @client.stop
 
-    assert_operator @client.instance_variable_get(:@pull_generation), :>, before
-    assert_empty @client.instance_variable_get(:@pull_in_flight)
+    assert_operator @client.diagnostics.instance_variable_get(:@pull_generation), :>, before
+    assert_empty @client.diagnostics.instance_variable_get(:@pull_in_flight)
   end
 
   def test_generation_is_checked_atomically_with_the_apply
@@ -118,7 +118,7 @@ class TestLspDocumentSync1006 < Minitest::Test
     abs = @client.send(:normalized_document_path, path)
     assert @client.did_open(path, "v1")
     version = @client.instance_variable_get(:@document_store).version_for(abs)
-    generation = @client.instance_variable_get(:@pull_generation)
+    generation = @client.diagnostics.instance_variable_get(:@pull_generation)
 
     client = @client
     doc_mutex = client.instance_variable_get(:@document_mutex)
@@ -127,8 +127,8 @@ class TestLspDocumentSync1006 < Minitest::Test
     doc_mutex.define_singleton_method(:synchronize) do |&blk|
       unless bumped
         bumped = true
-        client.instance_variable_get(:@pull_mutex).synchronize do
-          client.instance_variable_set(:@pull_generation, generation + 1)
+        client.diagnostics.instance_variable_get(:@pull_mutex).synchronize do
+          client.diagnostics.instance_variable_set(:@pull_generation, generation + 1)
         end
       end
       original_synchronize.call(&blk)
@@ -169,11 +169,11 @@ class TestLspDocumentSync1006 < Minitest::Test
       entered.pop
       old_thread = thread_box.pop
 
-      client.instance_variable_get(:@pull_mutex).synchronize do
-        pull_generation = client.instance_variable_get(:@pull_generation)
-        client.instance_variable_set(:@pull_generation, pull_generation + 1)
-        client.instance_variable_get(:@pull_in_flight).clear
-        client.instance_variable_get(:@pull_in_flight)[abs] = version
+      client.diagnostics.instance_variable_get(:@pull_mutex).synchronize do
+        pull_generation = client.diagnostics.instance_variable_get(:@pull_generation)
+        client.diagnostics.instance_variable_set(:@pull_generation, pull_generation + 1)
+        client.diagnostics.instance_variable_get(:@pull_in_flight).clear
+        client.diagnostics.instance_variable_get(:@pull_in_flight)[abs] = version
       end
 
       proceed << :go
@@ -182,7 +182,7 @@ class TestLspDocumentSync1006 < Minitest::Test
       transport.singleton_class.send(:remove_method, :send_request)
     end
 
-    assert_equal version, client.instance_variable_get(:@pull_in_flight)[abs]
+    assert_equal version, client.diagnostics.instance_variable_get(:@pull_in_flight)[abs]
   end
 
   def test_failed_open_fallback_logs_the_path
