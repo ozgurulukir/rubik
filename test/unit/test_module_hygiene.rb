@@ -563,6 +563,16 @@ class TestModuleHygiene < Minitest::Test
     assert line_count("llm/responses_formatter/stream_parser.rb") < 330, "llm/responses_formatter/stream_parser.rb must stay under 330 lines"
   end
 
+  def test_llm_anthropic_hygiene
+    # Issue #1246: PayloadBuilder, ResponseBuilder, and RequestPrep extracted
+    # from llm/anthropic.rb; keep AnthropicProvider a public facade/orchestrator
+    # and each collaborator bounded.
+    assert line_count("llm/anthropic.rb") < 350, "llm/anthropic.rb must stay under 350 lines"
+    assert line_count("llm/anthropic/payload_builder.rb") < 250, "llm/anthropic/payload_builder.rb must stay under 250 lines"
+    assert line_count("llm/anthropic/response_builder.rb") < 110, "llm/anthropic/response_builder.rb must stay under 110 lines"
+    assert line_count("llm/anthropic/request_prep.rb") < 130, "llm/anthropic/request_prep.rb must stay under 130 lines"
+  end
+
   private
 
   def lib_root
