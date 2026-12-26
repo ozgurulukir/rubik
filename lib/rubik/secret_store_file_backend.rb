@@ -5,7 +5,6 @@ require "yaml"
 require_relative "errors"
 require_relative "log"
 require_relative "platform"
-require_relative "secret_store"
 
 module Rubik
   class SecretStore

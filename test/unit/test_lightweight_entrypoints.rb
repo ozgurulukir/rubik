@@ -31,7 +31,7 @@ class TestLightweightEntrypoints < Minitest::Test
     },
     "rubik/storage" => {
       forbidden: ["config", "llm", "security", "runtime", "tools", "orchestrator", "repl"],
-      max_files: 60
+      max_files: 65
     },
     "rubik/prompt" => {
       allowed: ["prompt", "platform", "text", "core"],

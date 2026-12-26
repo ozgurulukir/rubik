@@ -3,7 +3,6 @@
 require "open3"
 require_relative "errors"
 require_relative "platform"
-require_relative "secret_store"
 
 module Rubik
   class SecretStore
