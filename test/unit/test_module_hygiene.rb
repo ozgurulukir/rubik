@@ -440,6 +440,17 @@ class TestModuleHygiene < Minitest::Test
     assert line_count("security/classifier/expression_assembler.rb") < 150, "security/classifier/expression_assembler.rb must stay under 150 lines"
   end
 
+  def test_repl_workspace_commands_hygiene
+    # Issue #1233: Support, DirectoryCommands, ApprovalCommands, and
+    # ConfigCommand extracted from repl/commands/workspace.rb; keep Workspace
+    # a thin registration coordinator and each command surface bounded.
+    assert line_count("repl/commands/workspace.rb") < 150, "repl/commands/workspace.rb must stay a coordinator under 150 lines"
+    assert line_count("repl/commands/workspace/support.rb") < 110, "repl/commands/workspace/support.rb must stay under 110 lines"
+    assert line_count("repl/commands/workspace/directory_commands.rb") < 320, "repl/commands/workspace/directory_commands.rb must stay under 320 lines"
+    assert line_count("repl/commands/workspace/approval_commands.rb") < 200, "repl/commands/workspace/approval_commands.rb must stay under 200 lines"
+    assert line_count("repl/commands/workspace/config_command.rb") < 250, "repl/commands/workspace/config_command.rb must stay under 250 lines"
+  end
+
   private
 
   def lib_root
