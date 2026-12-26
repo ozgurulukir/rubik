@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require "monitor"
-require_relative "../config/secret_policy"
+require_relative "../secret_policy"
 require_relative "drain_registry"
 require_relative "event_listener_registry"
 require_relative "event_logging"

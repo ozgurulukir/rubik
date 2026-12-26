@@ -89,7 +89,7 @@ class TestModuleHygiene < Minitest::Test
   def test_config_module_hygiene
     # 310 (was 300): the SecretPolicy wiring (require + include + the
     # set/delete admission seams) joined; all policy logic lives in
-    # config/secret_policy.rb and the file keeps its one-block-per-subsystem shape.
+    # secret_policy.rb and the file keeps its one-block-per-subsystem shape.
     assert line_count("config.rb") < 310, "config.rb must stay under 310 lines"
     # 290 (was 285, was 260): the RETIRED_KEYS boot-deprecation map
     # (issue #399) joined the schema-validation block, and the connect

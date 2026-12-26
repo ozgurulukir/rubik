@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "base"
-require_relative "../../security/secret_store"
+require_relative "../../secret_store"
 
 module Rubik
   module REPL
@@ -41,8 +41,8 @@ module Rubik
         end
 
         private_class_method def self.render_backend(ctx)
-          ctx.out.puts "Secret store backend: #{Rubik::Security::SecretStore.backend_name}"
-          return unless Rubik::Security::SecretStore.backend_name == :file
+          ctx.out.puts "Secret store backend: #{Rubik::SecretStore.backend_name}"
+          return unless Rubik::SecretStore.backend_name == :file
 
           ctx.out.puts "  (no OS keyring available — secrets live in ~/.rubik/secrets.yml, owner-only 0600)"
         end
@@ -56,13 +56,13 @@ module Rubik
             return
           end
 
-          ctx.out.puts "=== Stored provider credentials (#{Rubik::Security::SecretStore.backend_name}) ==="
+          ctx.out.puts "=== Stored provider credentials (#{Rubik::SecretStore.backend_name}) ==="
           providers.each do |p_name, spec|
             next unless spec.is_a?(Hash)
 
             key_path = "providers.#{p_name}.api_key"
             status =
-              if Rubik::Security::SecretStore.reference?(spec["api_key"])
+              if Rubik::SecretStore.reference?(spec["api_key"])
                 "stored in secret store (reference)"
               elsif spec["api_key"].is_a?(String) && !spec["api_key"].empty?
                 "PLAINTEXT — migrate this key: !secrets migrate"
@@ -83,8 +83,8 @@ module Rubik
 
           stored_name = Rubik::Config::SecretPolicy.secret_name(name, scope)
           stored = begin
-            !Rubik::Security::SecretStore.fetch(stored_name).nil?
-          rescue Rubik::Security::SecretStore::Error
+            !Rubik::SecretStore.fetch(stored_name).nil?
+          rescue Rubik::SecretStore::Error
             false
           end
           ctx.out.puts stored ? "#{name}: stored" : "#{name}: not stored"
@@ -98,8 +98,8 @@ module Rubik
 
           stored_name = Rubik::Config::SecretPolicy.secret_name(name, scope)
           present = begin
-            !Rubik::Security::SecretStore.fetch(stored_name).nil?
-          rescue Rubik::Security::SecretStore::Error
+            !Rubik::SecretStore.fetch(stored_name).nil?
+          rescue Rubik::SecretStore::Error
             false
           end
           unless present
@@ -108,13 +108,13 @@ module Rubik
           end
 
           begin
-            Rubik::Security::SecretStore.delete(stored_name)
+            Rubik::SecretStore.delete(stored_name)
             ctx.out.puts "Deleted stored secret '#{name}'."
             if config_reference_to?(ctx, stored_name)
               ctx.out.puts "Warning: config still references '#{stored_name}'; " \
                            "remove that key or re-run !secrets migrate."
             end
-          rescue Rubik::Security::SecretStore::Error => e
+          rescue Rubik::SecretStore::Error => e
             ctx.out.puts "Error: #{e.message}"
           end
         end
@@ -123,7 +123,7 @@ module Rubik
         # provider spec still naming it — say so instead of claiming clean
         # removal.
         private_class_method def self.config_reference_to?(ctx, stored_name)
-          ref = "#{Rubik::Security::SecretStore::REFERENCE_PREFIX}#{stored_name}"
+          ref = "#{Rubik::SecretStore::REFERENCE_PREFIX}#{stored_name}"
           providers = ctx.config.fetch("providers")
           return false unless providers.is_a?(Hash)
 
@@ -147,7 +147,7 @@ module Rubik
 
               key_path = "providers.#{p_name}.api_key"
               raw = spec["api_key"]
-              unless raw.is_a?(String) && !raw.empty? && !Rubik::Security::SecretStore.reference?(raw)
+              unless raw.is_a?(String) && !raw.empty? && !Rubik::SecretStore.reference?(raw)
                 skipped += 1
                 next
               end
@@ -156,7 +156,7 @@ module Rubik
               # secrets carry a ".project"-suffixed store name so the two
               # scopes never swap each other's credential.
               store_name = Rubik::Config::SecretPolicy.secret_name(key_path, scope)
-              ref = Rubik::Security::SecretStore.set(store_name, raw)
+              ref = Rubik::SecretStore.set(store_name, raw)
               res = ctx.config.set(key_path, ref, persist: scope)
               unless res[:ok]
                 failed += 1
@@ -165,9 +165,9 @@ module Rubik
               end
 
               migrated += 1
-              backend = res.dig(:secret, :backend) || Rubik::Security::SecretStore.backend_name
+              backend = res.dig(:secret, :backend) || Rubik::SecretStore.backend_name
               ctx.out.puts "  + #{key_path}: migrated to #{backend} [#{scope}]"
-            rescue Rubik::Security::SecretStore::Error => e
+            rescue Rubik::SecretStore::Error => e
               failed += 1
               ctx.out.puts "  - #{key_path} [#{scope}]: FAILED — #{e.message}"
             end

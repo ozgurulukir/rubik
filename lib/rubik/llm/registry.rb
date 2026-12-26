@@ -3,7 +3,7 @@
 require_relative "../config"
 require_relative "../log"
 require_relative "openai_compatible"
-require_relative "../security/secret_store"
+require_relative "../secret_store"
 require_relative "../config_reader"
 require_relative "ollama"
 require_relative "openai"
@@ -660,10 +660,10 @@ module Rubik
         # Config holds at most a "rubik-secret:" pointer at this point
         # (SecretPolicy routed the plaintext into SecretStore on write);
         # resolve it lazily per build so keyring updates apply on refresh.
-        api_key = Rubik::Security::SecretStore.resolve(p_spec["api_key"])
-        if api_key.nil? && Rubik::Security::SecretStore.reference?(p_spec["api_key"].to_s)
-          Rubik::Log.warn(:llm, "stored secret '#{p_spec['api_key'].delete_prefix(Rubik::Security::SecretStore::REFERENCE_PREFIX)}' " \
-                                "could not be retrieved via #{Rubik::Security::SecretStore.backend_name}")
+        api_key = Rubik::SecretStore.resolve(p_spec["api_key"])
+        if api_key.nil? && Rubik::SecretStore.reference?(p_spec["api_key"].to_s)
+          Rubik::Log.warn(:llm, "stored secret '#{p_spec['api_key'].delete_prefix(Rubik::SecretStore::REFERENCE_PREFIX)}' " \
+                                "could not be retrieved via #{Rubik::SecretStore.backend_name}")
         end
 
         # Issue #886: every branch carries the dialect + resolved

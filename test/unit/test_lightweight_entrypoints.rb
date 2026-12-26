@@ -20,7 +20,7 @@ class TestLightweightEntrypoints < Minitest::Test
       max_files: 55
     },
     "rubik/config" => {
-      allowed: ["config", "platform", "security", "core"],
+      allowed: ["config", "platform", "core"],
       forbidden: ["llm", "repl", "orchestrator", "tools", "prompt", "storage", "runtime", "buffer", "ui"],
       max_files: 40
     },

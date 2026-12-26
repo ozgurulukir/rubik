@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require_relative "../config/secret_policy"
+require_relative "../secret_policy"
 
 module Rubik
   module Kernel

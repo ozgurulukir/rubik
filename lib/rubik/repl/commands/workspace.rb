@@ -558,7 +558,7 @@ module Rubik
 
         private_class_method def self.mask_display_secrets(key, val)
           if display_secret_key?(key)
-            return val if Rubik::Security::SecretStore.reference?(val)
+            return val if Rubik::SecretStore.reference?(val)
 
             return Rubik::Redactor::MASK_STRING
           end
