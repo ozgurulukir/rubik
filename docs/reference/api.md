@@ -12,14 +12,26 @@ gem "rubik"          # Gem name from rubik.gemspec; version follows the release.
 ```
 
 ```ruby
-require "rubik"                # lib/rubik.rb requires the full stack: Config, LLM,
-                               # Tools, Orchestrator, Runtime, Buffer, Security, Sandbox.
-require "rubik/runtime/kernel" # Minimal entrypoint for Context / ComponentFiber / Manager
-                               # only (no LSP, plugin, storage, security, tools, or orchestrator).
-require "rubik/ast"            # AST extraction and symbol graph only
-                               # (no security, tools, repl, orchestrator, runtime, lsp, plugin, buffer, llm, or prompt).
-require "rubik/security"       # Guard, classifier, path policy, and its AST parser support only
-                               # (no storage, buffer, tools, repl, orchestrator, llm, prompt, runtime, lsp, plugin, or ui).
+require "rubik"                   # lib/rubik.rb requires the full stack: Config, LLM,
+                                  # Tools, Orchestrator, Runtime, Buffer, Security, Sandbox.
+require "rubik/runtime/kernel"    # Minimal entrypoint for Context / ComponentFiber / Manager
+                                  # only (no LSP, plugin, storage, security, tools, or orchestrator).
+require "rubik/ast"               # AST extraction and symbol graph only
+                                  # (no security, tools, repl, orchestrator, runtime, lsp, plugin, buffer, llm, or prompt).
+require "rubik/security"          # Guard, classifier, path policy, and its AST parser support only
+                                  # (no storage, buffer, tools, repl, orchestrator, llm, prompt, runtime, lsp, plugin, or ui).
+require "rubik/config"            # Configuration loading, schema, and defaults
+                                  # (no llm, repl, orchestrator, tools, prompt, storage, runtime, buffer, or ui).
+require "rubik/buffer"            # In-memory virtual buffer and snapshot store
+                                  # (no llm, repl, orchestrator, tools, prompt, storage, runtime, ui, lsp, plugin, or mcp).
+require "rubik/storage"           # Persistent artifact storage and layout
+                                  # (no llm, security, runtime, tools, orchestrator, or repl).
+require "rubik/prompt"            # Prompt assembly and templates
+                                  # (no orchestrator, tools, repl, ui, runtime, storage, session, security, mcp, or cli).
+require "rubik/transcript"        # Conversation transcript persistence and formatting
+                                  # (no orchestrator, tools, repl, ui, prompt, security, buffer, context, runtime, lsp, plugin, or mcp).
+require "rubik/subagent_contract" # Subagent contract schemas and validation
+                                  # (no orchestrator, tools, repl, ui, prompt, security, storage, buffer, context, runtime, lsp, plugin, or mcp).
 ```
 
 Note that `require "rubik/security"` intentionally loads `ast` parser helpers

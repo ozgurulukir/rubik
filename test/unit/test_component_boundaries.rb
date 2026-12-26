@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../test_helper"
+require "tsort"
 
 # Issue #1178: Cross-component require-edge ratchet and kernel/layout boundary guards.
 # Keeps component-level coupling frozen so new cross-component dependencies require
@@ -109,6 +110,15 @@ class TestComponentBoundaries < Minitest::Test
                  "#{stale.join("\n")}"
   end
 
+  def test_component_graph_is_acyclic
+    discovered = discover_component_edges
+    cycles = multi_node_sccs(discovered)
+
+    assert_empty cycles,
+                 "Component require graph must remain a DAG (acyclic), but cycles were detected:\n" \
+                 "#{cycles.map { |scc| format_cycle(scc, discovered) }.join("\n")}"
+  end
+
   def test_runtime_kernel_only_requires_core
     violations = []
 
@@ -198,6 +208,41 @@ class TestComponentBoundaries < Minitest::Test
 
       target.sub("rubik/", "")
     end
+  end
+
+  def multi_node_sccs(edges)
+    nodes = (edges.keys + edges.values.flat_map(&:keys)).uniq.sort
+    each_node = ->(&block) { nodes.each(&block) }
+    each_child = ->(node, &block) { edges.fetch(node, {}).keys.sort.each(&block) }
+
+    TSort.strongly_connected_components(each_node, each_child)
+         .select { |scc| scc.size > 1 }
+         .map(&:sort)
+  end
+
+  def format_cycle(scc, edges)
+    scc_set = scc.to_h { |node| [node, true] }
+    chain = find_cycle_chain(scc.first, scc_set, edges)
+    return scc.join(" <-> ") unless chain
+
+    chain.join(" -> ")
+  end
+
+  def find_cycle_chain(start, scc_set, edges)
+    stack = [[start, [start]]]
+
+    until stack.empty?
+      node, path = stack.pop
+      edges.fetch(node, {}).each_key do |neighbor|
+        next unless scc_set[neighbor]
+        return path + [neighbor] if neighbor == start
+        next if path.include?(neighbor)
+
+        stack << [neighbor, path + [neighbor]]
+      end
+    end
+
+    nil
   end
 
   def allowed_runtime_kernel_target?(target_rel)

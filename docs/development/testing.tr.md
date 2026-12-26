@@ -138,12 +138,17 @@ bundle exec ruby -Ilib -Itest test/unit/test_lightweight_entrypoints.rb
   eklediğinizde `ALLOWED_EDGES` listesini aynı PR içinde güncelleyin; mümkünse
   önce bir çekirdek yaprak (core leaf) veya mevcut bir bileşen sınırı tercih
   edin.
-- **Eşlik eden korumalar:** Aynı test dosyası genel runtime çekirdek dosyalarını
+- **Eşlik eden korumalar:** Aynı test dosyası bileşen `require` grafının DAG
+  (döngüsüz) kalmasını zorunlu kılar, genel runtime çekirdek dosyalarını
   (`runtime/{context,fiber,manager,fiber_ordering,fiber_retry_gate,manager_disposal,kernel}.rb`)
   çekirdek yapraklar veya çekirdek kardeşlerle sınırlar ve `lib/` içinde yeni
   `Storage::Layout.config_get` çağrılarını yasaklar (`Rubik::Config.get` kullanın).
-  Hafif giriş noktaları (bkz. `docs/reference/api.md`) `repl`, `orchestrator` veya
-  `tools` bileşenlerini çekmemelidir.
+  Hafif giriş noktaları (`rubik/runtime/kernel`, `rubik/ast`, `rubik/security`,
+  `rubik/config`, `rubik/buffer`, `rubik/storage`, `rubik/prompt`,
+  `rubik/transcript`, `rubik/subagent_contract`; bkz. `docs/reference/api.md`)
+  `test_lightweight_entrypoints.rb` (ve `test_runtime_kernel.rb` /
+  `test_buffer_isolation.rb`) içinde alt süreç yükleme ayak izi sözleşmelerine
+  sahiptir ve `repl`, `orchestrator` veya `tools` bileşenlerini çekmemelidir.
 
 ## Yaşam döngüsü soak (G26)
 

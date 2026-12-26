@@ -8,71 +8,98 @@ require "rbconfig"
 class TestLightweightEntrypoints < Minitest::Test
   LIB_DIR = File.expand_path("../../lib", __dir__)
 
-  AST_ALLOWED_COMPONENTS = ["ast", "platform", "core"].freeze
-  AST_FORBIDDEN_COMPONENTS = [
-    "security", "tools", "repl", "orchestrator", "runtime",
-    "lsp", "plugin", "buffer", "llm", "prompt"
-  ].freeze
-  AST_MAX_FILES = 45
-
-  SECURITY_ALLOWED_COMPONENTS = ["security", "ast", "platform", "core"].freeze
-  SECURITY_FORBIDDEN_COMPONENTS = [
-    "storage", "buffer", "tools", "repl", "orchestrator",
-    "llm", "prompt", "runtime", "lsp", "plugin", "ui"
-  ].freeze
-  SECURITY_MAX_FILES = 55
+  ENTRYPOINT_FOOTPRINTS = {
+    "rubik/ast" => {
+      allowed: ["ast", "platform", "core"],
+      forbidden: ["security", "tools", "repl", "orchestrator", "runtime", "lsp", "plugin", "buffer", "llm", "prompt"],
+      max_files: 45
+    },
+    "rubik/security" => {
+      allowed: ["security", "ast", "platform", "core"],
+      forbidden: ["storage", "buffer", "tools", "repl", "orchestrator", "llm", "prompt", "runtime", "lsp", "plugin", "ui"],
+      max_files: 55
+    },
+    "rubik/config" => {
+      allowed: ["config", "platform", "security", "core"],
+      forbidden: ["llm", "repl", "orchestrator", "tools", "prompt", "storage", "runtime", "buffer", "ui"],
+      max_files: 40
+    },
+    "rubik/buffer" => {
+      allowed: ["buffer", "platform", "security", "core"],
+      forbidden: ["llm", "repl", "orchestrator", "tools", "prompt", "storage", "runtime", "ui", "lsp", "plugin", "mcp"],
+      max_files: 30
+    },
+    "rubik/storage" => {
+      forbidden: ["llm", "security", "runtime", "tools", "orchestrator", "repl"],
+      max_files: 65
+    },
+    "rubik/prompt" => {
+      forbidden: ["orchestrator", "tools", "repl", "ui", "runtime", "storage", "session", "security", "mcp", "cli"],
+      max_files: 45
+    },
+    "rubik/transcript" => {
+      forbidden: ["orchestrator", "tools", "repl", "ui", "prompt", "security", "buffer", "context", "runtime", "lsp", "plugin", "mcp"],
+      max_files: 30
+    },
+    "rubik/subagent_contract" => {
+      forbidden: ["orchestrator", "tools", "repl", "ui", "prompt", "security", "storage", "buffer", "context", "runtime", "lsp", "plugin", "mcp"],
+      max_files: 60
+    }
+  }.transform_values { |spec| spec.transform_values(&:freeze).freeze }.freeze
 
   def test_ast_entrypoint_load_footprint
-    loaded = loaded_rubik_files("rubik/ast")
-    components = loaded.map { |path| component_for(path) }.uniq
-
-    unexpected = components - AST_ALLOWED_COMPONENTS
-    assert_empty unexpected,
-                 "rubik/ast loaded unexpected components: #{unexpected.inspect} (files: #{loaded.inspect})"
-
-    AST_FORBIDDEN_COMPONENTS.each do |forbidden|
-      leaked = loaded.select { |path| component_for(path) == forbidden }
-      assert_empty leaked, "rubik/ast must not load forbidden component #{forbidden}: #{leaked.inspect}"
-    end
-
-    assert_operator loaded.size, :<=, AST_MAX_FILES,
-                    "rubik/ast loaded #{loaded.size} files (ceiling: #{AST_MAX_FILES})"
+    assert_entrypoint_footprint("rubik/ast")
   end
 
   def test_security_entrypoint_load_footprint
-    loaded = loaded_rubik_files("rubik/security")
-    components = loaded.map { |path| component_for(path) }.uniq
-
-    unexpected = components - SECURITY_ALLOWED_COMPONENTS
-    assert_empty unexpected,
-                 "rubik/security loaded unexpected components: #{unexpected.inspect} (files: #{loaded.inspect})"
-
-    SECURITY_FORBIDDEN_COMPONENTS.each do |forbidden|
-      leaked = loaded.select { |path| component_for(path) == forbidden }
-      assert_empty leaked, "rubik/security must not load forbidden component #{forbidden}: #{leaked.inspect}"
-    end
-
-    assert_operator loaded.size, :<=, SECURITY_MAX_FILES,
-                    "rubik/security loaded #{loaded.size} files (ceiling: #{SECURITY_MAX_FILES})"
+    assert_entrypoint_footprint("rubik/security")
   end
 
-  def test_storage_entrypoint_loads_no_tools_files
-    loaded = loaded_rubik_files("rubik/storage")
-    tools_files = loaded.select { |path| component_for(path) == "tools" }
-
-    assert_empty tools_files,
-                 "rubik/storage must not load any lib/rubik/tools/* files: #{tools_files.inspect}"
+  def test_config_entrypoint_load_footprint
+    assert_entrypoint_footprint("rubik/config")
   end
 
-  def test_storage_entrypoint_loads_no_llm_files
-    loaded = loaded_rubik_files("rubik/storage")
-    llm_files = loaded.select { |path| component_for(path) == "llm" }
+  def test_buffer_entrypoint_load_footprint
+    assert_entrypoint_footprint("rubik/buffer")
+  end
 
-    assert_empty llm_files,
-                 "rubik/storage must not load any lib/rubik/llm/* files: #{llm_files.inspect}"
+  def test_storage_entrypoint_load_footprint
+    assert_entrypoint_footprint("rubik/storage")
+  end
+
+  def test_prompt_entrypoint_load_footprint
+    assert_entrypoint_footprint("rubik/prompt")
+  end
+
+  def test_transcript_entrypoint_load_footprint
+    assert_entrypoint_footprint("rubik/transcript")
+  end
+
+  def test_subagent_contract_entrypoint_load_footprint
+    assert_entrypoint_footprint("rubik/subagent_contract")
   end
 
   private
+
+  def assert_entrypoint_footprint(entrypoint)
+    spec = ENTRYPOINT_FOOTPRINTS.fetch(entrypoint)
+    loaded = loaded_rubik_files(entrypoint)
+    components = loaded.map { |path| component_for(path) }.uniq
+
+    if spec[:allowed]
+      unexpected = components - spec[:allowed]
+      assert_empty unexpected,
+                   "#{entrypoint} loaded unexpected components: #{unexpected.inspect} (files: #{loaded.inspect})"
+    end
+
+    spec.fetch(:forbidden, []).each do |forbidden|
+      leaked = loaded.select { |path| component_for(path) == forbidden }
+      assert_empty leaked, "#{entrypoint} must not load forbidden component #{forbidden}: #{leaked.inspect}"
+    end
+
+    assert_operator loaded.size, :<=, spec.fetch(:max_files),
+                    "#{entrypoint} loaded #{loaded.size} files (ceiling: #{spec[:max_files]})"
+  end
 
   def loaded_rubik_files(entrypoint)
     script = <<~RUBY

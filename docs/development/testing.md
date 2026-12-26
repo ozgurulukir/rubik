@@ -225,11 +225,17 @@ bundle exec ruby -Ilib -Itest test/unit/test_lightweight_entrypoints.rb
   remove a cross-component dependency (prune the stale entry) or add a
   genuinely justified one; prefer depending on a core leaf or an existing
   component boundary instead.
-- **Companion guards:** The same test file locks the generic runtime kernel
+- **Companion guards:** The same test file enforces that the component require
+  graph remains a DAG (no multi-node cycles), locks the generic runtime kernel
   files (`runtime/{context,fiber,manager,fiber_ordering,fiber_retry_gate,manager_disposal,kernel}.rb`)
-  to core leaves or kernel siblings and bans new `Storage::Layout.config_get`
-  callers in `lib/` (use `Rubik::Config.get`). Lightweight entrypoints (see
-  `docs/reference/api.md`) must not pull `repl`, `orchestrator`, or `tools`.
+  to core leaves or kernel siblings, and bans new `Storage::Layout.config_get`
+  callers in `lib/` (use `Rubik::Config.get`). Lightweight entrypoints
+  (`rubik/runtime/kernel`, `rubik/ast`, `rubik/security`, `rubik/config`,
+  `rubik/buffer`, `rubik/storage`, `rubik/prompt`, `rubik/transcript`,
+  `rubik/subagent_contract`; see `docs/reference/api.md`) have subprocess
+  load-footprint contracts in `test_lightweight_entrypoints.rb` (and
+  `test_runtime_kernel.rb` / `test_buffer_isolation.rb`) and must not pull
+  `repl`, `orchestrator`, or `tools`.
 
 ## Lifecycle soak (G26)
 
