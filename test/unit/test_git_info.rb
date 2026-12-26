@@ -12,7 +12,7 @@ class TestGitInfo < Minitest::Test
   end
 
   def test_git_repo_detection
-    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir)
+    git_info = Rubik::GitInfo.new(root_dir: @temp_dir)
     refute git_info.git_repo?
 
     FileUtils.mkdir_p(File.join(@temp_dir, ".git"))
@@ -20,7 +20,7 @@ class TestGitInfo < Minitest::Test
   end
 
   def test_active_branch_resolution
-    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir)
+    git_info = Rubik::GitInfo.new(root_dir: @temp_dir)
     assert_nil git_info.active_branch
 
     git_dir = File.join(@temp_dir, ".git")
@@ -41,7 +41,7 @@ class TestGitInfo < Minitest::Test
     end
     git_dir = File.join(@temp_dir, ".git")
     FileUtils.mkdir_p(git_dir)
-    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
+    git_info = Rubik::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
 
     ["ref: refs/tags/v1.0.0\n", "ref: refs/remotes/origin/main\n"].each do |ref|
       File.write(File.join(git_dir, "HEAD"), ref)
@@ -63,7 +63,7 @@ class TestGitInfo < Minitest::Test
     git_dir = File.join(@temp_dir, ".git")
     FileUtils.mkdir_p(git_dir)
     File.write(File.join(git_dir, "HEAD"), "ref: refs/heads/-evil\n")
-    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
+    git_info = Rubik::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
 
     assert_equal "-evil", git_info.active_branch
     result = git_info.remote_pr_status
@@ -81,7 +81,7 @@ class TestGitInfo < Minitest::Test
     FileUtils.mkdir_p(worktree)
     File.write(File.join(worktree, ".git"), "gitdir: #{real_git}\n")
 
-    git_info = Rubik::Context::GitInfo.new(root_dir: worktree)
+    git_info = Rubik::GitInfo.new(root_dir: worktree)
     assert git_info.git_repo?, "worktree (.git as FILE) is a git repo"
     assert_equal "wt-branch", git_info.active_branch
   end
@@ -95,7 +95,7 @@ class TestGitInfo < Minitest::Test
     FileUtils.mkdir_p(worktree)
     File.write(File.join(worktree, ".git"), "gitdir: ../../realgit\n")
 
-    git_info = Rubik::Context::GitInfo.new(root_dir: worktree)
+    git_info = Rubik::GitInfo.new(root_dir: worktree)
     assert_equal "rel-wt", git_info.active_branch, "relative gitdir resolves against the root"
   end
 
@@ -108,7 +108,7 @@ class TestGitInfo < Minitest::Test
       end
     end
 
-    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir, process_runner: mock_runner)
+    git_info = Rubik::GitInfo.new(root_dir: @temp_dir, process_runner: mock_runner)
     FileUtils.mkdir_p(File.join(@temp_dir, ".git"))
     File.write(File.join(@temp_dir, ".git", "HEAD"), "ref: refs/heads/feature")
 
@@ -127,7 +127,7 @@ class TestGitInfo < Minitest::Test
       end
     end
 
-    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir, process_runner: runner)
+    git_info = Rubik::GitInfo.new(root_dir: @temp_dir, process_runner: runner)
     FileUtils.mkdir_p(File.join(@temp_dir, ".git"))
 
     status = git_info.status
@@ -148,7 +148,7 @@ class TestGitInfo < Minitest::Test
       end
     end
 
-    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir, process_runner: runner)
+    git_info = Rubik::GitInfo.new(root_dir: @temp_dir, process_runner: runner)
     FileUtils.mkdir_p(File.join(@temp_dir, ".git"))
 
     result = git_info.merge_readiness(base_ref: "origin/main", include_remote: false)
@@ -166,7 +166,7 @@ class TestGitInfo < Minitest::Test
       else ["", 99]
       end
     end
-    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir, process_runner: runner)
+    git_info = Rubik::GitInfo.new(root_dir: @temp_dir, process_runner: runner)
 
     result = git_info.local_merge_conflict(base_ref: "no-such-ref")
 
@@ -176,7 +176,7 @@ class TestGitInfo < Minitest::Test
   end
 
   def test_option_shaped_base_ref_is_rejected_before_git_sees_it
-    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir)
+    git_info = Rubik::GitInfo.new(root_dir: @temp_dir)
 
     result = git_info.local_merge_conflict(base_ref: "--help")
 
@@ -192,7 +192,7 @@ class TestGitInfo < Minitest::Test
       else ["", 1]
       end
     end
-    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir, process_runner: runner)
+    git_info = Rubik::GitInfo.new(root_dir: @temp_dir, process_runner: runner)
 
     result = git_info.local_merge_conflict(base_ref: "origin/main")
 
@@ -209,7 +209,7 @@ class TestGitInfo < Minitest::Test
     gh = ->(_args) { responses.shift }
     runner = ->(cmd) { cmd.include?("status") ? ["# branch.head feature\n", 0] : ["", 1] }
 
-    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir, process_runner: runner, gh_runner: gh)
+    git_info = Rubik::GitInfo.new(root_dir: @temp_dir, process_runner: runner, gh_runner: gh)
     FileUtils.mkdir_p(File.join(@temp_dir, ".git"))
 
     slept = []
@@ -229,7 +229,7 @@ class TestGitInfo < Minitest::Test
     end
     runner = ->(cmd) { cmd.include?("status") ? ["# branch.head feature\n", 0] : ["", 1] }
 
-    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir, process_runner: runner, gh_runner: gh)
+    git_info = Rubik::GitInfo.new(root_dir: @temp_dir, process_runner: runner, gh_runner: gh)
     FileUtils.mkdir_p(File.join(@temp_dir, ".git"))
 
     result = git_info.remote_pr_status(branch: "feature", retries: 2, sleeper: ->(_seconds) {})
@@ -244,7 +244,7 @@ class TestGitInfo < Minitest::Test
   # real 3-element production shape.
   def test_remote_pr_status_degrades_when_gh_is_unavailable
     gh = ->(_args) { ["", 127, "gh: command not found"] }
-    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
+    git_info = Rubik::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
     FileUtils.mkdir_p(File.join(@temp_dir, ".git"))
 
     result = git_info.remote_pr_status(branch: "feature")
@@ -257,7 +257,7 @@ class TestGitInfo < Minitest::Test
 
   def test_remote_pr_status_treats_no_pull_request_as_a_normal_state
     gh = ->(_args) { ["", 1, %(no pull requests found for branch "main")] }
-    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
+    git_info = Rubik::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
     FileUtils.mkdir_p(File.join(@temp_dir, ".git"))
 
     result = git_info.remote_pr_status(branch: "main")
@@ -270,7 +270,7 @@ class TestGitInfo < Minitest::Test
 
   def test_remote_pr_status_distinguishes_auth_failures_from_missing_prs
     gh = ->(_args) { ["", 1, "gh: To get started with GitHub CLI, please run: gh auth login"] }
-    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
+    git_info = Rubik::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
     FileUtils.mkdir_p(File.join(@temp_dir, ".git"))
 
     result = git_info.remote_pr_status(branch: "feature")
@@ -287,7 +287,7 @@ class TestGitInfo < Minitest::Test
   # advise re-authentication on a 60-second throttle.
   def test_remote_pr_status_classifies_rate_limiting_as_rate_limited
     gh = ->(_args) { ["", 1, "secondary rate limit exceeded, retry after 60s"] }
-    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
+    git_info = Rubik::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
     FileUtils.mkdir_p(File.join(@temp_dir, ".git"))
 
     result = git_info.remote_pr_status(branch: "feature")
@@ -302,7 +302,7 @@ class TestGitInfo < Minitest::Test
   # `oauth` and `authentication` — the false attribution issue #848 killed.
   def test_remote_pr_status_does_not_mistake_author_for_an_auth_failure
     gh = ->(_args) { ["", 1, "fatal: repository 'author/project' not found"] }
-    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
+    git_info = Rubik::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
     FileUtils.mkdir_p(File.join(@temp_dir, ".git"))
 
     result = git_info.remote_pr_status(branch: "feature")
@@ -320,7 +320,7 @@ class TestGitInfo < Minitest::Test
     invalid_utf8 = "boom: \xFF\xFE path".dup.force_encoding(Encoding::UTF_8)
     refute invalid_utf8.valid_encoding?, "fixture must be genuinely invalid UTF-8"
     gh = ->(_args) { ["", 1, invalid_utf8] }
-    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
+    git_info = Rubik::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
     FileUtils.mkdir_p(File.join(@temp_dir, ".git"))
 
     result = nil
@@ -341,7 +341,7 @@ class TestGitInfo < Minitest::Test
   def test_remote_pr_status_redacts_credentials_in_stderr
     leaked = "https://x-access-token:ghp_ABC123DEF456@github.com/o/r.git"
     gh = ->(_args) { ["", 1, "fatal: unable to access '#{leaked}'"] }
-    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
+    git_info = Rubik::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
     FileUtils.mkdir_p(File.join(@temp_dir, ".git"))
 
     detail = git_info.remote_pr_status(branch: "feature")[:detail]
@@ -353,9 +353,9 @@ class TestGitInfo < Minitest::Test
   # A cut message must not look complete: truncation appends an ellipsis and
   # stays bounded by the single MAX_ERROR_DETAIL source.
   def test_remote_pr_status_bounds_and_marks_truncated_detail
-    cap = Rubik::Context::GitInfo::MAX_ERROR_DETAIL
+    cap = Rubik::GitInfo::MAX_ERROR_DETAIL
     gh = ->(_args) { ["", 1, "fatal: #{'x' * (cap * 2)}"] }
-    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
+    git_info = Rubik::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
     FileUtils.mkdir_p(File.join(@temp_dir, ".git"))
 
     detail = git_info.remote_pr_status(branch: "feature")[:detail]
@@ -370,7 +370,7 @@ class TestGitInfo < Minitest::Test
       [JSON.generate({ "number" => 849, "state" => "OPEN", "mergeable" => "MERGEABLE",
                        "mergeStateStatus" => "CLEAN", "url" => "https://x/849" }), 0, ""]
     end
-    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
+    git_info = Rubik::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
     FileUtils.mkdir_p(File.join(@temp_dir, ".git"))
 
     result = git_info.remote_pr_status(branch: "feature")
@@ -384,7 +384,7 @@ class TestGitInfo < Minitest::Test
   # rather than becoming a bogus whitespace `detail`.
   def test_remote_pr_status_treats_whitespace_only_stderr_as_empty
     gh = ->(_args) { ["", 1, "  \n\t "] }
-    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
+    git_info = Rubik::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
     FileUtils.mkdir_p(File.join(@temp_dir, ".git"))
 
     result = git_info.remote_pr_status(branch: "feature")
@@ -396,7 +396,7 @@ class TestGitInfo < Minitest::Test
 
   def test_remote_pr_status_keeps_detail_for_unclassified_failures
     gh = ->(_args) { ["", 1, %(GraphQL: Could not resolve to a PullRequest with the number of 99999999.)] }
-    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
+    git_info = Rubik::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
     FileUtils.mkdir_p(File.join(@temp_dir, ".git"))
 
     result = git_info.remote_pr_status(branch: "feature")
@@ -417,7 +417,7 @@ class TestGitInfo < Minitest::Test
                         "mergeStateStatus" => "CLEAN", "url" => "https://x/9" }), 0
       ]
     end
-    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
+    git_info = Rubik::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
     FileUtils.mkdir_p(File.join(@temp_dir, ".git"))
 
     result = git_info.remote_pr_status(branch: "feature")
@@ -427,7 +427,7 @@ class TestGitInfo < Minitest::Test
 
   def test_remote_pr_status_two_element_failure_shape_still_reports_detail
     gh = ->(_args) { ["gh pr view failed somehow", 1] }
-    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
+    git_info = Rubik::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
     FileUtils.mkdir_p(File.join(@temp_dir, ".git"))
 
     result = git_info.remote_pr_status(branch: "feature")
@@ -444,7 +444,7 @@ class TestGitInfo < Minitest::Test
       calls << args
       [JSON.generate({ "mergeable" => "MERGEABLE" }), 0]
     end
-    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
+    git_info = Rubik::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
     FileUtils.mkdir_p(File.join(@temp_dir, ".git"))
     File.write(File.join(@temp_dir, ".git", "HEAD"), "1234567890abcdef\n")
 
@@ -456,16 +456,16 @@ class TestGitInfo < Minitest::Test
 
   def test_remote_pr_status_caps_an_unbounded_retry_budget
     gh = ->(_args) { [JSON.generate({ "mergeable" => "UNKNOWN" }), 0] }
-    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
+    git_info = Rubik::GitInfo.new(root_dir: @temp_dir, gh_runner: gh)
     FileUtils.mkdir_p(File.join(@temp_dir, ".git"))
 
     result = git_info.remote_pr_status(branch: "feature", retries: 100_000, sleeper: ->(_seconds) {})
 
-    assert_equal Rubik::Context::GitInfo::MAX_REMOTE_RETRIES + 1, result[:attempts]
+    assert_equal Rubik::GitInfo::MAX_REMOTE_RETRIES + 1, result[:attempts]
   end
 
   def test_default_runners_exclude_stderr_from_parsed_output
-    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir)
+    git_info = Rubik::GitInfo.new(root_dir: @temp_dir)
     status = Struct.new(:exitstatus).new(0)
     json = JSON.generate({ "mergeable" => "MERGEABLE" })
 
@@ -487,7 +487,7 @@ class TestGitInfo < Minitest::Test
   # still returns 127 (one caller branch) but names the class so `detail`
   # diagnoses instead of lying. Nothing may escape the runner.
   def test_default_gh_runner_separates_a_missing_binary_from_a_programming_error
-    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir)
+    git_info = Rubik::GitInfo.new(root_dir: @temp_dir)
 
     Open3.stub(:capture3, ->(*_args, **_kw) { raise Errno::ENOENT, "gh" }) do
       out, code, err = git_info.send(:default_gh_runner, ["pr", "view", "x"])
@@ -510,7 +510,7 @@ class TestGitInfo < Minitest::Test
     canary_file = File.join(@temp_dir, "canary_injected.txt")
     refute File.exist?(canary_file)
 
-    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir)
+    git_info = Rubik::GitInfo.new(root_dir: @temp_dir)
     # Attempt command injection via cmd string
     malicious_cmd = "status; touch #{canary_file}"
     git_info.send(:default_runner, malicious_cmd)
@@ -520,7 +520,7 @@ class TestGitInfo < Minitest::Test
   end
 
   def test_default_runner_handles_array_and_string_commands
-    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir)
+    git_info = Rubik::GitInfo.new(root_dir: @temp_dir)
 
     out, code = git_info.send(:default_runner, ["status"])
     assert_kind_of String, out
@@ -529,5 +529,13 @@ class TestGitInfo < Minitest::Test
     out_str, code_str = git_info.send(:default_runner, "status")
     assert_kind_of String, out_str
     assert_kind_of Integer, code_str
+  end
+
+  def test_context_git_info_compatibility_shim
+    require "rubik/context/git_info"
+    assert_same Rubik::GitInfo, Rubik::Context::GitInfo
+    git_info = Rubik::Context::GitInfo.new(root_dir: @temp_dir)
+    assert_instance_of Rubik::GitInfo, git_info
+    refute git_info.git_repo?
   end
 end

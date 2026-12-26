@@ -45,7 +45,7 @@ class TestComponentBoundaries < Minitest::Test
     "subagent_contract" => ["platform", "text"],
     "text" => ["platform"],
     "tools" => [
-      "adapter", "buffer", "context", "kernel", "lsp",
+      "adapter", "buffer", "kernel", "lsp",
       "platform", "runtime", "security", "storage", "subagent_contract", "text", "transcript"
     ],
     "transcript" => ["storage", "text"],

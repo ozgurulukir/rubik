@@ -3,14 +3,14 @@
 require "json"
 require_relative "../base"
 require_relative "../output"
-require_relative "../../context/git_info"
+require_relative "../../git_info"
 
 module Rubik
   module Tools
     # First-class merge-readiness surface (issue #724): branch/dirty state,
     # ahead/behind counts, a local merge-tree conflict probe, and remote PR
     # mergeability in one call. The UNKNOWN mergeability retry lives in
-    # Context::GitInfo, not in prompt guidance.
+    # Rubik::GitInfo, not in prompt guidance.
     class GitStatusTool < BaseTool
       DECLARATION = Declaration.new(
         name: "git_status", aliases: ["git_info", "merge_readiness"],
@@ -38,7 +38,7 @@ module Rubik
       end
 
       def execute(args = {})
-        info = @git_info || Rubik::Context::GitInfo.new(root_dir: @root_dir)
+        info = @git_info || Rubik::GitInfo.new(root_dir: @root_dir)
         raw_remote = args.key?("remote") ? args["remote"] : args[:remote]
         include_remote = raw_remote.nil? || ![false, "false", "0"].include?(raw_remote)
         retries = (args["retries"] || args[:retries] || 4).to_i
