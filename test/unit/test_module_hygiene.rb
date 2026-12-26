@@ -430,6 +430,16 @@ class TestModuleHygiene < Minitest::Test
     assert line_count("security/block_responder.rb") < 300, "security/block_responder.rb must stay under 300 lines"
   end
 
+  def test_security_classifier_hygiene
+    # Issue #1232: GitConfigPolicy, PathPolicy, and ExpressionAssembler
+    # extracted from security/classifier/classifier.rb; keep Engine a thin
+    # coordinator and each collaborator bounded.
+    assert line_count("security/classifier/classifier.rb") < 400, "security/classifier/classifier.rb must stay a coordinator under 400 lines"
+    assert line_count("security/classifier/git_config_policy.rb") < 200, "security/classifier/git_config_policy.rb must stay under 200 lines"
+    assert line_count("security/classifier/path_policy.rb") < 260, "security/classifier/path_policy.rb must stay under 260 lines"
+    assert line_count("security/classifier/expression_assembler.rb") < 150, "security/classifier/expression_assembler.rb must stay under 150 lines"
+  end
+
   private
 
   def lib_root
