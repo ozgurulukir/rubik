@@ -7,8 +7,8 @@ library; those indirect lookups are called out where relevant below.
 
 | Variable | Purpose | Read where | Unset behavior |
 | :--- | :--- | :--- | :--- |
-| `HOME` | Home directory for config/plugin/overlay/session storage | `platform.rb:132` (via `Dir.home`), `config.rb:41`, `plugin/storage.rb:19`, `runtime/overlay_storage.rb:38`, `secret_store.rb:454`; written by `test/test_helper.rb:33` | Fallback chains apply (see below); final fallback is `"."` |
-| `USERPROFILE` | Windows home fallback | `platform.rb:134`, `config.rb:41`, `platform/path.rb:229` (sandbox root list), `secret_store.rb:454` | Skipped in the chain; also omitted from Windows dangerous-roots |
+| `HOME` | Home directory for config/plugin/overlay/session storage | `platform.rb:132` (via `Dir.home`), `config.rb:41`, `plugin/storage.rb:19`, `runtime/overlay_storage.rb:38`, `secret_store_file_backend.rb:80-95` (`default_path`); written by `test/test_helper.rb:33` | Fallback chains apply (see below); final fallback is `"."` (except the file-backed secret store, which refuses `"."`) |
+| `USERPROFILE` | Windows home fallback | `platform.rb:134`, `config.rb:41`, `platform/path.rb:229` (sandbox root list), `secret_store_file_backend.rb:80-95` (`default_path`) | Skipped in the chain; also omitted from Windows dangerous-roots |
 | `HOMEDRIVE`, `HOMEPATH` | Windows home fallback (drive + path pair) | `platform.rb:134-137` | Skipped unless **both** are set |
 | `ANTHROPIC_API_KEY` | Default credential variable for the built-in Anthropic provider; provider configuration can select another name | `llm/anthropic.rb:55-63` | Provider reports a missing-key error |
 | `RUBIK_SECURITY_ALLOW_PROJECT_SECRETS` | Universal env map for `security.allow_project_secrets`; `"true"` lets SecretPolicy fall back to plaintext in the project config when the secret store fails (default refuses). Operator trust only: the flag is honored from the env or the GLOBAL config — a project config cannot enable it for itself | `config/env_loader.rb` (universal `RUBIK_<SECTION>_<KEY>` matcher), `secret_policy.rb` (`project_secrets_override`) | `false` — plaintext secrets stay out of project configs |
@@ -20,7 +20,7 @@ library; those indirect lookups are called out where relevant below.
 | `NO_COLOR` | Disable all ANSI color (any non-empty value) | `ui/capability.rb:102`; written by `bin/rubik:70` (`--no-color`) | No effect |
 | `CLICOLOR_FORCE` | Force color even without a TTY (only `"1"`) | `ui/capability.rb:94`; written by `bin/rubik:74` (`--color`) | No effect |
 | `RUBIK_DEBUG` | Enable gated `[WARN]` diagnostics and full unmasked LLM error bodies (truthy check) | `platform.rb:46`, `repl/lifecycle.rb:383` (helpers) + direct reads in `ast/extractor.rb:78`, `ast/treesitter_extractor.rb:124`, `config/store.rb:42`, `llm/client.rb:171`, `runtime/overlay_storage.rb:83,480,611`, `session/recorder.rb:32`, `ui/theme.rb:103` | Silent; intentional `rescue`-and-fallback paths stay invisible and LLM error bodies stay masked/previewed |
-| `RUBIK_TEST` | Test-mode: deterministic, non-interactive behavior | `ui/capability.rb:70,101`, `platform.rb:58` (`async_knob`), `repl/confirmations.rb:47`, `repl/composition.rb:19`, `runtime/overlay_storage.rb:227,237`, `secret_store.rb:470` (file backend), `tools/builtins/synthesis.rb:120`; set by `test/test_helper.rb:35` | Normal interactive behavior |
+| `RUBIK_TEST` | Test-mode: deterministic, non-interactive behavior | `ui/capability.rb:70,101`, `platform.rb:58` (`async_knob`), `repl/confirmations.rb:47`, `repl/composition.rb:19`, `runtime/overlay_storage.rb:227,237`, `secret_store.rb:137` (`select_backend` file backend), `tools/builtins/synthesis.rb:120`; set by `test/test_helper.rb:35` | Normal interactive behavior |
 | `RUBIK_TEST_ROOT` | Test-only: workspace root used by `REPL::Composition.build` when `RUBIK_TEST=1` and no explicit root is supplied | `repl/composition.rb:19`; captured/written by `test/test_helper.rb:37,39` | Falls through to `Dir.pwd` |
 | `RUBIK_COVERAGE` | Test-only: enables SimpleCov instrumentation when exactly `"1"`; CI sets it | `test/test_helper.rb:8-9`, `.github/workflows/ci.yml:54` | Coverage instrumentation is off |
 | `RUBIK_COVERAGE_SUITE` | Test-only: names a SimpleCov suite result so CI can merge fast, slow, and integration coverage | `test/test_helper.rb:19`, `.github/workflows/ci.yml:128,133,138` | Uses `rubik-suite` |
@@ -43,11 +43,12 @@ library; those indirect lookups are called out where relevant below.
 
 ### HOME / USERPROFILE / HOMEDRIVE / HOMEPATH
 
-Three different fallback chains exist (verified):
+Four different fallback chains exist (verified):
 
 - `Rubik::Platform.home_dir` (`platform.rb:131-138`): `Dir.home`; on failure → `USERPROFILE` → `HOMEDRIVE + HOMEPATH` (concatenated; only when **both** are set) → `HOME` → `"."`.
 - `Rubik::Config` (`config.rb:41`): prefers `Platform.home_dir` when defined; standalone fallback is `ENV["USERPROFILE"] || ENV["HOME"] || "."` — no `HOMEDRIVE`/`HOMEPATH` leg here.
 - `Plugin::Storage` (`plugin/storage.rb:19-21`) and `Runtime::OverlayStorage` (`runtime/overlay_storage.rb:38-40`): constructor kwarg defaults to `ENV.fetch("HOME", nil)`, then `home_dir || ENV["HOME"] || "."`. Plain `HOME` only — on a Windows system without `HOME` these resolve to `"."` while `Platform.home_dir` would resolve `USERPROFILE`. Callers passing an explicit `home_dir:` bypass `ENV` entirely.
+- `SecretStore::FileBackend#default_path` (`secret_store_file_backend.rb:80-95`): `Rubik::Platform.home_dir` when available, otherwise `ENV["USERPROFILE"] || ENV["HOME"]`; unlike the chains above it raises rather than falling back to `"."`, so an owner-only `~/.rubik/secrets.yml` never lands in the working tree.
 
 `Platform.home_dir` consumers: `config.rb:41`, `ast/cache_store.rb:55` (AST cache), `security/guard.rb` (audit log at `~/.rubik/audit.log`, and home-path equality check). The two storage classes lay out global state under `<home>/.rubik/` — `plugins` (`plugin/storage.rb:30`), `commands` and `tools` (`runtime/overlay_storage.rb:56,64`); project-scoped twins live under `<root_dir>/.rubik/` and do not touch `ENV`. `Dir.home` itself resolves `HOME` on POSIX and `HOME`/`USERPROFILE`/`HOMEDRIVE+HOMEPATH` on Windows (Ruby stdlib), so the explicit rescue chains only fire when those are all unset or invalid.
 
@@ -70,7 +71,7 @@ Read sites by subsystem (all `if ENV["RUBIK_DEBUG"]`):
 
 Set to `"1"` by `test/test_helper.rb:35`. Production semantics are mixed:
 
-- Exact `"1"` comparisons: color forced off and spinner disabled (`ui/capability.rb:70,101`); interactive input/confirmations disabled (`repl/confirmations.rb:47`); `ast.async_warm` and `mcp.async_load` default to `false` when unset (i.e. synchronous warm/boot under tests — `platform.rb:58` via `repl/lifecycle.rb`); file-backed test secret store (`secret_store.rb:470`).
+- Exact `"1"` comparisons: color forced off and spinner disabled (`ui/capability.rb:70,101`); interactive input/confirmations disabled (`repl/confirmations.rb:47`); `ast.async_warm` and `mcp.async_load` default to `false` when unset (i.e. synchronous warm/boot under tests — `platform.rb:58` via `repl/lifecycle.rb`); `SecretStore.select_backend` (`secret_store.rb:131-143`, check at `:137`) short-circuits to a process-unique temp-dir `FileBackend` (`test_file_backend_path`, `:149-158`) so tests never touch the host keyring.
 - Truthiness (`unless ENV["RUBIK_TEST"]`): suppresses a warning when an overlay/custom command is invoked without a dispatch `CommandContext` (`runtime/overlay_storage.rb:227,237`, `tools/builtins/synthesis.rb:120`) — here any value, even `"0"`, has an effect.
 
 ### NO_COLOR / CLICOLOR_FORCE precedence

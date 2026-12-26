@@ -11,8 +11,10 @@ class TestComponentBoundaries < Minitest::Test
 
   # Frozen cross-component require graph under lib/rubik/**/*.rb.
   # Files directly under lib/rubik/ that do not have a matching component directory
-  # are classified as "(core)" and exempt from edge tracking. The top-level
-  # lib/rubik.rb aggregator is excluded by scanning only lib/rubik/**/*.rb.
+  # are classified as "(core)" and exempt from ALLOWED_EDGES cross-component edge
+  # tracking, but are locked to core leaves + `platform` by
+  # test_core_leaves_only_require_core_or_platform. The top-level lib/rubik.rb
+  # aggregator is excluded by scanning only lib/rubik/**/*.rb.
   ALLOWED_EDGES = {
     "adapter" => ["platform", "runtime", "security"],
     "ast" => ["platform"],
@@ -64,6 +66,8 @@ class TestComponentBoundaries < Minitest::Test
   ].freeze
 
   RUNTIME_KERNEL_ALLOWED_CORE = ["coeffects", "errors", "log", "platform", "uris"].freeze
+
+  CORE_LEAF_ALLOWED_COMPONENTS = ["platform"].freeze
 
   def test_component_require_edges_are_allowlisted
     discovered = discover_component_edges
@@ -136,6 +140,33 @@ class TestComponentBoundaries < Minitest::Test
     assert_empty violations,
                  "Runtime kernel files may only require core leaves (#{RUNTIME_KERNEL_ALLOWED_CORE.join(', ')}) " \
                  "or kernel siblings:\n#{violations.join("\n")}"
+  end
+
+  def test_core_leaves_only_require_core_or_platform
+    violations = []
+
+    Dir.children(LIB).select { |entry| File.file?(File.join(LIB, entry)) && entry.end_with?(".rb") }.each do |base|
+      next unless component_for(base) == "(core)"
+
+      file = File.join(LIB, base)
+
+      File.readlines(file).each_with_index do |line, idx|
+        next if line.strip.start_with?("#")
+
+        target_rel = extract_internal_require_rel(file, line)
+        next unless target_rel
+
+        target_comp = component_for(target_rel)
+        next if target_comp == "(core)" || CORE_LEAF_ALLOWED_COMPONENTS.include?(target_comp)
+
+        violations << "#{base}:#{idx + 1}: #{line.strip} (resolves to #{target_rel})"
+      end
+    end
+
+    assert_empty violations,
+                 "Core leaves must remain neutral (docs/explanation/architecture.md:66) and may only " \
+                 "require other core leaves or #{CORE_LEAF_ALLOWED_COMPONENTS.join(', ')}:\n" \
+                 "#{violations.join("\n")}"
   end
 
   def test_no_layout_config_get_callers_in_lib
