@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require_relative "../llm/tool_call_id"
+require_relative "../tool_call_id"
 
 module Rubik
   module Orchestrator
@@ -67,7 +67,7 @@ module Rubik
 
         [:tool_call_id, :call_id, :id].each do |key|
           [key, key.to_s].each do |k|
-            value = Rubik::LLM::ToolCallId.present(call[k])
+            value = Rubik::ToolCallId.present(call[k])
             return value if value
           end
         end

@@ -1,10 +1,10 @@
 # frozen_string_literal: true
 
-require_relative "../config/provider_key"
+require_relative "../provider_key"
 
 module Rubik
   module LLM
-    # Compatibility alias: implementation lives in Rubik::Config::ProviderKey (issue #1187).
-    ProviderKey = Rubik::Config::ProviderKey
+    # Compatibility alias: implementation lives in Rubik::ProviderKey (issue #1202).
+    ProviderKey = Rubik::ProviderKey
   end
 end

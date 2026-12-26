@@ -2,7 +2,7 @@
 
 require "json"
 require_relative "../platform"
-require_relative "../config/provider_key"
+require_relative "../provider_key"
 
 module Rubik
   module UI
@@ -24,7 +24,7 @@ module Rubik
         # invalid counts as missing) — bare downcase/strip raised
         # ArgumentError/Encoding::CompatibilityError on invalid UTF-8
         # and missed NBSP-padded level names.
-        case Rubik::Config::ProviderKey.normalize(val)
+        case Rubik::ProviderKey.normalize(val)
         when "quiet", "0" then LEVEL_QUIET
         when "verbose", "2" then LEVEL_VERBOSE
         when "debug", "trace", "3" then LEVEL_DEBUG
