@@ -16,9 +16,9 @@ Rubik is a modular autonomous coding harness written in pure Ruby (3.4+), built 
 
 ---
 
-## 🧩 2. Glossary of the 34 Core Domains and Responsibility Matrix
+## 🧩 2. Glossary of the 36 Core Domains and Responsibility Matrix
 
-The 29 independent subsystems under Rubik's `lib/rubik/` directory, plus the five top-level modules that have no directory of their own (`coeffects`, `errors`, `event_bus`, `log`, `uris`):
+The 32 directory-backed subsystems in this matrix under Rubik's `lib/rubik/` directory, plus the four top-level core modules that have no directory of their own (`coeffects`, `errors`, `log`, `uris`):
 
 | # | Domain | Module / Class | Responsibility & Role |
 | :--- | :--- | :--- | :--- |
@@ -40,7 +40,7 @@ The 29 independent subsystems under Rubik's `lib/rubik/` directory, plus the fiv
 | 16 | **`log`** | `Rubik::Log` | Central leveled logging core — the single seam for runtime diagnostics, replacing ad-hoc `Kernel#warn` call sites. |
 | 17 | **`lsp`** | `Rubik::LSP` | Language server manager, RFC 8089 URI support, and in-memory live diagnostics. |
 | 18 | **`mcp`** | `Rubik::MCP` | Model Context Protocol client: stdio transport, multi-server manager (`Manager`, parallel startup with overlapping boot fan-out), `BaseTool` proxy admission for discovered tools (`ProxyTool`), and zero-residue process teardown via LIFO. |
-| 19 | **`orchestrator`**| `Rubik::Orchestrator`| Agent loop (`Loop`; the subagent notification queue lives in the `SubagentNoticeInbox` collaborator — validation, race-safe draining, and the run/continue lifecycle), `ShellDeps` (narrowing facade), `StepExecutor`, `BudgetManager`, `StreamManager`, `ActivityLog`, `ToolCallId` (the single home of the tool-call identity stamp), `Subagent::Supervisor` (a process table modeling the PID-1 supervisor ROLE of Linux init; naming contract — machine plane `agent-0`: parent_id/sender and persistent specs, persona plane `maestro`: text visible to the model; renamed from `init-0` on 2026-10-03 — the old name collided with the Unix `init 0` = halt and the PID-1 `init` training priors; `init-0` is now only an accepted input alias; three-way distinction: `Kernel::Init` is the runtime's true PID 1, `Subagent::Supervisor` is the subagent process-table machinery, and `maestro` is the persona driving them), `Subagent::Instance`, `Subagent::StepRunner`, `Subagent::TypeRegistry`, `Subagent::Notices` (the single home of the notification lexicon: user/model channel separation), `Subagent::Budget` (step-budget state machine + grant normalization and the grant-note lexicon — the subagent-loop audience boundary; an owned variant of `BudgetManager`, kept separate under the stateless-over-owner doctrine). Each remaining collaborator also has a single home: `TurnExecutor` (the shared turn spine — response parsing, tool/finish-step execution, `Channel`/`NudgePolicy` policy adapters — serving both `Loop` and `Subagent::StepRunner`), `ToolHistory` (the canonical tool-result history row), `ToolCircuitBreaker` (opt-in consecutive-failure isolation per tool), `ProviderRecovery` (the one home of provider-call recovery policy), `ContinuationManager` (auto-continuation when a response is truncated by `max_output_tokens`), `FinishMessageSelector` (final user-facing message selection), `LspFeedback` (live LSP buffer-diagnostic feedback), `MaestroGate` (the persona-plane gate blocking write/run tools for `maestro`-persona agents), `GoalState`/`GoalWait` (goal-loop lifecycle with implicit wait and the premature-completion guard), `GoalLedger` (the structured goal-loop ΔΣ ledger, 2026-10-10: `Patch`/`Schema`/`Validator` pure patch seam, the stateful `Ledger` with storage revisions and compaction pinning/reinjection, `Verifier`/`VerifySpec` tri-state FS re-verification, `DriftNote`, and `ObservationProjection` — default ON via `goal.ledger.*`), and `AutoApply` (the `buffer.auto_apply` policy owner). |
+| 19 | **`orchestrator`**| `Rubik::Orchestrator`| Agent loop (`Loop`; the subagent notification queue lives in the `SubagentNoticeInbox` collaborator — validation, race-safe draining, and the run/continue lifecycle), `ShellDeps` (narrowing facade), `StepExecutor`, `BudgetManager`, `StreamManager`, `ActivityLog`, `ToolCallId` (the single home of the tool-call identity stamp), `Subagent::Supervisor` (a process table modeling the PID-1 supervisor ROLE of Linux init; naming contract — machine plane `agent-0`: parent_id/sender and persistent specs, persona plane `maestro`: text visible to the model; renamed from `init-0` on 2026-10-03 — the old name collided with the Unix `init 0` = halt and the PID-1 `init` training priors; `init-0` is now only an accepted input alias; three-way distinction: `Kernel::Init` is the runtime's true PID 1, `Subagent::Supervisor` is the subagent process-table machinery, and `maestro` is the persona driving them), `Subagent::Instance`, `Subagent::StepRunner`, and `Subagent::TypeRegistry` (shared subagent vocabulary `Notices`/`Budget` and `GoalLedger` live in `subagent_contract`, row 31). Each remaining collaborator also has a single home: `TurnExecutor` (the shared turn spine — response parsing, tool/finish-step execution, `Channel`/`NudgePolicy` policy adapters — serving both `Loop` and `Subagent::StepRunner`), `ToolHistory` (the canonical tool-result history row), `ToolCircuitBreaker` (opt-in consecutive-failure isolation per tool), `ProviderRecovery` (the one home of provider-call recovery policy), `ContinuationManager` (auto-continuation when a response is truncated by `max_output_tokens`), `FinishMessageSelector` (final user-facing message selection), `LspFeedback` (live LSP buffer-diagnostic feedback), `MaestroGate` (the persona-plane gate blocking write/run tools for `maestro`-persona agents), `GoalState`/`GoalWait` (goal-loop lifecycle with implicit wait and the premature-completion guard), and `AutoApply` (the `buffer.auto_apply` policy owner). |
 | 20 | **`platform`** | `Rubik::Platform` | Cross-platform helpers (`PATHEXT`, `which`, `kill_tree`, `path_under?`). |
 | 21 | **`plugin`** | `Rubik::Plugin` | Drop-in plugin storage (`Storage`), the `Rubik.plugin` DSL, and `$LOAD_PATH` refcounting. |
 | 22 | **`prompt`** | `Rubik::Prompt` | System prompt builders (`ContextBuilder`), `<operational_rules>` (Rules 1-8, High-SNR), dynamic XML tags (`<subagents>`, `<workspace_status>`, `<buffer_status>`), and conversation compaction (`ContextCompactor`/`EmergencyCompactor`). |
@@ -58,6 +58,34 @@ The 29 independent subsystems under Rubik's `lib/rubik/` directory, plus the fiv
 | 34 | **`transcript`** | `Rubik::Transcript` | Shared leaf subagent transcript & result helpers (`Paging`, `TranscriptFormatter`, `TranscriptReader`, `ResultArchive`), consumed by `orchestrator` and `tools`. |
 | 35 | **`ui`** | `Rubik::UI` | TUI layer, live spinner, statusline, diff colorizer, and markdown renderer. |
 | 36 | **`uris`** | `Rubik::Uris` | The single home of the `rubik://` virtual URI grammar and its three schemas (`storage` = FS-DB, `goal`, `subagent`), consumed by the tools `UriResolver` dispatch seam. |
+
+### 2.1 Component Dependency Rules
+
+Cross-component `require` edges under `lib/rubik/` are enforced as an acyclic directed graph (DAG) by [`test/unit/test_component_boundaries.rb`](../../test/unit/test_component_boundaries.rb) (`ALLOWED_EDGES`, `test_component_graph_is_acyclic`, `test_runtime_kernel_only_requires_core`) alongside the lightweight-entrypoint load-footprint guards in [`test/unit/test_lightweight_entrypoints.rb`](../../test/unit/test_lightweight_entrypoints.rb), [`test/unit/test_runtime_kernel.rb`](../../test/unit/test_runtime_kernel.rb), and [`test/unit/test_buffer_isolation.rb`](../../test/unit/test_buffer_isolation.rb).
+
+- **Core leaf** (top-level `lib/rubik/*.rb` with no matching component directory, e.g. `coeffects.rb`, `errors.rb`, `log.rb`, `uris.rb`, `secret_store.rb`, `secret_policy.rb`): exempt from cross-component edge tracking; must remain neutral and never depend upward on higher subsystems.
+- **Component leaf** (directory with minimal or zero upward edges, e.g. `platform`, `text`, `subagent_contract`, `transcript`, `concurrency`): shared contracts or utilities consumed by multiple layers without pulling in `orchestrator`, `tools`, or `repl`.
+- **Composition root & high-level orchestrators** (`repl`, `orchestrator`, `tools`): wire subsystems together; `orchestrator/`, `runtime/`, `tools/`, and `llm/` must never `require` back into `repl/`.
+
+**Where new code belongs:**
+1. *Shared neutral helper with no upward deps* → add to a core leaf or an existing component leaf (`platform`, `text`, etc.).
+2. *Feature-specific leaf library or cross-layer contract* → create a new component leaf directory with its own `ALLOWED_EDGES` row (if it requires other components) and, when embeddable, a lightweight entrypoint in `test_lightweight_entrypoints.rb`.
+3. *UI, shell, or cross-subsystem composition wiring* → inject via coeffects/services (`Rubik::Coeffects` + `REPL::ServiceCatalog`) instead of adding a static `require` edge.
+
+**Updating `ALLOWED_EDGES`:** Adding or removing a cross-component `require` fails `test_component_boundaries.rb` until `ALLOWED_EDGES` is intentionally updated in the same PR (stale entries fail too). Verify with:
+
+```bash
+bundle exec ruby -Ilib -Itest test/unit/test_component_boundaries.rb
+bundle exec ruby -Ilib -Itest test/unit/test_lightweight_entrypoints.rb
+```
+
+See the [testing guide](../development/testing.md) for the full verification matrix.
+
+**Deliberate residual edges:**
+- `orchestrator -> tools`, `orchestrator -> prompt`: the agent loop dispatches built-in/custom tools and assembles system prompts.
+- `repl` fan-out: top-level composition root wiring the interactive shell and command modules.
+- `llm -> config`: provider registry and model-spec resolution.
+- `tools -> ui`: interactive tool output formatting (tracked for future decoupling).
 
 ---
 

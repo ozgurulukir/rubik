@@ -15,11 +15,35 @@ gem "rubik"          # rubik.gemspec içindeki gem adı; sürüm yayımla birlik
 ```
 
 ```ruby
-require "rubik"      # lib/rubik.rb requires the full stack: Config, LLM,
-                     # Tools, Orchestrator, Runtime, Buffer, Security, Sandbox.
+require "rubik"                   # lib/rubik.rb tüm yığını yükler: Config, LLM,
+                                  # Tools, Orchestrator, Runtime, Buffer, Security, Sandbox.
+require "rubik/runtime/kernel"    # Yalnızca Context / ComponentFiber / Manager için minimal giriş noktası
+                                  # (LSP, plugin, storage, security, tools veya orchestrator yok).
+require "rubik/ast"               # Yalnızca AST çıkarımı ve sembol grafı
+                                  # (security, tools, repl, orchestrator, runtime, lsp, plugin, buffer, llm veya prompt yok).
+require "rubik/security"          # Yalnızca Guard, sınıflandırıcı, yol politikası ve AST ayrıştırıcı desteği
+                                  # (storage, buffer, tools, repl, orchestrator, llm, prompt, runtime, lsp, plugin veya ui yok).
+require "rubik/config"            # Yapılandırma yükleme, şema ve varsayılanlar
+                                  # (llm, repl, orchestrator, tools, prompt, storage, runtime, buffer veya ui yok).
+require "rubik/buffer"            # Bellek içi sanal tampon ve snapshot deposu
+                                  # (llm, repl, orchestrator, tools, prompt, storage, runtime, ui, lsp, plugin veya mcp yok).
+require "rubik/storage"           # Kalıcı artifact depolama ve yerleşim
+                                  # (llm, security, runtime, tools, orchestrator veya repl yok).
+require "rubik/prompt"            # İstem (prompt) birleştirme ve şablonlar
+                                  # (orchestrator, tools, repl, ui, runtime, storage, session, security, mcp veya cli yok).
+require "rubik/transcript"        # Konuşma transkripti kalıcılığı ve biçimlendirme
+                                  # (orchestrator, tools, repl, ui, prompt, security, buffer, context, runtime, lsp, plugin veya mcp yok).
+require "rubik/subagent_contract" # Alt-ajan sözleşme şemaları ve doğrulama
+                                  # (orchestrator, tools, repl, ui, prompt, security, storage, buffer, context, runtime, lsp, plugin veya mcp yok).
 ```
 
-Gem kökü yalnızca `Rubik::Error` (temel sınıf), sade `Rubik.current_shell`/
+`require "rubik/security"` bilinçli olarak `ast` ayrıştırıcı yardımcılarını
+yükler (bash/PowerShell komut sınıflandırıcıları için); bu nedenle yükleme ayak
+izi `ast` ayrıştırıcı desteğinin üst kümesidir ancak ajan yığınının geri
+kalanını dışarıda tutar.
+
+Gem kökü `Rubik::Error` (temel sınıf) ve `Rubik::StateError < Rubik::Error`
+(paylaşılan durum-makinesi ihlal hatası), sade `Rubik.current_shell`/
 `Rubik.runtime_manager` erişimcileri ve kullanımdan kaldırılmış bir
 ambient erişimciyi (`Rubik.runtime` — uyarı verir; bunun yerine
 context/`shell` coeffect'ini kullanın, bkz. §4) ortaya çıkarır.

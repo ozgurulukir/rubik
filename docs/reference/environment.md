@@ -7,11 +7,11 @@ library; those indirect lookups are called out where relevant below.
 
 | Variable | Purpose | Read where | Unset behavior |
 | :--- | :--- | :--- | :--- |
-| `HOME` | Home directory for config/plugin/overlay/session storage | `platform.rb:132` (via `Dir.home`), `config.rb:41`, `plugin/storage.rb:19`, `runtime/overlay_storage.rb:38`, `security/secret_store.rb:462`; written by `test/test_helper.rb:33` | Fallback chains apply (see below); final fallback is `"."` |
-| `USERPROFILE` | Windows home fallback | `platform.rb:134`, `config.rb:41`, `platform/path.rb:229` (sandbox root list), `security/secret_store.rb:462` | Skipped in the chain; also omitted from Windows dangerous-roots |
+| `HOME` | Home directory for config/plugin/overlay/session storage | `platform.rb:132` (via `Dir.home`), `config.rb:41`, `plugin/storage.rb:19`, `runtime/overlay_storage.rb:38`, `secret_store.rb:454`; written by `test/test_helper.rb:33` | Fallback chains apply (see below); final fallback is `"."` |
+| `USERPROFILE` | Windows home fallback | `platform.rb:134`, `config.rb:41`, `platform/path.rb:229` (sandbox root list), `secret_store.rb:454` | Skipped in the chain; also omitted from Windows dangerous-roots |
 | `HOMEDRIVE`, `HOMEPATH` | Windows home fallback (drive + path pair) | `platform.rb:134-137` | Skipped unless **both** are set |
 | `ANTHROPIC_API_KEY` | Default credential variable for the built-in Anthropic provider; provider configuration can select another name | `llm/anthropic.rb:55-63` | Provider reports a missing-key error |
-| `RUBIK_SECURITY_ALLOW_PROJECT_SECRETS` | Universal env map for `security.allow_project_secrets`; `"true"` lets SecretPolicy fall back to plaintext in the project config when the secret store fails (default refuses). Operator trust only: the flag is honored from the env or the GLOBAL config — a project config cannot enable it for itself | `config/env_loader.rb` (universal `RUBIK_<SECTION>_<KEY>` matcher), `config/secret_policy.rb` (`project_secrets_override`) | `false` — plaintext secrets stay out of project configs |
+| `RUBIK_SECURITY_ALLOW_PROJECT_SECRETS` | Universal env map for `security.allow_project_secrets`; `"true"` lets SecretPolicy fall back to plaintext in the project config when the secret store fails (default refuses). Operator trust only: the flag is honored from the env or the GLOBAL config — a project config cannot enable it for itself | `config/env_loader.rb` (universal `RUBIK_<SECTION>_<KEY>` matcher), `secret_policy.rb` (`project_secrets_override`) | `false` — plaintext secrets stay out of project configs |
 | `PATH` | Executable search path for command resolution | `platform/path.rb:38` | Treated as empty (`""`) — no executables found via PATH |
 | `PATHEXT` | Windows executable extensions tried during lookup | `platform/path.rb:58` | Hardcoded default `.COM;.EXE;.BAT;.CMD;.VBS;.JS;.WS;.MSC;.PS1` |
 | `TERM` | Terminal capability probe (`dumb` disables color) | `ui/capability.rb:109` | No effect; color decided by TTY probe |
@@ -20,7 +20,7 @@ library; those indirect lookups are called out where relevant below.
 | `NO_COLOR` | Disable all ANSI color (any non-empty value) | `ui/capability.rb:102`; written by `bin/rubik:70` (`--no-color`) | No effect |
 | `CLICOLOR_FORCE` | Force color even without a TTY (only `"1"`) | `ui/capability.rb:94`; written by `bin/rubik:74` (`--color`) | No effect |
 | `RUBIK_DEBUG` | Enable gated `[WARN]` diagnostics and full unmasked LLM error bodies (truthy check) | `platform.rb:46`, `repl/lifecycle.rb:383` (helpers) + direct reads in `ast/extractor.rb:78`, `ast/treesitter_extractor.rb:124`, `config/store.rb:42`, `llm/client.rb:171`, `runtime/overlay_storage.rb:83,480,611`, `session/recorder.rb:32`, `ui/theme.rb:103` | Silent; intentional `rescue`-and-fallback paths stay invisible and LLM error bodies stay masked/previewed |
-| `RUBIK_TEST` | Test-mode: deterministic, non-interactive behavior | `ui/capability.rb:70,101`, `platform.rb:58` (`async_knob`), `repl/confirmations.rb:47`, `repl/composition.rb:19`, `runtime/overlay_storage.rb:227,237`, `security/secret_store.rb:478` (file backend), `tools/builtins/synthesis.rb:120`; set by `test/test_helper.rb:35` | Normal interactive behavior |
+| `RUBIK_TEST` | Test-mode: deterministic, non-interactive behavior | `ui/capability.rb:70,101`, `platform.rb:58` (`async_knob`), `repl/confirmations.rb:47`, `repl/composition.rb:19`, `runtime/overlay_storage.rb:227,237`, `secret_store.rb:470` (file backend), `tools/builtins/synthesis.rb:120`; set by `test/test_helper.rb:35` | Normal interactive behavior |
 | `RUBIK_TEST_ROOT` | Test-only: workspace root used by `REPL::Composition.build` when `RUBIK_TEST=1` and no explicit root is supplied | `repl/composition.rb:19`; captured/written by `test/test_helper.rb:37,39` | Falls through to `Dir.pwd` |
 | `RUBIK_COVERAGE` | Test-only: enables SimpleCov instrumentation when exactly `"1"`; CI sets it | `test/test_helper.rb:8-9`, `.github/workflows/ci.yml:54` | Coverage instrumentation is off |
 | `RUBIK_COVERAGE_SUITE` | Test-only: names a SimpleCov suite result so CI can merge fast, slow, and integration coverage | `test/test_helper.rb:19`, `.github/workflows/ci.yml:128,133,138` | Uses `rubik-suite` |
@@ -70,7 +70,7 @@ Read sites by subsystem (all `if ENV["RUBIK_DEBUG"]`):
 
 Set to `"1"` by `test/test_helper.rb:35`. Production semantics are mixed:
 
-- Exact `"1"` comparisons: color forced off and spinner disabled (`ui/capability.rb:70,101`); interactive input/confirmations disabled (`repl/confirmations.rb:47`); `ast.async_warm` and `mcp.async_load` default to `false` when unset (i.e. synchronous warm/boot under tests — `platform.rb:58` via `repl/lifecycle.rb`); file-backed test secret store (`security/secret_store.rb:478`).
+- Exact `"1"` comparisons: color forced off and spinner disabled (`ui/capability.rb:70,101`); interactive input/confirmations disabled (`repl/confirmations.rb:47`); `ast.async_warm` and `mcp.async_load` default to `false` when unset (i.e. synchronous warm/boot under tests — `platform.rb:58` via `repl/lifecycle.rb`); file-backed test secret store (`secret_store.rb:470`).
 - Truthiness (`unless ENV["RUBIK_TEST"]`): suppresses a warning when an overlay/custom command is invoked without a dispatch `CommandContext` (`runtime/overlay_storage.rb:227,237`, `tools/builtins/synthesis.rb:120`) — here any value, even `"0"`, has an effect.
 
 ### NO_COLOR / CLICOLOR_FORCE precedence
