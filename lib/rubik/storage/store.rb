@@ -12,6 +12,7 @@ require_relative "jsonl"
 require_relative "folding"
 require_relative "ranking"
 require_relative "search"
+require_relative "record_repository"
 require_relative "../tool_call_id"
 
 module Rubik
@@ -60,13 +61,10 @@ module Rubik
         @project = Layout.slugify(project)
         @legacy_project = legacy_project.nil? ? nil : Layout.slugify(legacy_project)
         @monitor = Monitor.new
-        # Parse cache (vakanuvis-v2 §4-V8): tip => {mtime:, records:}. mtime
-        # doğrulaması hem yazı sonrası tazeliği hem dış müdahaleyi kapatır.
-        # Dönen dizi PAYLAŞILIR ve FROZEN (arch-deepening 2026-10-08 #10):
-        # dondurma cache dolumunda yapılır — "arayan mutasyon yapmaz" sözü
-        # artık yorum değil, FrozenError (put/list zaten kopya üzerinde
-        # çalışır).
-        @records_cache = {}
+        @records = RecordRepository.new(
+          project_dir: project_dir,
+          legacy_project_dir: legacy_project_dir
+        )
       end
 
       def project_dir
@@ -115,7 +113,7 @@ module Rubik
             # where a retry would mint a duplicate (issue #692).
             preflight_index_lock!
             meta = load_meta(quarantine: true)
-            records = load_records(type)
+            records = @records.load_records(type)
             existing = id && resolve_record(records, id.to_s, meta)
             raise ArgumentError, "entity '#{id}' not found in #{type}" if id && !existing
 
@@ -164,13 +162,13 @@ module Rubik
         return nil unless TYPES.include?(type)
 
         @monitor.synchronize do
-          resolve_record(load_records(type), id.to_s, load_meta)
+          resolve_record(@records.load_records(type), id.to_s, load_meta)
         end
       end
 
       def list(type: nil)
         @monitor.synchronize do
-          resolve_types(type).flat_map { |t| load_records(t) }
+          resolve_types(type).flat_map { |t| @records.load_records(t) }
                              .sort_by { |r| [r["type"].to_s, r["row"].to_i] }
                              .map { |r| summary_of(r) }
         end
@@ -190,8 +188,8 @@ module Rubik
 
         @monitor.synchronize do
           matched = resolve_types(type).flat_map do |t|
-            records = load_records(t)
-            haystacks = haystacks_for(t, records)
+            records = @records.load_records(t)
+            haystacks = @records.haystacks_for(t, records)
             Search.matching_indices(records, haystacks, tokens).map { |i| records[i] }
           end
           matched.sort_by { |r| [r["type"].to_s, r["row"].to_i] }
@@ -218,11 +216,11 @@ module Rubik
 
         @monitor.synchronize do
           corpus = resolve_types(type).filter_map do |t|
-            records = load_records(t)
+            records = @records.load_records(t)
             next if records.empty?
 
-            haystacks = haystacks_for(t, records)
-            folded_fields = folded_fields_for(t, records)
+            haystacks = @records.haystacks_for(t, records)
+            folded_fields = @records.folded_fields_for(t, records)
             { records: records, haystacks: haystacks, folded_fields: folded_fields,
               has: tokens.map { |token| haystacks.map { |h| h.include?(token) } } }
           end
@@ -239,7 +237,7 @@ module Rubik
         @monitor.synchronize do
           with_project_lock do
             meta = load_meta(quarantine: true)
-            target = TYPES.lazy.map { |t| resolve_record(load_records(t), id.to_s, meta) }
+            target = TYPES.lazy.map { |t| resolve_record(@records.load_records(t), id.to_s, meta) }
                           .find(&:itself)
             raise ArgumentError, "entity '#{id}' not found in any type" unless target
 
@@ -265,7 +263,7 @@ module Rubik
           with_project_lock do
             preflight_index_lock!
             meta = load_meta(quarantine: true)
-            records = load_records(type)
+            records = @records.load_records(type)
             target = resolve_record(records, id.to_s, meta)
             return nil unless target
 
@@ -289,14 +287,14 @@ module Rubik
           meta = load_meta
           summary = {
             "project" => @project, "path" => project_dir,
-            "entity_counts" => effective_counts,
+            "entity_counts" => @records.effective_counts,
             "created_at" => meta["created_at"], "updated_at" => meta["updated_at"],
             "refs" => meta.fetch("refs", {}).dup
           }
           if legacy_project_dir
             summary["legacy_project"] = @legacy_project
             summary["legacy_path"] = legacy_project_dir
-            summary["legacy_fallback_types"] = legacy_fallback_types
+            summary["legacy_fallback_types"] = @records.legacy_fallback_types
           end
           summary
         end
@@ -310,11 +308,11 @@ module Rubik
           types = TYPES.each_with_object({}) do |type, acc|
             canonical_path = Layout.entities_path(project_dir, type)
             canonical_exists = File.exist?(canonical_path)
-            canonical_rows = canonical_exists ? parse_records_file(canonical_path).first : []
+            canonical_rows = canonical_exists ? @records.parse_records_file(canonical_path).first : []
 
             legacy_path = legacy_dir ? Layout.entities_path(legacy_dir, type) : nil
             legacy_exists = legacy_path && File.exist?(legacy_path)
-            legacy_rows = legacy_exists ? parse_records_file(legacy_path).first : []
+            legacy_rows = legacy_exists ? @records.parse_records_file(legacy_path).first : []
 
             overlap = canonical_rows.map { |r| r["id"] } & legacy_rows.map { |r| r["id"] }
             source = if canonical_exists
@@ -571,82 +569,10 @@ module Rubik
       # nil => tüm tipler; String => tek tip; Array => çoklu tip (vakanuvis-v2
       # §4-V8: recall artık memory+wiki ikilisini TEK aramada ister — 7 tipin
       # tamamını parse etmekten kurtulur).
-      # Arama samanlığı (title+body+tags, Folding.fold — TR I-sınıfı dahil
-      # tek katlama kuralı, folding.rb): parse cache girdisinde tembel
-      # memoize edilir — sorgu başına 1 MB'lık dizgi kurulumu tekrarlamaz.
-      # Kayıt kümesi paylaşımlı olduğundan samanlıklar da dondurulmuş
-      # paylaşılır (include?/scan/bytesize mutasyon yapmaz). Samanlık
-      # kurulumu Search'te (issue #473) — burada yalnız sorgu başına
-      # memoize disiplini.
-      def haystacks_for(type, records)
-        entry = @records_cache[type]
-        return records.map { |r| Search.haystack_of(r) } unless entry
-
-        entry[:haystacks] ||= records.map { |r| Search.haystack_of(r) }.freeze
-      end
-
-      # PERF: Memoize folded title and tags per record in @records_cache
-      # to avoid re-folding and array joining on every search_ranked query.
-      def folded_fields_for(type, records)
-        entry = @records_cache[type]
-        return records.map { |r| Search.folded_fields_of(r) } unless entry
-
-        entry[:folded_fields] ||= records.map { |r| Search.folded_fields_of(r).freeze }.freeze
-      end
-
       def resolve_types(type)
         return TYPES.dup if type.nil?
 
         Array(type).map { |t| t.to_s.downcase }.select { |t| TYPES.include?(t) }
-      end
-
-      def load_records(type)
-        path = readable_records_path(type)
-        return [] unless path && File.exist?(path)
-
-        mtime = File.mtime(path)
-        cached = @records_cache[type]
-        return cached[:records] if cached && cached[:mtime] == mtime && cached[:path] == path
-
-        # Depo dosyaları her zaman UTF-8 yazılır (safe_json_generate + "wb");
-        # okuma da işlem dış kodlamasına değil UTF-8'a kilitlenir —
-        # UTF-8 olmayan Windows yerelinde (TR: cp1254/cp857) yanlış etiketli
-        # dizgiler ASCII olmayan recall sorgularında CompatibilityError
-        # üretiyordu. Scrub bozuk baytı U+FFFD'ye düşürür, satırı düşürmez.
-        # Bozuk/Hash-olmayan satır atlanır ve SAYILIR (review: sessiz
-        # kısmi-okuma gözlemlenebilir olsun); Hash olmayan JSON değeri
-        # (elle düzenleme: "42", ["x"]) tüm tipi zehirlemesin.
-        records, skipped = parse_records_file(path)
-        Rubik::Log.warn(:storage, "#{path}: skipped #{skipped.size} malformed row(s)") if skipped.any?
-        # Paylaşılan cache girdisi dondurulur: dizi + her kayıt hash'i +
-        # kayıtların iç koleksiyonları (tags/links — shallow freeze yeterli
-        # değildi, en çok uzatılan alanlar sessiz bozulabilirdi).
-        # Haystack'ler ilk memoize'da donar (haystacks_for). Paylaşım
-        # korunur; kazara mutasyon fail-loud olur.
-        records.freeze
-        records.each do |record|
-          record.each_value { |v| v.freeze if v.is_a?(Array) || v.is_a?(Hash) }
-          record.freeze
-        end
-        @records_cache[type] = { mtime: mtime, path: path, records: records, corrupt: skipped.freeze }
-        records
-      rescue Errno::ENOENT
-        []
-      end
-
-      def parse_records_file(path)
-        records = []
-        skipped = []
-        Jsonl.each_row(path) do |row, raw|
-          if row
-            records << row
-          else
-            # Keep the raw line: write_records quarantines it before the
-            # parsed set is rewritten, so a torn row is never silently lost.
-            skipped << raw
-          end
-        end
-        [records, skipped]
       end
 
       def reconcile_canonical_meta!(meta, written_type:)
@@ -668,72 +594,17 @@ module Rubik
           path = Layout.entities_path(project_dir, type)
           next unless File.exist?(path)
 
-          acc[type] = count_records_at(type, path)
+          acc[type] = @records.count_records_at(type, path)
         end
         meta["counts"] = counts
       end
 
-      def count_records_at(type, path)
-        cached = @records_cache[type]
-        mtime = File.mtime(path)
-        return cached[:records].size if cached && cached[:path] == path && cached[:mtime] == mtime
-
-        parse_records_file(path).first.size
-      rescue Errno::ENOENT
-        0
-      end
-
-      def effective_counts
-        TYPES.each_with_object({}) do |t, acc|
-          path = readable_records_path(t)
-          next unless path && File.exist?(path)
-
-          acc[t] = load_records(t).size
-        end
-      end
-
-      def legacy_fallback_types
-        legacy = legacy_project_dir
-        return [] unless legacy
-
-        TYPES.select do |t|
-          !File.exist?(Layout.entities_path(project_dir, t)) &&
-            File.exist?(Layout.entities_path(legacy, t))
-        end
-      end
-
-      # Canonical <type>.jsonl wins; otherwise the legacy file is read (issue
-      # #715). Reads never migrate — the first write lands canonical.
       def readable_records_path(type)
-        canonical = Layout.entities_path(project_dir, type)
-        return canonical if File.exist?(canonical)
-
-        legacy = legacy_project_dir
-        return nil unless legacy
-
-        legacy_records = Layout.entities_path(legacy, type)
-        return nil unless File.exist?(legacy_records)
-
-        Rubik::Log.warn_once([:store_records, legacy_records], :storage,
-                             "reading legacy #{type} records #{legacy_records} (canonical #{canonical} missing)")
-        legacy_records
+        @records.readable_records_path(type)
       end
 
       def write_records(type, records)
-        entry = @records_cache.delete(type) # mtime da yenilenir; çifte güvence
-        quarantine_rows(type, entry[:corrupt]) if entry && entry[:corrupt] && !entry[:corrupt].empty?
-        body = records.map { |r| Rubik::Platform.safe_json_generate(r) }.join("\n")
-        body += "\n" unless body.empty?
-        Rubik::Platform.atomic_write(Layout.entities_path(project_dir, type), body)
-      end
-
-      # Malformed rows live on disk until a rewrite; move them aside first so
-      # the parsed-set overwrite is not their only remaining copy (issue #692).
-      # A failed quarantine aborts the rewrite: overwriting unbacked-up rows
-      # would destroy evidence and data.
-      def quarantine_rows(type, lines)
-        path = "#{Layout.entities_path(project_dir, type)}.corrupt"
-        File.open(path, "a", encoding: "UTF-8") { |f| lines.each { |line| f.puts(line) } }
+        @records.write_records(type, records)
       end
 
       # Cross-process serialisation of the whole read-modify-write (issue #692):

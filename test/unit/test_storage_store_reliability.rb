@@ -152,10 +152,11 @@ class TestStorageStoreReliability < Minitest::Test
     @store.put(type: "note", title: "note-0")
     @store.put(type: "goal", title: "goal-0")
     @store.put(type: "memory", title: "memory-0")
-    @store.instance_variable_set(:@records_cache, {})
+    records = @store.instance_variable_get(:@records)
+    records.clear_cache
 
     parse_counts = Hash.new(0)
-    @store.define_singleton_method(:parse_records_file) do |path|
+    records.define_singleton_method(:parse_records_file) do |path|
       parse_counts[File.basename(path)] += 1
       super(path)
     end
