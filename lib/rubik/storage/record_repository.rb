@@ -159,6 +159,33 @@ module Rubik
             File.exist?(Layout.entities_path(@legacy_project_dir, t))
         end
       end
+
+      def doctor_types
+        @types.each_with_object({}) do |type, acc|
+          canonical_path = Layout.entities_path(@project_dir, type)
+          canonical_exists = File.exist?(canonical_path)
+          canonical_rows = canonical_exists ? parse_records_file(canonical_path).first : []
+
+          legacy_path = @legacy_project_dir ? Layout.entities_path(@legacy_project_dir, type) : nil
+          legacy_exists = legacy_path && File.exist?(legacy_path)
+          legacy_rows = legacy_exists ? parse_records_file(legacy_path).first : []
+
+          overlap = canonical_rows.map { |r| r["id"] } & legacy_rows.map { |r| r["id"] }
+          source = if canonical_exists
+                     :canonical
+                   elsif legacy_exists
+                     :legacy
+                   else
+                     :none
+                   end
+          acc[type] = {
+            "canonical_rows" => canonical_rows.size,
+            "legacy_rows" => legacy_rows.size,
+            "overlapping_ids" => overlap.size,
+            "active_source" => source
+          }
+        end
+      end
     end
   end
 end

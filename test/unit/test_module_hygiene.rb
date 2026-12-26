@@ -402,6 +402,16 @@ class TestModuleHygiene < Minitest::Test
     assert line_count("llm/registry.rb") < 400, "llm/registry.rb must stay a thin lifecycle facade under 400 lines"
   end
 
+  def test_storage_store_module_hygiene
+    # Issues #1221/#1226: RecordRepository, MetaStore, and IndexRepository
+    # extracted from storage/store.rb; keep Store a thin coordinator and
+    # each collaborator bounded.
+    assert line_count("storage/store.rb") < 400, "storage/store.rb must stay a coordinator under 400 lines"
+    assert line_count("storage/record_repository.rb") < 220, "storage/record_repository.rb must stay under 220 lines"
+    assert line_count("storage/meta_store.rb") < 180, "storage/meta_store.rb must stay under 180 lines"
+    assert line_count("storage/index_repository.rb") < 110, "storage/index_repository.rb must stay under 110 lines"
+  end
+
   private
 
   def lib_root

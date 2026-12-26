@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-require "json"
 require "digest"
 require "monitor"
 require "time"
@@ -14,45 +13,26 @@ require_relative "ranking"
 require_relative "search"
 require_relative "record_repository"
 require_relative "meta_store"
+require_relative "index_repository"
 require_relative "../tool_call_id"
 
 module Rubik
   module Storage
-    # Merkezi sanal FS-DB deposu: rubik://storage/<project>/<type>/<id>
-    # adreslenebilir varlıklar (goal/plan/memory/wiki/transcript/review/note).
-    #
-    #   id      => "plan.3.9f86d081884c7d21" — tip + satır (row) + OLUŞTURMA
-    #              anındaki içerik karmasının ilk 16 hexasi. Güncelleme id'yi
-    #              korur (refs/linkler kopmaz), "hash" alanı güncel içeriği
-    #              izler; row asla yeniden kullanılmaz.
-    #   fiziki  => <root>/<project>/store/{meta.json,<type>.jsonl}
-    #   indeks  => <root>/index.json (merkezi; proje sayıları + zaman damgaları)
-    #
-    # Tek kullanıcı CLI ölçeği: süreç içi Monitor ile thread-güvenli; proje
-    # başına flock ile çapraz süreç yazımları da serileştirilir (issue #692).
-    # index.json ayrı bir flock ile korunur ve yazım sonrası en iyi çabadır:
-    # bir indeks hatası zaten tamamlanmış varlık verisini gölgelemez.
-    # Yazmalar Platform.atomic_write ile tmp+rename; kurulum tembeldir —
-    # ilk mutasyona kadar hiçbir dizin oluşturulmaz (standalone/test
-    # kurulumu dosya sistemine dokunmaz).
+    # Central virtual FS-DB store: rubik://storage/<project>/<type>/<id>.
+    # Thread-safe via Monitor, cross-process serialized via project flock
+    # (issue #692), lazy directory creation on first mutation.
     class Store
       TYPES = ["goal", "plan", "memory", "wiki", "transcript", "review", "note"].freeze
-      # Omitted-field sentinel for put: nil/false are legitimate VALUES, so
-      # presence cannot be inferred from falsiness (issue #714).
+      # Omitted-field sentinel for put: nil/false are legitimate VALUES (issue #714).
       UNSET = Object.new.freeze
       ID_PATTERN = /\A([a-z]+)\.(\d+)\.([0-9a-f]{16})\z/
       HASH_PREFIX_MIN = 8
       REF_PATTERN = /\A[a-zA-Z0-9._-]+\z/
-      # resolve_record answers the tip.satır form BEFORE it consults aliases,
-      # so an alias minted in that shape is permanently unreachable — reject
-      # it at the ref write boundary (issue #764).
+      # Reject type.row-shaped aliases at write boundary since resolve_record matches them first (issue #764).
       TYPE_ROW_REF_PATTERN = /\A[a-z]+\.\d+\z/
-      # File::NOFOLLOW is POSIX-only; on Windows the advisory-flock guard
-      # remains and only the symlink refusal is unavailable.
-      LOCK_NOFOLLOW = defined?(File::NOFOLLOW) ? File::NOFOLLOW : 0
+      LOCK_NOFOLLOW = IndexRepository::LOCK_NOFOLLOW
 
-      # `version` rides along so consumers (vakanuvis footprint) can detect a
-      # changed row from a single list pass instead of re-reading every record.
+      # `version` rides along so consumers (vakanuvis footprint) can detect changes from a single list pass.
       Summary = Struct.new(:id, :row, :title, :status, :updated_at, :tags, :version, keyword_init: true)
 
       attr_reader :root, :project, :legacy_project
@@ -71,16 +51,19 @@ module Rubik
           legacy_project_dir: legacy_project_dir,
           record_repository: @records
         )
+        @index = IndexRepository.new(
+          root: @root,
+          project: @project,
+          project_dir: project_dir,
+          snapshot_reader: ->(r) { self.class.index_snapshot(r) }
+        )
       end
 
       def project_dir
         Layout.project_dir(@root, @project)
       end
 
-      # Legacy bare-basename store (issue #715): read-only fallback until
-      # LegacyMigration / `!storage migrate --apply` moves it. nil when absent/same.
-      # The legacy key carries no root identity, so a NEW checkout sharing the
-      # basename can see this data until the legacy dir is migrated/removed.
+      # Legacy bare-basename store (issue #715): read-only fallback until migrated.
       def legacy_project_dir
         return nil if @legacy_project.nil? || @legacy_project == @project
 
@@ -91,33 +74,23 @@ module Rubik
         Rubik::Uris.storage_entity(project: @project, type: type, id: id)
       end
 
-      # Oluşturur veya günceller. id verilirse o kayıt (satır adresli)
-      # güncellenir — version artar, hash yeniden hesaplanır, id sabit kalır.
-      # ref verilirse alias o kaydın id'sine bağlanır.
-      #
-      # Alan semantiği (issue #714): güncellemede verilmeyen alanlar mevcut
-      # kayıttan korunur; replace: true eski tam-değiştirme sözleşmesine
-      # döner (verilmeyen alanlar varsayılana sıfırlanır). create ve
-      # replace: true için title zorunludur.
+      # Create or update an entity. Omitted fields on update-by-id inherit
+      # existing values unless replace: true (issue #714).
       def put(type:, title: UNSET, body: UNSET, tags: UNSET, links: UNSET, status: UNSET, id: nil, ref: nil, replace: false)
         type = type.to_s.downcase
         raise ArgumentError, "unknown entity type '#{type}' (valid: #{TYPES.join(', ')})" unless TYPES.include?(type)
 
-        # Fail fast on a blank supplied title; UNSET is only illegal when the
-        # call cannot resolve an existing record to inherit from.
         if title.equal?(UNSET)
           raise ArgumentError, "title is required" if id.nil? || replace
-        elsif Rubik::ToolCallId.trim_unicode_whitespace(title.to_s).to_s.empty? # Issue #985: invalid counts as blank, not Encoding::CompatibilityError
+        elsif Rubik::ToolCallId.trim_unicode_whitespace(title.to_s).to_s.empty? # Issue #985: invalid counts as blank
           raise ArgumentError, "title is required"
         end
 
         now = Time.now.utc.iso8601
         @monitor.synchronize do
           with_project_lock do
-            # Validate the index lock path before committing a single byte: a
-            # symlinked lock must fail fast, not after the row is on disk
-            # where a retry would mint a duplicate (issue #692).
-            preflight_index_lock!
+            # Validate index lock before committing any bytes (issue #692).
+            @index.preflight_lock!
             meta = load_meta(quarantine: true)
             records = @records.load_records(type)
             existing = id && resolve_record(records, id.to_s, meta)
@@ -136,7 +109,7 @@ module Rubik
                   "version" => existing["version"].to_i + 1, "updated_at" => now
                 )
               else
-                row = allocate_row(meta, records, type)
+                row = @meta.allocate_row(meta, records, type)
                 hash = content_hash(type, effective_title, effective_body, effective_tags, effective_links)
                 { "id" => "#{type}.#{row}.#{hash[0, 16]}", "type" => type, "project" => @project,
                   "row" => row, "hash" => hash, "title" => effective_title.to_s, "body" => effective_body.to_s,
@@ -147,22 +120,19 @@ module Rubik
             records = records.reject { |r| r["row"] == record["row"] } << record
             ensure_project_dirs
             @meta.validate_ref_name!(ref) if ref
-            # Rows commit before meta/refs/counts so a failed write cannot
-            # leave a dangling ref or burned next_row cursor in meta.json.
+            # Rows commit before meta/refs/counts so a failed write cannot leave a dangling ref.
             write_records(type, records.sort_by { |r| r["row"].to_i })
             @meta.set_ref(meta, ref, record["id"]) if ref
             @meta.reconcile_canonical_meta!(meta, written_type: type)
             @meta.reconcile_counts_from_disk!(meta)
             @meta.save_meta(meta)
-            touch_index(meta)
+            @index.touch(meta)
             record.dup
           end
         end
       end
 
-      # Çözüm sırası: tam id ("plan.3.<hash16>") → "plan.3" (tip.satır) →
-      # salt satır ("3") → karma öneki (>= 8 hex) → alias (refs). Bulunamazsa
-      # nil — dürüst not-found arayan katmanda.
+      # Resolution order: full id -> type.row -> bare row -> hash prefix (>= 8 hex) -> alias (refs).
       def get(type:, id:)
         type = type.to_s.downcase
         return nil unless TYPES.include?(type)
@@ -180,15 +150,8 @@ module Rubik
         end
       end
 
+      # Token-AND search across title/body/tags (issue #473); returns [type, row]-sorted records.
       def search(query:, type: nil)
-        # Token-AND: her boşlukla ayrılmış terim, kaydın title/body/tags
-        # alanlarından en az birinde geçmeli. Tüm sorgu tek substring olarak
-        # arandığında "ratelimit-lock regression 11/11" gibi doğal çok
-        # kelimeli sorgular kelimesi kelimesine eşleşmediği için 0 sonuç
-        # dönüyordu (js-tangram olay raporu 2026-10-04, olay #2 — "indeks
-        # bayatlığı" değil, eşleştirme semantiğiydi). Tek terimli sorgular
-        # eski davranışın birebir aynısı. Tokenizasyon ve AND eşiği
-        # Search'te (issue #473) — burada yalnız corpus montajı.
         tokens = Search.tokens(query)
         return [] if tokens.empty?
 
@@ -202,20 +165,7 @@ module Rubik
         end
       end
 
-      # BM25-lite ilgi sıralaması (vakanuvis-v2 §4-V8, Aşama 1): aday üretim
-      # search ile AYNI token-AND eşiğidir; eşleşenler Okapi skoruna göre
-      # sıralanır. Ek maliyet disiplini: df TEK include? geçişinden (AND
-      # filtresinin kendisinden) gelir, uzunluk normalizasyonu bytesize (O(1))
-      # üzerinden, tf yalnız eşleşen kayıtlarda scan edilir. Eşitlik bozma
-      # updated_at desc → [type,row] ⇒ aynı depo ⇒ aynı sıra (replay/pin).
-      # Alan kademeli bonus (issue #99 P3): skora terim başına +1.0 başlık
-      # / +0.5 etiket izi eklenir — BM25 birincil kalmaya devam eder, bonus
-      # yalnız alan-tierini kırar (belgelenmiş sözleşme değişikliği).
-      # `search`'ün [type,row] sözleşmesi bilinçli olarak değişmez —
-      # sıralama politikası yalnız recall sunum katmanının talebidir.
-      # require_all (issue #99 P2): false iken aday eşiği OR'a gevşer
-      # (herhangi bir terimi taşıyan kayıt) — fallback recall içindir;
-      # skorlama iki ducte de aynıdır, default davranış birebir korunur.
+      # BM25-lite ranked search with field bonuses (issue #99 P2/P3); require_all: false relaxes to OR.
       def search_ranked(query:, type: nil, require_all: true)
         tokens = Search.tokens(query)
         return [] if tokens.empty?
@@ -267,7 +217,7 @@ module Rubik
 
         @monitor.synchronize do
           with_project_lock do
-            preflight_index_lock!
+            @index.preflight_lock!
             meta = load_meta(quarantine: true)
             records = @records.load_records(type)
             target = resolve_record(records, id.to_s, meta)
@@ -281,13 +231,12 @@ module Rubik
             write_records(type, remaining)
             @meta.reconcile_counts_from_disk!(meta)
             @meta.save_meta(meta)
-            touch_index(meta)
+            @index.touch(meta)
             target
           end
         end
       end
 
-      # Proje özeti: tip başına sayı + son yazım zamanı.
       def project_summary
         @monitor.synchronize do
           meta = load_meta
@@ -306,61 +255,21 @@ module Rubik
         end
       end
 
-      # Read-only diagnostics for !storage doctor (issue #833): compares
-      # canonical and legacy row counts and overlapping ids per type.
+      # Read-only diagnostics for !storage doctor (issue #833).
       def doctor
         @monitor.synchronize do
-          legacy_dir = legacy_project_dir
-          types = TYPES.each_with_object({}) do |type, acc|
-            canonical_path = Layout.entities_path(project_dir, type)
-            canonical_exists = File.exist?(canonical_path)
-            canonical_rows = canonical_exists ? @records.parse_records_file(canonical_path).first : []
-
-            legacy_path = legacy_dir ? Layout.entities_path(legacy_dir, type) : nil
-            legacy_exists = legacy_path && File.exist?(legacy_path)
-            legacy_rows = legacy_exists ? @records.parse_records_file(legacy_path).first : []
-
-            overlap = canonical_rows.map { |r| r["id"] } & legacy_rows.map { |r| r["id"] }
-            source = if canonical_exists
-                       :canonical
-                     elsif legacy_exists
-                       :legacy
-                     else
-                       :none
-                     end
-            acc[type] = {
-              "canonical_rows" => canonical_rows.size,
-              "legacy_rows" => legacy_rows.size,
-              "overlapping_ids" => overlap.size,
-              "active_source" => source
-            }
-          end
           {
             "project" => @project,
             "path" => project_dir,
             "legacy_project" => @legacy_project,
-            "legacy_path" => legacy_dir,
-            "types" => types
+            "legacy_path" => legacy_project_dir,
+            "types" => @records.doctor_types
           }
         end
       end
 
-      # Merkezi indeks anlık görüntüsü (sınıf metodu — kök altındaki tüm
-      # projeler). Disk okunur; eksikse boş iskelet.
       def self.index_snapshot(root)
-        path = Layout.index_path(File.expand_path(root.to_s))
-        empty = { "version" => 1, "updated_at" => nil, "projects" => {} }
-        return empty unless File.exist?(path)
-
-        raw = JSON.parse(File.read(path, encoding: "UTF-8").scrub)
-        return empty unless raw.is_a?(Hash)
-
-        # A hand-edited index must not turn the next touch into a TypeError
-        # after the entity rows are already committed (issue #692).
-        projects = raw["projects"].is_a?(Hash) ? raw["projects"] : {}
-        raw.merge("projects" => projects)
-      rescue JSON::ParserError, Errno::ENOENT
-        empty
+        IndexRepository.snapshot(root)
       end
 
       def index_snapshot
@@ -375,9 +284,6 @@ module Rubik
                     tags: Array(record["tags"]).dup, version: record["version"].to_i)
       end
 
-      # Resolve the fields a put actually persists. On an update-by-id without
-      # replace, UNSET fields inherit the existing record; otherwise (create or
-      # replace: true) the historical defaults apply (issue #714).
       def effective_fields(existing, replace, title:, body:, tags:, links:, status:)
         if existing && !replace
           [title.equal?(UNSET) ? existing["title"].to_s : title,
@@ -395,18 +301,11 @@ module Rubik
       end
 
       def resolve_record(records, selector, meta)
-        # Issue #985: Unicode trim — an invalid selector counts as missing
-        # (nil -> "" -> not found below) instead of raising on strip.
+        # Issue #985: Unicode trim — invalid selector counts as missing rather than raising.
         selector = Rubik::ToolCallId.trim_unicode_whitespace(selector.to_s).to_s
         return nil if selector.empty?
-
-        # Tam id içerik adreslemesidir: birebir eşleşme (bayat hash → not
-        # found; satır kısa formu ayrı dalda ele alınır).
         return records.find { |r| r["id"] == selector } if selector.match?(ID_PATTERN)
 
-        # tip.satır formları alias'tan ÖNCE denir; kronikçi alias'ları bu
-        # şekle asla düşmez — tek Garantör: Vakanuvis::Vocabulary
-        # (rakam koruması, slug mint'inde).
         if (m = selector.match(/\A([a-z]+)\.(\d+)\z/))
           type = m[1]
           row = m[2].to_i
@@ -418,14 +317,9 @@ module Rubik
         end
         return records.find { |r| r["hash"].to_s.start_with?(selector.downcase) } if selector.match?(/\A[0-9a-f]{#{HASH_PREFIX_MIN},64}\z/i)
 
-        # Son şans: alias — refs üzerinden tek sekme. Eski depolarda
-        # transcript alias'ı ÇİFT önekle basılmıştı ("subagent-subagent-..."):
-        # doğal form ("subagent-1-...") gelirse öneki ekleyip bir kez daha
-        # bakarız — böylece completion-time transcript upsert'i eski satırı
-        # bulur, kopya varlık açılmaz (uris.rb transcript_ref düzeltmesiyle
-        # birlikte; js-tangram olay raporu 2026-10-04, olay #4).
         refs = meta.fetch("refs", {})
         resolved_id = refs[selector]
+        # Legacy stores doubled the transcript prefix ("subagent-subagent-...").
         resolved_id = refs["#{Rubik::Uris::TRANSCRIPT_REF_PREFIX}#{selector}"] if resolved_id.nil? && selector.start_with?(Rubik::Uris::TRANSCRIPT_REF_PREFIX)
         resolved_id ? records.find { |r| r["id"] == resolved_id } : nil
       end
@@ -438,10 +332,7 @@ module Rubik
         Digest::SHA256.hexdigest(Rubik::Platform.safe_json_generate(canonical))
       end
 
-      # Yazım sınırında başarısız-hızlı (issue #100 P1): boolean/sayılar
-      # sessizce "false"/"42" dizgelerine dönüşerek etiketi çöpüne
-      # çeviriyordu — coercion yok, ret var. Mesaj ne geldiğini ve nasıl
-      # düzeltileceğini söyler.
+      # Fail-fast on non-string or invalid-UTF8 tags (issue #100 P1).
       def normalize_tags(tags)
         list = Array(tags)
         list.each do |tag|
@@ -467,23 +358,6 @@ module Rubik
         links.to_h { |k, v| [k.to_s, v.to_s] }.sort.to_h
       end
 
-      # Row allocation reads BOTH the meta cursor and the on-disk rows.
-      # load_meta deliberately degrades to {} on corrupt/missing meta.json;
-      # deriving the next row from meta alone then reused row 1 and evicted
-      # the record already stored there (issue #562). A create is refused if
-      # the computed row is somehow already occupied — eviction is never an
-      # acceptable allocation strategy.
-      def allocate_row(meta, records, type)
-        rows = (meta["next_row"] ||= {})
-        disk_max = records.map { |r| r["row"].to_i }.max || 0
-        row = [rows[type].to_i, disk_max].max + 1
-        raise ArgumentError, "row #{row} already exists in #{type}; refusing to overwrite" if records.any? { |r| r["row"].to_i == row }
-
-        rows[type] = row
-        meta["updated_at"] = Time.now.utc.iso8601
-        row
-      end
-
       def ensure_project_dirs
         FileUtils.mkdir_p(Layout.store_dir(project_dir))
       end
@@ -492,9 +366,6 @@ module Rubik
         @meta.load_meta(quarantine: quarantine)
       end
 
-      # nil => tüm tipler; String => tek tip; Array => çoklu tip (vakanuvis-v2
-      # §4-V8: recall artık memory+wiki ikilisini TEK aramada ister — 7 tipin
-      # tamamını parse etmekten kurtulur).
       def resolve_types(type)
         return TYPES.dup if type.nil?
 
@@ -509,9 +380,7 @@ module Rubik
         @records.write_records(type, records)
       end
 
-      # Cross-process serialisation of the whole read-modify-write (issue #692):
-      # the in-process Monitor alone cannot stop two processes from minting the
-      # same row or overwriting each other's meta/records.
+      # Cross-process serialization of read-modify-write (issue #692).
       def with_project_lock
         ensure_project_dirs
         File.open(Layout.project_lock_path(project_dir), File::RDWR | File::CREAT | LOCK_NOFOLLOW, 0o600) do |lock|
@@ -522,57 +391,6 @@ module Rubik
             lock.flock(File::LOCK_UN)
           end
         end
-      end
-
-      # Fail fast on an unsafe index lock path BEFORE any entity bytes are
-      # committed: a symlinked lock must raise here, not after the row is on
-      # disk where a retry would mint a duplicate (issue #692).
-      def preflight_index_lock!
-        lock_path = "#{Layout.index_path(@root)}.lock"
-        FileUtils.mkdir_p(File.dirname(lock_path))
-        File.open(lock_path, File::RDWR | File::CREAT | LOCK_NOFOLLOW, 0o600, &:close)
-      rescue SystemCallError => e
-        # A symlinked lock is a security condition: fail before committing a
-        # row so a retry cannot mint a duplicate. Any other index failure
-        # (permissions, disk) must not block the entity write — the index is
-        # a secondary view and touch_index already degrades best-effort.
-        raise if e.is_a?(Errno::ELOOP)
-
-        Rubik::Log.warn(:storage,
-                        "index lock preflight failed for '#{@project}' (#{e.class}: #{e.message}); continuing (index is best-effort)")
-      end
-
-      # Merkezi indeksi günceller: bu projenin girdisi canlı meta'dan
-      # yeniden yazılır, diğer projelerin girdileri korunur. @monitor yalnızca
-      # TEK Store örneğini serileştirir; farklı projelerin Store'ları (ve ayrı
-      # süreçler) aynı indeksi hedefleyebilir. Okuma-değiştirme-yazımı indeksten
-      # türetilen sabit bir kilit dosyasında flock ile seri hale getiririz.
-      # İndeks ikincil bir görünümdür: varlık/meta yazımı tamamlandıktan sonra
-      # burada hata olursa çağıranı asla düşürmeyiz (issue #692).
-      def touch_index(meta)
-        path = Layout.index_path(@root)
-        lock_path = "#{path}.lock"
-        FileUtils.mkdir_p(File.dirname(lock_path))
-        # NOFOLLOW+0600: a pre-placed symlink at the derived lock path must not
-        # redirect the flock to an arbitrary file in a shared storage root.
-        File.open(lock_path, File::RDWR | File::CREAT | LOCK_NOFOLLOW, 0o600) do |lock|
-          lock.flock(File::LOCK_EX)
-          begin
-            snapshot = self.class.index_snapshot(@root)
-            snapshot["projects"][@project] = {
-              "path" => project_dir,
-              "entity_counts" => meta.fetch("counts", {}).dup,
-              "created_at" => (snapshot["projects"][@project] || {})["created_at"] || meta["created_at"],
-              "updated_at" => meta["updated_at"]
-            }
-            snapshot["updated_at"] = meta["updated_at"]
-            Rubik::Platform.atomic_write(path, JSON.pretty_generate(snapshot))
-          ensure
-            lock.flock(File::LOCK_UN)
-          end
-        end
-      rescue StandardError => e
-        Rubik::Log.warn(:storage, "index update failed for '#{@project}' (#{e.class}: #{e.message}) — entity data is committed; index retries on the next write")
       end
     end
   end

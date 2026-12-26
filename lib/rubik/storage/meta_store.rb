@@ -124,6 +124,19 @@ module Rubik
         end
         meta["counts"] = counts
       end
+
+      # Reads both the meta cursor and on-disk rows so degraded/corrupt meta
+      # cannot reuse an existing row and evict data (issue #562).
+      def allocate_row(meta, records, type)
+        rows = (meta["next_row"] ||= {})
+        disk_max = records.map { |r| r["row"].to_i }.max || 0
+        row = [rows[type].to_i, disk_max].max + 1
+        raise ArgumentError, "row #{row} already exists in #{type}; refusing to overwrite" if records.any? { |r| r["row"].to_i == row }
+
+        rows[type] = row
+        meta["updated_at"] = Time.now.utc.iso8601
+        row
+      end
     end
   end
 end
