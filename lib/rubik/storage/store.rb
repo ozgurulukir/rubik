@@ -13,6 +13,7 @@ require_relative "folding"
 require_relative "ranking"
 require_relative "search"
 require_relative "record_repository"
+require_relative "meta_store"
 require_relative "../tool_call_id"
 
 module Rubik
@@ -64,6 +65,11 @@ module Rubik
         @records = RecordRepository.new(
           project_dir: project_dir,
           legacy_project_dir: legacy_project_dir
+        )
+        @meta = MetaStore.new(
+          project_dir: project_dir,
+          legacy_project_dir: legacy_project_dir,
+          record_repository: @records
         )
       end
 
@@ -140,14 +146,14 @@ module Rubik
 
             records = records.reject { |r| r["row"] == record["row"] } << record
             ensure_project_dirs
-            validate_ref_name!(ref) if ref
+            @meta.validate_ref_name!(ref) if ref
             # Rows commit before meta/refs/counts so a failed write cannot
             # leave a dangling ref or burned next_row cursor in meta.json.
             write_records(type, records.sort_by { |r| r["row"].to_i })
-            meta_set_ref(meta, ref, record["id"]) if ref
-            reconcile_canonical_meta!(meta, written_type: type)
-            reconcile_counts_from_disk!(meta)
-            save_meta(meta)
+            @meta.set_ref(meta, ref, record["id"]) if ref
+            @meta.reconcile_canonical_meta!(meta, written_type: type)
+            @meta.reconcile_counts_from_disk!(meta)
+            @meta.save_meta(meta)
             touch_index(meta)
             record.dup
           end
@@ -241,9 +247,9 @@ module Rubik
                           .find(&:itself)
             raise ArgumentError, "entity '#{id}' not found in any type" unless target
 
-            meta_set_ref(meta, name, target["id"])
+            @meta.set_ref(meta, name, target["id"])
             ensure_project_dirs
-            save_meta(meta)
+            @meta.save_meta(meta)
             { "ref" => name, "id" => target["id"], "uri" => uri_for(target["type"], target["id"]) }
           end
         end
@@ -270,11 +276,11 @@ module Rubik
             remaining = records.reject { |r| r["row"] == target["row"] }
             meta["refs"] = meta.fetch("refs", {}).reject { |_k, v| v == target["id"] }
             # Meta commits before rows; counts stay behind until rows land.
-            reconcile_canonical_meta!(meta, written_type: type)
-            save_meta(meta)
+            @meta.reconcile_canonical_meta!(meta, written_type: type)
+            @meta.save_meta(meta)
             write_records(type, remaining)
-            reconcile_counts_from_disk!(meta)
-            save_meta(meta)
+            @meta.reconcile_counts_from_disk!(meta)
+            @meta.save_meta(meta)
             touch_index(meta)
             target
           end
@@ -478,92 +484,12 @@ module Rubik
         row
       end
 
-      def validate_ref_name!(name)
-        # One ref-name guard for BOTH alias-creation paths (issue #602):
-        # put(ref:) previously skipped the validation set_ref enforces, so
-        # an alias with separators/unicode could reach meta.json and yield a
-        # permanently unreadable refs route.
-        name = name.to_s
-        raise ArgumentError, "invalid ref name '#{name}'" unless name.match?(REF_PATTERN)
-        # "memory.7" resolves as tip.satır before aliases are tried, so the
-        # alias would be unreachable and Vakanuvis.upsert would mint a
-        # duplicate row — refuse it at the write boundary (issue #764).
-        raise ArgumentError, "ref name '#{name}' shadows the type.row lookup form and would never resolve as an alias" if name.match?(TYPE_ROW_REF_PATTERN)
-
-        name
-      end
-
-      def meta_set_ref(meta, name, id)
-        name = validate_ref_name!(name)
-
-        refs = (meta["refs"] ||= {})
-        refs[name] = id
-        meta["updated_at"] = Time.now.utc.iso8601
-      end
-
       def ensure_project_dirs
         FileUtils.mkdir_p(Layout.store_dir(project_dir))
       end
 
       def load_meta(quarantine: false)
-        path = readable_meta_path
-        return {} unless path
-
-        parsed = JSON.parse(File.read(path, encoding: "UTF-8").scrub)
-        return parsed if parsed.is_a?(Hash)
-
-        # Valid JSON that is not an object (hand edit: "[]", "42", null)
-        # wedges every meta consumer exactly like a parse error — allocate_row,
-        # refs, summary and alias resolution all index into it. Degrade the
-        # same way: warn, quarantine on write paths, return {} (issue #764;
-        # the index_snapshot non-Hash hardening precedent).
-        degrade_meta(path, quarantine, "non-object meta.json (#{parsed.class})")
-      rescue JSON::ParserError
-        degrade_meta(path, quarantine, "corrupt meta.json")
-      rescue Errno::ENOENT
-        {}
-      end
-
-      # Degrade to {} on read (pinned), but preserve the unreadable bytes so a
-      # later save cannot silently erase every ref/count (issue #692). Only
-      # write paths quarantine: a read must not mutate the filesystem.
-      def degrade_meta(path, quarantine, detail)
-        suffix = quarantine ? "; original quarantined" : ""
-        Rubik::Log.warn(:storage, "#{path}: #{detail} — refs and counts reset#{suffix}")
-        quarantine_corrupt_meta(path) if quarantine
-        {}
-      end
-
-      # Canonical meta wins; a legacy bare-basename store is only consulted
-      # when the canonical file does not exist (issue #715). A corrupt file is
-      # quarantined at the path actually read, never at the other one.
-      def readable_meta_path
-        canonical = Layout.meta_path(project_dir)
-        return canonical if File.exist?(canonical)
-
-        legacy = legacy_project_dir
-        return nil unless legacy
-
-        legacy_meta = Layout.meta_path(legacy)
-        return nil unless File.exist?(legacy_meta)
-
-        Rubik::Log.warn_once([:store_meta, legacy_meta], :storage,
-                             "reading legacy meta #{legacy_meta} (canonical #{canonical} missing)")
-        legacy_meta
-      end
-
-      def quarantine_corrupt_meta(path)
-        # Keep the first corrupt copy; a repeated corruption must not overwrite
-        # the evidence an operator is about to inspect.
-        File.rename(path, "#{path}.corrupt") unless File.exist?("#{path}.corrupt")
-      rescue SystemCallError => e
-        Rubik::Log.warn(:storage, "could not quarantine corrupt meta #{path} (#{e.class}: #{e.message})")
-      end
-
-      def save_meta(meta)
-        meta["created_at"] ||= Time.now.utc.iso8601
-        Rubik::Platform.atomic_write(Layout.meta_path(project_dir),
-                                     JSON.pretty_generate(meta))
+        @meta.load_meta(quarantine: quarantine)
       end
 
       # nil => tüm tipler; String => tek tip; Array => çoklu tip (vakanuvis-v2
@@ -573,30 +499,6 @@ module Rubik
         return TYPES.dup if type.nil?
 
         Array(type).map { |t| t.to_s.downcase }.select { |t| TYPES.include?(t) }
-      end
-
-      def reconcile_canonical_meta!(meta, written_type:)
-        next_row = {}
-        existing_next_row = meta.fetch("next_row", {})
-        TYPES.each do |t|
-          next unless t == written_type || File.exist?(Layout.entities_path(project_dir, t))
-
-          next_row[t] = existing_next_row[t] if existing_next_row.key?(t)
-        end
-        meta["counts"] = {}
-        meta["next_row"] = next_row
-      end
-
-      # Counts mirror the rows on disk, never a stale counter from meta.
-      def reconcile_counts_from_disk!(meta)
-        counts = TYPES.each_with_object({}) do |type, acc|
-          # Only canonical rows count; a legacy fallback is a read-only view.
-          path = Layout.entities_path(project_dir, type)
-          next unless File.exist?(path)
-
-          acc[type] = @records.count_records_at(type, path)
-        end
-        meta["counts"] = counts
       end
 
       def readable_records_path(type)
