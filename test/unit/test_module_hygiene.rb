@@ -599,6 +599,15 @@ class TestModuleHygiene < Minitest::Test
            "concurrency/event_loop/lifecycle.rb must stay under 150 lines"
   end
 
+  def test_secret_store_hygiene
+    # Issue #1249: CommandBackend/OS backends and FileBackend extracted into
+    # top-level core-leaf collaborators; keep SecretStore facade and
+    # collaborators bounded without creating a secret_store/ component.
+    assert line_count("secret_store.rb") < 280, "secret_store.rb must stay under 280 lines"
+    assert line_count("secret_store_backends.rb") < 300, "secret_store_backends.rb must stay under 300 lines"
+    assert line_count("secret_store_file_backend.rb") < 140, "secret_store_file_backend.rb must stay under 140 lines"
+  end
+
   private
 
   def lib_root
