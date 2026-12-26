@@ -538,6 +538,16 @@ class TestModuleHygiene < Minitest::Test
     assert line_count("llm/openai_compatible/response_parser.rb") < 180, "llm/openai_compatible/response_parser.rb must stay under 180 lines"
   end
 
+  def test_lsp_transport_hygiene
+    # Issue #1243: ReadFramer, Correlation, and MessageWriter extracted from
+    # lsp/transport.rb; keep Transport a lifecycle/API owner under 350 lines
+    # and each collaborator bounded.
+    assert line_count("lsp/transport.rb") < 350, "lsp/transport.rb must stay under 350 lines"
+    assert line_count("lsp/transport/read_framer.rb") < 180, "lsp/transport/read_framer.rb must stay under 180 lines"
+    assert line_count("lsp/transport/correlation.rb") < 160, "lsp/transport/correlation.rb must stay under 160 lines"
+    assert line_count("lsp/transport/message_writer.rb") < 60, "lsp/transport/message_writer.rb must stay under 60 lines"
+  end
+
   private
 
   def lib_root

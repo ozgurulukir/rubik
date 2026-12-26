@@ -5,6 +5,9 @@ require "json"
 require_relative "../errors"
 require_relative "../platform"
 require_relative "../log"
+require_relative "transport/read_framer"
+require_relative "transport/correlation"
+require_relative "transport/message_writer"
 
 module Rubik
   module LSP
@@ -12,10 +15,10 @@ module Rubik
     # generic plumbing that has nothing to do with the LSP protocol:
     #
     # * process spawn/teardown (Open3 popen3, stderr drain, kill tree),
-    # * the reader thread and its byte-exact Content-Length framing,
-    # * the request/response correlation registry (@responses /
-    #   @pending_requests / @reader_failure) guarded by @mutex + @cv,
-    # * thread-safe framed writes (@write_mutex).
+    # * the reader thread and its byte-exact Content-Length framing (ReadFramer),
+    # * the request/response correlation registry (Correlation) guarded by
+    #   @mutex + @cv,
+    # * thread-safe framed writes (MessageWriter) guarded by @write_mutex.
     #
     # Protocol concerns (the initialize handshake, document sync, diagnostics
     # routing, server-request handling) stay in Client, which delegates the
@@ -33,34 +36,11 @@ module Rubik
         end
       end
 
-      # Deadline for a single framed write. A server that stops draining
-      # stdin must not park the writer forever on @write_mutex — Client#stop
-      # sends shutdown through this mutex, so a stalled write would otherwise
-      # prevent the kill_tree that unblocks the pipe.
-      WRITE_TIMEOUT = 5.0
-
-      # Upper bound on a single framed message the reader accepts (issue #601).
-      # A wedged/corrupt server emitting a garbage oversized Content-Length
-      # would otherwise park the reader thread on a blocking read of that many
-      # bytes. 16 MiB is far above any legitimate LSP payload.
-      MAX_FRAME_SIZE = 16 * 1024 * 1024
-
-      # Deadline for reading a frame BODY after a valid Content-Length header.
-      # Issue #631: a server that sent the header then stalled mid-body used to
-      # park the reader forever on @stdout.read while alive? still reported a
-      # healthy server.
-      BODY_READ_TIMEOUT = 5.0
-
-      # Same idle deadline for the HEADER phase (issue #697). A server that
-      # wrote "Content-Length: 40\r\nContent-Ty" and then stalled used to park
-      # the reader on @stdout.gets forever while alive? stayed true, so the
-      # Manager never restarted it and every request timed out for the whole
-      # session.
-      HEADER_READ_TIMEOUT = 5.0
-
-      # Max bytes pulled from the pipe per readpartial call while draining a
-      # frame body. Bounds allocations without penalizing large frames.
-      BODY_READ_CHUNK = 64 * 1024
+      WRITE_TIMEOUT = MessageWriter::WRITE_TIMEOUT
+      MAX_FRAME_SIZE = ReadFramer::MAX_FRAME_SIZE
+      BODY_READ_TIMEOUT = ReadFramer::BODY_READ_TIMEOUT
+      HEADER_READ_TIMEOUT = ReadFramer::HEADER_READ_TIMEOUT
+      BODY_READ_CHUNK = ReadFramer::BODY_READ_CHUNK
 
       attr_reader :mutex, :cv, :running
 
@@ -84,6 +64,9 @@ module Rubik
         @responses = {}
         @pending_requests = {}
         @reader_failure = nil
+        @read_framer = build_read_framer
+        @correlation = build_correlation
+        @message_writer = build_message_writer
       end
 
       # Spawn the server process for +argv+ (already resolved to an absolute
@@ -153,12 +136,7 @@ module Rubik
       # Clear correlation state before a (re)start. Also rewinds the request
       # id counter, mirroring the pre-extraction start() behavior.
       def reset_correlation
-        @req_id = 0
-        @mutex.synchronize do
-          @responses.clear
-          @pending_requests.clear
-          @reader_failure = nil
-        end
+        @correlation.reset
       end
 
       # Full teardown: retract every resource in LIFO order — stderr drain,
@@ -201,78 +179,11 @@ module Rubik
       end
 
       def send_request(method, params, timeout: 5)
-        req_id = @mutex.synchronize do
-          @req_id += 1
-          @pending_requests[@req_id] = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-          @req_id
-        end
-        msg = {
-          jsonrpc: "2.0",
-          id: req_id,
-          method: method,
-          params: params
-        }
-        unless write_message(msg)
-          @mutex.synchronize do
-            @pending_requests.delete(req_id)
-            @responses.delete(req_id)
-          end
-          raise RequestError.new(:transport_failure, @reader_failure || "LSP request write failed")
-        end
-        wait_for_response(req_id, timeout: timeout)
+        @correlation.send_request(method, params, timeout: timeout)
       end
 
       def wait_for_response(req_id, timeout: 5)
-        start_time = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-        timed_out = false
-        reader_failure = nil
-
-        @mutex.synchronize do
-          loop do
-            if @responses.key?(req_id)
-              response = @responses.delete(req_id)
-              @pending_requests.delete(req_id)
-              if response.key?("error")
-                error = response["error"] || {}
-                raise RequestError.new(:server_error, error["message"] || "LSP server returned an error")
-              end
-              return response["result"] if response.key?("result")
-
-              raise RequestError.new(:invalid_response, "LSP response did not contain a result")
-            end
-
-            if @reader_failure
-              reader_failure = @reader_failure
-              @responses.delete(req_id)
-              @pending_requests.delete(req_id)
-              break
-            end
-
-            remaining = timeout - (Process.clock_gettime(Process::CLOCK_MONOTONIC) - start_time)
-            if remaining <= 0
-              @responses.delete(req_id)
-              @pending_requests.delete(req_id)
-              timed_out = true
-              break
-            end
-
-            @cv.wait(@mutex, remaining)
-          end
-        end
-
-        if timed_out
-          # W9: send $/cancelRequest notification (safely ignored if unsupported)
-          begin
-            send_notification("$/cancelRequest", { id: req_id })
-          rescue StandardError
-            nil
-          end
-          raise RequestError.new(:timeout, "LSP request timed out after #{timeout} seconds")
-        end
-
-        raise RequestError.new(:reader_failure, reader_failure) if reader_failure
-
-        nil
+        @correlation.wait_for_response(req_id, timeout: timeout)
       end
 
       def send_notification(method, params)
@@ -285,27 +196,7 @@ module Rubik
       end
 
       def write_message(msg_hash)
-        json = JSON.dump(msg_hash)
-        header = "Content-Length: #{json.bytesize}\r\n\r\n"
-        bytes = header + json
-        @write_mutex.synchronize do
-          # Deadline-bounded write: the old @stdin.write loop could park here
-          # forever while holding @write_mutex. Client#stop sends shutdown
-          # through this mutex, so a stalled write prevented it from ever
-          # reaching the kill_tree that unblocks the pipe.
-          Rubik::Platform.write_until(@stdin, bytes, timeout: write_timeout)
-          @stdin.flush
-        end
-        true
-      rescue IOError, SystemCallError, NoMethodError => e
-        message = "LSP transport write failed: #{e.class}: #{e.message}"
-        @mutex.synchronize do
-          @reader_failure ||= message
-          @running = false
-          @crashed = true if @wait_thr
-          @cv.broadcast
-        end
-        false
+        @message_writer.write_message(msg_hash)
       end
 
       # Single source for the write deadline; overridable in tests so a
@@ -314,23 +205,8 @@ module Rubik
         WRITE_TIMEOUT
       end
 
-      # Correlate an incoming response with the pending-request registry.
-      # Server-request ids and late responses are discarded here exactly as
-      # before the extraction (issue #206).
       def correlate_response(msg)
-        req_id = msg["id"]
-        @mutex.synchronize do
-          # Discard late response if request is neither pending nor already tracked
-          if @pending_requests.key?(req_id)
-            @responses[req_id] = msg
-            @cv.broadcast
-          end
-          # Prune stale responses if cap reached
-          if @responses.size > 100
-            oldest_keys = @responses.keys.take(@responses.size - 100)
-            oldest_keys.each { |k| @responses.delete(k) }
-          end
-        end
+        @correlation.correlate_response(msg)
       end
 
       # Language servers execute project code (e.g. typescript-language-server
@@ -348,41 +224,7 @@ module Rubik
         @reader_thr = Thread.new do
           while (@running || @reader_alive) && @stdout && !@stdout.closed?
             begin
-              content_length = nil
-              loop do
-                header_line = read_header_line_with_deadline
-                break if header_line.nil?
-
-                stripped = header_line.strip
-                break if stripped.empty?
-
-                next unless stripped.downcase.start_with?("content-length:")
-
-                if content_length
-                  record_reader_failure("LSP server sent duplicate Content-Length header")
-                  break
-                end
-
-                raw_length = stripped.split(":", 2).last.strip
-                unless raw_length.match?(/\A\d+\z/)
-                  record_reader_failure("LSP server sent invalid Content-Length: #{raw_length.inspect} (must be digits only)")
-                  break
-                end
-                content_length = raw_length.to_i
-              end
-
-              break if content_length.nil? || @reader_failure
-
-              # Issue #601: a non-positive or oversized wire-supplied
-              # Content-Length means corrupt framing — fail the reader
-              # instead of parking on an unbounded blocking read.
-              if content_length <= 0 || content_length > MAX_FRAME_SIZE
-                record_reader_failure("LSP server sent invalid Content-Length: #{content_length} " \
-                                      "(must be > 0 and <= #{MAX_FRAME_SIZE})")
-                break
-              end
-
-              body = read_body_with_deadline(content_length)
+              body = @read_framer.read_frame
               break unless body
 
               begin
@@ -411,48 +253,52 @@ module Rubik
 
       private
 
-      # Deadline-bounded header line read. Byte-at-a-time with read_nonblock
-      # (rather than gets) is deliberate: gets blocks forever on a partial
-      # line such as "Content-Ty" with no trailing newline, and a bulk read
-      # would over-consume body bytes belonging to the frame. The deadline
-      # starts with the line's FIRST byte — an idle server between frames is
-      # normal and must not be declared crashed (issue #697).
-      def read_header_line_with_deadline
-        # Scripted IO doubles (StringIO, header-only fakes) cannot take the
-        # select/read_nonblock deadline path; keep their original gets read.
-        return @stdout.gets unless @stdout.respond_to?(:read_nonblock)
+      def build_read_framer
+        ReadFramer.new(
+          stdout: -> { @stdout },
+          on_failure: ->(message) { record_reader_failure(message) },
+          reader_failed: -> { @reader_failure },
+          header_timeout: -> { header_read_timeout },
+          body_timeout: -> { body_read_timeout }
+        )
+      end
 
-        line = String.new(encoding: Encoding::ASCII_8BIT)
-        deadline = nil
-        until line.end_with?("\n")
-          remaining = deadline && (deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC))
-          # IO.select rejects a negative timeout; a missed deadline means the
-          # next poll must be immediate (ready nil -> timeout path below).
-          remaining = 0 if remaining&.negative?
-          begin
-            ready = IO.select([@stdout], nil, nil, remaining) # rubocop:disable Lint/IncompatibleIoSelectWithFiberScheduler
-          rescue TypeError
-            return @stdout.gets
-          end
-          if ready.nil?
-            record_reader_failure("LSP response header read timed out after #{header_read_timeout}s")
-            return nil
-          end
+      def build_correlation
+        Correlation.new(
+          mutex: @mutex,
+          cond_var: @cv,
+          responses: @responses,
+          pending_requests: @pending_requests,
+          next_req_id: -> { @req_id += 1 },
+          reset_req_id: -> { @req_id = 0 },
+          reader_failure: -> { @reader_failure },
+          clear_reader_failure: -> { @reader_failure = nil },
+          write_message: ->(msg) { write_message(msg) },
+          send_notification: ->(method, params) { send_notification(method, params) },
+          error_class: RequestError
+        )
+      end
 
-          begin
-            byte = @stdout.read_nonblock(1, exception: false)
-          rescue IOError
-            return nil
-          end
-          case byte
-          when :wait_readable then next
-          when nil then return nil # EOF
-          else
-            deadline ||= Process.clock_gettime(Process::CLOCK_MONOTONIC) + header_read_timeout
-            line << byte
-          end
+      def build_message_writer
+        MessageWriter.new(
+          stdin: -> { @stdin },
+          write_mutex: @write_mutex,
+          write_timeout: -> { write_timeout },
+          on_write_failure: ->(message) { handle_write_failure(message) }
+        )
+      end
+
+      def handle_write_failure(message)
+        @mutex.synchronize do
+          @reader_failure ||= message
+          @running = false
+          @crashed = true if @wait_thr
+          @cv.broadcast
         end
-        line
+      end
+
+      def read_header_line_with_deadline
+        @read_framer.read_header_line_with_deadline
       end
 
       # Single source for the header deadline; overridable in tests so a
@@ -461,43 +307,8 @@ module Rubik
         HEADER_READ_TIMEOUT
       end
 
-      # Deadline-bounded exact read of a frame body. IO.select bounds the wait
-      # for readability; readpartial is non-blocking once data is ready. On
-      # timeout or EOF after a partial read we record @reader_failure and
-      # return nil, so the caller breaks the loop and the ensure block marks
-      # the reader dead — the circuit breaker can then trip (issue #631).
       def read_body_with_deadline(length)
-        body = String.new(encoding: Encoding::ASCII_8BIT)
-        deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + body_read_timeout
-
-        while body.bytesize < length
-          remaining = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
-          # IO.select is deliberate: the reader runs on its own Thread, not a
-          # Fiber scheduler, so the scheduler-compatibility cop does not apply.
-          if remaining <= 0 || IO.select([@stdout], nil, nil, remaining).nil? # rubocop:disable Lint/IncompatibleIoSelectWithFiberScheduler
-            record_reader_failure("LSP response body read timed out after #{body_read_timeout}s " \
-                                  "(#{body.bytesize}/#{length} bytes)")
-            return nil
-          end
-
-          begin
-            chunk = @stdout.readpartial([length - body.bytesize, BODY_READ_CHUNK].min)
-          rescue EOFError
-            record_reader_failure("LSP server closed connection mid-body (#{body.bytesize}/#{length} bytes)")
-            return nil
-          end
-          if chunk.nil? || chunk.empty?
-            record_reader_failure("LSP server closed connection mid-body (#{body.bytesize}/#{length} bytes)")
-            return nil
-          end
-
-          body << chunk
-          # Treat body_read_timeout as an inactivity deadline so slow,
-          # continuously streaming frames succeed while true stalls time out.
-          deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + body_read_timeout
-        end
-
-        body.bytesize == length ? body : nil
+        @read_framer.read_body_with_deadline(length)
       end
 
       def record_reader_failure(message)
