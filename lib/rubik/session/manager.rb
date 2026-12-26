@@ -6,7 +6,7 @@ require "json"
 require_relative "../log"
 require_relative "replayer"
 require_relative "../llm/message_sanitizer"
-require_relative "../prompt/context_compactor"
+require_relative "../llm/history_window"
 require_relative "../redactor"
 
 module Rubik
@@ -278,9 +278,9 @@ module Rubik
             Rubik::Log.warn(:session, "input ceiling lookup failed during restore (#{e.class}: #{e.message}); using nil budget")
             nil
           end
-          window = Rubik::Prompt::ContextCompactor.trim_history_to_budget(
+          window = Rubik::LLM::HistoryWindow.trim_history_to_budget(
             turns, ceiling: ceiling,
-                   max_entries: Rubik::Prompt::ContextCompactor::DEFAULT_MAX_CONVERSATION_ENTRIES
+                   max_entries: Rubik::LLM::HistoryWindow::DEFAULT_MAX_CONVERSATION_ENTRIES
           )
           window.each { |t| shell.conversation_history << t }
         end

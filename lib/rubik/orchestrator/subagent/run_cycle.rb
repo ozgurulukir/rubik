@@ -83,8 +83,8 @@ module Rubik
 
           if @type_name == "self"
             shell_pref = Rubik::Config.get(@config, "sandbox.shell", "auto")
-            if defined?(Rubik::Sandbox::ShellResolver)
-              env_line = Rubik::Sandbox::ShellResolver.environment_line(shell_pref)
+            if defined?(Rubik::ShellResolver)
+              env_line = Rubik::ShellResolver.environment_line(shell_pref)
               effective = "#{effective}\n\n#{env_line}" if env_line && !env_line.empty?
             end
 

@@ -7,7 +7,7 @@ require_relative "../uri_resolver"
 require_relative "../output"
 require_relative "../diagnostic_reporter"
 require_relative "../../text/fuzzy_matcher"
-require_relative "../../buffer/path_validator"
+require_relative "../../path_validator"
 require_relative "../line_ending_preserver"
 
 module Rubik
@@ -122,7 +122,7 @@ module Rubik
         return ToolOutput.error("Error: `content` parameter is required.") if content.nil?
         return ToolOutput.error("Error: `content` parameter must be a string, got #{content.class}.") unless content.is_a?(String)
         return ToolOutput.error("Error: `content` exceeds the #{MAX_CONTENT_BYTES}-byte limit.") if content.bytesize > MAX_CONTENT_BYTES
-        return ToolOutput.error(BaseTool.invalid_path_error(path)) unless Rubik::Buffer::PathValidator.valid?(path)
+        return ToolOutput.error(BaseTool.invalid_path_error(path)) unless Rubik::PathValidator.valid?(path)
 
         # Containment delegated to Buffer::Manager#sanitize_path (additional roots, --rw grants, symlinks; issue #721).
 
@@ -270,7 +270,7 @@ module Rubik
 
         return ToolOutput.error("Error: `path` parameter is required.") if path.empty?
         return ToolOutput.error(BaseTool.uri_write_error(path)) if Rubik::Uris::VIRTUAL_PATH.match?(path)
-        return ToolOutput.error(BaseTool.invalid_path_error(path)) unless Rubik::Buffer::PathValidator.valid?(path)
+        return ToolOutput.error(BaseTool.invalid_path_error(path)) unless Rubik::PathValidator.valid?(path)
         # Containment is delegated to Buffer::Manager (single write contract).
         return ToolOutput.error("Error: `target_content` parameter is required.") if target.nil?
         return ToolOutput.error("Error: `target_content` cannot be empty.") if target.to_s.empty?

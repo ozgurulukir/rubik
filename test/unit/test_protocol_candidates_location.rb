@@ -40,7 +40,7 @@ class TestProtocolCandidatesLocation < Minitest::Test
     active_files = output.lines.reject { |l| l.include?("#") }
                          .map { |l| l.split(":").first }
                          .uniq
-    assert_equal ["lib/rubik/context/repo_context_reader.rb"], active_files,
+    assert_equal ["lib/rubik/repo_context_reader.rb"], active_files,
                  "PROTOCOL_CANDIDATES should only be actively used in repo_context_reader.rb, found in #{active_files.inspect}"
   end
 end

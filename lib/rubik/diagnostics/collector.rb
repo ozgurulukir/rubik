@@ -2,7 +2,7 @@
 
 require_relative "entry"
 require_relative "parser"
-require_relative "../buffer/path_validator"
+require_relative "../path_validator"
 require_relative "../log"
 
 module Rubik
@@ -281,7 +281,7 @@ module Rubik
         return nil if relative_path?(norm_path) && norm_path.split("/").include?("..")
         return [norm_path, nil] if relative_path?(norm_path)
 
-        matched_root = Rubik::Buffer::PathValidator.containing_root(norm_path, @allowed_roots)
+        matched_root = Rubik::PathValidator.containing_root(norm_path, @allowed_roots)
         return nil unless matched_root
 
         norm_root = matched_root.to_s.tr("\\", "/")

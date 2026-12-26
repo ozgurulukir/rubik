@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../llm/token_estimator"
+require_relative "../llm/history_window"
 require_relative "../text/conversation_rows"
 require_relative "../llm/input_budget"
 require_relative "../text/message_shapes"
@@ -13,7 +14,7 @@ module Rubik
     module ContextCompactor
       # Plan 61 D-12: single source of truth for the live conversation
       # window cap (TurnRecorder and Session::Manager both use it).
-      DEFAULT_MAX_CONVERSATION_ENTRIES = 40
+      DEFAULT_MAX_CONVERSATION_ENTRIES = LLM::HistoryWindow::DEFAULT_MAX_CONVERSATION_ENTRIES
 
       DEFAULT_MAX_TOKENS_RATIO = 0.85
       DEFAULT_SAFETY_MARGIN_TOKENS = LLM::InputBudget::DEFAULT_SAFETY_MARGIN_TOKENS
@@ -389,21 +390,15 @@ module Rubik
       end
 
       # Plan 61 D-12: token-aware rolling window for the long-lived REPL
-      # conversation history. Drops the oldest entries until the estimate
-      # fits the ceiling; max_entries is an absolute cap; the most recent
-      # min_entries messages always survive. The window is guaranteed to
-      # open with a user turn — strict providers (Anthropic) require it.
+      # conversation history. Delegates to LLM::HistoryWindow (shared with
+      # Session::Manager without pulling prompt into session).
       def trim_history_to_budget(history, ceiling:, max_entries: nil, min_entries: 4)
-        return history if history.nil? || history.empty?
-
-        trimmed = history
-        trimmed = trimmed.last(max_entries) if max_entries&.positive? && trimmed.size > max_entries
-
-        limit = ceiling&.positive? ? ceiling : nil
-        trimmed = trimmed.last(trimmed.size - 1) while limit && trimmed.size > min_entries && LLM::TokenEstimator.estimate_history(trimmed) > limit
-
-        trimmed = trimmed.last(trimmed.size - 1) while trimmed.size > 1 && Text::ConversationRows.role_of(trimmed.first) != "user"
-        trimmed
+        LLM::HistoryWindow.trim_history_to_budget(
+          history,
+          ceiling: ceiling,
+          max_entries: max_entries,
+          min_entries: min_entries
+        )
       end
 
       # Plan 61 D-9: role is "user" (not "system") — strict providers reject

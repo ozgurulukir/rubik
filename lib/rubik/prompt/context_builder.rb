@@ -1,14 +1,14 @@
 # frozen_string_literal: true
 
 require_relative "../platform"
-require_relative "../sandbox/shell_resolver"
-require_relative "../context/repo_context_reader"
+require_relative "../shell_resolver"
+require_relative "../repo_context_reader"
 # All doctrine prose (rules, headers, guidance) lives in Prompt::Doctrine;
 # this module is the assembler: structure + service data only.
 require_relative "doctrine"
 require_relative "services"
 require_relative "../text/lsp_severity"
-require_relative "../buffer/path_validator"
+require_relative "../path_validator"
 # Core vocabulary leaf: WorkspaceMode::DEFAULT is shared between the prompt
 # surface (`default_workspace`) and the orchestrator spawn path so they
 # cannot drift apart.
@@ -35,11 +35,11 @@ module Rubik
       MAX_SKILLS_SECTION_CHARS = 12_000
 
       def self.find_protocol_files(root_dir = Dir.pwd)
-        Rubik::Context::RepoContextReader.new(root_dir: root_dir).find_protocol_files
+        Rubik::RepoContextReader.new(root_dir: root_dir).find_protocol_files
       end
 
       def self.build_protocol_xml(root_dir = Dir.pwd, config: nil)
-        Rubik::Context::RepoContextReader.new(root_dir: root_dir, config: config).read_protocol_xml
+        Rubik::RepoContextReader.new(root_dir: root_dir, config: config).read_protocol_xml
       end
 
       def self.build_workspace_xml(context_index = nil, root_dir = Dir.pwd)
@@ -401,7 +401,7 @@ module Rubik
         return true unless norm.start_with?("/") || norm.match?(%r{\A[a-zA-Z]:/})
         return false if roots.nil? || roots.empty?
 
-        Rubik::Buffer::PathValidator.contained_under_roots?(norm, roots)
+        Rubik::PathValidator.contained_under_roots?(norm, roots)
       end
       private_class_method :lsp_diagnostic_path_allowed?
 
@@ -444,7 +444,7 @@ module Rubik
 
         # Machine-readable shell facts (Plan 55 D-6), generated from the same
         # ShellResolver the sandbox driver spawns through.
-        sections << Rubik::Sandbox::ShellResolver.environment_line(svc.config&.fetch("sandbox.shell", "auto") || "auto")
+        sections << Rubik::ShellResolver.environment_line(svc.config&.fetch("sandbox.shell", "auto") || "auto")
 
         protocol_xml = build_protocol_xml(svc.root_dir, config: svc.config)
         sections << protocol_xml unless protocol_xml.empty?
@@ -548,7 +548,7 @@ module Rubik
       end
 
       def self.detect_git_branch(root_dir)
-        Rubik::Context::RepoContextReader.new(root_dir: root_dir).read_git_branch
+        Rubik::RepoContextReader.new(root_dir: root_dir).read_git_branch
       rescue StandardError => e
         Rubik::Log.warn(:context, "detect_git_branch failed: #{e.class}: #{e.message}")
         nil

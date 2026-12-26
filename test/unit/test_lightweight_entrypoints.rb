@@ -34,8 +34,14 @@ class TestLightweightEntrypoints < Minitest::Test
       max_files: 60
     },
     "rubik/prompt" => {
-      forbidden: ["orchestrator", "tools", "repl", "ui", "runtime", "storage", "session", "security", "mcp", "cli"],
-      max_files: 45
+      allowed: ["prompt", "llm", "platform", "text", "core"],
+      forbidden: ["buffer", "context", "sandbox", "orchestrator", "tools", "repl", "ui", "runtime", "storage", "session", "security", "mcp", "cli"],
+      max_files: 40
+    },
+    "rubik/session" => {
+      allowed: ["session", "llm", "platform", "text", "core"],
+      forbidden: ["prompt", "buffer", "context", "sandbox", "orchestrator", "tools", "repl", "ui", "runtime", "storage", "security", "mcp", "cli"],
+      max_files: 30
     },
     "rubik/transcript" => {
       allowed: ["transcript", "storage", "text", "platform", "core"],
@@ -71,6 +77,10 @@ class TestLightweightEntrypoints < Minitest::Test
 
   def test_prompt_entrypoint_load_footprint
     assert_entrypoint_footprint("rubik/prompt")
+  end
+
+  def test_session_entrypoint_load_footprint
+    assert_entrypoint_footprint("rubik/session")
   end
 
   def test_transcript_entrypoint_load_footprint
