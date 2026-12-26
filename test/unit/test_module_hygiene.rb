@@ -468,6 +468,16 @@ class TestModuleHygiene < Minitest::Test
     assert line_count("repl/commands/workspace/config_command.rb") < 250, "repl/commands/workspace/config_command.rb must stay under 250 lines"
   end
 
+  def test_runtime_overlay_storage_hygiene
+    # Issue #1236: OverlayLayout, OverlayIntegrity, and OverlayKinds extracted
+    # from runtime/overlay_storage.rb; keep OverlayStorage a thin facade/eval
+    # owner and each collaborator bounded.
+    assert line_count("runtime/overlay_storage.rb") < 400, "runtime/overlay_storage.rb must stay a coordinator under 400 lines"
+    assert line_count("runtime/overlay_layout.rb") < 90, "runtime/overlay_layout.rb must stay under 90 lines"
+    assert line_count("runtime/overlay_integrity.rb") < 190, "runtime/overlay_integrity.rb must stay under 190 lines"
+    assert line_count("runtime/overlay_kinds.rb") < 200, "runtime/overlay_kinds.rb must stay under 200 lines"
+  end
+
   private
 
   def lib_root
