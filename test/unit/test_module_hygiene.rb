@@ -528,6 +528,16 @@ class TestModuleHygiene < Minitest::Test
     assert line_count("prompt/context_builder/diagnostics_sections.rb") < 190, "prompt/context_builder/diagnostics_sections.rb must stay under 190 lines"
   end
 
+  def test_llm_openai_compatible_hygiene
+    # Issue #1242: EndpointNormalizer, PayloadBuilder, and ResponseParser
+    # extracted from llm/openai_compatible.rb; keep OpenAICompatibleProvider
+    # a public facade/orchestrator and each collaborator bounded.
+    assert line_count("llm/openai_compatible.rb") < 300, "llm/openai_compatible.rb must stay a facade under 300 lines"
+    assert line_count("llm/openai_compatible/endpoint_normalizer.rb") < 190, "llm/openai_compatible/endpoint_normalizer.rb must stay under 190 lines"
+    assert line_count("llm/openai_compatible/payload_builder.rb") < 160, "llm/openai_compatible/payload_builder.rb must stay under 160 lines"
+    assert line_count("llm/openai_compatible/response_parser.rb") < 180, "llm/openai_compatible/response_parser.rb must stay under 180 lines"
+  end
+
   private
 
   def lib_root
