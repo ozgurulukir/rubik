@@ -4,22 +4,18 @@ require_relative "../log"
 require_relative "allowlist"
 require_relative "approval_broker"
 require_relative "approval_flow"
+require_relative "block_responder"
 require_relative "classifier"
 require_relative "errors"
 require_relative "probe_policy"
-require_relative "segment_report"
 
 module Rubik
   module Security
     # The shell-command gate, split out of Guard (#403): verdicts on shell
-    # command strings — classifier orchestration, the safe-probe exemption,
+    # command strings — classifier orchestration, safe-probe exemption,
     # workspace-trust recognition, interactive operator approval, the
-    # un-bypassable catastrophic fallback regex, and the blocked-segment
-    # guidance evidence. Owns the live-reconfigurable probe/root/shell
-    # state; allowlist verdicts delegate to the injected Allowlist,
-    # critical-path writes to the injected PathPolicy, and security-significant
-    # decisions are audit-logged through the injected AuditLog (allow paths
-    # are intentionally unlogged — see SECURITY.md "Known limits").
+    # un-bypassable catastrophic fallback regex, and blocked-segment guidance.
+    # Delegates to Allowlist, PathPolicy, AuditLog, ApprovalFlow, and BlockResponder.
     class CommandGate
       # Pipe-to-interpreter (the curl|bash RCE shape). This pattern lives in
       # the UN-BYPASSABLE fallback gate: verify_command_fallback_regex! runs
@@ -82,14 +78,10 @@ module Rubik
       attr_accessor :shell, :root_dir
       attr_reader :approval_broker
 
-      # Issue #860: single-slot, in-memory recall of the most recently
-      # blocked command capability (normalized), written ONLY by
-      # record_last_blocked_capability! beside the block raise sites so the
-      # store cannot drift from the denial payload. Never persisted, never
-      # surfaced to the agent — the bare `!broker allow` operator shortcut
-      # reads it purely as a typing shortcut through the Guard facade.
-      # Issue #1002: the originating phase and broker_eligible flag ride
-      # alongside so the shortcut can refuse a broker-ineligible denial.
+      # Issue #860/#1002: single-slot, in-memory recall of the most recently
+      # blocked command capability + phase + broker_eligible, written ONLY by
+      # record_last_blocked_capability! beside the block raise sites. Never
+      # persisted or surfaced to the agent; read by `!broker allow` via Guard.
       attr_reader :last_blocked_capability, :last_blocked_phase, :last_blocked_broker_eligible
 
       def clear_last_blocked_capability!
@@ -117,6 +109,12 @@ module Rubik
           audit: @audit,
           root_dir_reader: -> { @root_dir },
           shell_reader: -> { @shell },
+          verify_fallback_regex: ->(cmd_str) { verify_command_fallback_regex!(cmd_str) }
+        )
+        @block_responder = BlockResponder.new(
+          audit: @audit,
+          on_record_blocked: ->(cmd_str, phase:, broker_eligible:) { record_last_blocked_capability!(cmd_str, phase: phase, broker_eligible: broker_eligible) },
+          fallback_regex_match: ->(cmd_str) { self.class.fallback_regex_match?(cmd_str) },
           verify_fallback_regex: ->(cmd_str) { verify_command_fallback_regex!(cmd_str) }
         )
       end
@@ -165,28 +163,16 @@ module Rubik
         ProbePolicy.probe_shape?(cmd_str)
       end
 
-      # allow_unknown: synthesis verification no longer routes through the
-      # shell gate (it has its own deny layers: DANGEROUS_SYNTHESIS_PATTERNS
-      # + AST walk), so no production caller passes true today. The flag
-      # remains a tested seam for future in-gate verifiers of non-shell
-      # source; shell-gate callers must keep the default: an UNKNOWN verdict
-      # means an unvetted binary, and a binary the database cannot classify
-      # is exactly the one that must not run without operator approval.
+      # allow_unknown: tested seam for non-shell verifiers; shell-gate callers
+      # must keep false so unvetted binaries fail closed.
       def verify_command_safety!(cmd, shell: nil, allow_unknown: false)
         cmd_str = cmd.to_s
         begin
           ast = Rubik::Security::Classifier.classify(cmd_str, shell: shell, root: @root_dir)
           @path_policy.check_critical_path_writes!(ast, cmd_str)
-          # Phase pipeline: each phase returns true when it has already
-          # produced an allow verdict (audit + fallback regex included),
-          # false to defer to the next phase, and raises BlockedWriteError
-          # for a block verdict — exactly the pre-split control flow.
           return true if verify_dangerous_classification!(ast, cmd_str)
-
           return true if verify_unknown_classification!(ast, cmd_str, shell: shell, allow_unknown: allow_unknown)
-
           return true if verify_ambiguous_parse!(ast, cmd_str, allow_unknown: allow_unknown)
-
           return true if verify_allow_classification!(ast, cmd_str)
         rescue BlockedWriteError
           raise
@@ -207,104 +193,62 @@ module Rubik
       def verify_command_fallback_regex!(cmd_str)
         return true unless self.class.fallback_regex_match?(cmd_str)
 
-        @audit.log_audit("blocked_command", command: cmd_str, reason: "dangerous_pattern")
-        raise BlockedWriteError.new(
-          "Dangerous command execution blocked: #{display_command(cmd_str)}",
-          kind: :dangerous_pattern,
-          blocked_command: display_command(cmd_str),
-          rule_name: "dangerous_pattern",
-          # Catastrophic: never brokerable, no continuation/prompt valve.
-          capability: ApprovalBroker.normalize_capability(cmd_str),
-          broker_eligible: false,
-          catastrophic: true
-        )
+        @block_responder.block_fallback_regex!(cmd_str)
       end
 
       private
 
-      # Dangerous-classification phase of verify_command_safety!: the
-      # safe-probe exemption is the highest-priority friction fix — the
-      # catastrophic fallback regex runs first, it never loosens. True means
-      # an allow verdict already ran (audit + regex); a block verdict raises.
+      # Dangerous-classification phase: safe-probe exemption runs first (after
+      # catastrophic fallback regex), then allowlist, then exact envelope (#852).
       def verify_dangerous_classification!(ast, cmd_str)
         return false unless ast.classification == :dangerous
 
-        # Strictly single, isolated command without inner commands or chains.
         if isolated_single_command?(ast) && safe_probe?(cmd_str)
           verify_command_fallback_regex!(cmd_str)
           @audit.log_audit("safe_probe", command: cmd_str, reason: "safe_probe_exemption")
           return true
         end
         walk_reason = dangerous_reason(ast.commands)
-        # Expression-level elevation marks no single command dangerous —
-        # the per-command walk bottoms out at its sentinel while the
-        # composed evidence travels on the ExpressionResult itself.
         expression_reason = walk_reason == "dangerous_ast" ? expression_level_reason(ast) : nil
         return true if operator_allowlist_pass?(ast, cmd_str)
-
-        # Issue #852 exception to invariant (b): an EXACT operator envelope
-        # entry naming a script invocation may admit a dangerous-classified
-        # command (auto/allow only; the fallback regex re-runs before the
-        # admission audits). No continuation, no prompt — exactness is the
-        # bound, and catastrophic hits are never admitted.
         return true if @approval_flow.dangerous_envelope_pass?(cmd_str)
 
-        block_dangerous_command!(ast, cmd_str, reason: expression_reason || walk_reason, expression_reason: expression_reason)
+        @block_responder.block_dangerous_command!(ast, cmd_str, reason: expression_reason || walk_reason, expression_reason: expression_reason)
       end
 
-      # Unknown-classification phase of verify_command_safety!: UNKNOWN is
-      # fail-closed, not pass-through — the matcher rates every database-less
-      # binary unknown/high, so letting it fall through to the catastrophic-only
-      # regex would run `socat`/`nmap`/any unlisted tool with zero approval
-      # while the tool copy advertises fail-closed. Allowlist rescue unchanged
-      # (every top-level segment must match). No safe-probe exemption: an
-      # unknown binary's --version still executes an unvetted binary — the
-      # allowlist is the valve.
+      # Unknown-classification phase: fail-closed (no safe-probe exemption).
+      # Allowlist, workspace-trust discovery, or interactive approval may admit;
+      # otherwise distinguish operator-declined vs non-interactive (#805).
       def verify_unknown_classification!(ast, cmd_str, shell:, allow_unknown:)
         return false if ast.classification != :unknown || allow_unknown
 
         return true if operator_allowlist_pass?(ast, cmd_str)
 
-        # Workspace Trust Discovery Recognition Gate:
         if workspace_trust_candidate_allowed?(cmd_str, ast)
           @audit.log_audit("allowed_command", command: cmd_str, reason: "workspace_trust_discovery")
           verify_command_fallback_regex!(cmd_str)
           return true
         end
 
-        # Interactive operator approval gate (Antigravity-style single keypress)
         return true if @approval_flow.operator_interactive_approval?(cmd_str, shell)
 
-        # Issue #805: distinguish "the operator was asked and declined"
-        # (:unknown_command) from "nobody could be asked" — a non-interactive
-        # session (subagent, CI loop) has no approval channel at all, so the
-        # caller gets a dedicated kind instead of dead-end guidance.
         if @approval_flow.interactive_input_available?(shell)
-          block_unknown_command!(cmd_str)
+          @block_responder.block_unknown_command!(cmd_str)
         else
-          block_approval_unavailable!(cmd_str)
+          @block_responder.block_approval_unavailable!(cmd_str)
         end
       end
 
-      # Ambiguous-parse phase of verify_command_safety!: a tree-sitter syntax
-      # error is a classification failure, not a pass — the walk cannot vouch
-      # for the whole expression, so a safe-looking partial verdict must not
-      # fall through to the catastrophic-only regex gate. The allowlist stays
-      # the valve because a real AST exists — every segment is checked
-      # against the operator entries.
+      # Ambiguous-parse phase: tree-sitter syntax errors fail closed unless allowlisted.
       def verify_ambiguous_parse!(ast, cmd_str, allow_unknown:)
         return false if allow_unknown || ast.parse_warnings.to_a.empty?
 
         return true if operator_allowlist_pass?(ast, cmd_str)
 
-        block_ambiguous_parse!(ast, cmd_str)
+        @block_responder.block_ambiguous_parse!(ast, cmd_str)
       end
 
-      # Allow-classification phase of verify_command_safety!: these verdicts
-      # must not skip the un-bypassable fallback regex — every other allow
-      # path runs it (directly or via operator_allowlist_pass?). An
-      # under-rated database entry must not become a silent full bypass of
-      # the final safety layer.
+      # Allow-classification phase: still runs the un-bypassable fallback regex.
       def verify_allow_classification!(ast, cmd_str)
         return false unless [:readonly, :local_effects, :external_effects].include?(ast.classification) && ast.parse_warnings.empty?
 
@@ -312,13 +256,7 @@ module Rubik
         true
       end
 
-      # Classifier-crash phase of verify_command_safety!: unconditional warn +
-      # audit trail — a classifier crash is a security-observable downgrade
-      # nobody should need RUBIK_DEBUG to notice. The shell gate fails closed
-      # — an exception must never mint execution permission; the operator
-      # allowlist is the one sanctioned valve. The allow_unknown seam (no
-      # production caller today) keeps flowing into its own deny layers
-      # (DANGEROUS_SYNTHESIS_PATTERNS + RubyVM walk) after this gate.
+      # Classifier-crash phase: unconditional warn + audit; shell gate fails closed.
       def handle_classifier_failure!(cmd_str, error, allow_unknown:)
         if allow_unknown
           Rubik::Log.warn(:security, "AST classification error on non-shell input, continuing to synthesis deny layers: #{error.class}: #{display_command(error.message)}")
@@ -326,7 +264,8 @@ module Rubik
                                                decision: "synthesis_layers")
         else
           Rubik::Log.warn(:security, "AST classification error, failing closed: #{error.class}: #{display_command(error.message)}")
-          block_on_classifier_failure!(cmd_str, error)
+          allowlisted = allowlisted_fail_closed(cmd_str, cmd_str, raw: true)
+          @block_responder.block_on_classifier_failure!(cmd_str, error, allowlisted: allowlisted)
         end
       end
 
@@ -391,17 +330,6 @@ module Rubik
         nil
       end
 
-      # Report assembly delegates to Security::SegmentReport (#500), fail-soft
-      # to nil: enrichment must never be able to un-block, so a bug in the
-      # report walk downgrades to nil here and the raise in
-      # block_dangerous_command! still fires.
-      def dangerous_segment_report_or_nil(commands)
-        SegmentReport.build(commands)
-      rescue StandardError, SystemStackError => e
-        Rubik::Log.warn(:security, "[Guard] segment report failed: #{e.class}: #{display_command(e.message)}")
-        nil
-      end
-
       # Issue #860: ONE writer for the last-blocked recall store, called
       # immediately beside each block raise site that carries capability:
       # (dangerous, unknown, approval-unavailable) so the store cannot drift
@@ -413,132 +341,6 @@ module Rubik
         @last_blocked_capability = ApprovalBroker.normalize_capability(cmd_str)
         @last_blocked_phase = phase
         @last_blocked_broker_eligible = broker_eligible
-      end
-
-      # Dangerous-classification block path: audit the block, then raise with
-      # the blocked-segment guidance report attached.
-      def block_dangerous_command!(ast, cmd_str, reason:, expression_reason:)
-        report = dangerous_segment_report_or_nil(ast.commands)
-        record_last_blocked_capability!(cmd_str, phase: :dangerous, broker_eligible: false)
-        @audit.log_audit("blocked_command", command: cmd_str, reason: reason,
-                                            dangerous_segments: segment_count(report))
-        # probe_shape? (not safe_probe?): probes only reach this raise when
-        # the exemption is disabled, so safe_probe? would be constantly
-        # false and the variant-(a) probe guidance would be dead code.
-        capability = ApprovalBroker.normalize_capability(cmd_str)
-        example = display_command(capability)
-        # Only name the exact-envelope valve when the capability could pass
-        # its ward criteria — otherwise that suggestion would be a wrong
-        # valve, not a remedy (#1001). A catastrophic fallback-regex hit has
-        # no valve at all: the regex re-runs before envelope admission, so
-        # even a ward-checked entry could never open the gate (#1047). Carry
-        # the verdict from the RAW command: the normalized capability can hide
-        # a newline-anchored pattern, so guidance must not re-derive it (#1059).
-        catastrophic = CommandGate.fallback_regex_match?(cmd_str)
-        envelope_clause = if !catastrophic && ApprovalBroker.dangerous_exact_ward?(capability)
-                            ", or an exact auto_approve envelope entry naming this command: " \
-                              "'!broker allow \"#{example}\"' (auto/allow mode only)"
-                          else
-                            ""
-                          end
-        # A catastrophic hit admits no valve at all, so steer instead of
-        # naming the allowlist entry the veto re-runs after (#1059).
-        admission_clause = if catastrophic
-                             "No operator valve can admit this command: the catastrophic-pattern veto runs after every admission"
-                           else
-                             "Only the operator can admit this, if it is allowlistable: '!allow-cmd add \"#{example}\"' " \
-                               "(a narrow, multi-token prefix — bare interpreter tokens are refused)#{envelope_clause}"
-                           end
-        raise BlockedWriteError.new(
-          "Dangerous command execution blocked: #{display_command(cmd_str)} (reason: #{reason}) " \
-          "This phase is not broker-reachable for envelope continuation: no auto_approve envelope entry can unblock it " \
-          "unless it exactly names this command (with a script path). #{admission_clause}. Report the command " \
-          "in your response and stop retrying; the agent itself cannot run these commands.",
-          kind: :dangerous_command,
-          blocked_command: display_command(cmd_str),
-          rule_name: dangerous_rule_name(ast.commands) || (expression_reason ? "expression_level" : "dangerous_pattern"),
-          probe_like: probe_shape?(cmd_str),
-          segment_report: report,
-          classification_reason: expression_reason,
-          # No continuation/prompt valve exists for this phase (#852's exact
-          # script admission is a separate narrow path, not broker
-          # eligibility); capability carries the exact string an operator
-          # would author (#853b).
-          capability: capability,
-          broker_eligible: false,
-          catastrophic: catastrophic
-        )
-      end
-
-      def block_unknown_command!(cmd_str)
-        record_last_blocked_capability!(cmd_str, phase: :unknown, broker_eligible: true)
-        @audit.log_audit("blocked_command", command: cmd_str, reason: "unknown_command")
-        raise BlockedWriteError.new(
-          "Unknown command execution blocked (fail-closed): #{display_command(cmd_str)}. The binary is not in the " \
-          "command database, so its effects cannot be classified. If it is genuinely safe, the " \
-          "operator can allowlist the exact prefix: !allow-cmd add \"<binary> [args]\"",
-          kind: :unknown_command,
-          blocked_command: display_command(cmd_str),
-          rule_name: "unknown_command",
-          probe_like: probe_shape?(cmd_str),
-          segment_report: nil,
-          capability: ApprovalBroker.normalize_capability(cmd_str),
-          broker_eligible: true,
-          catastrophic: CommandGate.fallback_regex_match?(cmd_str)
-        )
-      end
-
-      # Non-interactive unknown-classification block (issue #805): the verdict
-      # is the same fail-closed UNKNOWN, but the distinguishing fact is that
-      # nobody COULD be asked — the caller (subagent, CI loop) gets kind
-      # :approval_unavailable instead of operator-declined :unknown_command.
-      # Guidance names only operator-side remedies (the agent must surface the
-      # request, never run them) and the audit keeps the block on record.
-      def block_approval_unavailable!(cmd_str)
-        # deny mode with no interactive input returns before the broker's
-        # defense-in-depth regex, so compute the verdict here (#1059).
-        catastrophic = CommandGate.fallback_regex_match?(cmd_str)
-        record_last_blocked_capability!(cmd_str, phase: :approval_unavailable, broker_eligible: true)
-        @audit.log_audit("blocked_command", command: cmd_str, reason: "approval_unavailable")
-        # A catastrophic command admits no valve, so do not name the operator
-        # remedies that could never open the gate (#1059).
-        remedies = if catastrophic
-                     "No operator valve can admit this command: the catastrophic-pattern veto runs after every admission."
-                   else
-                     "Only the operator can unblock it: '!allow-cmd add " \
-                       "\"<binary> [args]\"' allowlists the exact command prefix, '!allow-dir <path> --rw' or " \
-                       "'!workspace add <path> --rw' grant directory access."
-                   end
-        raise BlockedWriteError.new(
-          "Unknown command execution blocked (fail-closed): #{display_command(cmd_str)}. The binary is not in the " \
-          "command database, so its effects cannot be classified, and this session has no interactive approval " \
-          "channel — nobody can be asked in-band. #{remedies} Surface the request to the operator " \
-          "(report the command in your response and stop retrying); the agent itself cannot run these commands.",
-          kind: :approval_unavailable,
-          blocked_command: display_command(cmd_str),
-          rule_name: "approval_unavailable",
-          probe_like: probe_shape?(cmd_str),
-          segment_report: nil,
-          capability: ApprovalBroker.normalize_capability(cmd_str),
-          broker_eligible: true,
-          catastrophic: catastrophic
-        )
-      end
-
-      def block_ambiguous_parse!(ast, cmd_str)
-        @audit.log_audit("blocked_command", command: cmd_str, reason: "parse_ambiguous",
-                                            parse_warnings: ast.parse_warnings.to_a.size)
-        raise BlockedWriteError.new(
-          "Command AST could not be fully parsed (tree-sitter syntax error); execution blocked (fail-closed): #{display_command(cmd_str)}",
-          kind: :parse_ambiguous,
-          blocked_command: display_command(cmd_str),
-          rule_name: "parse_ambiguous",
-          probe_like: probe_shape?(cmd_str),
-          segment_report: nil,
-          capability: ApprovalBroker.normalize_capability(cmd_str),
-          broker_eligible: false,
-          catastrophic: CommandGate.fallback_regex_match?(cmd_str)
-        )
       end
 
       def dangerous_reason(commands)
@@ -556,19 +358,6 @@ module Rubik
         "dangerous_ast"
       end
 
-      # Innermost dangerous segment's rule name — surfaced in blocked-command
-      # guidance so the operator knows exactly which rule matched and what
-      # prefix to allowlist (e.g. rule: bash, rule: rm).
-      def dangerous_rule_name(commands)
-        commands.each do |c|
-          next unless c.classification == :dangerous
-
-          inner = dangerous_rule_name(c.inner_commands) if c.respond_to?(:inner_commands) && c.inner_commands&.any?
-          return inner || (c.respond_to?(:matched_rule) && c.matched_rule)
-        end
-        nil
-      end
-
       # Expression-level elevations (Engine#build_expression_result) are
       # dangerous with no dangerous command to name — the composed evidence
       # rides on the ExpressionResult itself. Presence (non-nil) is the
@@ -578,42 +367,6 @@ module Rubik
 
         reason = ast.classification_reason.to_s.strip
         reason.empty? ? nil : reason
-      end
-
-      def segment_count(report)
-        report ? report[:segments].size : 0
-      end
-
-      # Classifier-crash gate for the shell path: structured block by
-      # default, one sanctioned rescue — an operator allowlist entry
-      # covering the exact single-command prefix (the same explicit
-      # authorization contract as the unknown-command gate). The
-      # catastrophic fallback regex still runs afterwards on the rescue
-      # path; on the block path it gets first refusal so a catastrophic
-      # command keeps its precise :dangerous_pattern reason.
-      def block_on_classifier_failure!(cmd_str, error)
-        allowlisted = allowlisted_fail_closed(cmd_str, cmd_str, raw: true)
-        @audit.log_audit("classifier_error", command: cmd_str, reason: "#{error.class}: #{error.message}",
-                                             decision: allowlisted ? "operator_allowlist" : "blocked")
-
-        if allowlisted
-          @audit.log_audit("allowed_command", command: cmd_str, reason: "operator_allowlist_classifier_error")
-          return
-        end
-
-        verify_command_fallback_regex!(cmd_str)
-        @audit.log_audit("blocked_command", command: cmd_str, reason: "classifier_error")
-        raise BlockedWriteError.new(
-          "AST evaluation failed, so the command could not be classified; execution blocked (fail-closed): #{display_command(cmd_str)}",
-          kind: :classifier_error,
-          blocked_command: display_command(cmd_str),
-          rule_name: "classifier_error",
-          probe_like: probe_shape?(cmd_str),
-          segment_report: nil,
-          capability: ApprovalBroker.normalize_capability(cmd_str),
-          broker_eligible: false,
-          catastrophic: CommandGate.fallback_regex_match?(cmd_str)
-        )
       end
     end
   end

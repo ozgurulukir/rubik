@@ -420,6 +420,16 @@ class TestModuleHygiene < Minitest::Test
     assert line_count("lsp/document_sync.rb") < 350, "lsp/document_sync.rb must stay under 350 lines"
   end
 
+  def test_security_command_gate_hygiene
+    # Issues #1229/#1230/#1231: ProbePolicy, ApprovalFlow, and BlockResponder
+    # extracted from security/command_gate.rb; keep CommandGate a thin
+    # coordinator and each collaborator bounded.
+    assert line_count("security/command_gate.rb") < 400, "security/command_gate.rb must stay a coordinator under 400 lines"
+    assert line_count("security/probe_policy.rb") < 100, "security/probe_policy.rb must stay under 100 lines"
+    assert line_count("security/approval_flow.rb") < 220, "security/approval_flow.rb must stay under 220 lines"
+    assert line_count("security/block_responder.rb") < 300, "security/block_responder.rb must stay under 300 lines"
+  end
+
   private
 
   def lib_root
