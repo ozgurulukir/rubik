@@ -3,7 +3,7 @@
 require "json"
 require "tempfile"
 require_relative "../llm/session_header"
-require_relative "../orchestrator/provider_resolver"
+require_relative "../llm/provider_resolver"
 
 module Rubik
   module Repair
@@ -45,7 +45,7 @@ module Rubik
             # auxiliary traffic on the SAME conversation for the gateway.
             header_opts = Rubik::LLM::SessionHeader.apply!(
               {},
-              provider_key: Rubik::Orchestrator::ProviderResolver.new(provider: @provider, config: @config).registry_key,
+              provider_key: Rubik::LLM::ProviderResolver.new(provider: @provider, config: @config).registry_key,
               config: @config,
               session_key: @session_key
             )

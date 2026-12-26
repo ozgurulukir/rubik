@@ -8,7 +8,7 @@ require_relative "shell_deps"
 require_relative "step_executor"
 require_relative "budget_manager"
 require_relative "stream_manager"
-require_relative "provider_resolver"
+require_relative "../llm/provider_resolver"
 require_relative "provider_recovery"
 require_relative "../llm/session_header"
 require_relative "continuation_manager"
@@ -74,7 +74,7 @@ module Rubik
         @goal_wait = GoalWait.new(@shell_deps)
         @resume_window = ResumeWindow.new(@shell_deps)
         @turn_executor = TurnExecutor.new(channel: TurnExecutor::UserChannel.new(self))
-        @provider_resolver = ProviderResolver.new(provider: @provider, config: @config)
+        @provider_resolver = Rubik::LLM::ProviderResolver.new(provider: @provider, config: @config)
         @last_prompt_fingerprint = nil
         @plan_only = false
       end

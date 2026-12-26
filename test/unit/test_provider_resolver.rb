@@ -82,13 +82,18 @@ module Rubik
         assert_equal 42, build(named("internlm"), boom).llm_config("stream_timeout", 42)
       end
 
+      def test_orchestrator_compatibility_alias_points_to_llm_provider_resolver
+        require "rubik/orchestrator/provider_resolver"
+        assert_same Rubik::LLM::ProviderResolver, Rubik::Orchestrator::ProviderResolver
+      end
+
       private
 
       def build(provider, config = nil, klass: nil)
         # klass, anonim provider'ın class-name fallback'ini test içi dublo
         # sınıfına bağlamak için singleton_class ile taklit edilir.
         provider.define_singleton_method(:class) { klass } if klass
-        ProviderResolver.new(provider: provider, config: config)
+        Rubik::LLM::ProviderResolver.new(provider: provider, config: config)
       end
 
       def named(name)

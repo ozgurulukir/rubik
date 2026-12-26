@@ -8,7 +8,7 @@ require_relative "../../redactor"
 require_relative "../../text/truncator"
 require_relative "../../uris"
 require_relative "../provider_recovery"
-require_relative "../provider_resolver"
+require_relative "../../llm/provider_resolver"
 require_relative "../../llm/session_header"
 require_relative "../../config_reader"
 require_relative "../auto_apply"
@@ -117,7 +117,7 @@ module Rubik
           effective_opts[:max_tokens] ||= @max_output_tokens if @max_output_tokens&.positive?
           # The root loop's resolution seam: provider-scoped llm.* retry knobs plus
           # the session header (identity: the shell coeffect — same conversation).
-          resolver = Rubik::Orchestrator::ProviderResolver.new(provider: @provider, config: @config)
+          resolver = Rubik::LLM::ProviderResolver.new(provider: @provider, config: @config)
           resolver.apply_retry_defaults(effective_opts)
           resolver.apply_session_header!(effective_opts, Rubik::LLM::SessionHeader.session_key_from_context(@context))
           effective_opts[:prompt_caching] = false if Rubik::Config.get(@config, "llm.prompt_caching", "auto").to_s == "off" # #810: honor `off` here too
