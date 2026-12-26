@@ -397,6 +397,9 @@ class TestModuleHygiene < Minitest::Test
     assert line_count("llm/formatter/openai.rb") < 400, "formatter/openai.rb must stay under 400 lines"
     assert line_count("llm/formatter/anthropic.rb") < 400, "formatter/anthropic.rb must stay under 400 lines"
     assert line_count("llm/formatter/ollama.rb") < 400, "formatter/ollama.rb must stay under 400 lines"
+    # Issue #1220: ProviderFactory extracted from llm/registry.rb; keep
+    # Registry a thin lifecycle facade under 400 lines.
+    assert line_count("llm/registry.rb") < 400, "llm/registry.rb must stay a thin lifecycle facade under 400 lines"
   end
 
   private
