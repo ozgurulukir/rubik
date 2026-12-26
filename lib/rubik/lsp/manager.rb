@@ -1,63 +1,57 @@
 # frozen_string_literal: true
 
+require "forwardable"
 require "monitor"
 require_relative "client"
 require_relative "circuit_breaker"
+require_relative "client_delegation"
 require_relative "client_provisioner"
+require_relative "context_binding"
+require_relative "status_report"
 require_relative "../runtime/server_command"
 require_relative "../config_reader"
-require_relative "../runtime/context"
-require_relative "../runtime/discovery"
 require_relative "../runtime/diagnostic_engine"
 
 module Rubik
   module LSP
     class Manager
-      # LSP server ids. Deliberately diverges from
-      # Context::Scanner::EXTENSION_MAP (which maps to index language
-      # tags); the two tables serve different consumers — keep them
-      # separate.
+      extend Forwardable
+
+      # LSP server ids (deliberately separate from Context::Scanner::EXTENSION_MAP).
       EXTENSION_MAP = {
-        ".go" => "go",
-        ".rs" => "rust",
-        ".zig" => "zig",
-        ".c" => "c",
-        ".h" => "c",
-        ".cpp" => "c",
-        ".hpp" => "c",
-        ".py" => "python",
-        ".rb" => "ruby",
-        ".ts" => "typescript",
-        ".tsx" => "typescript",
-        ".js" => "javascript",
-        ".jsx" => "javascript",
-        ".sh" => "bash",
-        ".bash" => "bash",
-        ".cr" => "crystal",
-        ".gleam" => "gleam",
-        ".vue" => "vue"
+        ".go" => "go", ".rs" => "rust", ".zig" => "zig",
+        ".c" => "c", ".h" => "c", ".cpp" => "c", ".hpp" => "c",
+        ".py" => "python", ".rb" => "ruby",
+        ".ts" => "typescript", ".tsx" => "typescript",
+        ".js" => "javascript", ".jsx" => "javascript",
+        ".sh" => "bash", ".bash" => "bash",
+        ".cr" => "crystal", ".gleam" => "gleam", ".vue" => "vue"
       }.freeze
 
       DOCUMENT_LANGUAGE_ID_MAP = {
-        ".cpp" => "cpp",
-        ".hpp" => "cpp",
-        ".tsx" => "typescriptreact",
-        ".jsx" => "javascriptreact",
-        ".sh" => "shellscript",
-        ".bash" => "shellscript"
+        ".cpp" => "cpp", ".hpp" => "cpp",
+        ".tsx" => "typescriptreact", ".jsx" => "javascriptreact",
+        ".sh" => "shellscript", ".bash" => "shellscript"
       }.freeze
 
-      # Circuit-breaker policy lives in CircuitBreaker (issue #497); the
-      # constants are re-exposed here for API compatibility.
       MAX_CONSECUTIVE_CRASHES = CircuitBreaker::MAX_CONSECUTIVE_CRASHES
       CIRCUIT_COOLDOWN_SECONDS = CircuitBreaker::CIRCUIT_COOLDOWN_SECONDS
       CIRCUIT_STABILITY_SECONDS = CircuitBreaker::CIRCUIT_STABILITY_SECONDS
 
       attr_reader :config, :root_dir, :clients
-      # :nodoc: test observability door — read-only view of the per-language
-      # disposable-registration tracking (issue #450). No production consumer.
-      attr_reader :registered_disposable_langs
       attr_accessor :runtime_manager, :context
+
+      def_delegator :@breaker, :crash_stats
+      def_delegator :@breaker, :open?, :circuit_open?
+      def_delegator :@breaker, :record_crash
+      def_delegator :@breaker, :reset!, :reset_circuit!
+      def_delegator :@context_binding, :registered_disposable_langs
+      def_delegator :@status_report, :summary, :status_summary
+      def_delegators :@delegation,
+                     :sync_buffer_file, :did_save_file, :did_close_file, :sync_buffer_file_if_needed,
+                     :diagnostics_for, :diagnostics_snapshot_for, :wait_for_diagnostics,
+                     :all_diagnostics, :all_diagnostic_snapshots, :refresh_pending_diagnostic_snapshots,
+                     :hover, :definition, :references
 
       def initialize(config:, root_dir: Dir.pwd, runtime_manager: nil, context: nil)
         @config = config
@@ -68,25 +62,26 @@ module Rubik
         @breaker = CircuitBreaker.new(clock: -> { monotonic_now })
         @provisioner = ClientProvisioner.new(config: @config, root_dir: @root_dir)
         @recovery_errors = {}
-        @registered_disposable_langs = {}
-        @client_inverses = {}
-        # Short-hold state lock. It guards the mutable registry hashes below
-        # and is NEVER held across a client handshake/stop, provisioning, or
-        # client diagnostics call (issue #716). Per-language Mutexes serialize
-        # start/stop for a single language; the state lock handles the shared
-        # registry. Lock order is always language lock -> @monitor -> breaker
-        # (leaf, own lock) — never the reverse.
+        # Short-hold state lock: guards mutable registry hashes; NEVER held across
+        # handshake/stop/provisioning/diagnostics/context calls (issue #716).
+        # Lock order: language lock -> @monitor -> breaker (leaf).
         @monitor = Monitor.new
         @language_locks = {}
-        # Bumped whenever a language is stopped or disposed. A start captures
-        # the token before handshaking and refuses to publish if it changed,
-        # so a stop that races a start cannot leave an orphaned server.
         @disposal_generation = Hash.new(0)
-      end
-
-      # Per-language crash history (live hash from the CircuitBreaker).
-      def crash_stats
-        @breaker.crash_stats
+        @context_binding = ContextBinding.new(
+          context_provider: -> { effective_context }, state_lock: @monitor, clients: @clients,
+          disposal_generation: @disposal_generation, stop_client: ->(client) { stop_client_safely(client) }
+        )
+        @delegation = ClientDelegation.new(
+          enabled: -> { enabled? }, client_for: ->(path) { client_for(path) },
+          document_language_id: ->(path) { document_language_id(path) },
+          snapshot_clients: -> { snapshot_clients }, inactive_error: ->(path, client) { inactive_client_error(path, client) },
+          sync_buffer_file: ->(path, content) { sync_buffer_file(path, content) }
+        )
+        @status_report = StatusReport.new(
+          config: @config, root_dir: @root_dir, enabled: -> { enabled? },
+          auto_diagnostics: -> { auto_diagnostics? }, clients_snapshot: -> { @monitor.synchronize { @clients.dup } }
+        )
       end
 
       def enabled?
@@ -105,20 +100,6 @@ module Rubik
       def document_language_id(file_path)
         ext = File.extname(file_path).downcase
         DOCUMENT_LANGUAGE_ID_MAP[ext] || detect_language(file_path) || "plaintext"
-      end
-
-      # Circuit-breaker state machine (extracted to CircuitBreaker, #497);
-      # Manager keeps the public delegating API.
-      def circuit_open?(lang)
-        @breaker.open?(lang)
-      end
-
-      def record_crash(lang)
-        @breaker.record_crash(lang)
-      end
-
-      def reset_circuit!(lang)
-        @breaker.reset!(lang)
       end
 
       def ensure_healthy!(language_or_client)
@@ -156,7 +137,7 @@ module Rubik
 
           return { ok: true, message: "LSP server for '#{lang_str}' is already running (PID: #{client.server_pid})" } if client.running
 
-          start_guard = register_start_disposable(lang_str, client)
+          start_guard = @context_binding.register_start_disposable(lang_str, client)
           begin
             started = start_with_timeout(client)
             return { ok: false, error: "LSP server for '#{lang_str}' was stopped while starting" } unless publish_started_client(lang_str, client, generation)
@@ -164,7 +145,7 @@ module Rubik
             if started
               reset_circuit!(lang_str)
               @monitor.synchronize { @recovery_errors.delete(lang_str) }
-              register_client_guarded(lang_str, client)
+              @context_binding.register_client_guarded(lang_str, client)
               { ok: true, message: "Started LSP server for '#{lang_str}' (#{Rubik::Runtime::ServerCommand.display(client.server_cmd)})" }
             else
               restart_failed(lang_str, client, drop_stored: true)
@@ -173,15 +154,10 @@ module Rubik
                 exit_code: 1,
                 stderr: "Failed to initialize LSP server handshake for '#{lang_str}'"
               )
-              {
-                ok: false,
-                error: "Failed to initialize LSP server for '#{lang_str}'",
-                diagnostic: failure,
-                suggestion: failure.suggestion
-              }
+              { ok: false, error: "Failed to initialize LSP server for '#{lang_str}'", diagnostic: failure, suggestion: failure.suggestion }
             end
           ensure
-            unregister_start_disposable(start_guard)
+            @context_binding.unregister_start_disposable(start_guard)
           end
         end
       end
@@ -211,176 +187,6 @@ module Rubik
       def stop_all
         langs = @monitor.synchronize { @clients.keys }
         langs.each { |lang_str| stop_client(lang_str) }
-      end
-
-      def sync_buffer_file(file_path, content)
-        return false unless enabled?
-
-        with_running_client(file_path, ->(_client) { false }) do |client|
-          # Try did_change, or did_open if not yet opened
-          if client.document_open?(file_path)
-            client.did_change(file_path, content)
-          else
-            client.did_open(file_path, content, document_language_id(file_path))
-          end
-        end
-      end
-
-      def did_save_file(file_path, content = nil)
-        return false unless enabled?
-
-        with_running_client(file_path, ->(_client) { false }) do |client|
-          client.did_save(file_path, content)
-        end
-      end
-
-      def did_close_file(file_path)
-        return false unless enabled?
-
-        with_running_client(file_path, ->(_client) { false }) do |client|
-          client.did_close(file_path)
-        end
-      end
-
-      def sync_buffer_file_if_needed(file_path, buffer_manager)
-        return false unless enabled? && buffer_manager
-
-        if file_path.nil? || file_path.to_s.strip.empty?
-          if buffer_manager.respond_to?(:dirty_files)
-            buffer_manager.dirty_files.each_key do |f|
-              content = buffer_manager.read(f)
-              sync_buffer_file(f, content) if content
-            end
-          end
-          return true
-        end
-
-        path_str = file_path.to_s.strip
-        needs_sync = begin
-          if buffer_manager.respond_to?(:dirty?)
-            buffer_manager.method(:dirty?).arity.zero? ? buffer_manager.dirty? : buffer_manager.dirty?(path_str)
-          else
-            false
-          end
-        rescue ArgumentError
-          buffer_manager.dirty?
-        end
-
-        return unless needs_sync
-
-        content = buffer_manager.read(path_str)
-        sync_buffer_file(path_str, content) if content
-      end
-
-      def diagnostics_for(file_path)
-        with_running_client(file_path, ->(_client) { [] }) do |client|
-          client.diagnostics_for(file_path)
-        end
-      end
-
-      def diagnostics_snapshot_for(file_path)
-        with_running_client(file_path, ->(_client) { Client::UNAVAILABLE_SNAPSHOT }) do |client|
-          client.diagnostics_snapshot_for(file_path)
-        end
-      end
-
-      def wait_for_diagnostics(file_path, timeout: 0.2)
-        with_running_client(file_path, ->(_client) { Client::UNAVAILABLE_SNAPSHOT }) do |client|
-          client.wait_for_diagnostics(file_path, timeout: timeout)
-        end
-      end
-
-      def all_diagnostics
-        result = {}
-        snapshot_clients.each do |client|
-          next unless client.running
-
-          result.merge!(client.all_diagnostics)
-        end
-        result
-      end
-
-      def all_diagnostic_snapshots
-        result = {}
-        snapshot_clients.each do |client|
-          next unless client.running
-
-          result.merge!(client.all_diagnostic_snapshots)
-        end
-        result
-      end
-
-      # Re-issues textDocument/diagnostic pulls for every document still
-      # pending (issue #583). Delegates per client; bounded by the client's
-      # pull timeout so this can never hang the caller.
-      def refresh_pending_diagnostic_snapshots
-        snapshot_clients.each do |client|
-          next unless client.running
-
-          client.refresh_pending_diagnostic_snapshots
-        end
-        nil
-      end
-
-      def hover(file_path, line, character)
-        with_running_client(file_path, ->(client) { { ok: false, error: inactive_client_error(file_path, client) } }) do |client|
-          client.hover(file_path, line, character)
-        end
-      end
-
-      def definition(file_path, line, character)
-        with_running_client(file_path, ->(client) { { ok: false, error: inactive_client_error(file_path, client) } }) do |client|
-          client.definition(file_path, line, character)
-        end
-      end
-
-      def references(file_path, line, character)
-        with_running_client(file_path, ->(client) { { ok: false, error: inactive_client_error(file_path, client) } }) do |client|
-          client.references(file_path, line, character)
-        end
-      end
-
-      def status_summary
-        # Snapshot the registry so a hung handshake for one language cannot
-        # block status rendering for the others (issue #716).
-        snapshot = @monitor.synchronize { @clients.dup }
-        client_statuses = {}
-        Client::SERVERS.each do |lang, def_cmd|
-          cmd = Rubik::Config.get(@config, "lsp.servers.#{lang}", nil) || def_cmd
-          active_c = snapshot[lang]
-          # A malformed configured command is a real error, not a reason to
-          # advertise a probed fallback as "available" (issue #697).
-          config_error = begin
-            Rubik::Runtime::ServerCommand.argv(cmd)
-            nil
-          rescue ArgumentError => e
-            e.message
-          end
-          avail = if config_error
-                    false
-                  elsif active_c
-                    active_c.available?
-                  else
-                    Runtime::Discovery.binary_available?(cmd)
-                  end
-          probed = avail ? cmd : Runtime::Discovery.probe_lsp(lang, root_dir: @root_dir)
-
-          client_statuses[lang] = {
-            server_cmd: Rubik::Runtime::ServerCommand.display(cmd),
-            probed_cmd: probed,
-            available: avail || (!config_error && !probed.nil?),
-            config_error: config_error,
-            running: active_c&.running || false,
-            diagnostics_count: active_c ? active_c.all_diagnostics.values.flatten.size : 0,
-            diagnostics_pending_count: active_c ? active_c.all_diagnostic_snapshots.values.count { |s| s[:state] == :pending } : 0
-          }
-        end
-
-        {
-          enabled: enabled?,
-          auto_diagnostics: auto_diagnostics?,
-          servers: client_statuses
-        }
       end
 
       private
@@ -456,12 +262,8 @@ module Rubik
         end
       end
 
-      # Shared start path for both the fresh-provision and existing-client
-      # branches. On success the client is published and registered under the
-      # short state lock; on failure the crash bookkeeping runs under the state
-      # lock and the teardown (`stop`) happens outside it.
       def apply_start(lang, client, generation, recovering)
-        start_guard = register_start_disposable(lang, client)
+        start_guard = @context_binding.register_start_disposable(lang, client)
         if start_with_timeout(client)
           publish_started_client(lang, client, generation, register: true)
         else
@@ -469,7 +271,7 @@ module Rubik
           publish_client_state(lang, client, generation)
         end
       ensure
-        unregister_start_disposable(start_guard)
+        @context_binding.unregister_start_disposable(start_guard)
       end
 
       # Publish a client that just handshook, then register its coeffect. A
@@ -508,17 +310,9 @@ module Rubik
         published
       end
 
-      def startable?(lang, client)
-        client.available? && auto_start? && !circuit_open?(lang)
-      end
-
-      def auto_start?
-        Rubik::Config.get(@config, "lsp.auto_start", true)
-      end
-
-      def remember_recovery_error(lang, message)
-        @monitor.synchronize { @recovery_errors[lang] = message }
-      end
+      def startable?(lang, client) = client.available? && auto_start? && !circuit_open?(lang)
+      def auto_start? = Rubik::Config.get(@config, "lsp.auto_start", true)
+      def remember_recovery_error(lang, message) = @monitor.synchronize { @recovery_errors[lang] = message }
 
       def recovery_message(lang)
         if circuit_open?(lang)
@@ -546,12 +340,10 @@ module Rubik
         stop_client_safely(client)
       end
 
-      # Success path counterpart of restart_failed. Coeffect calls run outside
-      # the state lock; only the recovery-error bookkeeping is synchronised.
       def start_succeeded(lang, client)
         @breaker.note_healthy_start(lang)
         @monitor.synchronize { @recovery_errors.delete(lang) }
-        register_client_guarded(lang, client)
+        @context_binding.register_client_guarded(lang, client)
       end
 
       def client_dead?(client)
@@ -559,83 +351,10 @@ module Rubik
           (client.respond_to?(:crashed?) && client.crashed?)
       end
 
-      # Caller holds the language lock (start/stop for this language are
-      # serialised). Context calls run outside @monitor so the context's own
-      # disposal monitor can never invert the lock order.
-      def register_client(lang, client)
-        lang_str = lang.to_s.downcase
-        effective_ctx = effective_context
-        return unless effective_ctx
-
-        effective_ctx.provide("lsp:#{lang_str}", client)
-        return if @monitor.synchronize { @registered_disposable_langs[lang_str] == effective_ctx.object_id }
-
-        # Latch-free disposal: a sealed context may run this inverse on the
-        # very thread that already holds this language's lock mid-start, so it
-        # must not take the language lock (Ruby Mutex is not reentrant).
-        inverse = effective_ctx.register_disposable { dispose_client(lang_str) }
-        @monitor.synchronize do
-          @registered_disposable_langs[lang_str] = effective_ctx.object_id
-          @client_inverses[lang_str] = inverse
-        end
-      end
-
-      def unregister_client(lang)
-        lang_str = lang.to_s.downcase
-        inverse = @monitor.synchronize do
-          @registered_disposable_langs.delete(lang_str)
-          @client_inverses.delete(lang_str)
-        end
-        effective_ctx = effective_context
-        return unless effective_ctx
-
-        effective_ctx.unprovide("lsp:#{lang_str}") if effective_ctx.respond_to?(:unprovide)
-        effective_ctx.unregister_disposable(inverse) if inverse && effective_ctx.respond_to?(:unregister_disposable)
-      end
-
-      # Context-disposal teardown. Deliberately does NOT take the language lock
-      # (see the registration site): bumping the generation makes an in-flight
-      # start detect the disposal and stop its own late client.
-      def dispose_client(lang)
-        lang_str = lang.to_s.downcase
-        client = @monitor.synchronize do
-          current = @clients[lang_str]
-          @disposal_generation[lang_str] += 1
-          @clients.delete(lang_str) if current
-          # The whole context is being disposed; do not call back into it.
-          @registered_disposable_langs.delete(lang_str)
-          @client_inverses.delete(lang_str)
-          current
-        end
-        stop_client_safely(client) if client
-      end
-
-      def effective_context
-        @context || @runtime_manager&.context
-      end
-
-      # Covers the window before register_client installs the permanent
-      # context inverse: a disposal during the very first handshake must stop
-      # the child process instead of orphaning it. Removed after start.
-      def register_start_disposable(_lang, client)
-        effective_context&.on_dispose { stop_client_safely(client) }
-      end
-
-      def unregister_start_disposable(inverse)
-        effective_context&.unregister_disposable(inverse) if inverse
-      end
-
-      def register_client_guarded(lang, client)
-        register_client(lang, client)
-      rescue Rubik::Runtime::ContextDisposedError
-        drop_client(lang, client)
-        stop_client_safely(client)
-        raise
-      end
-
-      def drop_client(lang, client)
-        @monitor.synchronize { @clients.delete(lang) if @clients[lang].equal?(client) }
-      end
+      def register_client(lang, client) = @context_binding.register_client(lang, client)
+      def unregister_client(lang) = @context_binding.unregister_client(lang)
+      def dispose_client(lang) = @context_binding.dispose_client(lang)
+      def effective_context = @context || @runtime_manager&.context
 
       # The real Client accepts the handshake deadline as a keyword; older
       # duck-typed clients and test doubles expose a zero-arity start.
@@ -662,33 +381,17 @@ module Rubik
         nil
       end
 
-      def monotonic_now
-        Process.clock_gettime(Process::CLOCK_MONOTONIC)
-      end
+      def monotonic_now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 
       # :nodoc: test observability seam — true only while the calling thread
       # holds the short state lock. Concurrency tests use it to prove teardown
       # runs outside the lock.
-      def state_lock_held?
-        @monitor.mon_owned?
-      end
+      def state_lock_held? = @monitor.mon_owned?
 
       def inactive_client_error(file_path, client)
         lang = client&.language || detect_language(file_path)
         error = @monitor.synchronize { @recovery_errors[lang] }
         error || "LSP not active for '#{file_path}'"
-      end
-
-      # One running-client funnel for the file-scoped delegation methods:
-      # resolves the client and yields it while running; otherwise calls the
-      # fallback lambda with the (possibly nil) client. The fallback owns the
-      # per-method inactive shape (false, [], the unavailable snapshot, the
-      # hover-error hash) so observable outputs stay byte-identical.
-      def with_running_client(file_path, fallback)
-        client = client_for(file_path)
-        return fallback.call(client) unless client&.running
-
-        yield client
       end
     end
   end

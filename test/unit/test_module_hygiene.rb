@@ -420,6 +420,16 @@ class TestModuleHygiene < Minitest::Test
     assert line_count("lsp/document_sync.rb") < 350, "lsp/document_sync.rb must stay under 350 lines"
   end
 
+  def test_lsp_manager_hygiene
+    # Issue #1234: StatusReport, ClientDelegation, and ContextBinding extracted
+    # from lsp/manager.rb; keep Manager a thin registry/lifecycle coordinator
+    # and each collaborator bounded.
+    assert line_count("lsp/manager.rb") < 400, "lsp/manager.rb must stay a coordinator under 400 lines"
+    assert line_count("lsp/status_report.rb") < 100, "lsp/status_report.rb must stay under 100 lines"
+    assert line_count("lsp/client_delegation.rb") < 180, "lsp/client_delegation.rb must stay under 180 lines"
+    assert line_count("lsp/context_binding.rb") < 120, "lsp/context_binding.rb must stay under 120 lines"
+  end
+
   def test_security_command_gate_hygiene
     # Issues #1229/#1230/#1231: ProbePolicy, ApprovalFlow, and BlockResponder
     # extracted from security/command_gate.rb; keep CommandGate a thin
