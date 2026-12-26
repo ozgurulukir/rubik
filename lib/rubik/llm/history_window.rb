@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require_relative "token_estimator"
+require_relative "../text/token_estimator"
 require_relative "../text/conversation_rows"
 
 module Rubik
@@ -25,7 +25,7 @@ module Rubik
         trimmed = trimmed.last(max_entries) if max_entries&.positive? && trimmed.size > max_entries
 
         limit = ceiling&.positive? ? ceiling : nil
-        trimmed = trimmed.last(trimmed.size - 1) while limit && trimmed.size > min_entries && TokenEstimator.estimate_history(trimmed) > limit
+        trimmed = trimmed.last(trimmed.size - 1) while limit && trimmed.size > min_entries && Rubik::Text::TokenEstimator.estimate_history(trimmed) > limit
 
         trimmed = trimmed.last(trimmed.size - 1) while trimmed.size > 1 && Text::ConversationRows.role_of(trimmed.first) != "user"
         trimmed

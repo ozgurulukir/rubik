@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require_relative "../llm/token_estimator"
+require_relative "../text/token_estimator"
 require_relative "../llm/history_window"
 require_relative "../text/conversation_rows"
 require_relative "../llm/input_budget"
@@ -63,7 +63,7 @@ module Rubik
           reserved_tokens: reserved
         )
         threshold = (ceiling * ratio).to_i
-        total_tokens = LLM::TokenEstimator.estimate_history(history)
+        total_tokens = Text::TokenEstimator.estimate_history(history)
         total_tokens > threshold
       end
 
@@ -98,7 +98,7 @@ module Rubik
         threshold = (ceiling * ratio).to_i
 
         # Return duplicate if under threshold and not forced
-        if !force && LLM::TokenEstimator.estimate_history(history) <= threshold
+        if !force && Text::TokenEstimator.estimate_history(history) <= threshold
           return history.map { |m| Text::ConversationRows.row?(m) ? m.dup : m }
         end
 
@@ -109,7 +109,7 @@ module Rubik
         # koşmaz (:72 erken-çıkış kalıbının aynası).
         if absorb
           absorb.apply!(compacted)
-          return compacted if !force && LLM::TokenEstimator.estimate_history(compacted) <= threshold
+          return compacted if !force && Text::TokenEstimator.estimate_history(compacted) <= threshold
         end
 
         # Strategy: prune_tool_results or hybrid (Phase 1: Pruning intermediate tool results)
@@ -122,7 +122,7 @@ module Rubik
             store: store
           )
 
-          return compacted if strategy == "prune_tool_results" || (!force && LLM::TokenEstimator.estimate_history(compacted) <= threshold)
+          return compacted if strategy == "prune_tool_results" || (!force && Text::TokenEstimator.estimate_history(compacted) <= threshold)
         end
 
         # Strategy: sliding_window or hybrid (Phase 2: Collapsing intermediate atomic units)
@@ -324,11 +324,11 @@ module Rubik
         # the candidate before shifting, so it could drop one unit too many.
         # estimate_history is additive, so subtract each dropped unit instead
         # of re-estimating the whole window on every pass (issue #698).
-        total_tokens = LLM::TokenEstimator.estimate_history(history) + LLM::TokenEstimator.estimate_message(summary_message(0))
+        total_tokens = Text::TokenEstimator.estimate_history(history) + Text::TokenEstimator.estimate_message(summary_message(0))
         until remaining.empty?
           dropped = remaining.shift
           dropped_indexes << dropped
-          total_tokens -= LLM::TokenEstimator.estimate_history(units[dropped])
+          total_tokens -= Text::TokenEstimator.estimate_history(units[dropped])
           break if total_tokens <= threshold
         end
 
@@ -337,7 +337,7 @@ module Rubik
         # Unit dropping cannot shrink a single oversized user turn —
         # hard-trim the largest remaining plain messages if still over.
         # Sabitlenmiş aile (hedef <user_task> + Σ <goal_ledger>) bu katmandan muaftır.
-        if LLM::TokenEstimator.estimate_history(result) > threshold
+        if Text::TokenEstimator.estimate_history(result) > threshold
           pinned_indexes = result.each_index.select { |i| goal_message?(result[i]) || ledger_message?(result[i]) }
           result = trim_oversized_messages(result, threshold: threshold, pinned_indexes: pinned_indexes)
         end
@@ -366,7 +366,7 @@ module Rubik
       # pinned_indexes (hedef <user_task> mesajları) bu katmandan muaftır.
       def trim_oversized_messages(history, threshold:, min_len: 2000, max_passes: 10, pinned_indexes: [])
         max_passes.times do
-          break if LLM::TokenEstimator.estimate_history(history) <= threshold
+          break if Text::TokenEstimator.estimate_history(history) <= threshold
 
           candidates = history.each_index.select { |i| Text::ConversationRows.row?(history[i]) && !pinned_indexes.include?(i) }
           eligible = candidates.select do |i|

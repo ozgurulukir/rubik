@@ -49,7 +49,7 @@ class TestComponentBoundaries < Minitest::Test
       "platform", "runtime", "security", "storage", "subagent_contract", "text", "transcript"
     ],
     "transcript" => ["storage", "text"],
-    "ui" => ["llm", "platform"],
+    "ui" => ["platform", "text"],
     "workspace" => ["platform", "security"]
   }.transform_values(&:freeze).freeze
 

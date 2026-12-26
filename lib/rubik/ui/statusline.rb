@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require_relative "../llm/token_estimator"
+require_relative "../text/token_estimator"
 require_relative "../config_reader"
 
 module Rubik
@@ -68,7 +68,7 @@ module Rubik
         limit = routed&.fetch(:context_limit, nil).to_i
         return "-" unless limit.positive?
 
-        tokens = Rubik::LLM::TokenEstimator.estimate_history(shell.conversation_history || [])
+        tokens = Rubik::Text::TokenEstimator.estimate_history(shell.conversation_history || [])
         pct = ((tokens.to_f / limit) * 100).round
         pct = 100 if pct > 100
         "#{pct}%"

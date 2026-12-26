@@ -74,7 +74,7 @@ module Rubik
           end
           return [nil, skip] if skip
 
-          est = LLM::TokenEstimator.estimate_history(Array(window))
+          est = Text::TokenEstimator.estimate_history(Array(window))
           return [nil, :under_ratio] if !forced && est < (ceiling * @trigger_ratio).to_i
 
           units = Rules.build_units(window, config: @bands)

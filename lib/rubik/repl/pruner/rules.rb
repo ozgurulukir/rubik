@@ -43,7 +43,7 @@ module Rubik
           protect_bands!(units, config)
           units.each_with_index do |u, idx|
             u[:id] = "u#{idx}:#{unit_digest(u[:rows])}"
-            u[:tokens] = LLM::TokenEstimator.estimate_history(u[:rows])
+            u[:tokens] = Text::TokenEstimator.estimate_history(u[:rows])
             u[:role] = role_label(u[:rows])
           end
           units.each(&:freeze)
@@ -118,17 +118,17 @@ module Rubik
           reason = post_invariant_reason(window, candidate, target_tokens)
           return [nil, reason] if reason
 
-          after_tokens = LLM::TokenEstimator.estimate_history(candidate)
+          after_tokens = Text::TokenEstimator.estimate_history(candidate)
           receipt = { dropped: applied.count { |_id, op| op[:kind] == :drop },
                       summarized: applied.count { |_id, op| op[:kind] == :summarize },
                       skipped_stale: outcome[:skipped_stale],
-                      before_tokens: LLM::TokenEstimator.estimate_history(window),
+                      before_tokens: Text::TokenEstimator.estimate_history(window),
                       after_tokens: after_tokens }
           [candidate, receipt]
         end
 
         def status_report(window:, ceiling:, bits: {})
-          est = LLM::TokenEstimator.estimate_history(Array(window))
+          est = Text::TokenEstimator.estimate_history(Array(window))
           pct = ceiling&.positive? ? " (#{(est * 100.0 / ceiling).round}% of ceiling)" : ""
           lines = ["Context pruner:",
                    "  window: #{Array(window).size} entries, ~#{est} est. tokens#{pct}",
@@ -299,8 +299,8 @@ module Rubik
           return "pruned window would be empty" if candidate.empty?
           return "pruned window must open with a user turn (strict providers)" unless Rubik::Text::ConversationRows.role_of(candidate.first) == "user"
           return "pruned window would be too small (< #{MIN_WINDOW_ENTRIES} entries)" if candidate.size < MIN_WINDOW_ENTRIES
-          if LLM::TokenEstimator.estimate_history(candidate) > target_tokens
-            return "pruned window still over target (#{LLM::TokenEstimator.estimate_history(candidate)} > #{target_tokens} tokens)"
+          if Text::TokenEstimator.estimate_history(candidate) > target_tokens
+            return "pruned window still over target (#{Text::TokenEstimator.estimate_history(candidate)} > #{target_tokens} tokens)"
           end
 
           # Hedef satır sayısı BİREBİR kalmalı (review 2026-10-09): yalnız

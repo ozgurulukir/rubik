@@ -48,7 +48,7 @@ module Rubik
 
         context_cfg = ProviderRecovery.compaction_config(@deps.config)
         reserved = if @deps.respond_to?(:tool_registry) && @deps.tool_registry&.schemas
-                     Rubik::LLM::TokenEstimator.estimate_tool_schemas(@deps.tool_registry.schemas)
+                     Rubik::Text::TokenEstimator.estimate_tool_schemas(@deps.tool_registry.schemas)
                    else
                      0
                    end
@@ -123,7 +123,7 @@ module Rubik
       def estimate_tokens_from_history
         # Use the same estimator as the compaction math (Plan 61 D-1): the
         # usage fallback must agree with the window the request was sized for.
-        Rubik::LLM::TokenEstimator.estimate_history(@deps.history)
+        Rubik::Text::TokenEstimator.estimate_history(@deps.history)
       end
 
       # The central store is a coeffect on the runtime context; nil when no

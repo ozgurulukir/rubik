@@ -72,7 +72,7 @@ module Rubik
 
         # -> {count:, rev:, reclaimed_tokens:} (rows KOPYASI üzerinde çalışır)
         def apply!(rows)
-          before = Rubik::LLM::TokenEstimator.estimate_history(rows)
+          before = Rubik::Text::TokenEstimator.estimate_history(rows)
           units = Prompt::ContextCompactor.group_atomic_units(rows)
           anchor_idx = anchor_unit_index(units)
           # Her apply! turunda TEK kez hesaplanır (O(n)): eskiden banked?
@@ -91,7 +91,7 @@ module Rubik
           end
           return { count: 0, rev: rev_now, reclaimed_tokens: 0 } if count.zero?
 
-          reclaimed = before - Rubik::LLM::TokenEstimator.estimate_history(rows)
+          reclaimed = before - Rubik::Text::TokenEstimator.estimate_history(rows)
           observe(count, rev_now, reclaimed)
           { count: count, rev: rev_now, reclaimed_tokens: reclaimed }
         end

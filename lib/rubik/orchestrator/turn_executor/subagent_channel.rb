@@ -35,7 +35,7 @@ module Rubik
 
         def limits
           reserved = if @inst.respond_to?(:tool_registry) && @inst.tool_registry&.schemas
-                       Rubik::LLM::TokenEstimator.estimate_tool_schemas(@inst.tool_registry.schemas)
+                       Rubik::Text::TokenEstimator.estimate_tool_schemas(@inst.tool_registry.schemas)
                      else
                        0
                      end

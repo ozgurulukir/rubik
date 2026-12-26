@@ -128,7 +128,7 @@ module Rubik
         end
 
         private_class_method def self.handle_context_compact(ctx)
-          before_tokens = Rubik::LLM::TokenEstimator.estimate_history(ctx.conversation_history)
+          before_tokens = Rubik::Text::TokenEstimator.estimate_history(ctx.conversation_history)
           spec = ctx.current_model_spec
           context_limit = ctx.llm_registry.context_limit_for(spec["provider"], spec["name"])
           max_output = ctx.llm_registry.max_output_tokens_for(spec["provider"], spec["name"])
@@ -142,7 +142,7 @@ module Rubik
             force: true
           )
           Rubik::Storage::Vakanuvis::Orientation.inject_after_compaction!(ctx.conversation_history, ctx.runtime_manager, config: ctx.config)
-          after_tokens = Rubik::LLM::TokenEstimator.estimate_history(ctx.conversation_history)
+          after_tokens = Rubik::Text::TokenEstimator.estimate_history(ctx.conversation_history)
           delta = before_tokens - after_tokens
           ctx.out.puts "Context compaction completed: #{before_tokens} -> #{after_tokens} tokens (reduced #{delta} tokens)."
         end
@@ -154,7 +154,7 @@ module Rubik
           context_limit = ctx.llm_registry.context_limit_for(p_name, m_name)
           max_output = ctx.llm_registry.max_output_tokens_for(p_name, m_name)
           ceiling = ctx.llm_registry.effective_input_limit_for(p_name, m_name)
-          est_tokens = Rubik::LLM::TokenEstimator.estimate_history(ctx.conversation_history)
+          est_tokens = Rubik::Text::TokenEstimator.estimate_history(ctx.conversation_history)
           pct = ceiling.positive? ? ((est_tokens.to_f / ceiling) * 100).clamp(0.0, 100.0).round(1) : 0.0
           summary = ctx.context_index.status_summary
           ast_symbols_count = ctx.ast_graph ? ctx.ast_graph.symbols.size : 0
@@ -191,7 +191,7 @@ module Rubik
           context_cfg = Rubik::Config.get(ctx.config, "context", {})
           strategy = context_cfg["compaction_strategy"] || "hybrid"
 
-          est_tokens = Rubik::LLM::TokenEstimator.estimate_history(ctx.conversation_history)
+          est_tokens = Rubik::Text::TokenEstimator.estimate_history(ctx.conversation_history)
           pct = ceiling.positive? ? ((est_tokens.to_f / ceiling) * 100).clamp(0.0, 100.0).round(1) : 0.0
           bar_width = 12
           filled = ((pct / 100.0) * bar_width).round
