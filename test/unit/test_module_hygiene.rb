@@ -498,6 +498,16 @@ class TestModuleHygiene < Minitest::Test
     assert line_count("mcp/manager/boot_control.rb") < 200, "mcp/manager/boot_control.rb must stay under 200 lines"
   end
 
+  def test_llm_client_hygiene
+    # Issue #1239: errors, ResponseHandling, and Streaming extracted from
+    # llm/client.rb; keep HTTPClient a thin facade/retry coordinator and
+    # each collaborator bounded.
+    assert line_count("llm/client.rb") < 300, "llm/client.rb must stay a coordinator under 300 lines"
+    assert line_count("llm/client/errors.rb") < 100, "llm/client/errors.rb must stay under 100 lines"
+    assert line_count("llm/client/response_handling.rb") < 200, "llm/client/response_handling.rb must stay under 200 lines"
+    assert line_count("llm/client/streaming.rb") < 220, "llm/client/streaming.rb must stay under 220 lines"
+  end
+
   private
 
   def lib_root
