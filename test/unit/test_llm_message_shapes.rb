@@ -119,15 +119,36 @@ class TestLLMMessageShapes < Minitest::Test
   # MessageShapes, ToolCallId, and Security::Redactor. (Log.warn inside
   # MessageSanitizer's own merge-failure rescue is not exercised here.)
   def test_message_sanitizer_loads_standalone_without_base_formatter
-    assert_standalone_loads("rubik/llm/message_sanitizer", <<~RUBY)
-      rows = Rubik::LLM::MessageSanitizer.normalize([42, { "role" => "assistant", "content" => "hi", "tool_calls" => [42] }])
+    assert_standalone_loads("rubik/text/message_sanitizer", <<~RUBY)
+      rows = Rubik::Text::MessageSanitizer.normalize([42, { "role" => "assistant", "content" => "hi", "tool_calls" => [42] }])
       abort "unexpected rows: \#{rows.inspect}" unless rows == [{ "role" => "assistant", "content" => "hi" }]
       pair = [{ "role" => "assistant", "content" => "hi", "tool_calls" => [{ "id" => "c1", "tool" => "read_file", "args" => {} }] },
               { "role" => "tool", "content" => "ok", "tool_call_id" => "c1" }]
-      normalized = Rubik::LLM::MessageSanitizer.normalize(pair)
+      normalized = Rubik::Text::MessageSanitizer.normalize(pair)
       abort "unexpected pair: \#{normalized.inspect}" unless normalized == pair
-      detail = Rubik::LLM::MessageSanitizer.rejection_detail("password=hunter2secret")
+      detail = Rubik::Text::MessageSanitizer.rejection_detail("password=hunter2secret")
       abort "unexpected detail: \#{detail.inspect}" unless detail == "MessageSanitizer: dropping non-hash message (class=String) \\"password=***MASKED***\\""
+    RUBY
+  end
+
+  def test_message_sanitizer_llm_shim_compatibility
+    assert_standalone_loads("rubik/llm/message_sanitizer", <<~RUBY)
+      abort "shim mismatch" unless Rubik::LLM::MessageSanitizer.equal?(Rubik::Text::MessageSanitizer)
+      rows = Rubik::LLM::MessageSanitizer.normalize([{ "role" => "user", "content" => "a" }, { "role" => "user", "content" => "b" }])
+      abort "unexpected rows: \#{rows.inspect}" unless rows == [{ "role" => "user", "content" => "a\\n\\nb" }]
+    RUBY
+  end
+
+  def test_history_window_loads_standalone_and_llm_shim_compatibility
+    assert_standalone_loads("rubik/text/history_window", <<~RUBY)
+      history = [{ role: "assistant", content: "old" }, { role: "user", content: "hi" }]
+      trimmed = Rubik::Text::HistoryWindow.trim_history_to_budget(history, ceiling: 1000)
+      abort "unexpected trimmed: \#{trimmed.inspect}" unless trimmed == [{ role: "user", content: "hi" }]
+    RUBY
+
+    assert_standalone_loads("rubik/llm/history_window", <<~RUBY)
+      abort "shim mismatch" unless Rubik::LLM::HistoryWindow.equal?(Rubik::Text::HistoryWindow)
+      abort "const mismatch" unless Rubik::LLM::HistoryWindow::DEFAULT_MAX_CONVERSATION_ENTRIES == 40
     RUBY
   end
 

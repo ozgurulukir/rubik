@@ -5,8 +5,8 @@ require "fileutils"
 require "json"
 require_relative "../log"
 require_relative "replayer"
-require_relative "../llm/message_sanitizer"
-require_relative "../llm/history_window"
+require_relative "../text/message_sanitizer"
+require_relative "../text/history_window"
 require_relative "../redactor"
 
 module Rubik
@@ -270,7 +270,7 @@ module Rubik
           # Plan 61 D-6/D-12: merge consecutive same-role turns left by
           # failed/legacy sessions, then fit the window to the model's
           # token budget under the shared conversation-window policy.
-          turns = Rubik::LLM::MessageSanitizer.normalize(turns)
+          turns = Rubik::Text::MessageSanitizer.normalize(turns)
           ceiling = begin
             spec = shell.config.model_spec(:default)
             shell.llm_registry.effective_input_limit_for(spec["provider"], spec["name"])
@@ -278,9 +278,9 @@ module Rubik
             Rubik::Log.warn(:session, "input ceiling lookup failed during restore (#{e.class}: #{e.message}); using nil budget")
             nil
           end
-          window = Rubik::LLM::HistoryWindow.trim_history_to_budget(
+          window = Rubik::Text::HistoryWindow.trim_history_to_budget(
             turns, ceiling: ceiling,
-                   max_entries: Rubik::LLM::HistoryWindow::DEFAULT_MAX_CONVERSATION_ENTRIES
+                   max_entries: Rubik::Text::HistoryWindow::DEFAULT_MAX_CONVERSATION_ENTRIES
           )
           window.each { |t| shell.conversation_history << t }
         end

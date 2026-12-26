@@ -39,7 +39,7 @@ class TestComponentBoundaries < Minitest::Test
     "runtime" => ["ast", "platform", "security"],
     "sandbox" => ["platform", "security"],
     "security" => ["ast", "platform"],
-    "session" => ["llm", "platform"],
+    "session" => ["platform", "text"],
     "skills" => ["config", "platform"],
     "storage" => ["concurrency", "platform", "text"],
     "subagent_contract" => ["platform", "text"],

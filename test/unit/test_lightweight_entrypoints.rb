@@ -39,8 +39,8 @@ class TestLightweightEntrypoints < Minitest::Test
       max_files: 40
     },
     "rubik/session" => {
-      allowed: ["session", "llm", "platform", "text", "core"],
-      forbidden: ["prompt", "buffer", "context", "sandbox", "orchestrator", "tools", "repl", "ui", "runtime", "storage", "security", "mcp", "cli"],
+      allowed: ["session", "platform", "text", "core"],
+      forbidden: ["llm", "prompt", "buffer", "context", "sandbox", "orchestrator", "tools", "repl", "ui", "runtime", "storage", "security", "mcp", "cli"],
       max_files: 30
     },
     "rubik/transcript" => {

@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../text/token_estimator"
-require_relative "../llm/history_window"
+require_relative "../text/history_window"
 require_relative "../text/conversation_rows"
 require_relative "../llm/input_budget"
 require_relative "../text/message_shapes"
@@ -14,7 +14,7 @@ module Rubik
     module ContextCompactor
       # Plan 61 D-12: single source of truth for the live conversation
       # window cap (TurnRecorder and Session::Manager both use it).
-      DEFAULT_MAX_CONVERSATION_ENTRIES = LLM::HistoryWindow::DEFAULT_MAX_CONVERSATION_ENTRIES
+      DEFAULT_MAX_CONVERSATION_ENTRIES = Text::HistoryWindow::DEFAULT_MAX_CONVERSATION_ENTRIES
 
       DEFAULT_MAX_TOKENS_RATIO = 0.85
       DEFAULT_SAFETY_MARGIN_TOKENS = LLM::InputBudget::DEFAULT_SAFETY_MARGIN_TOKENS
@@ -390,10 +390,10 @@ module Rubik
       end
 
       # Plan 61 D-12: token-aware rolling window for the long-lived REPL
-      # conversation history. Delegates to LLM::HistoryWindow (shared with
+      # conversation history. Delegates to Text::HistoryWindow (shared with
       # Session::Manager without pulling prompt into session).
       def trim_history_to_budget(history, ceiling:, max_entries: nil, min_entries: 4)
-        LLM::HistoryWindow.trim_history_to_budget(
+        Text::HistoryWindow.trim_history_to_budget(
           history,
           ceiling: ceiling,
           max_entries: max_entries,
