@@ -21,7 +21,7 @@ module Rubik
           shell.register_command("connect",
                                  description: "Interactive wizard: add an LLM provider (models.dev catalog, live key check) " \
                                               "and bind model roles",
-                                 usage: USAGE_CONNECT) do |args, ctx|
+                                 usage: USAGE_CONNECT, interactive: true) do |args, ctx|
             # The wizard has no session tier: an explicit --session/-s would
             # otherwise be silently coerced into the most persistent write
             # the wizard can make. Honest refusal beats silent escalation.

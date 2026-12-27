@@ -19,7 +19,7 @@ class TestAgentExecutionCommands < Minitest::Test
       @commands = {}
     end
 
-    def register_command(name, description:, usage: nil, custom: false, audience: nil, &handler)
+    def register_command(name, description:, usage: nil, custom: false, audience: nil, **_opts, &handler)
       key = name.to_s.downcase.delete_prefix("!")
       @commands[key] = {
         description: description,

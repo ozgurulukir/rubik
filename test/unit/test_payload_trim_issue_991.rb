@@ -28,7 +28,7 @@ class TestPayloadTrimIssue991 < Minitest::Test
       @commands = {}
     end
 
-    def register_command(name, description:, usage: nil, custom: false, audience: nil, &handler)
+    def register_command(name, description:, usage: nil, custom: false, audience: nil, **_opts, &handler)
       @commands[name.to_s] = { description: description, usage: usage, custom: custom, audience: audience, handler: handler }
       true
     end

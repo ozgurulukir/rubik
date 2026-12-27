@@ -362,6 +362,11 @@ class TestModuleHygiene < Minitest::Test
     # and the named free-text phases here. The caps keep them from re-absorbing
     # the extracted logic (behavior stays on the Shell through `include`).
     assert line_count("repl/input_execution.rb") < 500, "input_execution.rb must stay under 500 lines"
+    # Issue #1257: the UI-agnostic registry/runner pair extracted from Shell
+    # dispatch — standalone-loadable leaves that must never reabsorb Shell
+    # or UI coupling (enforced by test_command_registry's guard test).
+    assert line_count("repl/command_registry.rb") < 150, "command_registry.rb must stay under 150 lines"
+    assert line_count("repl/command_runner.rb") < 180, "command_runner.rb must stay under 180 lines"
     assert line_count("repl/turn_cancellation.rb") < 100, "turn_cancellation.rb must stay under 100 lines"
     assert line_count("repl/turn_error_handler.rb") < 130, "turn_error_handler.rb must stay under 130 lines"
     assert line_count("repl/turn_resume.rb") < 130, "turn_resume.rb must stay under 130 lines"

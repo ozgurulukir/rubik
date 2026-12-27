@@ -313,7 +313,7 @@ module Rubik
         end
 
         private_class_method def self.register_verbosity_command(shell)
-          shell.register_command("verbosity", description: "Get or set UI verbosity level (quiet|normal|verbose|debug)") do |args, ctx|
+          shell.register_command("verbosity", description: "Get or set UI verbosity level (quiet|normal|verbose|debug)", interactive: true) do |args, ctx|
             scope, clean_args = Base.parse_scope(args)
 
             # Issue #984: level token through ProviderKey.normalize.
@@ -356,7 +356,7 @@ module Rubik
         end
 
         private_class_method def self.register_verbose_command(shell)
-          shell.register_command("verbose", description: "Toggle verbose mode on/off") do |args, ctx|
+          shell.register_command("verbose", description: "Toggle verbose mode on/off", interactive: true) do |args, ctx|
             scope, clean_args = Base.parse_scope(args)
             # Issue #984: toggle token through ProviderKey.normalize —
             # NBSP-padded "on"/"off" must not silently fall into the

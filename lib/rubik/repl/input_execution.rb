@@ -64,7 +64,7 @@ module Rubik
         # and falls to the unknown-command path below.
         normalized = Rubik::ProviderKey.normalize(parsed.command_name).delete_prefix("!")
         cmd_name = @plugin_manager ? @plugin_manager.resolve_alias(normalized) : normalized
-        cmd_meta = @commands[cmd_name]
+        cmd_meta = @command_registry.lookup(cmd_name)
 
         if cmd_meta
           @hooks.trigger(:before_command, parsed.command_name, parsed.args)
@@ -76,35 +76,34 @@ module Rubik
           # command's own output pushed back as a user/assistant pair and a
           # repl_command row is recorded.
           untracked_commands = ["quit", "exit", "clear", "reset", "goal", "plan"]
+          # Issue #1257: handler invocation goes through CommandRunner (the
+          # same dispatcher embedders use) with the Shell as host; branch
+          # policy below (capture, recorder, history, hooks, spinner) stays
+          # Shell-owned and byte-identical to the pre-runner dispatch.
+          runner = Rubik::REPL::CommandRunner.new(registry: @command_registry, host: command_runner_host)
           if untracked_commands.include?(cmd_name)
             begin
-              cmd_meta[:handler].call(parsed.args, command_context)
-            rescue Interrupt
-              Rubik::UI::InterruptHandler.restore_console_after_interrupt
-              @output.puts "\n⚠️ [Rubik] Command cancelled by user (^C)."
+              result = runner.run(parsed, output: @output)
             ensure
               # !goal dahil lifecycle komutları tracked dal ile aynı spinner
               # garantisini taşır (field incident 2026-10-12: !goal'ten kaçan
               # ClientError'da öksüz spinner terminali kilitli gösterdi).
               kill_command_spinner!
             end
+            settle_command_result!(result)
           else
             captured = StringIO.new
-            cmd_interrupted = false
-            with_output(TeeIO.new(@output, captured)) do
+            begin
               # Built INSIDE the capture swap so ctx.out is the TeeIO — the
               # handler's prints reach the recorder and LLM-history truncation.
-              cmd_meta[:handler].call(parsed.args, command_context)
-            rescue Interrupt
-              cmd_interrupted = true
-              Rubik::UI::InterruptHandler.restore_console_after_interrupt
-              @output.puts "\n⚠️ [Rubik] Command cancelled by user (^C)."
+              result = runner.run(parsed, output: TeeIO.new(@output, captured))
             ensure
               # A command (!plan/!goal) may leave a live spinner if it died mid-wait.
               kill_command_spinner!
             end
+            settle_command_result!(result)
             output_text = captured.string.strip
-            if !cmd_interrupted && !output_text.empty?
+            if result[:status] == :ok && !output_text.empty?
               clean_raw = Rubik::Redactor.redact(parsed.raw)
               # Issue #757: replay re-executes recorded commands for history
               # hydration, but must not re-record them into the live session
@@ -133,11 +132,12 @@ module Rubik
 
           @hooks.trigger(:after_command, parsed.command_name, parsed.args)
           reap_dead_kernel_units!
+          result
         else
           # Issue #1022: a bounded did-you-mean hint replaces the full 24+
           # command dump. `normalized` (not the raw parsed name) keeps the
           # #985 NBSP/UTF-8 normalization contract.
-          near = Rubik::Text::FuzzyMatcher.best_matches(normalized, @commands.keys, limit: 3)
+          near = Rubik::Text::FuzzyMatcher.best_matches(normalized, @command_registry.names, limit: 3)
           hint = if near.empty?
                    ""
                  else

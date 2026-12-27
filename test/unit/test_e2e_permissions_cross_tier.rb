@@ -284,7 +284,7 @@ class TestE2EPermissionsCrossTier < Minitest::Test
 
     # Create fresh shell and reload commands
     shell = Struct.new(:commands, :output) do
-      def register_command(name, description: nil, custom: false, &handler)
+      def register_command(name, description: nil, custom: false, **_opts, &handler)
         self.commands ||= {}
         commands[name] = { description: description, custom: custom, handler: handler }
         true

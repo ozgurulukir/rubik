@@ -57,8 +57,8 @@ module Rubik
             ctx.out.puts inspect_tool(ctx).execute(target: "services")
           end
 
-          shell.register_command("quit", description: "Exit the REPL shell") { |_args, ctx| ctx.stop }
-          shell.register_command("exit", description: "Exit the REPL shell") { |_args, ctx| ctx.stop }
+          shell.register_command("quit", description: "Exit the REPL shell", interactive: true) { |_args, ctx| ctx.stop }
+          shell.register_command("exit", description: "Exit the REPL shell", interactive: true) { |_args, ctx| ctx.stop }
 
           shell.register_command("clear", description: "Clear conversation history / dialogue turns") do |_args, ctx|
             ctx.conversation_history.clear

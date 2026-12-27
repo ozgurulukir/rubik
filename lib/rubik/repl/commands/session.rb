@@ -22,11 +22,11 @@ module Rubik
 
           # Plan 91 — explicit multi-line paste mode: collects lines until a
           # lone "." line, then dispatches the joined text as one prompt turn.
-          shell.register_command("paste", description: "Multi-line paste mode (finish with lone '.')") do |_args, ctx|
+          shell.register_command("paste", description: "Multi-line paste mode (finish with lone '.')", interactive: true) do |_args, ctx|
             run_paste(ctx)
           end
 
-          shell.register_command("replay", description: "Replay session file") do |args, ctx|
+          shell.register_command("replay", description: "Replay session file", interactive: true) do |args, ctx|
             run_replay(args, ctx)
           end
 

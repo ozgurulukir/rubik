@@ -4,6 +4,8 @@ require "reline"
 require "stringio"
 require "English"
 require_relative "command_parser"
+require_relative "command_registry"
+require_relative "command_runner"
 require_relative "command_context"
 require_relative "composition"
 require_relative "../coeffects"
@@ -49,7 +51,7 @@ module Rubik
       def replaying? = @replaying
       def autonomous_turn? = @autonomous_turn
       # Shell-owned readers (lifecycle state, not composed services).
-      attr_reader :commands, :hooks, :tool_registry, :input, :reline, :ui_theme,
+      attr_reader :command_registry, :hooks, :tool_registry, :input, :reline, :ui_theme,
                   :ui_renderer, :config_cleanups, :indexer_thread, :pending_path_requests
       # Composed-service readers derive from the ServiceCatalog SSOT
       # (Candidate 05): adding a service = Coeffects key + catalog entry,
@@ -73,7 +75,10 @@ module Rubik
           quiet: Rubik::Config.get(@config, "ui.quiet_notices", false) == true
         )
         @hooks = Hooks.new
-        @commands = {}
+        # Issue #1257: registrations live in the UI-agnostic CommandRegistry
+        # (SSOT shared with non-TTY embedders via CommandRunner); Shell only
+        # ever delegates to it — see #commands below for the live-hash view.
+        @command_registry = CommandRegistry.new
         # Issue #806: session-scoped log the !request-dir command appends to
         # (agents) and the !requests command reads (operators). Owned here so
         # the two command handlers share one instance per session without
@@ -161,21 +166,60 @@ module Rubik
         @ast_graph.search_symbols(query)
       end
 
-      def register_command(name, description:, usage: nil, custom: false, audience: nil, &handler)
-        # Issue #985: ProviderKey.normalize — padded spellings register
-        # under the same key dispatch looks up; invalid counts as "".
-        key = Rubik::ProviderKey.normalize(name).delete_prefix("!")
-        return false if custom && @commands.key?(key) && !@commands[key][:custom]
-
-        resolved = { human: :human, agent: :agent, both: :both }.fetch(audience || (custom ? :both : :human)) do
-          raise ArgumentError, "invalid audience: #{audience.inspect}"
-        end
-        @commands[key] = { description: description, usage: usage, handler: handler, custom: custom, audience: resolved }
-        true
+      # Delegates to CommandRegistry (issue #1257) — normalization,
+      # custom-over-builtin refusal, and audience/interactive validation all
+      # live there so CLI and embedder registrations cannot drift.
+      def register_command(name, description:, usage: nil, custom: false, audience: nil, interactive: false, &handler)
+        @command_registry.register_command(
+          name, description: description, usage: usage, custom: custom,
+                audience: audience, interactive: interactive, &handler
+        )
       end
 
       def unregister_command(name)
-        @commands.delete(Rubik::ProviderKey.normalize(name).delete_prefix("!"))
+        @command_registry.unregister_command(name)
+      end
+
+      # The live entries hash. Historical shape preserved on purpose:
+      # synthesis/unsynthesis rollback reads handler identity straight out
+      # of it, so it must stay the registry's live hash, never a copy.
+      def commands
+        @command_registry.entries
+      end
+
+      # Shell as a CommandRunner host (issue #1257): the Shell is the
+      # interactive host by definition — its input loop owns stdin/TTY
+      # concerns, and piped/stream input is still user-typed commands
+      # (!quit must work there), so the runner's TTY guard never blocks
+      # Shell dispatch; it protects embedder hosts instead. with_output is
+      # the Shell's own swap, so ctx.out is the capture TeeIO exactly as
+      # the pre-runner dispatch built it.
+      def command_runner_host
+        shell = self
+        plugin_manager = @plugin_manager
+        Object.new.tap do |host|
+          host.define_singleton_method(:interactive?) { true }
+          host.define_singleton_method(:build_context) { |_output = nil| shell.command_context }
+          host.define_singleton_method(:with_output) { |io, &block| shell.with_output(io, &block) }
+          host.define_singleton_method(:resolve_alias) do |name|
+            plugin_manager ? plugin_manager.resolve_alias(name) : name
+          end
+        end
+      end
+
+      # CommandRunner never raises for handler failures; Shell policy keeps
+      # its historical surface on the structured result: Interrupt prints
+      # the cancelled line (and the after_command hook still runs), any
+      # other handler error re-raises the original exception so callers see
+      # the same failure the pre-runner dispatch propagated.
+      def settle_command_result!(result)
+        case result[:status]
+        when :interrupted
+          Rubik::UI::InterruptHandler.restore_console_after_interrupt
+          @output.puts "\n⚠️ [Rubik] Command cancelled by user (^C)."
+        when :error
+          raise result[:error]
+        end
       end
 
       def run(input_stream = nil)

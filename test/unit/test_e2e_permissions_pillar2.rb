@@ -342,7 +342,7 @@ class TestE2EPermissionsPillar2 < Minitest::Test
 
   def test_f12_synthesize_command_tool_passes_sealed_context
     shell = Struct.new(:commands, :output) do
-      def register_command(name, description: nil, custom: false, &handler)
+      def register_command(name, description: nil, custom: false, **_opts, &handler)
         self.commands ||= {}
         commands[name] = { description: description, custom: custom, handler: handler }
         true
@@ -373,7 +373,7 @@ class TestE2EPermissionsPillar2 < Minitest::Test
   def test_f12_overlay_eval_command_passes_sealed_context
     storage = Rubik::Runtime::OverlayStorage.new(root_dir: @tmp, home_dir: @tmp)
     shell = Struct.new(:commands, :output) do
-      def register_command(name, description: nil, custom: false, &handler)
+      def register_command(name, description: nil, custom: false, **_opts, &handler)
         self.commands ||= {}
         commands[name] = { description: description, custom: custom, handler: handler }
         true

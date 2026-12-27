@@ -38,7 +38,7 @@ module Rubik
 
         private_class_method def self.register_plan_command(shell)
           shell.register_command("plan", description: "Formulate step-by-step plan for a task and ask for confirmation",
-                                         usage: USAGE_PLAN) do |args, ctx|
+                                         usage: USAGE_PLAN, interactive: true) do |args, ctx|
             parsed = parse_plan_args(args)
             if !parsed[:valid]
               ctx.out.puts USAGE_PLAN
@@ -62,7 +62,7 @@ module Rubik
 
         private_class_method def self.register_goal_command(shell)
           shell.register_command("goal", description: "Run long-running autonomous goal loop (the maestro supervises a subagent pipeline) until all tests pass",
-                                         usage: USAGE_GOAL) do |args, ctx|
+                                         usage: USAGE_GOAL, interactive: true) do |args, ctx|
             # Askı alt-komutları (issue #106): !goal resume | !goal list.
             # Tek-argüman şartı: "Resume the deployment" gibi hedef metinleri
             # alt-komut olarak yakalanamaz.
