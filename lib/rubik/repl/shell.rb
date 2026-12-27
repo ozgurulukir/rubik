@@ -231,6 +231,12 @@ module Rubik
         run_step.call("subagent shutdown") { @subagent_supervisor&.shutdown_all }
         run_step.call("LSP shutdown") { @lsp_manager&.stop_all }
         run_step.call("MCP shutdown") { @mcp_manager&.stop_all }
+        # Issue #1256: final session step — a boot that only typed !quit/!exit
+        # leaves no session file behind. Runs after every other teardown step
+        # (turn execution has ceased) and only ever touches the recorder's
+        # own current file; the recorder itself decides triviality and never
+        # raises, and run_step isolates any foreign recorder double.
+        run_step.call("session discard") { @recorder&.discard_if_empty! }
         deferred_signal = signals.compact.first
         Rubik.current_shell = nil if Rubik.current_shell == self
         Rubik.runtime_manager = nil if Rubik.runtime_manager == @runtime_manager

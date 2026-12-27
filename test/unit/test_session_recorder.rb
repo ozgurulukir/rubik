@@ -147,4 +147,104 @@ class TestSessionRecorder < Minitest::Test
     assert_includes File.read(recorder.session_file), "after-second-rotate"
     refute_includes File.read(recorder.session_file), "b" * 150
   end
+
+  # ── Issue #1256: quit-only session discard ──
+
+  def test_discard_if_empty_deletes_quit_only_file
+    @recorder.record("command", "!quit")
+
+    assert File.exist?(@recorder.session_file)
+    assert @recorder.discard_if_empty!
+    refute File.exist?(@recorder.session_file)
+    assert_empty @recorder.events
+  end
+
+  def test_discard_if_empty_deletes_exit_and_resumed_only_file
+    @recorder.record("command", "!exit")
+    @recorder.record("session_resumed", { "parent_session_id" => "session_parent" })
+
+    assert @recorder.discard_if_empty!
+    refute File.exist?(@recorder.session_file)
+  end
+
+  def test_discard_if_empty_deletes_zero_byte_file
+    File.binwrite(@recorder.session_file, "")
+
+    assert @recorder.discard_if_empty!
+    refute File.exist?(@recorder.session_file)
+  end
+
+  def test_discard_if_empty_is_noop_without_a_file
+    refute @recorder.discard_if_empty!
+    refute File.exist?(@recorder.session_file)
+  end
+
+  def test_discard_if_empty_keeps_repl_command_file
+    @recorder.record_repl_command("!status", "some output")
+
+    refute @recorder.discard_if_empty!
+    assert File.exist?(@recorder.session_file)
+  end
+
+  def test_discard_if_empty_keeps_user_turn_file
+    @recorder.record_user_turn("hello")
+
+    refute @recorder.discard_if_empty!
+    assert File.exist?(@recorder.session_file)
+  end
+
+  def test_discard_if_empty_keeps_non_quit_command_file
+    @recorder.record("command", "!status")
+
+    refute @recorder.discard_if_empty!
+    assert File.exist?(@recorder.session_file)
+  end
+
+  def test_discard_if_empty_keeps_quit_with_extra_args
+    @recorder.record("command", "!quit now")
+
+    refute @recorder.discard_if_empty!
+    assert File.exist?(@recorder.session_file)
+  end
+
+  def test_discard_if_empty_keeps_hash_payload_command
+    @recorder.record("command", { "raw" => "!quit" })
+
+    refute @recorder.discard_if_empty!
+    assert File.exist?(@recorder.session_file)
+  end
+
+  def test_discard_if_empty_keeps_malformed_line
+    @recorder.record("command", "!quit")
+    File.open(@recorder.session_file, "a") { |f| f.puts("not json") }
+
+    refute @recorder.discard_if_empty!
+    assert File.exist?(@recorder.session_file)
+  end
+
+  def test_discard_if_empty_keeps_non_object_line
+    @recorder.record("command", "!quit")
+    File.open(@recorder.session_file, "a") { |f| f.puts("[1, 2]") }
+
+    refute @recorder.discard_if_empty!
+    assert File.exist?(@recorder.session_file)
+  end
+
+  def test_discard_if_empty_keeps_symlinked_file
+    skip "symlinks unavailable on this platform" if Gem.win_platform?
+
+    target = File.join(@temp_dir, "target.jsonl")
+    File.binwrite(target, "#{JSON.dump({ 'type' => 'command', 'payload' => '!quit' })}\n")
+    link = File.join(@temp_dir, "link.jsonl")
+    begin
+      File.symlink(target, link)
+    rescue SystemCallError
+      skip "symlink creation unavailable"
+    end
+    @recorder.instance_variable_set(:@session_file, link)
+
+    refute @recorder.discard_if_empty!
+    assert File.exist?(target)
+    assert File.symlink?(link)
+  end
 end
