@@ -585,6 +585,44 @@ class TestCommandClassifierMatcher < Minitest::Test
     assert_equal "--run", computed[:overriding_option]
   end
 
+  def test_delegation_floor_overrides_survive_command_level_delegation
+    del_cmd = Rubik::Security::Classifier::DelegationConfig.new(
+      mode: Rubik::Security::Classifier::DelegationMode::REST_ARE_ARGV
+    )
+    del_opt = Rubik::Security::Classifier::DelegationConfig.new(
+      mode: Rubik::Security::Classifier::DelegationMode::FLAG_VALUE_IS_EXPRESSION
+    )
+    cmd_def = Rubik::Security::Classifier::CommandDef.new(
+      command: "wrap", classification: :readonly, risk: :low,
+      delegates_to: del_cmd,
+      options: {
+        "--run" => Rubik::Security::Classifier::OptionDef.new(delegates_to: del_opt),
+        "-n" => Rubik::Security::Classifier::OptionDef.new(overrides: :dangerous, risk: :high)
+      },
+      strict: false
+    )
+    db = @db
+    fake_db = Object.new
+    fake_db.define_singleton_method(:get) { |name, shell: nil| name == "wrap" ? cmd_def : db.get(name, shell: shell) }
+    fake_db.define_singleton_method(:resolve_alias) { |d| db.resolve_alias(d) }
+
+    [
+      [["wrap", "--run=echo", "echo", "hi"], :unknown, :high, "--run"],
+      [["wrap", "-nz", "echo", "hi"], :dangerous, :high, "-n"]
+    ].each do |argv, expected_class, expected_risk, expected_opt|
+      cmd = argv.join(" ")
+      inv = Rubik::Security::Classifier::CommandInvocation.new(
+        argv: argv, redirects: [], position_in_pipeline: 0, pipeline_length: 1,
+        context: "toplevel", operator_before: nil, is_background: false
+      )
+      res = Matcher.match_command(inv, fake_db)
+
+      assert_equal expected_class, res.classification, "wrong classification for #{cmd}"
+      assert_equal expected_risk, res.risk, "wrong risk for #{cmd}"
+      assert_equal expected_opt, res.overriding_option, "wrong overriding_option for #{cmd}"
+    end
+  end
+
   # ── issue #1285: {} placeholder as argv[0] in terminated_argv delegation ───
 
   def test_placeholder_as_argv0_in_terminated_argv_fails_closed

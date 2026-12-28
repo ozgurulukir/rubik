@@ -111,7 +111,9 @@ module Rubik
           )
 
           final_class, final_risk, final_reason = apply_inner_results(
-            res, del_count, all_overrides, u_opts, matched_def, inner_commands, matched_rule
+            res, del_count, all_overrides, u_opts, matched_def, inner_commands, matched_rule,
+            floor_overrides: analysis.floor_overrides,
+            floor_risk_overrides: analysis.floor_risk_overrides
           )
 
           CommandResult.new(
@@ -269,12 +271,19 @@ module Rubik
           [inners, cmd_inners]
         end
 
-        def self.apply_inner_results(res, del_count, all_overrides, unknown_opts, matched_def, inners, matched_rule)
+        def self.apply_inner_results(
+          res, del_count, all_overrides, unknown_opts, matched_def, inners, matched_rule,
+          floor_overrides: [], floor_risk_overrides: []
+        )
           final_class = res[:classification]
           final_risk = res[:risk]
           reason = res[:reason]
 
-          if del_count.positive? && all_overrides.empty? && !(matched_def.strict && unknown_opts.any?)
+          # Floor overrides (e.g. non-terminated delegation flags or known
+          # flags inside unknown short clusters) must not be wiped back to
+          # READONLY/LOW when a command-level delegates_to also ran.
+          has_floor = floor_overrides.any? || floor_risk_overrides.any?
+          if del_count.positive? && all_overrides.empty? && !has_floor && !(matched_def.strict && unknown_opts.any?)
             final_class = Classification::READONLY
             final_risk = Risk::LOW
             reason = "delegated to inner via #{matched_rule}"
