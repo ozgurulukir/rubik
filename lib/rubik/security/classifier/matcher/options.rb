@@ -10,7 +10,8 @@ module Rubik
           def self.classify_options(argv, command_def)
             state = {
               known: [], unknown: [], overrides: [], risk_overrides: [],
-              directories: [], delegations: [], positional: [], present_flags: []
+              directories: [], delegations: [], positional: [], present_flags: [],
+              floor_overrides: [], floor_risk_overrides: []
             }
             options = command_def.options
             stop_at_first_pos = stop_at_first_positional?(command_def)
@@ -119,31 +120,38 @@ module Rubik
             end
 
             if !opt_def.takes_value && token.length > 2
-              all_known, p_flags, p_overrides, p_risk_overrides, next_i = parse_combined(
-                token, options, argv, idx, state[:directories]
+              all_known, p_flags, p_overrides, p_risk_overrides, p_directories, next_i = parse_combined(
+                token, options, argv, idx
               )
-              if all_known
-                state[:known] << token
-                state[:present_flags].concat(p_flags)
-                state[:overrides].concat(p_overrides)
-                state[:risk_overrides].concat(p_risk_overrides)
+              unless all_known
+                state[:unknown] << token
+                state[:present_flags] << token
+                state[:floor_overrides].concat(p_overrides)
+                state[:floor_risk_overrides].concat(p_risk_overrides)
                 return next_i
               end
+              state[:known] << token
+              state[:present_flags].concat(p_flags)
+              state[:overrides].concat(p_overrides)
+              state[:risk_overrides].concat(p_risk_overrides)
+              state[:directories].concat(p_directories)
+              return next_i
             end
 
             handle_exact_option(token, argv, idx, opt_def, state, flag_key: short_flag)
           end
 
-          def self.parse_combined(token, options, argv, idx, directories)
+          def self.parse_combined(token, options, argv, idx)
             p_flags = []
             p_overrides = []
             p_risk_overrides = []
+            p_directories = []
             curr_idx = idx + 1
 
             (1...token.length).each do |j|
               char_flag = "-#{token[j]}"
               char_def = options[char_flag]
-              return [false, [], [], [], idx + 1] unless char_def
+              return [false, [], p_overrides, p_risk_overrides, [], idx + 1] unless char_def
 
               p_flags << char_flag
               p_overrides << [char_flag, char_def.overrides] if char_def.overrides
@@ -153,16 +161,16 @@ module Rubik
 
               rem = token[(j + 1)..]
               if rem && !rem.empty?
-                directories << rem if char_def.captures_directory
+                p_directories << rem if char_def.captures_directory
               elsif curr_idx < argv.size
                 val = argv[curr_idx]
                 curr_idx += 1
-                directories << val if char_def.captures_directory
+                p_directories << val if char_def.captures_directory
               end
               break
             end
 
-            [true, p_flags, p_overrides, p_risk_overrides, curr_idx]
+            [true, p_flags, p_overrides, p_risk_overrides, p_directories, curr_idx]
           end
 
           def self.terminator?(token, terminator)

@@ -290,6 +290,29 @@ class TestSecurityGuard < Minitest::Test
     remove_temp_dir(workspace) if workspace
   end
 
+  def test_blocks_symlink_critical_path_write_relative_to_chdir_when_root_dir_differs_from_pwd
+    skip "symlinks unavailable on this platform" if Gem.win_platform?
+
+    Dir.mktmpdir("rubik_symlink_chdir_root") do |workspace|
+      git_dir = File.join(workspace, ".git")
+      FileUtils.mkdir_p(git_dir)
+      File.binwrite(File.join(git_dir, "config"), "[core]\n")
+      sub = File.join(workspace, "sub")
+      FileUtils.mkdir_p(sub)
+      File.symlink("../.git/config", File.join(sub, "evil"))
+
+      guard = Rubik::Security::Guard.new(audit_log_path: nil, root_dir: workspace)
+
+      assert guard.verify_command_safety!("echo ok > plain.txt", chdir: sub)
+      err = assert_raises(Rubik::Security::BlockedWriteError) do
+        guard.verify_command_safety!("echo hacked > evil", chdir: sub)
+      end
+
+      assert_equal :critical_path_write, err.kind
+      assert_includes err.message, "symlink-resolved"
+    end
+  end
+
   def test_blocks_code_execution_env_vars_in_delegation_and_prefix
     vars = [
       "RUBYOPT=-r./evil",

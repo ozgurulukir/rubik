@@ -165,7 +165,7 @@ module Rubik
 
       # allow_unknown: tested seam for non-shell verifiers; shell-gate callers
       # must keep false so unvetted binaries fail closed.
-      def verify_command_safety!(cmd, shell: nil, allow_unknown: false)
+      def verify_command_safety!(cmd, shell: nil, allow_unknown: false, chdir: nil)
         cmd_str = cmd.to_s
         # Single-use interactive approval from the immediately preceding
         # gate (#1264): taken here so only this call — the Windows
@@ -173,7 +173,7 @@ module Rubik
         pending_approval = @approval_flow.take_pending_interactive_approval
         begin
           ast = Rubik::Security::Classifier.classify(cmd_str, shell: shell, root: @root_dir)
-          @path_policy.check_critical_path_writes!(ast, cmd_str, root_dir: @root_dir)
+          @path_policy.check_critical_path_writes!(ast, cmd_str, root_dir: @root_dir, chdir: chdir)
           return true if verify_dangerous_classification!(ast, cmd_str)
           return true if verify_unknown_classification!(ast, cmd_str, shell: shell, allow_unknown: allow_unknown, pending_approval: pending_approval)
           return true if verify_ambiguous_parse!(ast, cmd_str, allow_unknown: allow_unknown)

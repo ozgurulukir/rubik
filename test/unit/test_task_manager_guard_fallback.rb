@@ -38,7 +38,7 @@ class TestTaskManagerGuardFallback < Minitest::Test
   def test_explicit_guard_is_consulted_and_honored
     verified = []
     guard = Object.new
-    guard.define_singleton_method(:verify_command_safety!) do |cmd|
+    guard.define_singleton_method(:verify_command_safety!) do |cmd, **_|
       verified << cmd
       raise Rubik::Security::BlockedWriteError, "blocked by test stub"
     end

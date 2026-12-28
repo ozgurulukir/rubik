@@ -59,8 +59,8 @@ module Rubik
 
         # Re-run the security guard's classification before spawning. Blocks
         # a command the operator policy / catastrophic fallback regex rejects.
-        def verify_command_safety!(cmd, shell: nil)
-          guard.verify_command_safety!(cmd, shell: shell)
+        def verify_command_safety!(cmd, shell: nil, chdir: nil)
+          guard.verify_command_safety!(cmd, shell: shell, chdir: chdir)
           true
         end
 

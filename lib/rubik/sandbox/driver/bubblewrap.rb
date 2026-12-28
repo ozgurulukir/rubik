@@ -54,7 +54,7 @@ module Rubik
           # Defense-in-depth: re-run the shared session guard before spawning,
           # the same way the docker/podman/process drivers do, so a caller
           # that forgot its own pre-check is still gated by operator policy.
-          verify_command_safety!(cmd) unless verified
+          verify_command_safety!(cmd, chdir: chdir) unless verified
 
           workspace = File.expand_path(chdir)
 

@@ -2,6 +2,7 @@
 
 require_relative "../test_helper"
 require "benchmark"
+require "pathname"
 
 # Issue #590: the shell-plane critical-path write gate must re-resolve each
 # AST-derived write target (symlinks included) exactly like verify_path_write!,
@@ -30,6 +31,101 @@ class TestPathPolicyCriticalWrites < Minitest::Test
       end
 
       assert_match(/symlink|resolved/, error.message)
+    end
+  end
+
+  # ── issue #1272: chdir-aware symlink resolution ───────────────────────
+
+  def test_relative_symlink_inside_chdir_subdir_to_git_config_is_rejected
+    skip "symlinks unavailable on this platform" if Gem.win_platform?
+
+    Dir.mkdir(File.join(@temp_dir, ".git"))
+    File.binwrite(File.join(@temp_dir, ".git", "config"), "[core]\n")
+    sub = File.join(@temp_dir, "sub")
+    Dir.mkdir(sub)
+    File.symlink("../.git/config", File.join(sub, "evil"))
+
+    Dir.chdir(@temp_dir) do
+      cmd = "echo x > evil"
+      ast = Rubik::Security::Classifier.classify(cmd)
+      # Without chdir the relative target resolves against root_dir, missing
+      # the symlink that only exists inside the command's working directory.
+      assert @policy.check_critical_path_writes!(ast, cmd, root_dir: @temp_dir)
+
+      [sub, "sub", Pathname.new(sub)].each do |chdir|
+        error = assert_raises(Rubik::Security::BlockedWriteError, "expected block for chdir=#{chdir.inspect}") do
+          @policy.check_critical_path_writes!(ast, cmd, root_dir: @temp_dir, chdir: chdir)
+        end
+        assert_equal :critical_path_write, error.kind
+        assert_includes error.message, "symlink-resolved"
+      end
+    end
+  end
+
+  def test_relative_chdir_checks_spawn_base_when_root_dir_differs_from_pwd
+    skip "symlinks unavailable on this platform" if Gem.win_platform?
+
+    Dir.mkdir(File.join(@temp_dir, ".git"))
+    File.binwrite(File.join(@temp_dir, ".git", "config"), "[core]\n")
+
+    Dir.mktmpdir("rubik_spawn_base") do |spawn_base|
+      Dir.mkdir(File.join(spawn_base, ".git"))
+      File.binwrite(File.join(spawn_base, ".git", "config"), "[core]\n")
+      sub = File.join(spawn_base, "sub")
+      Dir.mkdir(sub)
+      File.symlink("../.git/config", File.join(sub, "evil"))
+
+      Dir.chdir(spawn_base) do
+        cmd = "echo x > evil"
+        ast = Rubik::Security::Classifier.classify(cmd)
+        # Direct spawn (Open3.popen3) resolves relative chdir against Dir.pwd,
+        # not root_dir, so the symlink under spawn_base/sub is the real target.
+        ["sub", Pathname.new("sub")].each do |chdir|
+          error = assert_raises(Rubik::Security::BlockedWriteError, "expected block for chdir=#{chdir.inspect}") do
+            @policy.check_critical_path_writes!(ast, cmd, root_dir: @temp_dir, chdir: chdir)
+          end
+          assert_equal :critical_path_write, error.kind
+          assert_includes error.message, "symlink-resolved"
+        end
+      end
+    end
+  end
+
+  def test_external_chdir_symlink_into_workspace_git_config_is_rejected
+    skip "symlinks unavailable on this platform" if Gem.win_platform?
+
+    Dir.mkdir(File.join(@temp_dir, ".git"))
+    File.binwrite(File.join(@temp_dir, ".git", "config"), "[core]\n")
+
+    Dir.mktmpdir("rubik_external_chdir") do |external|
+      File.symlink(File.join(@temp_dir, ".git", "config"), File.join(external, "evil"))
+
+      Dir.chdir(@temp_dir) do
+        cmd = "echo x > evil"
+        ast = Rubik::Security::Classifier.classify(cmd)
+        error = assert_raises(Rubik::Security::BlockedWriteError) do
+          @policy.check_critical_path_writes!(ast, cmd, root_dir: @temp_dir, chdir: external)
+        end
+
+        assert_equal :critical_path_write, error.kind
+        assert_includes error.message, "symlink-resolved"
+      end
+    end
+  end
+
+  def test_benign_symlink_in_external_chdir_is_allowed
+    skip "symlinks unavailable on this platform" if Gem.win_platform?
+
+    Dir.mktmpdir("rubik_external_chdir") do |external|
+      File.binwrite(File.join(external, "real.txt"), "ok\n")
+      File.symlink("real.txt", File.join(external, "link.txt"))
+
+      Dir.chdir(@temp_dir) do
+        cmd = "echo x > link.txt"
+        ast = Rubik::Security::Classifier.classify(cmd)
+
+        assert @policy.check_critical_path_writes!(ast, cmd, root_dir: @temp_dir, chdir: external)
+      end
     end
   end
 

@@ -239,7 +239,7 @@ module Rubik
         targets
       end
 
-      def check_critical_path_writes!(ast, cmd_str, root_dir: nil)
+      def check_critical_path_writes!(ast, cmd_str, root_dir: nil, chdir: nil)
         ast_commands = ast.respond_to?(:commands) ? ast.commands.to_a : []
         write_targets = ast_commands.flat_map do |c|
           targets = Array(c.respond_to?(:write_paths) ? c.write_paths : nil)
@@ -274,36 +274,45 @@ module Rubik
 
           # Symlink re-check (fail-closed, issue #590): the lexical test above
           # cannot see `evil -> .git/config`, so `echo x > evil` would sail
-          # through while naming nothing critical. Expand relative targets
-          # against root_dir (not Dir.pwd) before resolving so symlinks in a
-          # workspace rooted elsewhere are caught; a nil resolution (symlink
+          # through while naming nothing critical. A relative chdir may be
+          # anchored at root_dir by the Runner or at Dir.pwd by direct spawn
+          # (Open3.popen3), so check both bases to close the gap between the
+          # gate and the actual working directory; a nil resolution (symlink
           # loop / permission wall / invalid path) fails closed.
-          resolved = begin
-            expanded = File.expand_path(wp.to_s, root_dir || Dir.pwd)
-            Rubik::Platform.resolved_path(expanded, strict: true)
-          rescue ArgumentError
-            nil
-          end
-          if resolved.nil?
-            @audit.log_audit("blocked_command", command: cmd_str, reason: "path_resolution_failed", path: wp)
+          bases = if !chdir
+                    [root_dir || Dir.pwd]
+                  elsif File.absolute_path?(chdir.to_s)
+                    [File.expand_path(chdir.to_s)]
+                  else
+                    [File.expand_path(chdir.to_s, root_dir || Dir.pwd), File.expand_path(chdir.to_s, Dir.pwd)].uniq
+                  end
+          bases.each do |base|
+            resolved = begin
+              Rubik::Platform.resolved_path(File.expand_path(wp.to_s, base), strict: true)
+            rescue ArgumentError
+              nil
+            end
+            if resolved.nil?
+              @audit.log_audit("blocked_command", command: cmd_str, reason: "path_resolution_failed", path: wp)
+              display = Rubik::Security.display_command(cmd_str)
+              raise BlockedWriteError.new(
+                "Command write blocked: path could not be safely resolved: #{wp} in `#{display}`",
+                kind: :critical_path_write,
+                blocked_command: display,
+                path: wp
+              )
+            end
+            next unless critical_path?(resolved)
+
+            @audit.log_audit("blocked_command", command: cmd_str, reason: "critical_path_write_symlink", path: wp, resolved: resolved)
             display = Rubik::Security.display_command(cmd_str)
             raise BlockedWriteError.new(
-              "Command write blocked: path could not be safely resolved: #{wp} in `#{display}`",
+              "Command write to critical path blocked (symlink-resolved): #{wp} -> #{resolved} in `#{display}`",
               kind: :critical_path_write,
               blocked_command: display,
               path: wp
             )
           end
-          next unless critical_path?(resolved)
-
-          @audit.log_audit("blocked_command", command: cmd_str, reason: "critical_path_write_symlink", path: wp, resolved: resolved)
-          display = Rubik::Security.display_command(cmd_str)
-          raise BlockedWriteError.new(
-            "Command write to critical path blocked (symlink-resolved): #{wp} -> #{resolved} in `#{display}`",
-            kind: :critical_path_write,
-            blocked_command: display,
-            path: wp
-          )
         end
       end
     end

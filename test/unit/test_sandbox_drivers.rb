@@ -32,6 +32,27 @@ class TestSandboxDrivers < Minitest::Test
     end
   end
 
+  def test_process_driver_non_verified_chdir_symlink_to_git_is_blocked
+    skip "symlinks unavailable on this platform" if Gem.win_platform?
+
+    Dir.mktmpdir("rubik_process_chdir_symlink") do |workspace|
+      FileUtils.mkdir_p(File.join(workspace, ".git"))
+      File.binwrite(File.join(workspace, ".git", "config"), "[core]\n")
+      sub = File.join(workspace, "sub")
+      FileUtils.mkdir_p(sub)
+      File.symlink("../.git/config", File.join(sub, "evil"))
+
+      guard = Rubik::Security::Guard.new(audit_log_path: nil, root_dir: workspace)
+      driver = Rubik::Sandbox::Driver::ProcessDriver.new(guard: guard)
+      err = assert_raises(Rubik::Security::BlockedWriteError) do
+        driver.run("echo hacked > evil", chdir: sub, verified: false)
+      end
+
+      assert_equal :critical_path_write, err.kind
+      assert_includes err.message, "symlink-resolved"
+    end
+  end
+
   def test_process_driver_timeout
     driver = Rubik::Sandbox::Driver::ProcessDriver.new
     res = driver.run("sleep 2", timeout: 0.1, chdir: @temp_dir)
@@ -419,7 +440,7 @@ class TestSandboxDrivers < Minitest::Test
     resolved = { argv: ["echo", "pwsh"], shell: "pwsh", note: nil }
     calls = []
 
-    gate = lambda do |cmd, shell: nil|
+    gate = lambda do |cmd, shell: nil, **_|
       calls << [cmd, shell]
       true
     end
@@ -440,7 +461,7 @@ class TestSandboxDrivers < Minitest::Test
     resolved = { argv: ["echo", "pwsh"], shell: "pwsh", note: nil }
     calls = []
 
-    gate = lambda do |cmd, shell: nil|
+    gate = lambda do |cmd, shell: nil, **_|
       calls << [cmd, shell]
       true
     end

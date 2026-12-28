@@ -65,7 +65,7 @@ module Rubik
         # The guard consumes one shell string: shelljoin keeps it aligned
         # with the argv Open3.popen3 receives.
         def verify_spawn_argv!(cmd_parts)
-          @guard.verify_command_safety!(Shellwords.shelljoin(cmd_parts))
+          @guard.verify_command_safety!(Shellwords.shelljoin(cmd_parts), chdir: @root_dir)
         end
 
         # Executable name without a Windows extension (ruby.exe → ruby).

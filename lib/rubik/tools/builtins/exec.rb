@@ -158,7 +158,7 @@ module Rubik
         return execute_background(cmd) if background
 
         timeout = effective_timeout(args)
-        @guard.verify_command_safety!(cmd)
+        @guard.verify_command_safety!(cmd, chdir: @root_dir)
         started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
         res = @runner.run(cmd, timeout: timeout, chdir: @root_dir, verified: true)
         duration_ms = ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - started) * 1000).round(1)
@@ -206,7 +206,7 @@ module Rubik
                                           metadata: { "executed" => false, "background" => true })
         end
 
-        @guard.verify_command_safety!(cmd)
+        @guard.verify_command_safety!(cmd, chdir: @root_dir)
         task = task_mgr.start(cmd, chdir: @root_dir, ctx: @runtime_context)
         text = "Command dispatched to background task [#{task.id}] (PID #{task.pid}): #{cmd}\n" \
                "Use `manage_task` with action 'status' or 'logs' to inspect."
