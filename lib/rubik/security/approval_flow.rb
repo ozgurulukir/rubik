@@ -14,6 +14,9 @@ module Rubik
     # CommandGate's un-bypassable catastrophic fallback regex before any
     # broker or prompt admission.
     class ApprovalFlow
+      WINDOWS_DIALECTS = ["cmd", "pwsh", "powershell"].freeze
+      private_constant :WINDOWS_DIALECTS
+
       def initialize(approval_broker:, audit:, root_dir_reader:, shell_reader:, verify_fallback_regex:)
         @approval_broker = approval_broker
         @audit = audit
@@ -100,8 +103,7 @@ module Rubik
       # dialect string is a classifier hint, never an interactive shell.
       def pending_approval_matches?(token, cmd_str, shell)
         return false if token.nil?
-        return false unless shell.is_a?(String) || shell.is_a?(Symbol)
-        return false unless ["cmd", "pwsh", "powershell"].include?(shell.to_s.downcase)
+        return false unless windows_dialect?(shell)
 
         token == ApprovalBroker.normalize_capability(cmd_str)
       end
@@ -143,7 +145,7 @@ module Rubik
             question: "Allow unclassified command execution: '#{display_command(cmd_str)}'?",
             prompt: ApprovalBroker.keypress_prompt(effective_shell)
           )
-          record_pending_interactive_approval!(cmd_str) if approved
+          record_pending_interactive_approval!(cmd_str, shell) if approved
           return approved
         end
 
@@ -160,7 +162,7 @@ module Rubik
         return false unless ["y", "yes"].include?(answer.to_s.downcase)
 
         @audit.log_audit("allowed_command", command: cmd_str, reason: "operator_interactive_approval")
-        record_pending_interactive_approval!(cmd_str)
+        record_pending_interactive_approval!(cmd_str, shell)
         true
       end
 
@@ -175,7 +177,16 @@ module Rubik
         shell
       end
 
-      def record_pending_interactive_approval!(cmd_str)
+      def windows_dialect?(shell)
+        (shell.is_a?(String) || shell.is_a?(Symbol)) && WINDOWS_DIALECTS.include?(shell.to_s.downcase)
+      end
+
+      # Only an upstream gate precedes a Windows re-gate within the same
+      # execution; a terminal cmd/pwsh gate must never seed a pending
+      # approval that could silently admit the next execution.
+      def record_pending_interactive_approval!(cmd_str, shell)
+        return if windows_dialect?(shell)
+
         @pending_interactive_approval = ApprovalBroker.normalize_capability(cmd_str)
       end
 

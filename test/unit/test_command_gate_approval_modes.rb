@@ -432,8 +432,8 @@ class TestCommandGateApprovalModes < Minitest::Test
 
     Rubik::UI::Approvals.stub(:keypress_yes_no, approval) do
       with_classification(:unknown) do
-        assert g.verify_command_safety!(UNKNOWN_CMD, shell: "cmd"),
-               "a dialect string must fall back to the wired guard shell, not approval_unavailable"
+        assert g.verify_command_safety!(UNKNOWN_CMD),
+               "upstream gate prompts once through the wired guard shell"
         assert_equal 1, prompts
 
         assert g.verify_command_safety!(UNKNOWN_CMD, shell: "pwsh"),
@@ -442,6 +442,58 @@ class TestCommandGateApprovalModes < Minitest::Test
 
         assert g.verify_command_safety!(UNKNOWN_CMD, shell: "cmd")
         assert_equal 2, prompts, "the approval is single-use: the next execution prompts again"
+      end
+    end
+  end
+
+  def test_terminal_windows_dialect_gate_does_not_persist_approval_to_next_execution
+    g = guard
+    prompts = 0
+    shell = Object.new
+    shell.define_singleton_method(:interactive_input?) { true }
+    g.shell = shell
+    approval = lambda do |_sh, _q, **_kw|
+      prompts += 1
+      "y"
+    end
+
+    Rubik::UI::Approvals.stub(:keypress_yes_no, approval) do
+      with_classification(:unknown) do
+        assert g.verify_command_safety!(UNKNOWN_CMD, shell: "cmd"),
+               "a dialect string must fall back to the wired guard shell, not approval_unavailable"
+        assert_equal 1, prompts
+
+        assert g.verify_command_safety!(UNKNOWN_CMD, shell: "cmd")
+        assert_equal 2, prompts, "a terminal cmd gate must not seed a pending approval for the next execution"
+
+        assert g.verify_command_safety!(UNKNOWN_CMD, shell: "pwsh")
+        assert_equal 3, prompts, "a terminal cmd gate must not seed a pending approval for a subsequent pwsh execution"
+      end
+    end
+  end
+
+  def test_ask_mode_preserves_single_use_approval_across_windows_regate
+    g = guard(mode: "ask")
+    prompts = 0
+    shell = Object.new
+    shell.define_singleton_method(:interactive_input?) { true }
+    g.shell = shell
+    approval = lambda do |_sh, _q, **_kw|
+      prompts += 1
+      "y"
+    end
+
+    Rubik::UI::Approvals.stub(:keypress_yes_no, approval) do
+      with_classification(:unknown) do
+        assert g.verify_command_safety!(UNKNOWN_CMD)
+        assert_equal 1, prompts
+
+        assert g.verify_command_safety!(UNKNOWN_CMD, shell: "cmd"),
+               "ask-mode upstream approval must survive the Windows cmd re-gate without a second prompt"
+        assert_equal 1, prompts
+
+        assert g.verify_command_safety!(UNKNOWN_CMD, shell: "cmd")
+        assert_equal 2, prompts, "ask-mode approval is single-use across executions"
       end
     end
   end
