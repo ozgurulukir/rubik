@@ -96,6 +96,42 @@ module Rubik
         nil
       end
 
+      # Issue #1256: a boot that only typed !quit/!exit must not leave a
+      # permanent 1-line session file behind. Discards ONLY this recorder's
+      # own session file, and only when every line is positively trivial
+      # (exit-command bookkeeping); any doubt — malformed JSON, non-object
+      # lines, unknown event types, dialogue/tool events, read errors —
+      # keeps the file. Never raises: stop-time finalization runs inside
+      # Shell's failure-isolated teardown, and a direct call must be just
+      # as safe. Returns true only when the file was deleted.
+      def discard_if_empty!
+        return false unless @session_file && File.file?(@session_file)
+        return false if File.symlink?(@session_file)
+
+        # Canonical-path hygiene: the file itself must not be a link out of
+        # its directory. The lexical dirname is resolved too, so a symlinked
+        # parent directory (e.g. /tmp -> /private/tmp) still compares equal
+        # while a file-level link to elsewhere does not. Containment under
+        # @sessions_dir is deliberately NOT required: after a resume/save
+        # switch @session_file legitimately points at absorbed/legacy dirs.
+        resolved = Rubik::Platform.resolved_path(@session_file, strict: true)
+        resolved_dir = resolved && Rubik::Platform.resolved_path(File.dirname(@session_file), strict: true)
+        return false if resolved.nil? || resolved_dir.nil? || File.dirname(resolved) != resolved_dir
+
+        File.foreach(@session_file) do |line|
+          return false unless trivial_session_line?(line)
+        end
+        # Re-check after the scan so a link swapped in mid-scan is not followed.
+        return false if File.symlink?(@session_file)
+
+        File.delete(@session_file)
+        @events = []
+        true
+      rescue StandardError => e
+        Rubik::Log.warn(:session, "[Session] discard_if_empty failed for #{@session_file}: #{e.class}: #{e.message}")
+        false
+      end
+
       def switch_session_file(target_file, cleanup_empty_current: true, parent_session_id: nil)
         if cleanup_empty_current && @session_file && File.exist?(@session_file) && File.expand_path(@session_file) != File.expand_path(target_file)
           begin
@@ -203,6 +239,26 @@ module Rubik
         end
       rescue SystemCallError => e
         Rubik::Log.debug(:session, "could not rotate session file #{@session_file}: #{e.class}: #{e.message}")
+      end
+
+      # One raw JSONL line is trivial only when it parses strictly (no
+      # scrubbing: a masked-up corrupt line must stay corrupt) as an object
+      # whose type is exit bookkeeping. A "command" line qualifies only
+      # when its payload is exactly !quit/!exit — anything else (a lone
+      # !status, a hash-shaped command payload, repl_command/user_turn/
+      # tool lines) keeps the whole file.
+      def trivial_session_line?(line)
+        parsed = JSON.parse(line)
+        return false unless parsed.is_a?(Hash)
+
+        type = parsed["type"]
+        return false unless ["command", "session_resumed", "session_start"].include?(type)
+        return true unless type == "command"
+
+        payload = parsed["payload"]
+        payload.is_a?(String) && ["!quit", "!exit"].include?(payload.strip.downcase)
+      rescue JSON::ParserError, EncodingError, ArgumentError
+        false
       end
 
       # Binary-tagged lines are "valid" for any byte, so re-tag as UTF-8
