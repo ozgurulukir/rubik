@@ -547,13 +547,17 @@ mcp:
   async_load: null
 
   # Registered MCP server definitions (stdio transport); the per-server "timeout"
-  # overrides the global mcp.timeout (connect handshake only):
+  # overrides the global mcp.timeout (connect handshake only). Per-server
+  # trusted_annotations defaults to false: only literal true lets a server's
+  # readOnlyHint classify tools as :read (destructiveHint still wins), so an
+  # untrusted server cannot self-downgrade its risk or maestro gate:
   servers:
     # filesystem:
     #   command: "npx"
     #   args: ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"]
     #   enabled: true
     #   timeout: 30
+    #   trusted_annotations: false
     # fetch:
     #   command: "uvx"
     #   args: ["mcp-server-fetch"]

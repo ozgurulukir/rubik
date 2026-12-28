@@ -211,6 +211,48 @@ class TestSelfEvolvingToolSynthesis < Minitest::Test
     assert_equal :overlay, @tool_registry.origin("custom_fetch")
   end
 
+  def test_repeated_command_hot_updates_keep_one_dispose_inverse_per_name
+    synthesizer = Rubik::Tools::SynthesizeCommandTool.new(@shell, @overlay_storage, nil, runtime_manager: @runtime_manager)
+    ctx = @runtime_manager.context
+    baseline = ctx.disposable_count
+
+    3.times do |i|
+      res = synthesizer.execute(
+        "name" => "reused_cmd", "description" => "version #{i}",
+        "code" => "->(args) { #{i} }"
+      )
+
+      assert_includes res, "Successfully synthesized and registered !reused_cmd"
+      assert_equal baseline + 1, ctx.disposable_count, "re-synthesizing must replace, not stack, the inverse"
+    end
+
+    ctx.dispose
+
+    assert_nil @shell.commands["reused_cmd"], "hot-updated synthesized command must unregister on dispose"
+  end
+
+  def test_repeated_command_hot_updates_restore_original_baseline
+    @shell.register_command("deploy", description: "old deploy", usage: "!deploy [env]", custom: true, interactive: true) { |_args| "OLD HANDLER" }
+    synthesizer = Rubik::Tools::SynthesizeCommandTool.new(@shell, @overlay_storage, nil, runtime_manager: @runtime_manager)
+    ctx = @runtime_manager.context
+
+    3.times do |i|
+      res = synthesizer.execute(
+        "name" => "deploy", "description" => "new deploy #{i}",
+        "code" => "->(args) { 'NEW HANDLER #{i}' }"
+      )
+
+      assert_includes res, "Successfully synthesized and registered !deploy"
+    end
+
+    ctx.dispose
+
+    assert_equal "old deploy", @shell.commands["deploy"][:description]
+    assert_equal "OLD HANDLER", @shell.commands["deploy"][:handler].call("x")
+    assert_equal "!deploy [env]", @shell.commands["deploy"][:usage]
+    assert @shell.commands["deploy"][:interactive]
+  end
+
   def test_unsynthesize_tool_removes_live_and_disk
     synthesizer = Rubik::Tools::SynthesizeToolTool.new(@tool_registry, @overlay_storage)
     res = synthesizer.execute("name" => "ghost_tool", "description" => "d", "scope" => "project",

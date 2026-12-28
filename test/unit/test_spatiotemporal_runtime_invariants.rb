@@ -227,9 +227,13 @@ class TestSpatiotemporalRuntimeInvariants < Minitest::Test
     mgr = Rubik::Runtime::Manager.new(scoped_ctx)
     synth_cmd = Rubik::Tools::SynthesizeCommandTool.new(@shell, runtime_manager: mgr)
 
-    res = synth_cmd.execute(name: "deploy", description: "new deploy", code: "->(args) { 'NEW HANDLER' }")
-    assert_includes res, "Successfully synthesized and registered !deploy"
-    assert_equal "new deploy [session]", @shell.commands["deploy"][:description]
+    baseline = scoped_ctx.disposable_count
+    3.times do |i|
+      res = synth_cmd.execute(name: "deploy", description: "new deploy #{i}", code: "->(args) { 'NEW HANDLER #{i}' }")
+      assert_includes res, "Successfully synthesized and registered !deploy"
+      assert_equal baseline + 1, scoped_ctx.disposable_count, "hot updates must replace, not stack, dispose inverses"
+    end
+    assert_equal "new deploy 2 [session]", @shell.commands["deploy"][:description]
 
     scoped_ctx.dispose
     assert @shell.commands.key?("deploy"), "Previous custom command must be restored on disposal, not deleted"

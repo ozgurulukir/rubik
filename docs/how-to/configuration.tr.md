@@ -469,13 +469,18 @@ mcp:
   async_load: null
 
   # Kayıtlı MCP sunucu tanımları (stdio transport); per-server "timeout"
-  # global mcp.timeout'u ezer (yalnız connect handshake'i):
+  # global mcp.timeout'u ezer (yalnız connect handshake'i). Per-server
+  # trusted_annotations varsayılanı false: yalnızca literal true sunucunun
+  # readOnlyHint işaretine güvenir (destructiveHint yine kazanır), böylece
+  # güvenilmeyen bir sunucu araçlarının riskini / maestro kilitini kendi
+  # başına düşüremez:
   servers:
     # filesystem:
     #   command: "npx"
     #   args: ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"]
     #   enabled: true
     #   timeout: 30
+    #   trusted_annotations: false
     # fetch:
     #   command: "uvx"
     #   args: ["mcp-server-fetch"]

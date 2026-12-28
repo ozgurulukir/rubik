@@ -27,6 +27,21 @@ module Rubik
       rescue StandardError => e
         ToolOutput.error("Security blocked: #{label} contains dangerous operations (#{e.message})")
       end
+
+      # §1.A: one inverse per name across hot updates; keep the first baseline.
+      def register_synthesis_inverse(ctx, name, original)
+        @synthesis_originals ||= {}
+        @synthesis_inverses ||= {}
+        @synthesis_originals[name] = original unless @synthesis_originals.key?(name)
+        prior = @synthesis_inverses[name]
+        ctx.unregister_disposable(prior) if prior && ctx.respond_to?(:unregister_disposable)
+        hook = ctx.respond_to?(:on_dispose) ? :on_dispose : :register_disposable
+        @synthesis_inverses[name] = ctx.send(hook) do
+          baseline = @synthesis_originals.delete(name)
+          @synthesis_inverses.delete(name)
+          yield(baseline)
+        end
+      end
     end
 
     class SynthesizeCommandTool < BaseTool
@@ -137,12 +152,12 @@ module Rubik
         # Sound rollback (§1.A): restore the previous handler on dispose.
         ctx = @runtime_manager&.context || (@shell.respond_to?(:runtime_manager) ? @shell.runtime_manager&.context : nil)
         if ctx.respond_to?(:on_dispose) || ctx.respond_to?(:register_disposable)
-          hook = ctx.respond_to?(:on_dispose) ? :on_dispose : :register_disposable
-          ctx.send(hook) do
-            if previous_meta
+          register_synthesis_inverse(ctx, name, previous_meta) do |original_meta|
+            if original_meta
               @shell.register_command(
-                name, description: previous_meta[:description], custom: previous_meta[:custom], audience: previous_meta[:audience],
-                &previous_meta[:handler]
+                name,
+                description: original_meta[:description], usage: original_meta[:usage], custom: original_meta[:custom],
+                audience: original_meta[:audience], interactive: original_meta[:interactive], &original_meta[:handler]
               )
             else
               @shell.unregister_command(name)
@@ -338,22 +353,13 @@ module Rubik
       end
 
       def register_live_tool(name, tool_instance, previous_tool)
-        @synthesis_originals ||= {}
-        unless @synthesis_originals.key?(name)
-          previous_origin = previous_tool ? @tool_registry.origin(name) : nil
-          @synthesis_originals[name] = [previous_tool, previous_origin]
-        end
+        previous_origin = previous_tool ? @tool_registry.origin(name) : nil
         @tool_registry.register(tool_instance, origin: :synthesis)
 
         ctx = active_context
         return unless ctx.respond_to?(:on_dispose) || ctx.respond_to?(:register_disposable)
 
-        hook = ctx.respond_to?(:on_dispose) ? :on_dispose : :register_disposable
-        prior = (@synthesis_inverses ||= {})[name]
-        ctx.unregister_disposable(prior) if prior && ctx.respond_to?(:unregister_disposable)
-        @synthesis_inverses[name] = ctx.send(hook) do
-          orig_tool, orig_origin = @synthesis_originals.delete(name)
-          @synthesis_inverses.delete(name)
+        register_synthesis_inverse(ctx, name, [previous_tool, previous_origin]) do |orig_tool, orig_origin|
           if orig_tool && @tool_registry.respond_to?(:swap)
             @tool_registry.swap(name, orig_tool, origin: orig_origin || :overlay)
           else

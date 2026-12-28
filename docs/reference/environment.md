@@ -106,6 +106,10 @@ configurations. A per-server config option opts out:
   values coerce to the inheriting default.
 - Explicit `env:` entries always win in both modes: a server configured with
   `env: { GITHUB_TOKEN: "..." }` receives that value even with `inherit_env: false`.
+- `trusted_annotations:` (per server under `mcp.servers.<name>`, default `false`): only literal
+  `true` trusts a server's `readOnlyHint` annotation so its tools classify as `:read` and pass the
+  maestro gate; `destructiveHint` still wins and keeps risk at `:execute`. Any other value
+  (including `"true"`) fails closed.
 - The spawn command itself is still vetted by the launch-time Guard
   (`Guard#verify_command_safety!`), so an untrusted workspace cannot spawn servers
   without passing the command gate; treat each server's `env:` block as a trust
