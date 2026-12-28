@@ -79,6 +79,13 @@ module Rubik
             if opt_def
               record_option_hit(state, token, key, opt_def)
               state[:directories] << value if opt_def.captures_directory
+              if opt_def.delegates_to
+                if opt_def.delegates_to.mode == DelegationMode::TERMINATED_ARGV
+                  state[:delegations] << [key, opt_def.delegates_to, [value]]
+                else
+                  record_delegation_floor(key, opt_def.delegates_to, state)
+                end
+              end
             else
               state[:unknown] << token
               state[:present_flags] << key
@@ -147,6 +154,14 @@ module Rubik
             collect_floor_overrides(token, options, state)
           end
 
+          def self.record_delegation_floor(flag, delegation, state)
+            floor_class = Classification.max_severity(
+              Classification::UNKNOWN, delegation.min_classification
+            )
+            state[:floor_overrides] << [flag, floor_class]
+            state[:floor_risk_overrides] << [flag, Risk::HIGH]
+          end
+
           def self.collect_floor_overrides(token, options, state)
             (1...token.length).each do |j|
               char_flag = "-#{token[j]}"
@@ -156,11 +171,7 @@ module Rubik
               state[:floor_overrides] << [char_flag, char_def.overrides] if char_def.overrides
               state[:floor_risk_overrides] << [char_flag, char_def.risk] if char_def.risk
               if char_def.delegates_to
-                floor_class = Classification.max_severity(
-                  Classification::UNKNOWN, char_def.delegates_to.min_classification
-                )
-                state[:floor_overrides] << [char_flag, floor_class]
-                state[:floor_risk_overrides] << [char_flag, Risk::HIGH]
+                record_delegation_floor(char_flag, char_def.delegates_to, state)
                 break
               end
               break if char_def.takes_value
@@ -249,8 +260,9 @@ module Rubik
 
           private_class_method :stop_at_first_positional?, :classify_option_token, :record_option_hit,
                                :handle_long_equals_option, :handle_long_option, :handle_exact_option,
-                               :handle_short_option, :record_unknown_short_cluster, :collect_floor_overrides,
-                               :parse_combined, :terminator?, :extract_delegation_tokens, :skip_delegation_tokens
+                               :handle_short_option, :record_unknown_short_cluster, :record_delegation_floor,
+                               :collect_floor_overrides, :parse_combined, :terminator?,
+                               :extract_delegation_tokens, :skip_delegation_tokens
         end
       end
     end
