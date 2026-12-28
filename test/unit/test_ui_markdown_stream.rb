@@ -30,24 +30,24 @@ class TestUIMarkdownStream < Minitest::Test
     stream = Rubik::UI::MarkdownStream.new(color_theme, enabled: true)
     segments = collect_segments(stream, ["**bold** and `code`\n"])
     joined = segments.join
-    assert_includes joined, "\e[" # ANSI styling applied
-    assert_includes joined, "bold"
-    assert_includes joined, "`code`"
+    assert_includes joined, "\e[33;1mbold\e[0m" # TTY bold (not legacy theme \e[1m)
+    assert_includes joined, "\e[33mcode\e[0m" # inline code, backticks dropped by TTY
+    refute_includes joined, "`code`"
   end
 
   def test_heading_rendered_bold
     stream = Rubik::UI::MarkdownStream.new(color_theme, enabled: true)
     segments = collect_segments(stream, ["## Title\n"])
-    assert_includes segments.join, "## Title"
-    assert_includes segments.join, "\e[" # bold style
+    refute_includes segments.join, "## Title" # ATX markers gone in block render
+    assert_includes segments.join, "\e[36;1mTitle\e[0m"
   end
 
-  def test_fence_toggle_prefixes_rail_inside_code_blocks
+  def test_fence_block_renders_via_tty_without_markers
     stream = Rubik::UI::MarkdownStream.new(color_theme, enabled: true)
     segments = collect_segments(stream, ["```ruby\n", "puts 1\n", "```\n"])
     plain = Rubik::UI::Capability.strip_ansi(segments.join)
-    assert_includes plain, "│ puts 1"
-    assert_includes plain, "```ruby"
+    assert_includes plain, "puts 1"
+    refute_includes plain, "```" # TTY fence rendering drops the markers
   end
 
   def test_finish_flushes_pending_tail_with_newline
@@ -85,7 +85,9 @@ class TestUIMarkdownStream < Minitest::Test
   def test_paragraph_blank_lines_after_content_are_kept
     stream = Rubik::UI::MarkdownStream.new(color_theme, enabled: true)
     segments = collect_segments(stream, ["Paragraf bir.\n", "\n\n", "Paragraf iki.\n"])
-    assert_equal ["Paragraf bir.\n", "\n", "\n", "Paragraf iki.\n"], segments
+    # Block mode collapses any run of blank lines into the single TTY
+    # separator emitted before the next block.
+    assert_equal "Paragraf bir.\n\nParagraf iki.\n", segments.join
   end
 
   def test_whitespace_only_lines_suppressed_until_content
@@ -117,7 +119,7 @@ class TestUIMarkdownStream < Minitest::Test
     refute_includes joined, "\e]0;"
     refute_includes joined, "\e]52;"
     refute_includes joined, "\e[2J"
-    assert_includes joined, "\e[1mhi\e[0m"
+    assert_includes joined, "\e[33;1mhi\e[0m" # TTY bold; model escapes stripped
     assert_includes joined, "world"
   end
 
@@ -150,7 +152,9 @@ class TestUIMarkdownStream < Minitest::Test
   def test_nested_list_indentation_preserved
     stream = Rubik::UI::MarkdownStream.new(color_theme, enabled: true)
     plain = Rubik::UI::Capability.strip_ansi(collect_segments(stream, ["  - alt madde\n"]).join)
-    assert_includes plain, "  ● alt madde"
+    # TTY::Markdown drops nested list indentation (accepted block-render
+    # difference vs the legacy line renderer); the bullet still renders.
+    assert_includes plain, "● alt madde"
   end
 
   def test_ordered_list_number_preserved
@@ -159,11 +163,13 @@ class TestUIMarkdownStream < Minitest::Test
     assert_includes plain, "1. birincisi"
   end
 
-  def test_ascii_glyph_set_uses_star_bullet
+  def test_ascii_glyph_set_still_renders_tty_bullet
+    # Block mode delegates to TTY::Markdown, whose bullet is always ● —
+    # the theme glyph set no longer applies to live list rendering.
     ascii_theme = Rubik::UI::Theme.new(enabled: true, glyph_set: :ascii, spinner_verbs: nil)
     stream = Rubik::UI::MarkdownStream.new(ascii_theme, enabled: true)
     plain = Rubik::UI::Capability.strip_ansi(collect_segments(stream, ["- madde\n"]).join)
-    assert_includes plain, "* madde"
+    assert_includes plain, "● madde"
   end
 
   def test_horizontal_rule_not_treated_as_list
@@ -171,14 +177,16 @@ class TestUIMarkdownStream < Minitest::Test
     # `*emphasis*`) out of the list branch.
     stream = Rubik::UI::MarkdownStream.new(color_theme, enabled: true)
     plain = Rubik::UI::Capability.strip_ansi(collect_segments(stream, ["---\n"]).join)
-    assert_includes plain, "---"
+    assert_includes plain, "◈" # TTY thematic-break rendering
     refute_includes plain, "●"
 
-    # `***`/`___` rules must not flip the cross-line bold state either (the
-    # "**" pair would otherwise leak bold onto the following line).
+    # `***`/`___` rules must not flip any bold state either: in block mode
+    # bold belongs to kramdown, so the following line stays plain.
     stream = Rubik::UI::MarkdownStream.new(color_theme, enabled: true)
-    segments = collect_segments(stream, ["***\n", "vurgu metin\n"])
-    assert_equal ["***\n", "vurgu metin\n"], segments
+    joined = collect_segments(stream, ["***\n", "vurgu metin\n"]).join
+    assert_includes Rubik::UI::Capability.strip_ansi(joined), "vurgu metin"
+    refute_includes joined, "\e[1m"
+    refute_includes joined, "\e[33;1m"
   end
 
   # --- cross-line **bold** ------------------------------------------------
@@ -189,7 +197,7 @@ class TestUIMarkdownStream < Minitest::Test
     plain = Rubik::UI::Capability.strip_ansi(joined)
     refute_includes plain, "**"
     assert_includes plain, "iki satıra"
-    assert_includes joined, "\e[1miki satıra"
+    assert_includes joined, "\e[33;1miki satıra\e[0m" # TTY bold across the line break
   end
 
   def test_unterminated_bold_resets_at_finish
@@ -204,28 +212,36 @@ class TestUIMarkdownStream < Minitest::Test
 
     assert_includes Rubik::UI::Capability.strip_ansi(second.join), "sonraki"
     refute_includes second.join, "\e[1m", "an unterminated span must not bleed into the next streamed step"
+    refute_includes second.join, "\e[33;1m"
   end
 
   def test_list_marker_inside_fence_not_rendered
     stream = Rubik::UI::MarkdownStream.new(color_theme, enabled: true)
     plain = Rubik::UI::Capability.strip_ansi(collect_segments(stream, ["```\n", "- x\n", "```\n"]).join)
-    assert_includes plain, "│ - x"
+    assert_includes plain, "- x" # literal code content; fence markers dropped
+    refute_includes plain, "```"
     refute_includes plain, "● x"
   end
 
-  # Issue #1118: newline-free streams flush at MAX_PENDING_BYTES while
-  # preserving @in_fence and @bold_open state.
+  # Issue #1118 + #1290 redefinition: newline-free streams flush at
+  # MAX_PENDING_BYTES. In block mode an open fence stays buffered in the
+  # splitter while the oversized chunk renders through the legacy line
+  # path (rail preserved) and the splitter locks so stream order is kept;
+  # the buffered fence-only remainder then emits nothing at finish.
   def test_max_pending_bytes_flushes_and_preserves_fence_state
     stream = Rubik::UI::MarkdownStream.new(color_theme, enabled: true)
     out = []
     stream.push("```\n") { |seg| out << seg }
     big_chunk = "x" * Rubik::UI::MarkdownStream::MAX_PENDING_BYTES
     stream.push(big_chunk) { |seg| out << seg }
-    assert_equal 2, out.size, "oversized newline-free chunk should flush immediately"
+    assert_equal 1, out.size, "oversized newline-free chunk should flush immediately"
     assert_includes Rubik::UI::Capability.strip_ansi(out.last), "│ xxx"
 
     stream.push("after\n```\n") { |seg| out << seg }
-    assert_includes Rubik::UI::Capability.strip_ansi(out[2]), "│ after"
+    stream.finish { |seg| out << seg }
+    plain = Rubik::UI::Capability.strip_ansi(out.join)
+    assert_includes plain, "│ after"
+    assert plain.index("xxxx") < plain.index("after"), "overflow chunk must stay in stream order"
   end
 
   def test_max_pending_bytes_flushes_and_preserves_bold_state
@@ -234,10 +250,15 @@ class TestUIMarkdownStream < Minitest::Test
     big_chunk = "**#{'a' * Rubik::UI::MarkdownStream::MAX_PENDING_BYTES}"
     stream.push(big_chunk) { |seg| out << seg }
     assert_equal 1, out.size
+    # The overflow chunk renders through the legacy line path (theme bold);
+    # the completed tail line then renders as a normal TTY block.
     assert_includes out.first, "\e[1m"
 
     stream.push("tail**\n") { |seg| out << seg }
-    assert_includes out.last, "\e[1m"
+    stream.finish { |seg| out << seg }
+    plain = Rubik::UI::Capability.strip_ansi(out.join)
+    assert_includes plain, "tail"
+    assert plain.index("aaaa") < plain.index("tail")
   end
 
   def test_push_scans_multi_line_chunk_with_trailing_partial_tail
@@ -263,5 +284,65 @@ class TestUIMarkdownStream < Minitest::Test
 
     stream.finish { |seg| out << seg }
     assert_equal ["first\n", "second\nthird\n"], out
+  end
+
+  # --- block-buffered TTY render (#1290) -----------------------------------
+
+  def test_live_stream_renders_full_markdown_in_small_deltas
+    doc = "# Başlık\n\nBu **kalın** ve *eğik* metin, `kod` ve [bağlantı](https://example.com) içerir.\n\n" \
+          "- madde bir\n- madde iki\n\n> alıntı\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n---\n\nSon paragraf.\n"
+    stream = Rubik::UI::MarkdownStream.new(color_theme, enabled: true)
+    plain = Rubik::UI::Capability.strip_ansi(collect_segments(stream, doc.scan(/.{1,5}/m)).join)
+    refute_includes plain, "**"
+    refute_includes plain, "*eğik*"
+    refute_includes plain, "`kod`"
+    refute_includes plain, "##"
+    refute_includes plain, "| A |"
+    assert_includes plain, "eğik"
+    assert_includes plain, "bağlantı » https://example.com"
+    assert_includes plain, "┃"
+    assert_includes plain, "┌"
+    assert_includes plain, "◈"
+    assert_includes plain, "● madde bir"
+  end
+
+  def test_blocks_emit_before_finish
+    stream = Rubik::UI::MarkdownStream.new(color_theme, enabled: true)
+    out = []
+    stream.push("## Liste\n") { |seg| out << seg }
+    stream.push("İlk paragraf.\n") { |seg| out << seg }
+    stream.push("\n") { |seg| out << seg }
+    refute_empty out, "completed blocks must print before :chunk_end"
+    plain = Rubik::UI::Capability.strip_ansi(out.join)
+    assert_includes plain, "Liste"
+    assert_includes plain, "İlk paragraf."
+    stream.finish { |seg| out << seg }
+  end
+
+  def test_unterminated_fence_at_finish_recovers_next_step
+    stream = Rubik::UI::MarkdownStream.new(color_theme, enabled: true)
+    out = []
+    stream.push("```ruby\nputs 1\n") { |seg| out << seg }
+    stream.finish { |seg| out << seg } # must not raise
+    assert_includes Rubik::UI::Capability.strip_ansi(out.join), "puts 1"
+
+    nxt = []
+    stream.push("## Sonraki\n\nnormal metin\n") { |seg| nxt << seg }
+    stream.finish { |seg| nxt << seg }
+    plain = Rubik::UI::Capability.strip_ansi(nxt.join)
+    assert_includes plain, "Sonraki"
+    assert_includes plain, "normal metin"
+    refute_includes plain, "```"
+  end
+
+  def test_empty_fence_block_emits_nothing
+    stream = Rubik::UI::MarkdownStream.new(color_theme, enabled: true)
+    assert_equal [], collect_segments(stream, ["```\n```\n"])
+  end
+
+  def test_two_paragraphs_separated_by_one_blank_line
+    stream = Rubik::UI::MarkdownStream.new(color_theme, enabled: true)
+    plain = Rubik::UI::Capability.strip_ansi(collect_segments(stream, ["Birinci.\n\nİkinci.\n"]).join)
+    assert_equal "Birinci.\n\nİkinci.\n", plain
   end
 end

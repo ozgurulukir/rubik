@@ -2,26 +2,30 @@
 
 require "tty-markdown"
 require_relative "capability"
+require_relative "markdown_block_splitter"
 
 module Rubik
   module UI
-    # Line-oriented live markdown renderer for the streaming token flow.
-    # Completed lines are styled the moment their newline arrives (bold
-    # headings, list bullets, inline code, fenced code rails); the tail is
-    # flushed on chunk_end. When styling is disabled (non-TTY / ui.markdown:
-    # off) every segment passes through verbatim so piped output stays
-    # byte-identical with the pre-UI streaming behavior.
+    # Live markdown renderer for the streaming token flow.
+    #
+    # Enabled mode (styling on, theme color-capable) is block-buffered
+    # (issue #1290): complete lines accumulate in a MarkdownBlockSplitter
+    # until a block is provably complete, then the whole block goes through
+    # TTY::Markdown.parse — the same full renderer the batch path uses — so
+    # italics, links, blockquotes, GFM tables and fenced code render live
+    # instead of leaking raw markdown markers. Partial chunks are never
+    # parsed. Blocks are separated by one blank line, mirroring the batch
+    # renderer's inter-block spacing.
+    #
+    # Disabled mode (non-TTY / ui.markdown: off) keeps the byte-identical
+    # passthrough contract: every segment is stripped of ANSI escapes and
+    # yielded verbatim, line by line, exactly as before.
     #
     # Until a step's first visible content arrives, blank lines are
     # suppressed: the spinner's erased line plus the model's habitual
     # leading "\n\n" would otherwise paint 2-3 empty rows at every step
     # boundary. #finish ends one streamed response (Shell calls it on
     # :chunk_end) and re-arms the suppression for the next step.
-    #
-    # A "**" pair regularly straddles a token/line boundary ("iki satıra\n"
-    # / "yayılan kalın** metin."), so bold is tracked as a cross-line state
-    # (@bold_open) instead of a per-line regex: the continuation line is
-    # styled from column 0 and the markers never survive into the output.
     class MarkdownStream
       # Unordered marker + content; the trailing \s+ requirement keeps `---`
       # rules, `***` rules and `*emphasis*` from being eaten as list items.
@@ -31,7 +35,7 @@ module Rubik
       # marker, optionally space-separated. Never an emphasis span.
       THEMATIC_BREAK_RE = /\A\s*([-*_])(?:\s*\1){2,}\s*\z/
       # Soft pending-buffer bound so a newline-free stream cannot grow
-      # @pending unboundedly while preserving @in_fence / @bold_open state.
+      # @pending unboundedly.
       MAX_PENDING_BYTES = 8 * 1024
 
       def initialize(theme, enabled: true)
@@ -41,11 +45,13 @@ module Rubik
         @in_fence = false
         @content_started = false
         @bold_open = false
+        @splitter = MarkdownBlockSplitter.new if @enabled
+        @emitted_any = false
       end
 
       # Feeds a streaming delta. Yields ready-to-print segments (including
       # their trailing newline) to the block as they complete.
-      def push(delta)
+      def push(delta, &)
         return if delta.nil? || delta.empty?
 
         @pending << delta
@@ -56,31 +62,37 @@ module Rubik
             pos = idx + 1
             next if suppress_leading_blank?(line)
 
-            yield render_segment(line)
+            emit_line(line, &)
           end
         ensure
           @pending.slice!(0, pos) if pos.positive?
         end
-        return unless @pending.bytesize >= MAX_PENDING_BYTES
-
-        chunk = @pending
-        @pending = +""
-        yield render_segment(chunk) unless suppress_leading_blank?(chunk)
+        flush_overflow(&) if @pending.bytesize >= MAX_PENDING_BYTES
       end
 
       # Flushes the buffered tail at end-of-stream. Yields the final segment
       # (plus a terminating newline when anything was streamed mid-line) so
       # the caller never leaves the cursor hanging. Always re-arms leading
       # blank suppression: one #finish call == one streamed step (:chunk_end).
-      # An unterminated "**" span must not bleed into the next step either.
-      def finish
+      # All block, fence and bold state is reset so nothing bleeds into the
+      # next step.
+      def finish(&)
         unless @pending.empty?
           tail = @pending
           @pending = +""
-          yield "#{render_segment(tail)}\n" unless suppress_leading_blank?(tail)
+          unless suppress_leading_blank?(tail)
+            if @enabled
+              @splitter.feed(Rubik::UI::Capability.strip_ansi(tail)) do |block|
+                rendered = render_block(block)
+                yield rendered if rendered
+              end
+            else
+              yield "#{render_segment(tail)}\n"
+            end
+          end
         end
-        @content_started = false
-        @bold_open = false
+        flush_splitter(&) if @enabled
+        reset_step_state
       end
 
       # Renders a complete markdown document in one shot (batch mode /
@@ -113,6 +125,142 @@ module Rubik
           false
         end
       end
+
+      def reset_step_state
+        @content_started = false
+        @bold_open = false
+        @in_fence = false
+        @emitted_any = false
+        @splitter&.reset!
+      end
+
+      # --- enabled (block-buffered) path -----------------------------------
+
+      def emit_line(line)
+        if @enabled
+          if @splitter.locked?
+            # Overflow lock inside an open fence: continue on the legacy
+            # line renderer until the fence closes (see flush_overflow).
+            yield render_segment(line)
+            @splitter.unlock! unless @in_fence
+          elsif @splitter.in_fence? && fence_line?(line)
+            # Closing fence line: legacy state ends together with the block.
+            @in_fence = false
+            safe = Rubik::UI::Capability.strip_ansi(line)
+            @splitter.feed(safe) do |block|
+              rendered = render_block(block)
+              yield rendered if rendered
+            end
+          else
+            safe = Rubik::UI::Capability.strip_ansi(line)
+            @splitter.feed(safe) do |block|
+              rendered = render_block(block)
+              yield rendered if rendered
+            end
+          end
+        else
+          yield render_segment(line)
+        end
+      end
+
+      def fence_line?(line)
+        Rubik::UI::Capability.strip_ansi(line).lstrip.start_with?("```")
+      end
+
+      # Renders one provably complete block via TTY::Markdown. Returns nil
+      # for whitespace-only output (e.g. a lone fence marker) so the caller
+      # yields nothing. The block is ANSI-stripped again before parsing and
+      # the fallback keeps the same guarantee (#559): any StandardError from
+      # the parser (empty fences, degenerate tables) degrades to the raw
+      # stripped block instead of crashing the stream.
+      def render_block(block)
+        safe = Rubik::UI::Capability.strip_ansi(block)
+        rendered = parse_block_or_fallback(safe)
+        return nil if rendered.nil?
+
+        rendered = "#{rendered}\n" unless rendered.end_with?("\n")
+        return nil if rendered.strip.empty?
+
+        prefix = @emitted_any ? "\n" : ""
+        @emitted_any = true
+        "#{prefix}#{rendered}"
+      end
+
+      # TTY crashes on empty fences ("```\n```"); a fence-only block has no
+      # visible content, so it renders as nil instead of raw markers. Any
+      # other parser failure degrades to the stripped raw block (#559-safe).
+      def parse_block_or_fallback(safe)
+        TTY::Markdown.parse(safe, color: :always)
+      rescue StandardError
+        fence_only?(safe) ? nil : safe
+      end
+
+      def fence_only?(text)
+        lines = text.lines
+        !lines.empty? && lines.all? { |l| l.strip.start_with?("```") }
+      end
+
+      def flush_splitter
+        return unless @splitter&.pending_block?
+
+        was_in_fence = @splitter.in_fence?
+        block = nil
+        @splitter.flush { |b| block = b }
+        safe = close_unterminated(block, was_in_fence) if block
+        return unless safe && !safe.strip.empty?
+
+        rendered = render_block(safe)
+        yield rendered if rendered
+      end
+
+      # An unclosed fence is passed through TTY::Markdown literally, so
+      # synthesize the closing fence before parsing at finish. An odd count
+      # of "**" markers means an unterminated bold span; closing it keeps the
+      # marker out of the output exactly like the legacy line renderer did.
+      def close_unterminated(block, was_in_fence)
+        safe = block
+        safe = "#{safe}\n```" if was_in_fence
+        safe = "#{safe}**" if unterminated_bold?(safe)
+        safe
+      end
+
+      def unterminated_bold?(text)
+        text.scan("**").size.odd?
+      end
+
+      # --- MAX_PENDING_BYTES overflow --------------------------------------
+      #
+      # Redefined for block mode (issue #1290): on overflow the buffered
+      # block flushes through TTY first, then the oversized newline-free
+      # partial chunk goes through the legacy line renderer, which keeps
+      # @in_fence/@bold_open semantics for that path. The guarantee is
+      # unchanged: a newline-free pending line >= 8 KB always flushes
+      # something and never grows unboundedly.
+      def flush_overflow(&)
+        if @enabled
+          # One fence state, two renderers: while the splitter has an open
+          # fence buffered, the oversized chunk renders through the legacy
+          # line path (rail + @in_fence semantics preserved) and the splitter
+          # locks so the wrapped lines keep their order; the buffered fence
+          # still TTY-renders when it closes. Any other buffered block
+          # flushes through TTY first.
+          @in_fence = @splitter.in_fence?
+          if @splitter.in_fence?
+            @splitter.lock!
+          else
+            flush_splitter(&)
+          end
+          chunk = @pending
+          @pending = +""
+          yield render_segment(chunk) unless suppress_leading_blank?(chunk)
+        else
+          chunk = @pending
+          @pending = +""
+          yield render_segment(chunk)
+        end
+      end
+
+      # --- disabled / legacy line path -------------------------------------
 
       def render_segment(segment)
         segment = Rubik::UI::Capability.strip_ansi(segment)
@@ -150,7 +298,9 @@ module Rubik
       # Inline styles: **bold** and `code`. Bold is a cross-line state machine
       # (a span may open on one line and close on the next); code spans are
       # painted with their backticks visible. Unmatched markers stay visible
-      # rather than swallowing text.
+      # rather than swallowing text. Legacy path only: block mode delegates
+      # inline styling to TTY::Markdown, and this renderer now serves the
+      # disabled passthrough and the MAX_PENDING_BYTES overflow fallback.
       def style_inline(line)
         return line if line.empty?
         # Thematic breaks (`---`, `***`, `___`) are literal decoration, never
