@@ -270,8 +270,9 @@ module Rubik
             # its single argument — both for execution and for the safety
             # gate (issue #557).
             cmd = Shellwords.shelljoin(args)
-            ctx.guard.verify_command_safety!(cmd)
             runner = ctx.sandbox_runner || Rubik::Sandbox::Runner.new(root_dir: Dir.pwd, config: ctx.config, guard: ctx.guard)
+            chdir = runner.respond_to?(:root_dir) ? runner.root_dir : Dir.pwd
+            ctx.guard.verify_command_safety!(cmd, chdir: chdir)
             res = runner.run(cmd, verified: true)
             ctx.out.puts res[:output]
           end

@@ -263,7 +263,7 @@ class TestSandboxDockerHardening < Minitest::Test
 
     # Injected guard rejects the command before any spawn happens.
     guard = Object.new
-    def guard.verify_command_safety!(cmd, shell: nil) # rubocop:disable Lint/UnusedMethodArgument -- guard arayüzü kwarg'i
+    def guard.verify_command_safety!(cmd, shell: nil, chdir: nil) # rubocop:disable Lint/UnusedMethodArgument -- guard arayüzü kwarg'i
       raise Rubik::Security::BlockedWriteError, "blocked by injected guard: #{cmd}"
     end
     driver.stub :guard, guard do

@@ -168,6 +168,77 @@ class TestCommandClassifierMatcher < Minitest::Test
     assert_equal :unknown, agg_c
     assert_equal :high, agg_r
   end
+
+  # ── issue #1273: partial short-option clusters must not fall through ───
+
+  def test_strict_command_rejects_unknown_short_option_cluster
+    res = match("strace -vz")
+
+    assert_equal :unknown, res.classification
+    assert_equal :high, res.risk
+    assert_equal ["-vz"], res.remaining_options
+
+    split = match("strace -v -z")
+
+    assert_equal split.classification, res.classification
+    assert_equal split.risk, res.risk
+
+    unknown_first = match("strace -zv")
+
+    assert_equal :unknown, unknown_first.classification
+    assert_equal :high, unknown_first.risk
+    assert_equal ["-zv"], unknown_first.remaining_options
+  end
+
+  def test_fully_known_short_option_cluster_keeps_classification
+    res = match("tar -czvf out.tar src")
+
+    assert_equal :local_effects, res.classification
+    assert_equal :low, res.risk
+    assert_nil res.remaining_options
+  end
+
+  def test_non_strict_command_surfaces_whole_unknown_short_cluster
+    od = match("od -vz")
+
+    assert_equal :readonly, od.classification
+    assert_equal ["-vz"], od.remaining_options
+
+    curl = match("curl -sSL")
+
+    assert_equal :external_effects, curl.classification
+    assert_equal ["-sSL"], curl.remaining_options
+  end
+
+  def test_unknown_short_cluster_does_not_leak_directory_captures
+    res = match("tar -QC .git/hooks")
+
+    assert_equal ["-QC"], res.remaining_options
+    assert_nil res.directories
+
+    analysis = Matcher::Options.classify_options(["-QC", ".git/hooks"], @db["tar"])
+
+    assert_equal ["-QC"], analysis.unknown
+    assert_empty analysis.directories
+  end
+
+  def test_unknown_short_cluster_preserves_escalating_overrides_without_downgrading
+    {
+      "chmod -Rz 755 foo" => [:dangerous, :high, ["-Rz"]],
+      "sed -iz s/a/b/ foo" => [:dangerous, :high, ["-iz"]],
+      "git push -fz origin main" => [:dangerous, :high, ["-fz"]],
+      "git branch -Dz foo" => [:dangerous, :high, ["-Dz"]],
+      "rubocop -az" => [:local_effects, :low, ["-az"]],
+      "rsync -nz a b" => [:external_effects, :medium, ["-nz"]],
+      "make -nz" => [:local_effects, :medium, ["-nz"]]
+    }.each do |cmd, (expected_class, expected_risk, expected_rem)|
+      res = match(cmd)
+
+      assert_equal expected_class, res.classification, "wrong classification for #{cmd}"
+      assert_equal expected_risk, res.risk, "wrong risk for #{cmd}"
+      assert_equal expected_rem, res.remaining_options, "wrong remaining_options for #{cmd}"
+    end
+  end
 end
 
 # ── Issue #55 field report: guard-policy parity ──────────────────────────

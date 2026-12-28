@@ -30,7 +30,7 @@ class TestCommandResultContract < Minitest::Test
   def setup
     @tmp = Dir.mktmpdir("rubik_cmd_result")
     @guard = Object.new
-    @guard.define_singleton_method(:verify_command_safety!) { |_cmd| nil }
+    @guard.define_singleton_method(:verify_command_safety!) { |_cmd, **_| nil }
   end
 
   def teardown
@@ -96,7 +96,7 @@ class TestCommandResultContract < Minitest::Test
   def test_authorization_denial_says_nothing_executed_and_fabricates_no_exit_code
     denying = Object.new
     blocked = Rubik::Security::BlockedWriteError.new("rm -rf / was denied (rule: rm)")
-    denying.define_singleton_method(:verify_command_safety!) { |_cmd| raise blocked }
+    denying.define_singleton_method(:verify_command_safety!) { |_cmd, **_| raise blocked }
     tool = Rubik::Tools::RunCommandTool.new(guard: denying,
                                             runner: runner_for(success: true, exit_code: 0, output: "SHOULD NOT RUN"),
                                             root_dir: @tmp)

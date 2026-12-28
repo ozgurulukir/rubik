@@ -32,12 +32,12 @@ module Rubik
           # Resolve BEFORE gating: cmd.exe and pwsh re-parse the string with
           # their own grammar, so the POSIX-grammar verdict the upstream
           # `verified:` gate produced is not authoritative for them (#742).
-          verify_resolved_shell_safety!(cmd, resolved, verified: verified)
+          verify_resolved_shell_safety!(cmd, resolved, verified: verified, chdir: chdir)
           env = child_env
 
           res = Rubik::Platform.popen_capture(
             env,
-            *spawn_args_for(resolved, cmd, verified: verified),
+            *spawn_args_for(resolved, cmd, verified: verified, chdir: chdir),
             timeout: timeout,
             chdir: chdir
           )
@@ -73,15 +73,15 @@ module Rubik
         # hint even for verified commands; cmd additionally keeps its
         # cmd.exe-specific static check (spawn_args_for). POSIX shells keep
         # the historical single upstream gate when verified.
-        def verify_resolved_shell_safety!(cmd, resolved, verified:)
+        def verify_resolved_shell_safety!(cmd, resolved, verified:, chdir: nil)
           case resolved[:shell]
           when "cmd"
             # Non-verified cmd is fully gated by spawn_args_for -> verify_cmd_safe.
-            verify_command_safety!(cmd, shell: "cmd") if verified
+            verify_command_safety!(cmd, shell: "cmd", chdir: chdir) if verified
           when "pwsh"
-            verify_command_safety!(cmd, shell: "pwsh")
+            verify_command_safety!(cmd, shell: "pwsh", chdir: chdir)
           else
-            verify_command_safety!(cmd) unless verified
+            verify_command_safety!(cmd, chdir: chdir) unless verified
           end
         end
 
@@ -104,7 +104,7 @@ module Rubik
         # builtins and drive-letter destructive constructs that the POSIX
         # classifier can misread as safe. A POSIX-safe command that is
         # dangerous under cmd.exe is therefore rejected and never spawned.
-        def spawn_args_for(resolved, cmd, verified: false)
+        def spawn_args_for(resolved, cmd, verified: false, chdir: nil)
           return resolved[:argv] unless resolved[:shell] == "cmd"
 
           # `verified` skips the DUPLICATE full gate (approval + audit), but
@@ -117,7 +117,7 @@ module Rubik
           if verified
             verify_cmd_specific_safe!(cmd)
           else
-            verify_cmd_safe(cmd)
+            verify_cmd_safe(cmd, chdir: chdir)
           end
           [cmd]
         end
@@ -127,7 +127,7 @@ module Rubik
         # and explicitly blocks the builtins/drive constructs the POSIX
         # classifier can misread as safe. A command POSIX-safe but
         # cmd.exe-dangerous must NOT be spawned.
-        def verify_cmd_safe(cmd)
+        def verify_cmd_safe(cmd, chdir: nil)
           # SAFETY ORDER (critical): the global classifier/allowlist/fatal-regex
           # check MUST run BEFORE any cmd-specific approval. verify_command_safety!
           # gates every spawn on the operator allowlist and the catastrophic
@@ -137,7 +137,7 @@ module Rubik
           # the allowlist (HIGH finding). verify_cmd_specific_safe! is only a
           # late-stage refinement: it may tighten an already-approved command,
           # never authorize one the classifier rejected.
-          verify_command_safety!(cmd, shell: "cmd")
+          verify_command_safety!(cmd, shell: "cmd", chdir: chdir)
           verify_cmd_specific_safe!(cmd)
           [cmd]
         end

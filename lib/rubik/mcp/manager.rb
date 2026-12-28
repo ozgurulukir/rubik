@@ -88,6 +88,8 @@ module Rubik
             server_hash["timeout"] = parsed_defn["timeout"] if parsed_defn["timeout"]
             # Minimal round-trip rule (#429): only written when explicitly configured.
             server_hash["inherit_env"] = parsed_defn["inherit_env"] if parsed_defn.key?("inherit_env")
+            # Trust opt-in round-trips only on literal true; hand-written config survives re-save.
+            server_hash["trusted_annotations"] = true if parsed_defn["trusted_annotations"] == true
             persist_res = @config.set("mcp.servers.#{name_str}", server_hash, persist: persist)
           end
 

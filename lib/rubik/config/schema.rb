@@ -159,6 +159,7 @@ module Rubik
         "lsp.initialize_timeout" => { type: :integer, min: 1 },
         "mcp.enabled" => { type: :boolean },
         "mcp.async_load" => { type: :boolean, nullable: true },
+        "mcp.servers.*.trusted_annotations" => { type: :boolean },
         "ast.async_warm" => { type: :boolean, nullable: true },
         "context.auto_recover_on_overflow" => { type: :boolean },
         "context.log_failed_turns" => { type: :boolean },

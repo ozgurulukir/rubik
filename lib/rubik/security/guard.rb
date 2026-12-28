@@ -204,8 +204,8 @@ module Rubik
         @command_gate.approval_broker
       end
 
-      def verify_command_safety!(cmd, shell: nil)
-        @command_gate.verify_command_safety!(cmd, shell: shell)
+      def verify_command_safety!(cmd, shell: nil, chdir: nil)
+        @command_gate.verify_command_safety!(cmd, shell: shell, chdir: chdir)
       end
 
       # Restricted seam for non-shell source (synthesis): the permissive

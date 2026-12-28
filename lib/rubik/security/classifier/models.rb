@@ -160,8 +160,15 @@ module Rubik
       # memorized by every caller.
       ArgvAnalysis = Data.define(
         :known, :unknown, :overrides, :risk_overrides,
-        :directories, :delegations, :positional, :present_flags
-      )
+        :directories, :delegations, :positional, :present_flags,
+        :floor_overrides, :floor_risk_overrides
+      ) do
+        def initialize(known:, unknown:, overrides:, risk_overrides:,
+                       directories:, delegations:, positional:, present_flags:,
+                       floor_overrides: [], floor_risk_overrides: [])
+          super
+        end
+      end
 
       ExpressionResult = Data.define(
         :expression, :classification, :risk, :directories,

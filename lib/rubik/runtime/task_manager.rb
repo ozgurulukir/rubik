@@ -126,7 +126,7 @@ module Rubik
         cmd_str = command.to_s.strip
         raise ArgumentError, "Command cannot be empty" if cmd_str.empty?
 
-        @guard.verify_command_safety!(cmd_str)
+        @guard.verify_command_safety!(cmd_str, chdir: chdir)
 
         # Each task gets its own child context (never the shared runtime root,
         # which Kernel::Init#reap_dead_units! would tear down on exit). Manager-

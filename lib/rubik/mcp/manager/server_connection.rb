@@ -88,7 +88,10 @@ module Rubik
         # exactly once: post-wiring via the context drain's on_dispose
         # inverse, pre-wiring via the explicit stop in the rescue (Client#stop
         # is idempotent, so the overlap is harmless). Callers hold @monitor.
-        def apply_connected_server(name_str, _server_defn, client:, tools:)
+        def apply_connected_server(name_str, server_defn, client:, tools:)
+          # Fail-closed opt-in: only literal true trusts server-provided
+          # readOnlyHint (destructiveHint still wins inside ProxyTool).
+          trusted = server_defn["trusted_annotations"] == true || server_defn[:trusted_annotations] == true
           base_ctx = nil
           server_ctx = nil
           begin
@@ -108,7 +111,7 @@ module Rubik
             server_tools = []
             if @tools_registry
               tools.each do |tdef|
-                proxy = Rubik::MCP::ProxyTool.new(server_name: name_str, tool_def: tdef, client: client)
+                proxy = Rubik::MCP::ProxyTool.new(server_name: name_str, tool_def: tdef, client: client, trusted_annotations: trusted)
                 if @tools_registry.respond_to?(:get) && @tools_registry.get(proxy.name)
                   digest = Digest::SHA256.hexdigest("#{name_str}\0#{proxy.original_name}")[0, 6]
                   unique_name = "#{proxy.name}_#{digest}"
@@ -117,7 +120,8 @@ module Rubik
                     unique_name = "#{proxy.name}_#{digest}_#{counter}"
                     counter += 1
                   end
-                  proxy = Rubik::MCP::ProxyTool.new(server_name: name_str, tool_def: tdef, client: client, name: unique_name)
+                  proxy = Rubik::MCP::ProxyTool.new(server_name: name_str, tool_def: tdef, client: client, name: unique_name,
+                                                    trusted_annotations: trusted)
                 end
                 @tools_registry.register(proxy, origin: :mcp)
                 server_tools << proxy
