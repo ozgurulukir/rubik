@@ -37,6 +37,8 @@ require "rubik/transcript"        # Konuşma transkripti kalıcılığı ve biç
                                   # (llm, config, orchestrator, tools, repl, ui, prompt, security, buffer, context, runtime, lsp, plugin veya mcp yok).
 require "rubik/subagent_contract" # Alt-ajan sözleşme şemaları ve doğrulama
                                   # (llm, config, orchestrator, tools, repl, ui, prompt, security, storage, buffer, context, runtime, lsp, plugin veya mcp yok).
+require "rubik/shell_sync"        # UI-bağımsız embedder Shell post-apply senkronizasyon sözleşmesi
+                                  # (dahili require yok; bileşen bağımlılığı yok).
 ```
 
 `require "rubik/security"` bilinçli olarak `ast` ayrıştırıcı yardımcılarını
@@ -99,8 +101,11 @@ class ScriptedProvider < Rubik::LLM::BaseProvider
   end
 end
 
-# Shell: the minimal facade the loop reads collaborators from. All six slots
-# may be nil except what your tools/flow need (harness passes nil for three).
+# Shell: döngünün işbirlikçilerini okuduğu minimal facade. Altı slotun tamamı
+# nil olabilir; araçlar/akış için gerekenler dışında (harness üçünü nil geçirir).
+# Post-apply senkronizasyonu isteğe bağlıdır (aşağıdaki sözleşmeye bakın):
+# AutoApply.apply_and_sync ve ApplyBufferTool Rubik::ShellSync.call(shell, files)
+# çağırır; shell sync_context_and_ast'e yanıt vermiyorsa no-op'tur.
 Shell = Struct.new(:buffer_manager, :snapshot_store, :context_index,
                    :lsp_manager, :config, :runtime_manager)
 shell = Shell.new(buffer_manager, nil, context_index, nil, config, nil)
@@ -118,14 +123,57 @@ result[:steps]   # => 2 (loop.rb#turn_result: {ok:, steps:, tokens:, streamed:, 
 result[:tokens]  # => {input: 0, output: 0}
 result[:output]  # final assistant text (present on success)
 
-# Edits land in the buffer; flush to disk when satisfied.
+# Düzenlemeler tampona düşer; memnun kaldığınızda diske yazın.
 buffer_manager.apply! if buffer_manager.dirty?
+# Veya diske yazma + post-apply senkronizasyonunu tek adımda yapın (minimal shell ile uyumlu):
+Rubik::Orchestrator::AutoApply.apply_and_sync(buffer_manager, shell)
 ```
 
 `Loop#run` imzası: `run(task_prompt, model: nil, plan_only: false,
 goal_mode: false, initial_context: nil, conversation_history: [])`
 (lib/rubik/orchestrator/loop.rb:130). Yukarıdaki sonuç hash'ini döndürür —
 hata durumunda `:output` yerine `:error` (string) döner.
+
+### Embedder Shell senkronizasyon sözleşmesi
+
+`Rubik::ShellSync` (`lib/rubik/shell_sync.rb`, `require "rubik/shell_sync"` ile
+bağımsız yüklenebilir) UI-bağımsız post-apply sözleşmesini tanımlar:
+
+- **Zorunlu callback:** `sync_context_and_ast(files)` — arity 1; `files`,
+  tampon `root_dir`'ine göre **göreli** yollar içeren bir dizidir. `nil`/boş
+  `files` no-op'tur; dönüş değeri callback'in değeridir (no-op'ta `nil`).
+  Gerçekleştirilmiş bir callback hata fırlatırsa
+  `Rubik::Orchestrator::AutoApply::SyncFailedError`
+  (`"index sync failed (changes ARE on disk)"`) olarak yüzeye çıkar.
+- **İsteğe bağlı servisler:** `context_index`, `ast_graph`, `lsp_manager`,
+  `cache_store` (`ShellSync::OPTIONAL_SERVICES`). Context/AST/LSP servisi
+  olmayan bir host callback'i tamamen atlayabilir veya no-op olarak tanımlayabilir
+  (`def sync_context_and_ast(_files); end`).
+- **Kanonik uygulama:**
+  `Rubik::ShellSync.sync!(files, root_dir:, context_index:, ast_graph: nil,
+  lsp_manager: nil, cache_store: nil)` her göreli yol için
+  `context_index.update_file(rel)` çağırır, diskte var olan dosyaları
+  `ast_graph.index_file(full_path)` ile indeksler (silinmiş dosyalarda
+  `ast_graph.remove_file(full_path)`), LSP senkronizasyonunu yalnızca
+  `lsp_manager.enabled?` iken yapar (`sync_buffer_file`, `did_save_file`,
+  `did_close_file`) ve `cache_store` verildiğinde
+  `ast_graph.save_to_cache(cache_store)` çağırır. `context_index` çekirdektir;
+  diğer üç servis isteğe bağlıdır. `REPL::Shell#sync_context_and_ast` buraya
+  delege eder; embedder'lar REPL iç ayrıntılarına ihtiyaç duymaz.
+
+`ShellSync.sync!` kullanan, REPL'e bağlı olmayan bir host:
+
+```ruby
+class EmbedderShell < Struct.new(:buffer_manager, :config, :runtime_manager, :output,
+                                 :context_index, :ast_graph, :lsp_manager, :cache_store,
+                                 keyword_init: true)
+  def sync_context_and_ast(files)
+    Rubik::ShellSync.sync!(files, root_dir: buffer_manager.root_dir,
+                                  context_index: context_index, ast_graph: ast_graph,
+                                  lsp_manager: lsp_manager, cache_store: cache_store)
+  end
+end
+```
 
 ## 3. Çekirdek Nesneler
 
@@ -140,6 +188,7 @@ hata durumunda `:output` yerine `:error` (string) döner.
 | `Rubik::Runtime::Context` | Coeffect'ler + geri döndürülebilir etkiler | bkz. §4 |
 | `Rubik::Runtime::Manager` | Reaktif bileşen yaşam döngüsü | `new(context = nil)`, `register_component(name, inject: [], requires: [], provides: [], config: {}, &factory)`, `provide`/`unprovide` (reaktif), `reconcile_all(changed_service: nil)`, `swap_component`, `dispose!` |
 | `Rubik::Orchestrator::Loop` | Ajan döngüsü | `initialize(provider:, tool_registry:, shell:, max_steps:)` (ayrıca `warn_at_ratio:`, `model:`, `on_step:`, `context_limit:`, `max_output_tokens:`), `run(task_prompt, …)` → sonuç hash'i |
+| `Rubik::ShellSync` | UI-bağımsız embedder Shell senkronizasyon sözleşmesi | `REQUIRED_CALLBACKS`, `OPTIONAL_SERVICES`, `supported?(shell)`, `call(shell, files)`, `sync!(files, root_dir:, context_index:, ast_graph: nil, lsp_manager: nil, cache_store: nil)` (bkz. §2) |
 
 `ComponentFiber` durumları: `[:unloaded, :pending, :active, :failed, :disposed]`
 (lib/rubik/runtime/fiber.rb:46). Factory, `factory.call(sub_context, config)`

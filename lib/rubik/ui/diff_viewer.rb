@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "interrupt_handler"
+require_relative "../shell_sync"
 
 module Rubik
   module UI
@@ -68,7 +69,7 @@ module Rubik
         if applied.empty?
           shell.output.puts "No changes left to apply."
         else
-          shell.sync_context_and_ast(applied)
+          Rubik::ShellSync.call(shell, applied)
           shell.output.puts "Applied: #{applied.join(', ')}"
         end
       end

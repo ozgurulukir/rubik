@@ -10,6 +10,7 @@ require_relative "../../runtime/server_command"
 require_relative "../../lsp/repair_probe"
 require_relative "../../buffer/apply_contract"
 require_relative "../../config_reader"
+require_relative "../../shell_sync"
 
 module Rubik
   module Tools
@@ -52,11 +53,11 @@ module Rubik
             applied = @buffer_manager.apply!(policy: policy)
           rescue Rubik::Buffer::ApplyFailedError => e
             # Partial apply: e.applied files ARE on disk — sync the model's view and report the remainder honestly (#146).
-            lines = Rubik::Buffer::ApplyContract.failure_lines(e, sync: ->(paths) { @shell&.sync_context_and_ast(paths) })
+            lines = Rubik::Buffer::ApplyContract.failure_lines(e, sync: ->(paths) { Rubik::ShellSync.call(@shell, paths) })
             return ToolOutput.error(lines.join("\n"))
           end
           conflicts = @buffer_manager.last_conflicts || []
-          @shell&.sync_context_and_ast(applied) unless applied.empty?
+          Rubik::ShellSync.call(@shell, applied)
 
           messages = []
           messages << "Successfully applied #{applied.size} modified file(s) to disk: #{applied.join(', ')}" unless applied.empty?

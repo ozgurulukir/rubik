@@ -51,6 +51,8 @@ module Rubik
           sandbox_runner: Sandbox::Runner.new(root_dir: root_dir),
           root_dir: root_dir
         )
+        # Minimal embedder shell (issue #1276): sync_context_and_ast is
+        # intentionally omitted — Rubik::ShellSync.call treats it as a no-op.
         shell = Struct.new(:buffer_manager, :snapshot_store, :context_index,
                            :lsp_manager, :config, :runtime_manager).new(
                              buffer_manager, nil, context_index, nil, config, nil

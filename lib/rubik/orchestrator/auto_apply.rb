@@ -2,6 +2,7 @@
 
 require_relative "../errors"
 require_relative "../log"
+require_relative "../shell_sync"
 require_relative "subagent/notices"
 require_relative "../config_reader"
 
@@ -94,7 +95,7 @@ module Rubik
 
         applied = scope ? buffer_manager.apply!(scope: scope) : buffer_manager.apply!
         begin
-          shell&.sync_context_and_ast(applied) unless applied.empty?
+          Rubik::ShellSync.call(shell, applied)
         rescue StandardError => e
           raise SyncFailedError, "index sync failed (changes ARE on disk): #{e.class}: #{e.message}"
         end

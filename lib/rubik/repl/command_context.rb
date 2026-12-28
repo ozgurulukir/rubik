@@ -2,6 +2,7 @@
 
 require_relative "service_catalog"
 require_relative "../session/replayer"
+require_relative "../shell_sync"
 
 module Rubik
   module REPL
@@ -157,7 +158,7 @@ module Rubik
       end
 
       def sync_context_and_ast(files)
-        @shell.sync_context_and_ast(files)
+        Rubik::ShellSync.call(@shell, files)
       end
 
       def sync_workspace_index!

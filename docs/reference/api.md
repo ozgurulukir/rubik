@@ -34,6 +34,8 @@ require "rubik/transcript"        # Conversation transcript persistence and form
                                   # (no llm, config, orchestrator, tools, repl, ui, prompt, security, buffer, context, runtime, lsp, plugin, or mcp).
 require "rubik/subagent_contract" # Subagent contract schemas and validation
                                   # (no llm, config, orchestrator, tools, repl, ui, prompt, security, storage, buffer, context, runtime, lsp, plugin, or mcp).
+require "rubik/shell_sync"        # UI-agnostic embedder Shell post-apply sync contract
+                                  # (zero internal requires; no component dependencies).
 ```
 
 Note that `require "rubik/security"` intentionally loads `ast` parser helpers
@@ -107,6 +109,9 @@ end
 
 # Shell: the minimal facade the loop reads collaborators from. All six slots
 # may be nil except what your tools/flow need (harness passes nil for three).
+# Post-apply sync is optional (see the contract below): AutoApply.apply_and_sync
+# and ApplyBufferTool call Rubik::ShellSync.call(shell, files), a no-op when the
+# shell does not respond to sync_context_and_ast.
 Shell = Struct.new(:buffer_manager, :snapshot_store, :context_index,
                    :lsp_manager, :config, :runtime_manager)
 shell = Shell.new(buffer_manager, nil, context_index, nil, config, nil)
@@ -126,12 +131,54 @@ result[:output]  # final assistant text (present on success)
 
 # Edits land in the buffer; flush to disk when satisfied.
 buffer_manager.apply! if buffer_manager.dirty?
+# Or flush + post-apply sync in one step (tolerates the minimal shell above):
+Rubik::Orchestrator::AutoApply.apply_and_sync(buffer_manager, shell)
 ```
 
 `Loop#run` signature: `run(task_prompt, model: nil, plan_only: false,
 goal_mode: false, initial_context: nil, conversation_history: [])`
 (lib/rubik/orchestrator/loop.rb:130). It returns the result hash above —
 `:error` (string) replaces `:output` on failure.
+
+### Embedder Shell sync contract
+
+`Rubik::ShellSync` (`lib/rubik/shell_sync.rb`, standalone via
+`require "rubik/shell_sync"`) defines the UI-agnostic post-apply contract:
+
+- **Required callback:** `sync_context_and_ast(files)` — arity 1; `files` is an
+  Array of staged **relative** paths (relative to `buffer_manager.root_dir`).
+  `nil`/empty `files` is a no-op; the return value is whatever the callback
+  returns (`nil` on a no-op). An implemented callback that raises still
+  surfaces as `Rubik::Orchestrator::AutoApply::SyncFailedError` with
+  `"index sync failed (changes ARE on disk)"`.
+- **Optional services:** `context_index`, `ast_graph`, `lsp_manager`,
+  `cache_store` (`ShellSync::OPTIONAL_SERVICES`). A host without context/AST/LSP
+  services may omit the callback entirely or define it as a no-op
+  (`def sync_context_and_ast(_files); end`).
+- **Canonical implementation:**
+  `Rubik::ShellSync.sync!(files, root_dir:, context_index:, ast_graph: nil,
+  lsp_manager: nil, cache_store: nil)` calls `context_index.update_file(rel)`
+  for each relative path, `ast_graph.index_file(full_path)` for files that
+  exist on disk (or `ast_graph.remove_file(full_path)` for deleted files),
+  syncs LSP (`sync_buffer_file`, `did_save_file`, `did_close_file`) only when
+  `lsp_manager.enabled?`, and calls `ast_graph.save_to_cache(cache_store)`
+  when a cache store is supplied. `context_index` is core; the other three
+  services are optional. `REPL::Shell#sync_context_and_ast` delegates here, so
+  embedders need no REPL internals.
+
+A `ShellSync.sync!`-backed host without REPL coupling:
+
+```ruby
+class EmbedderShell < Struct.new(:buffer_manager, :config, :runtime_manager, :output,
+                                 :context_index, :ast_graph, :lsp_manager, :cache_store,
+                                 keyword_init: true)
+  def sync_context_and_ast(files)
+    Rubik::ShellSync.sync!(files, root_dir: buffer_manager.root_dir,
+                                  context_index: context_index, ast_graph: ast_graph,
+                                  lsp_manager: lsp_manager, cache_store: cache_store)
+  end
+end
+```
 
 ## 3. Core objects
 
@@ -146,6 +193,7 @@ goal_mode: false, initial_context: nil, conversation_history: [])`
 | `Rubik::Runtime::Context` | Coeffects + revertible effects | see §4 |
 | `Rubik::Runtime::Manager` | Reactive component lifecycle | `new(context = nil)`, `register_component(name, inject: [], requires: [], provides: [], config: {}, &factory)`, `provide`/`unprovide` (reactive), `reconcile_all(changed_service: nil)`, `swap_component`, `dispose!` |
 | `Rubik::Orchestrator::Loop` | The agent loop | `initialize(provider:, tool_registry:, shell:, max_steps:)` (also `warn_at_ratio:`, `model:`, `on_step:`, `context_limit:`, `max_output_tokens:`), `run(task_prompt, …)` → result hash |
+| `Rubik::ShellSync` | UI-agnostic embedder Shell sync contract | `REQUIRED_CALLBACKS`, `OPTIONAL_SERVICES`, `supported?(shell)`, `call(shell, files)`, `sync!(files, root_dir:, context_index:, ast_graph: nil, lsp_manager: nil, cache_store: nil)` (see §2) |
 
 `ComponentFiber` states: `[:unloaded, :pending, :active, :failed, :disposed]`
 (lib/rubik/runtime/fiber.rb:46). Factory is called as `factory.call(sub_context, config)`.

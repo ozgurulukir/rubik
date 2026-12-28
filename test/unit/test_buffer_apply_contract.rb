@@ -34,6 +34,15 @@ class TestBufferApplyContract < Minitest::Test
     end
   end
 
+  # Documented minimal embedder facade: no sync callback at all (issue #1276).
+  class MinimalFakeShell
+    attr_reader :config
+
+    def initialize(config = nil)
+      @config = config
+    end
+  end
+
   class FakeCtx
     attr_reader :out, :buffer_manager, :synced
 
@@ -145,6 +154,18 @@ class TestBufferApplyContract < Minitest::Test
     assert_equal "original b.txt\n", File.read(File.join(@temp_dir, "b.txt"))
     assert manager.dirty?("b.txt")
     assert manager.dirty?("c.txt")
+  end
+
+  def test_apply_buffer_tool_succeeds_with_minimal_shell
+    manager = Rubik::Buffer::Manager.new(root_dir: @temp_dir, event_bus: @event_bus)
+    dirty_three_files(manager)
+    tool = Rubik::Tools::ApplyBufferTool.new(manager, MinimalFakeShell.new)
+
+    res = tool.execute
+
+    assert_includes res, "Successfully applied 3 modified file(s) to disk: a.txt, b.txt, c.txt"
+    assert_equal "buffered a.txt\n", File.read(File.join(@temp_dir, "a.txt"))
+    refute manager.dirty?
   end
 
   def test_apply_buffer_tool_retry_writes_only_the_remainder

@@ -272,6 +272,16 @@ class TestAutoApplyPolicy < Minitest::Test
                     "a sync-only failure must not read as 'changes unapplied'"
   end
 
+  def test_apply_and_sync_succeeds_with_minimal_shell
+    buffer = dirty_buffer(["a.rb"])
+    minimal_shell = Object.new
+
+    assert_equal ["a.rb"], AA.apply_and_sync(buffer, minimal_shell),
+                 "a host without sync_context_and_ast must not raise SyncFailedError"
+    assert_equal ["a.rb"], AA.apply_and_sync(buffer, nil),
+                 "a host with no shell at all must also apply cleanly"
+  end
+
   # -- copy vocabulary ---------------------------------------------------
 
   def test_copy_vocabulary

@@ -15,6 +15,7 @@ require_relative "commands"
 require_relative "config_wiring"
 require_relative "tee_io"
 require_relative "../config_reader"
+require_relative "../shell_sync"
 require_relative "../ui/interrupt_handler"
 require_relative "confirmations"
 require_relative "presentation"
@@ -120,25 +121,9 @@ module Rubik
       end
 
       def sync_context_and_ast(files)
-        return unless files && !files.empty?
-
-        root_d = @buffer_manager&.root_dir || Dir.pwd
-        files.each do |rel_file|
-          @context_index.update_file(rel_file)
-          full_path = File.join(root_d, rel_file)
-          if File.exist?(full_path)
-            @ast_graph.index_file(full_path)
-            if @lsp_manager&.enabled?
-              content = Rubik::Platform.read_text(full_path)
-              @lsp_manager.sync_buffer_file(rel_file, content)
-              @lsp_manager.did_save_file(rel_file, content)
-            end
-          else
-            @ast_graph.remove_file(full_path)
-            @lsp_manager&.did_close_file(rel_file) if @lsp_manager&.enabled?
-          end
-        end
-        @ast_graph.save_to_cache(@cache_store) if @cache_store
+        Rubik::ShellSync.sync!(files, root_dir: @buffer_manager&.root_dir || Dir.pwd,
+                                      context_index: @context_index, ast_graph: @ast_graph,
+                                      lsp_manager: @lsp_manager, cache_store: @cache_store)
       end
 
       # Öneri 3 (Kademe 4): warm_ast_graph / stop_background_indexer /

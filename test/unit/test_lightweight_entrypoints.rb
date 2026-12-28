@@ -52,6 +52,10 @@ class TestLightweightEntrypoints < Minitest::Test
       allowed: ["subagent_contract", "text", "platform", "core"],
       forbidden: ["llm", "config", "orchestrator", "tools", "repl", "ui", "prompt", "security", "storage", "buffer", "context", "runtime", "lsp", "plugin", "mcp"],
       max_files: 50
+    },
+    "rubik/shell_sync" => {
+      allowed: ["core"],
+      max_files: 1
     }
   }.transform_values { |spec| spec.transform_values(&:freeze).freeze }.freeze
 
@@ -89,6 +93,10 @@ class TestLightweightEntrypoints < Minitest::Test
 
   def test_subagent_contract_entrypoint_load_footprint
     assert_entrypoint_footprint("rubik/subagent_contract")
+  end
+
+  def test_shell_sync_entrypoint_load_footprint
+    assert_entrypoint_footprint("rubik/shell_sync")
   end
 
   private
