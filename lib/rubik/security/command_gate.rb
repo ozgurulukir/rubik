@@ -167,11 +167,15 @@ module Rubik
       # must keep false so unvetted binaries fail closed.
       def verify_command_safety!(cmd, shell: nil, allow_unknown: false)
         cmd_str = cmd.to_s
+        # Single-use interactive approval from the immediately preceding
+        # gate (#1264): taken here so only this call — the Windows
+        # cmd/pwsh re-gate of the same execution — can consume it.
+        pending_approval = @approval_flow.take_pending_interactive_approval
         begin
           ast = Rubik::Security::Classifier.classify(cmd_str, shell: shell, root: @root_dir)
           @path_policy.check_critical_path_writes!(ast, cmd_str)
           return true if verify_dangerous_classification!(ast, cmd_str)
-          return true if verify_unknown_classification!(ast, cmd_str, shell: shell, allow_unknown: allow_unknown)
+          return true if verify_unknown_classification!(ast, cmd_str, shell: shell, allow_unknown: allow_unknown, pending_approval: pending_approval)
           return true if verify_ambiguous_parse!(ast, cmd_str, allow_unknown: allow_unknown)
           return true if verify_allow_classification!(ast, cmd_str)
         rescue BlockedWriteError
@@ -219,7 +223,7 @@ module Rubik
       # Unknown-classification phase: fail-closed (no safe-probe exemption).
       # Allowlist, workspace-trust discovery, or interactive approval may admit;
       # otherwise distinguish operator-declined vs non-interactive (#805).
-      def verify_unknown_classification!(ast, cmd_str, shell:, allow_unknown:)
+      def verify_unknown_classification!(ast, cmd_str, shell:, allow_unknown:, pending_approval:)
         return false if ast.classification != :unknown || allow_unknown
 
         return true if operator_allowlist_pass?(ast, cmd_str)
@@ -227,6 +231,17 @@ module Rubik
         if workspace_trust_candidate_allowed?(cmd_str, ast)
           @audit.log_audit("allowed_command", command: cmd_str, reason: "workspace_trust_discovery")
           verify_command_fallback_regex!(cmd_str)
+          return true
+        end
+
+        if @approval_flow.pending_approval_matches?(pending_approval, cmd_str, shell)
+          # Already approved upstream for this execution (#1264): admit
+          # without a second prompt. Parse warnings under the re-gate
+          # dialect stay fail-closed in the ambiguous-parse phase.
+          return false unless ast.parse_warnings.to_a.empty?
+
+          verify_command_fallback_regex!(cmd_str)
+          @audit.log_audit("allowed_command", command: cmd_str, reason: "operator_interactive_approval")
           return true
         end
 

@@ -417,6 +417,54 @@ class TestCommandGateApprovalModes < Minitest::Test
     refute called, "catastrophic checks must run before any UI_APPROVAL consultation"
   end
 
+  # ── Issue #1264: dialect string shell: must not shadow the wired shell ──
+
+  def test_dialect_string_shell_prompts_through_the_wired_guard_shell_once_per_approval
+    g = guard
+    prompts = 0
+    shell = Object.new
+    shell.define_singleton_method(:interactive_input?) { true }
+    g.shell = shell
+    approval = lambda do |_sh, _q, **_kw|
+      prompts += 1
+      "y"
+    end
+
+    Rubik::UI::Approvals.stub(:keypress_yes_no, approval) do
+      with_classification(:unknown) do
+        assert g.verify_command_safety!(UNKNOWN_CMD, shell: "cmd"),
+               "a dialect string must fall back to the wired guard shell, not approval_unavailable"
+        assert_equal 1, prompts
+
+        assert g.verify_command_safety!(UNKNOWN_CMD, shell: "pwsh"),
+               "the single-use approval admits the Windows re-gate without a second prompt"
+        assert_equal 1, prompts
+
+        assert g.verify_command_safety!(UNKNOWN_CMD, shell: "cmd")
+        assert_equal 2, prompts, "the approval is single-use: the next execution prompts again"
+      end
+    end
+  end
+
+  def test_dialect_string_shell_without_interactive_shell_fails_closed
+    g = guard
+    with_classification(:unknown) do
+      error = assert_raises(Rubik::Security::BlockedWriteError) do
+        g.verify_command_safety!(UNKNOWN_CMD, shell: "cmd")
+      end
+      assert_equal :approval_unavailable, error.kind
+    end
+  end
+
+  def test_dialect_string_shell_prompts_through_ui_approval_coeffect_shell
+    g = guard(mode: "deny")
+    g.shell = coeffect_shell("y")
+    with_classification(:unknown) do
+      assert g.verify_command_safety!(UNKNOWN_CMD, shell: "pwsh"),
+             "dialect re-gate must reach the UI_APPROVAL coeffect through the wired shell"
+    end
+  end
+
   # ── Guard.for_config reads the new keys ───────────────────────────────
 
   def test_for_config_reads_approval_mode_and_envelope

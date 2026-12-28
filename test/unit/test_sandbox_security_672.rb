@@ -54,13 +54,16 @@ class TestSandboxSecurity672 < Minitest::Test
       "y"
     end
 
+    result = nil
     Rubik::Security::Classifier.stub(:classify, ast) do
       Rubik::UI::Approvals.stub(:keypress_yes_no, approval) do
         runner = Rubik::Sandbox::Runner.new(root_dir: @root, guard: guard)
         tool = Rubik::Tools::RunCommandTool.new(guard: guard, runner: runner, root_dir: @root)
-        tool.execute(command: "echo single_gate")
+        result = tool.execute(command: "echo single_gate")
       end
     end
+
+    assert_equal :ok, result.status, "the approved command must actually execute (#1264)"
 
     # #742 re-classifies a cmd/pwsh-routed command with the resolved shell
     # grammar even after the upstream gate, so Windows (cmd) legitimately sees
@@ -204,5 +207,187 @@ class TestSandboxSecurity672 < Minitest::Test
       end
       assert_equal "cmd_single_quote_metachar", error.rule_name
     end
+  end
+
+  # Issue #1264: the Windows cmd/pwsh re-gate passes the dialect string as
+  # `shell:`, which shadowed the wired guard shell — an interactively
+  # approved unknown command was spuriously denied :approval_unavailable
+  # at the re-gate (or, for cmd-only unknowns, never prompted at all).
+
+  def dialect_ast(classification, warnings = [])
+    Struct.new(:classification, :commands, :parse_warnings).new(classification, [], warnings)
+  end
+
+  def with_dialect_classification(asts_by_shell, &)
+    classifier = lambda do |_expr, shell: nil, **_kw|
+      asts_by_shell[shell] || asts_by_shell[:default]
+    end
+    Rubik::Security::Classifier.stub(:classify, classifier, &)
+  end
+
+  def interactive_guard_with_prompt_counter
+    guard = Rubik::Security::Guard.new(audit_log_path: nil)
+    shell = Object.new
+    shell.define_singleton_method(:interactive_input?) { true }
+    guard.shell = shell
+    prompts = 0
+    approval = lambda do |_sh, _q, **_kw|
+      prompts += 1
+      "y"
+    end
+    [guard, -> { prompts }, approval]
+  end
+
+  def popen_success(calls)
+    lambda do |*_args, **_kw|
+      calls << true
+      { ok: true, exit_code: 0, stdout: "ok", stderr: "", timed_out: false, duration: 0.0 }
+    end
+  end
+
+  def test_operator_approved_unknown_command_runs_through_cmd_regate_without_second_prompt
+    guard, prompts, approval = interactive_guard_with_prompt_counter
+    resolved = { shell: "cmd", argv: ["cmd", "/c", "echo single_gate"], note: nil }
+    popen_calls = []
+
+    result = nil
+    with_dialect_classification({ default: dialect_ast(:unknown), "cmd" => dialect_ast(:unknown) }) do
+      Rubik::UI::Approvals.stub(:keypress_yes_no, approval) do
+        Rubik::Sandbox::ShellResolver.stub(:resolve, resolved) do
+          Rubik::Platform.stub(:popen_capture, popen_success(popen_calls)) do
+            runner = Rubik::Sandbox::Runner.new(root_dir: @root, guard: guard)
+            tool = Rubik::Tools::RunCommandTool.new(guard: guard, runner: runner, root_dir: @root)
+            result = tool.execute(command: "echo single_gate")
+          end
+        end
+      end
+    end
+
+    assert_equal :ok, result.status, "upstream-approved command must survive the cmd re-gate"
+    assert_equal 1, prompts.call, "the operator is prompted once per execution, not once per gate"
+    assert_equal 1, popen_calls.size
+  end
+
+  def test_operator_approved_unknown_command_runs_through_pwsh_regate_without_second_prompt
+    guard, prompts, approval = interactive_guard_with_prompt_counter
+    resolved = { shell: "pwsh", argv: ["pwsh", "-c", "echo single_gate"], note: nil }
+    popen_calls = []
+
+    result = nil
+    with_dialect_classification({ default: dialect_ast(:unknown), "pwsh" => dialect_ast(:unknown) }) do
+      Rubik::UI::Approvals.stub(:keypress_yes_no, approval) do
+        Rubik::Sandbox::ShellResolver.stub(:resolve, resolved) do
+          Rubik::Platform.stub(:popen_capture, popen_success(popen_calls)) do
+            runner = Rubik::Sandbox::Runner.new(root_dir: @root, guard: guard)
+            tool = Rubik::Tools::RunCommandTool.new(guard: guard, runner: runner, root_dir: @root)
+            result = tool.execute(command: "echo single_gate")
+          end
+        end
+      end
+    end
+
+    assert_equal :ok, result.status, "upstream-approved command must survive the pwsh re-gate"
+    assert_equal 1, prompts.call
+    assert_equal 1, popen_calls.size
+  end
+
+  def test_verified_command_that_is_dangerous_under_cmd_dialect_is_blocked_before_spawn
+    guard, prompts, approval = interactive_guard_with_prompt_counter
+    resolved = { shell: "cmd", argv: ["cmd", "/c", "echo single_gate"], note: nil }
+    popen_calls = []
+    driver = Rubik::Sandbox::Driver::ProcessDriver.new(guard: guard)
+
+    with_dialect_classification({ default: dialect_ast(:unknown), "cmd" => dialect_ast(:dangerous) }) do
+      Rubik::UI::Approvals.stub(:keypress_yes_no, approval) do
+        assert guard.verify_command_safety!("echo single_gate"), "upstream approval prompts once"
+        Rubik::Sandbox::ShellResolver.stub(:resolve, resolved) do
+          Rubik::Platform.stub(:popen_capture, popen_success(popen_calls)) do
+            error = assert_raises(Rubik::Security::BlockedWriteError) do
+              driver.run("echo single_gate", chdir: @root, verified: true)
+            end
+            assert_equal :dangerous_command, error.kind,
+                         "cmd-dialect dangerous verdict must stay fail-closed, not approval_unavailable"
+          end
+        end
+      end
+    end
+
+    assert_equal 1, prompts.call
+    assert_empty popen_calls
+  end
+
+  def test_verified_command_with_cmd_parse_warnings_is_blocked_before_spawn
+    guard, prompts, approval = interactive_guard_with_prompt_counter
+    resolved = { shell: "cmd", argv: ["cmd", "/c", "echo single_gate"], note: nil }
+    popen_calls = []
+    driver = Rubik::Sandbox::Driver::ProcessDriver.new(guard: guard)
+
+    with_dialect_classification({ default: dialect_ast(:unknown), "cmd" => dialect_ast(:unknown, ["unbalanced"]) }) do
+      Rubik::UI::Approvals.stub(:keypress_yes_no, approval) do
+        assert guard.verify_command_safety!("echo single_gate")
+        Rubik::Sandbox::ShellResolver.stub(:resolve, resolved) do
+          Rubik::Platform.stub(:popen_capture, popen_success(popen_calls)) do
+            error = assert_raises(Rubik::Security::BlockedWriteError) do
+              driver.run("echo single_gate", chdir: @root, verified: true)
+            end
+            assert_equal :parse_ambiguous, error.kind,
+                         "cmd-dialect parse warnings must stay fail-closed even after upstream approval"
+          end
+        end
+      end
+    end
+
+    assert_equal 1, prompts.call
+    assert_empty popen_calls
+  end
+
+  def test_command_unknown_only_under_cmd_dialect_prompts_at_regate
+    guard, prompts, approval = interactive_guard_with_prompt_counter
+    resolved = { shell: "cmd", argv: ["cmd", "/c", "echo single_gate"], note: nil }
+    popen_calls = []
+
+    result = nil
+    with_dialect_classification({ default: dialect_ast(:readonly), "cmd" => dialect_ast(:unknown) }) do
+      Rubik::UI::Approvals.stub(:keypress_yes_no, approval) do
+        Rubik::Sandbox::ShellResolver.stub(:resolve, resolved) do
+          Rubik::Platform.stub(:popen_capture, popen_success(popen_calls)) do
+            runner = Rubik::Sandbox::Runner.new(root_dir: @root, guard: guard)
+            tool = Rubik::Tools::RunCommandTool.new(guard: guard, runner: runner, root_dir: @root)
+            result = tool.execute(command: "echo single_gate")
+          end
+        end
+      end
+    end
+
+    assert_equal :ok, result.status, "a cmd-only unknown prompts at the re-gate through the wired shell"
+    assert_equal 1, prompts.call
+  end
+
+  def test_unapproved_unknown_command_fails_closed_at_pwsh_regate_without_interactive_shell
+    guard = Rubik::Security::Guard.new(audit_log_path: nil)
+    resolved = { shell: "pwsh", argv: ["pwsh", "-c", "echo single_gate"], note: nil }
+    popen_calls = []
+    driver = Rubik::Sandbox::Driver::ProcessDriver.new(guard: guard)
+    prompts = 0
+    approval = lambda do |_sh, _q, **_kw|
+      prompts += 1
+      "y"
+    end
+
+    with_dialect_classification({ default: dialect_ast(:unknown), "pwsh" => dialect_ast(:unknown) }) do
+      Rubik::UI::Approvals.stub(:keypress_yes_no, approval) do
+        Rubik::Sandbox::ShellResolver.stub(:resolve, resolved) do
+          Rubik::Platform.stub(:popen_capture, popen_success(popen_calls)) do
+            error = assert_raises(Rubik::Security::BlockedWriteError) do
+              driver.run("echo single_gate", chdir: @root, verified: false)
+            end
+            assert_equal :approval_unavailable, error.kind
+          end
+        end
+      end
+    end
+
+    assert_equal 0, prompts, "no interactive shell means nobody is prompted"
+    assert_empty popen_calls
   end
 end

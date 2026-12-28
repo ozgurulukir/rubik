@@ -20,6 +20,7 @@ module Rubik
         @root_dir_reader = root_dir_reader
         @shell_reader = shell_reader
         @verify_fallback_regex = verify_fallback_regex
+        @pending_interactive_approval = nil
       end
 
       def workspace_trust_candidate_allowed?(cmd_str, ast = nil)
@@ -79,10 +80,30 @@ module Rubik
       # interactive-capable for exactly this purpose, so ask mode reaches
       # the prompt instead of denying unseen.
       def interactive_input_available?(shell)
-        effective_shell = shell || @shell_reader.call
+        effective_shell = interactive_shell_candidate(shell) || @shell_reader.call
         return true if ApprovalBroker.ui_approval_callback(effective_shell)
 
         effective_shell.respond_to?(:interactive_input?) && effective_shell.interactive_input?
+      end
+
+      # Single-use recall of the most recent interactive approval (#1264):
+      # taken (and cleared) at the next gate entry so only the Windows
+      # cmd/pwsh re-gate of the same execution can consume it.
+      def take_pending_interactive_approval
+        token = @pending_interactive_approval
+        @pending_interactive_approval = nil
+        token
+      end
+
+      # True when +token+ is the pending approval for this exact command,
+      # re-presented under a Windows dialect shell (#1264 re-gate). A
+      # dialect string is a classifier hint, never an interactive shell.
+      def pending_approval_matches?(token, cmd_str, shell)
+        return false if token.nil?
+        return false unless shell.is_a?(String) || shell.is_a?(Symbol)
+        return false unless ["cmd", "pwsh", "powershell"].include?(shell.to_s.downcase)
+
+        token == ApprovalBroker.normalize_capability(cmd_str)
       end
 
       # Interactive operator approval gate (Antigravity-style single keypress),
@@ -111,17 +132,19 @@ module Rubik
           return @approval_broker.admit?(cmd_str)
         end
 
-        effective_shell = shell || @shell_reader.call
-        interactive = interactive_input_available?(shell)
+        effective_shell = interactive_shell_candidate(shell) || @shell_reader.call
+        interactive = interactive_input_available?(effective_shell)
 
         if mode == "ask"
           @verify_fallback_regex.call(cmd_str)
-          return @approval_broker.ask(
+          approved = @approval_broker.ask(
             cmd_str,
             interactive: interactive,
             question: "Allow unclassified command execution: '#{display_command(cmd_str)}'?",
             prompt: ApprovalBroker.keypress_prompt(effective_shell)
           )
+          record_pending_interactive_approval!(cmd_str) if approved
+          return approved
         end
 
         # deny: exactly the pre-#809 behaviour (the #805 non-interactive
@@ -137,10 +160,24 @@ module Rubik
         return false unless ["y", "yes"].include?(answer.to_s.downcase)
 
         @audit.log_audit("allowed_command", command: cmd_str, reason: "operator_interactive_approval")
+        record_pending_interactive_approval!(cmd_str)
         true
       end
 
       private
+
+      # A String/Symbol shell: is a classifier dialect ("cmd", "pwsh",
+      # "bash", :powershell), not an interactive shell identity (#1264):
+      # it must never shadow the wired session shell.
+      def interactive_shell_candidate(shell)
+        return nil if shell.nil? || shell.is_a?(String) || shell.is_a?(Symbol)
+
+        shell
+      end
+
+      def record_pending_interactive_approval!(cmd_str)
+        @pending_interactive_approval = ApprovalBroker.normalize_capability(cmd_str)
+      end
 
       def display_command(value)
         Rubik::Security.display_command(value)
