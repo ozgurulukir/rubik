@@ -35,7 +35,7 @@ require "rubik/transcript"        # Conversation transcript persistence and form
 require "rubik/subagent_contract" # Subagent contract schemas and validation
                                   # (no llm, config, orchestrator, tools, repl, ui, prompt, security, storage, buffer, context, runtime, lsp, plugin, or mcp).
 require "rubik/shell_sync"        # UI-agnostic embedder Shell post-apply sync contract
-                                  # (zero internal requires; no component dependencies).
+                                  # (depends only on core `platform`; no component dependencies).
 ```
 
 Note that `require "rubik/security"` intentionally loads `ast` parser helpers

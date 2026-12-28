@@ -38,7 +38,7 @@ require "rubik/transcript"        # Konuşma transkripti kalıcılığı ve biç
 require "rubik/subagent_contract" # Alt-ajan sözleşme şemaları ve doğrulama
                                   # (llm, config, orchestrator, tools, repl, ui, prompt, security, storage, buffer, context, runtime, lsp, plugin veya mcp yok).
 require "rubik/shell_sync"        # UI-bağımsız embedder Shell post-apply senkronizasyon sözleşmesi
-                                  # (dahili require yok; bileşen bağımlılığı yok).
+                                  # (yalnızca çekirdek `platform`'a bağlı; bileşen bağımlılığı yok).
 ```
 
 `require "rubik/security"` bilinçli olarak `ast` ayrıştırıcı yardımcılarını

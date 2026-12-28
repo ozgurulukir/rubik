@@ -1,6 +1,9 @@
 # frozen_string_literal: true
 
 require_relative "../test_helper"
+require "json"
+require "open3"
+require "rbconfig"
 
 # Issue #1276: UI-agnostic embedder Shell contract for post-apply context sync.
 # A non-TTY host may omit #sync_context_and_ast entirely; hosts with services
@@ -179,6 +182,40 @@ class TestEmbedderShellContract < Minitest::Test
     assert_equal [["a.rb", content]], @lsp_manager.saved
     assert_empty @lsp_manager.closed
     assert_equal [:cache], @ast_graph.cached
+  end
+
+  def test_sync_is_self_contained_when_requiring_only_shell_sync
+    content = "class Standalone; end\n"
+    File.write(File.join(@temp_dir, "standalone.rb"), content)
+    lib_dir = File.expand_path("../../lib", __dir__)
+    script = <<~RUBY
+      require "json"
+      require "rubik/shell_sync"
+
+      calls = { synced: [], saved: [], updated: [] }
+      context_index = Object.new
+      context_index.define_singleton_method(:update_file) { |rel| calls[:updated] << rel }
+
+      lsp_manager = Object.new
+      lsp_manager.define_singleton_method(:enabled?) { true }
+      lsp_manager.define_singleton_method(:sync_buffer_file) { |rel, text| calls[:synced] << [rel, text] }
+      lsp_manager.define_singleton_method(:did_save_file) { |rel, text| calls[:saved] << [rel, text] }
+
+      Rubik::ShellSync.sync!(["standalone.rb"], root_dir: ARGV.fetch(0),
+                                                context_index: context_index, lsp_manager: lsp_manager)
+      calls[:rubik_root_loaded] = $LOADED_FEATURES.any? { |path| File.basename(path) == "rubik.rb" }
+      puts JSON.generate(calls)
+    RUBY
+
+    stdout, stderr, status = Open3.capture3(RbConfig.ruby, "-I#{lib_dir}", "-e", script, @temp_dir)
+
+    assert_predicate status, :success?, "standalone shell_sync subprocess failed: #{stderr}"
+    result = JSON.parse(stdout)
+
+    refute result.fetch("rubik_root_loaded"), "rubik.rb must not be loaded by the standalone entrypoint"
+    assert_equal ["standalone.rb"], result.fetch("updated")
+    assert_equal [["standalone.rb", content]], result.fetch("synced")
+    assert_equal [["standalone.rb", content]], result.fetch("saved")
   end
 
   def test_sync_removes_deleted_file_from_ast_and_closes_lsp

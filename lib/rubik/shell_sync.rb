@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "platform"
+
 module Rubik
   # UI-agnostic post-apply shell sync contract (issue #1276).
   #
