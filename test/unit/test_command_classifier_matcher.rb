@@ -638,7 +638,7 @@ class TestCommandClassifierMatcher < Minitest::Test
       "find . -okdir {} ;" => ["-okdir", ["{}"]],
       "fd -x {} echo ;" => ["-x", ["{}", "echo"]],
       "find . -exec {} echo ;" => ["-exec", ["{}", "echo"]],
-      "find . -exec {} +" => ["-exec", ["{}", "+"]]
+      "find . -exec {} +" => ["-exec", ["{}"]]
     }.each do |cmd, (expected_src, expected_argv)|
       res = match(cmd)
 
@@ -666,6 +666,61 @@ class TestCommandClassifierMatcher < Minitest::Test
       assert_equal :low, res.risk, "wrong risk for #{cmd}"
       assert_equal ["echo"], res.inner_commands[0].argv, "expected placeholder stripped for #{cmd}"
     end
+  end
+
+  # ── issue #1287: {} + terminator for find -exec and -execdir ───────────────
+
+  def test_find_exec_and_execdir_recognize_placeholder_plus_terminator
+    {
+      "find . -exec echo {} + -exec sh ;" => [:dangerous, :high, [["-exec", ["echo"]], ["-exec", ["sh"]]]],
+      "find . -exec echo {} + -exec sh \\;" => [:dangerous, :high, [["-exec", ["echo"]], ["-exec", ["sh"]]]],
+      "find . -exec echo {} + -delete" => [:dangerous, :high, [["-exec", ["echo"]]]],
+      "find . -execdir echo {} + -delete" => [:dangerous, :high, [["-execdir", ["echo"]]]],
+      "find . -exec echo {} \\+ -delete" => [:dangerous, :high, [["-exec", ["echo"]]]],
+      "find . -execdir echo {} + -exec sh ;" => [:dangerous, :high, [["-execdir", ["echo"]], ["-exec", ["sh"]]]],
+      "find . -exec {} + -delete" => [:dangerous, :high, [["-exec", ["{}"]]]],
+      "find . -exec echo {} + -exec echo ok {} +" => [:readonly, :low, [["-exec", ["echo"]], ["-exec", ["echo", "ok"]]]]
+    }.each do |cmd, (expected_class, expected_risk, expected_inners)|
+      res = match(cmd)
+
+      assert_equal expected_class, res.classification, "wrong classification for #{cmd}"
+      assert_equal expected_risk, res.risk, "wrong risk for #{cmd}"
+      assert_equal expected_inners, res.inner_commands.map { |i| [i.delegation_source, i.argv] },
+                   "wrong inner_commands for #{cmd}"
+    end
+
+    engine = Rubik::Security::Classifier::Engine.new
+    ["find . -exec echo {} + -exec sh ;", "find . -exec echo {} + -delete", "find . -execdir echo {} + -delete"].each do |cmd|
+      res = engine.classify(cmd)
+
+      assert_equal :dangerous, res.classification, "wrong engine classification for #{cmd}"
+      assert_equal :high, res.risk, "wrong engine risk for #{cmd}"
+    end
+  end
+
+  def test_placeholder_plus_only_terminates_immediately_after_placeholder_on_find_exec
+    {
+      "find . -exec echo + -delete ;" => [:readonly, :low, [["-exec", ["echo", "+", "-delete"]]]],
+      "find . -exec echo {} foo + -delete ;" => [:readonly, :low, [["-exec", ["echo", "foo", "+", "-delete"]]]],
+      "find . -exec echo {}+ -delete ;" => [:readonly, :low, [["-exec", ["echo", "{}+", "-delete"]]]],
+      "find . -exec + -delete ;" => [:unknown, :high, [["-exec", ["+", "-delete"]]]],
+      "find . -ok echo {} + -delete" => [:readonly, :low, [["-ok", ["echo", "+", "-delete"]]]],
+      "find . -okdir echo {} + -delete" => [:readonly, :low, [["-okdir", ["echo", "+", "-delete"]]]],
+      "fd -x echo {} + -x sh ;" => [:readonly, :low, [["-x", ["echo", "+", "-x", "sh"]]]],
+      "fd -X echo {} + -x sh ;" => [:readonly, :low, [["-X", ["echo", "+", "-x", "sh"]]]]
+    }.each do |cmd, (expected_class, expected_risk, expected_inners)|
+      res = match(cmd)
+
+      assert_equal expected_class, res.classification, "wrong classification for #{cmd}"
+      assert_equal expected_risk, res.risk, "wrong risk for #{cmd}"
+      assert_equal expected_inners, res.inner_commands.map { |i| [i.delegation_source, i.argv] },
+                   "wrong inner_commands for #{cmd}"
+    end
+
+    engine_res = Rubik::Security::Classifier::Engine.new.classify("find . -exec echo + -delete ;")
+
+    assert_equal :readonly, engine_res.classification
+    assert_equal :low, engine_res.risk
   end
 end
 

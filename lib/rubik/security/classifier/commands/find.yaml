@@ -15,10 +15,12 @@ options:
     delegates_to:
       mode: terminated_argv
       terminator: ";"
+      placeholder_terminator: "+"
   -execdir:
     delegates_to:
       mode: terminated_argv
       terminator: ";"
+      placeholder_terminator: "+"
   -ok:
     delegates_to:
       mode: terminated_argv

@@ -92,10 +92,10 @@ module Rubik
       end
 
       DelegationConfig = Data.define(
-        :mode, :separator, :terminator, :flag,
+        :mode, :separator, :terminator, :placeholder_terminator, :flag,
         :strip_assignments, :skip_leading_positionals, :min_classification
       ) do
-        def initialize(mode:, separator: nil, terminator: nil, flag: nil,
+        def initialize(mode:, separator: nil, terminator: nil, placeholder_terminator: nil, flag: nil,
                        strip_assignments: false, skip_leading_positionals: 0, min_classification: nil)
           super
         end

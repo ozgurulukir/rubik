@@ -253,6 +253,11 @@ class TestCommandClassifierDatabase < Minitest::Test
     assert downgrades.call("awk", options: @db["awk"].options.merge(
       "-i" => @db["awk"].options["-i"].with(overrides: :local_effects, risk: nil)
     )), "lowering option override and risk must be rejected"
+    assert downgrades.call("find", options: @db["find"].options.merge(
+      "-exec" => @db["find"].options["-exec"].with(
+        delegates_to: @db["find"].options["-exec"].delegates_to.with(placeholder_terminator: nil)
+      )
+    )), "dropping placeholder_terminator must be rejected"
 
     refute downgrades.call("ls", classification: :dangerous), "tightening classification is allowed"
     refute downgrades.call("find", strict: true), "tightening strict is allowed"
@@ -277,10 +282,12 @@ class TestCommandClassifierDatabase < Minitest::Test
             delegates_to:
               mode: terminated_argv
               terminator: ";"
+              placeholder_terminator: "+"
           -execdir:
             delegates_to:
               mode: terminated_argv
               terminator: ";"
+              placeholder_terminator: "+"
           -ok:
             delegates_to:
               mode: terminated_argv

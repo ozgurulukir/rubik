@@ -211,6 +211,7 @@ module Rubik
             mode: raw["mode"].to_sym,
             separator: raw["separator"],
             terminator: raw["terminator"],
+            placeholder_terminator: raw["placeholder_terminator"],
             flag: raw["flag"],
             strip_assignments: raw.fetch("strip_assignments", false),
             skip_leading_positionals: raw.fetch("skip_leading_positionals", 0).to_i,
@@ -278,6 +279,7 @@ module Rubik
           builtin_del.mode != user_del.mode ||
             builtin_del.separator != user_del.separator ||
             builtin_del.terminator != user_del.terminator ||
+            builtin_del.placeholder_terminator != user_del.placeholder_terminator ||
             builtin_del.flag != user_del.flag ||
             (builtin_del.strip_assignments && !user_del.strip_assignments) ||
             user_del.skip_leading_positionals > builtin_del.skip_leading_positionals ||

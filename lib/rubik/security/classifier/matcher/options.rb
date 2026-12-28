@@ -232,36 +232,45 @@ module Rubik
             token == "\\#{terminator}"
           end
 
+          # A placeholder_terminator (e.g. find -exec/-execdir's "+") terminates
+          # only when it immediately follows a literal "{}" argument.
+          def self.terminator_at?(argv, index, option_index, delegation)
+            token = argv[index]
+            return true if terminator?(token, delegation.terminator)
+            return false unless delegation.placeholder_terminator && index > option_index + 1
+
+            argv[index - 1] == "{}" && terminator?(token, delegation.placeholder_terminator)
+          end
+
+          def self.delegation_terminator_index(argv, option_index, delegation)
+            i = option_index + 1
+            while i < argv.size
+              return i if terminator_at?(argv, i, option_index, delegation)
+
+              i += 1
+            end
+            nil
+          end
+
           def self.extract_delegation_tokens(argv, option_index, delegation)
             return [] unless delegation.mode == DelegationMode::TERMINATED_ARGV
 
-            tokens = []
-            i = option_index + 1
-            while i < argv.size
-              break if terminator?(argv[i], delegation.terminator)
-
-              tokens << argv[i]
-              i += 1
-            end
-            tokens
+            term_idx = delegation_terminator_index(argv, option_index, delegation)
+            argv[(option_index + 1)...(term_idx || argv.size)] || []
           end
 
           def self.skip_delegation_tokens(argv, option_index, delegation)
             return option_index + 1 unless delegation.mode == DelegationMode::TERMINATED_ARGV
 
-            i = option_index + 1
-            while i < argv.size
-              return i + 1 if terminator?(argv[i], delegation.terminator)
-
-              i += 1
-            end
-            argv.size
+            term_idx = delegation_terminator_index(argv, option_index, delegation)
+            term_idx ? term_idx + 1 : argv.size
           end
 
           private_class_method :stop_at_first_positional?, :classify_option_token, :record_option_hit,
                                :handle_long_equals_option, :handle_long_option, :handle_exact_option,
                                :handle_short_option, :record_unknown_short_cluster, :record_delegation_floor,
                                :collect_floor_overrides, :parse_combined, :terminator?,
+                               :terminator_at?, :delegation_terminator_index,
                                :extract_delegation_tokens, :skip_delegation_tokens
         end
       end
