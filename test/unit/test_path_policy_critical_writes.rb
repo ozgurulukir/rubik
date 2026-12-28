@@ -62,6 +62,35 @@ class TestPathPolicyCriticalWrites < Minitest::Test
     end
   end
 
+  def test_relative_chdir_checks_spawn_base_when_root_dir_differs_from_pwd
+    skip "symlinks unavailable on this platform" if Gem.win_platform?
+
+    Dir.mkdir(File.join(@temp_dir, ".git"))
+    File.binwrite(File.join(@temp_dir, ".git", "config"), "[core]\n")
+
+    Dir.mktmpdir("rubik_spawn_base") do |spawn_base|
+      Dir.mkdir(File.join(spawn_base, ".git"))
+      File.binwrite(File.join(spawn_base, ".git", "config"), "[core]\n")
+      sub = File.join(spawn_base, "sub")
+      Dir.mkdir(sub)
+      File.symlink("../.git/config", File.join(sub, "evil"))
+
+      Dir.chdir(spawn_base) do
+        cmd = "echo x > evil"
+        ast = Rubik::Security::Classifier.classify(cmd)
+        # Direct spawn (Open3.popen3) resolves relative chdir against Dir.pwd,
+        # not root_dir, so the symlink under spawn_base/sub is the real target.
+        ["sub", Pathname.new("sub")].each do |chdir|
+          error = assert_raises(Rubik::Security::BlockedWriteError, "expected block for chdir=#{chdir.inspect}") do
+            @policy.check_critical_path_writes!(ast, cmd, root_dir: @temp_dir, chdir: chdir)
+          end
+          assert_equal :critical_path_write, error.kind
+          assert_includes error.message, "symlink-resolved"
+        end
+      end
+    end
+  end
+
   def test_external_chdir_symlink_into_workspace_git_config_is_rejected
     skip "symlinks unavailable on this platform" if Gem.win_platform?
 
