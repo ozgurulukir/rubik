@@ -10,7 +10,8 @@ module Rubik
           def self.classify_options(argv, command_def)
             state = {
               known: [], unknown: [], overrides: [], risk_overrides: [],
-              directories: [], delegations: [], positional: [], present_flags: []
+              directories: [], delegations: [], positional: [], present_flags: [],
+              floor_overrides: [], floor_risk_overrides: []
             }
             options = command_def.options
             stop_at_first_pos = stop_at_first_positional?(command_def)
@@ -125,6 +126,8 @@ module Rubik
               unless all_known
                 state[:unknown] << token
                 state[:present_flags] << token
+                state[:floor_overrides].concat(p_overrides)
+                state[:floor_risk_overrides].concat(p_risk_overrides)
                 return next_i
               end
               state[:known] << token
@@ -148,7 +151,7 @@ module Rubik
             (1...token.length).each do |j|
               char_flag = "-#{token[j]}"
               char_def = options[char_flag]
-              return [false, [], [], [], [], idx + 1] unless char_def
+              return [false, [], p_overrides, p_risk_overrides, [], idx + 1] unless char_def
 
               p_flags << char_flag
               p_overrides << [char_flag, char_def.overrides] if char_def.overrides

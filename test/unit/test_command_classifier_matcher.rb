@@ -221,6 +221,24 @@ class TestCommandClassifierMatcher < Minitest::Test
     assert_equal ["-QC"], analysis.unknown
     assert_empty analysis.directories
   end
+
+  def test_unknown_short_cluster_preserves_escalating_overrides_without_downgrading
+    {
+      "chmod -Rz 755 foo" => [:dangerous, :high, ["-Rz"]],
+      "sed -iz s/a/b/ foo" => [:dangerous, :high, ["-iz"]],
+      "git push -fz origin main" => [:dangerous, :high, ["-fz"]],
+      "git branch -Dz foo" => [:dangerous, :high, ["-Dz"]],
+      "rubocop -az" => [:local_effects, :low, ["-az"]],
+      "rsync -nz a b" => [:external_effects, :medium, ["-nz"]],
+      "make -nz" => [:local_effects, :medium, ["-nz"]]
+    }.each do |cmd, (expected_class, expected_risk, expected_rem)|
+      res = match(cmd)
+
+      assert_equal expected_class, res.classification, "wrong classification for #{cmd}"
+      assert_equal expected_risk, res.risk, "wrong risk for #{cmd}"
+      assert_equal expected_rem, res.remaining_options, "wrong remaining_options for #{cmd}"
+    end
+  end
 end
 
 # ── Issue #55 field report: guard-policy parity ──────────────────────────

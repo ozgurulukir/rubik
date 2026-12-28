@@ -100,7 +100,9 @@ module Rubik
           # Step 5: Base classification & risk
           res = compute_classification_and_risk(
             matched_def, command_def, all_overrides, all_risk_overrides,
-            u_opts, matched_defs, rem_pos, matched_rule
+            u_opts, matched_defs, rem_pos, matched_rule,
+            floor_overrides: analysis.floor_overrides,
+            floor_risk_overrides: analysis.floor_risk_overrides
           )
 
           # Step 6: Delegation
@@ -134,7 +136,8 @@ module Rubik
 
         def self.compute_classification_and_risk(
           matched_def, command_def, all_overrides, all_risk_overrides,
-          unknown_opts, matched_defs, rem_pos, matched_rule
+          unknown_opts, matched_defs, rem_pos, matched_rule,
+          floor_overrides: [], floor_risk_overrides: []
         )
           has_target = Matcher.real_script_target?(rem_pos)
           base_class = if matched_def.bare_classification && !has_target && all_overrides.empty?
@@ -199,6 +202,21 @@ module Rubik
             final_class = Classification.max_severity(final_class, Classification::UNKNOWN)
             reason = "unrecognized option #{unknown_opts[0]} in strict mode" if final_class == Classification::UNKNOWN
             final_risk = Risk::HIGH
+          end
+
+          # Known flags parsed before an unknown flag in a short cluster may
+          # only escalate classification/risk — never downgrade (e.g. rsync -nz
+          # stays external_effects, while chmod -Rz stays dangerous).
+          floor_overrides.each do |opt_name, ov_class|
+            next unless Classification.severity(ov_class) > Classification.severity(final_class)
+
+            final_class = ov_class
+            overriding_opt = opt_name
+            reason = "overridden by option #{opt_name} to #{ov_class}"
+            final_risk = Risk.max_severity(final_risk, Delegation.default_risk(ov_class)) unless risk_set
+          end
+          floor_risk_overrides.each do |pair|
+            final_risk = Risk.max_severity(final_risk, pair.last)
           end
 
           { classification: final_class, risk: final_risk, reason: reason, overriding_option: overriding_opt }
