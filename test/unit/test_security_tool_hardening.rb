@@ -60,7 +60,7 @@ class TestSecurityToolHardening < Minitest::Test
     end.new
 
     mock_guard = Object.new
-    def mock_guard.verify_command_safety!(_cmd); end
+    def mock_guard.verify_command_safety!(_cmd, **_); end
 
     tool = Rubik::Tools::RunCommandTool.new(runner: mock_runner, guard: mock_guard, root_dir: @temp_dir)
 

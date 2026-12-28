@@ -26,7 +26,7 @@ module Rubik
           # Defense-in-depth (issue #591): re-run the shared session guard
           # before spawning, the same way ProcessDriver does, so a caller
           # that forgot its own pre-check is still gated by operator policy.
-          verify_command_safety!(cmd) unless verified
+          verify_command_safety!(cmd, chdir: chdir) unless verified
 
           image = @options[:image] || DEFAULT_IMAGE
           workspace = File.expand_path(chdir)

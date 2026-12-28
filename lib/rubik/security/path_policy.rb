@@ -239,7 +239,7 @@ module Rubik
         targets
       end
 
-      def check_critical_path_writes!(ast, cmd_str, root_dir: nil)
+      def check_critical_path_writes!(ast, cmd_str, root_dir: nil, chdir: nil)
         ast_commands = ast.respond_to?(:commands) ? ast.commands.to_a : []
         write_targets = ast_commands.flat_map do |c|
           targets = Array(c.respond_to?(:write_paths) ? c.write_paths : nil)
@@ -275,11 +275,13 @@ module Rubik
           # Symlink re-check (fail-closed, issue #590): the lexical test above
           # cannot see `evil -> .git/config`, so `echo x > evil` would sail
           # through while naming nothing critical. Expand relative targets
-          # against root_dir (not Dir.pwd) before resolving so symlinks in a
-          # workspace rooted elsewhere are caught; a nil resolution (symlink
-          # loop / permission wall / invalid path) fails closed.
+          # against the command's chdir (anchored at root_dir) before resolving
+          # so symlinks relative to the real working directory are caught; a
+          # nil resolution (symlink loop / permission wall / invalid path) fails
+          # closed.
           resolved = begin
-            expanded = File.expand_path(wp.to_s, root_dir || Dir.pwd)
+            base = chdir ? File.expand_path(chdir.to_s, root_dir || Dir.pwd) : (root_dir || Dir.pwd)
+            expanded = File.expand_path(wp.to_s, base)
             Rubik::Platform.resolved_path(expanded, strict: true)
           rescue ArgumentError
             nil
