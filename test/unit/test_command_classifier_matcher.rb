@@ -585,6 +585,50 @@ class TestCommandClassifierMatcher < Minitest::Test
     assert_equal "--run", computed[:overriding_option]
   end
 
+  # ── issue #1285: {} placeholder as argv[0] in terminated_argv delegation ───
+
+  def test_placeholder_as_argv0_in_terminated_argv_fails_closed
+    {
+      "fd -x {} ;" => ["-x", ["{}"]],
+      "fd -X {} ;" => ["-X", ["{}"]],
+      "fd -x{} Gemfile" => ["-x", ["{}"]],
+      "fd -Hx{} Gemfile" => ["-x", ["{}"]],
+      "fd --exec={} Gemfile" => ["--exec", ["{}"]],
+      "find . -exec {} ;" => ["-exec", ["{}"]],
+      "find . -execdir {} ;" => ["-execdir", ["{}"]],
+      "find . -ok {} ;" => ["-ok", ["{}"]],
+      "find . -okdir {} ;" => ["-okdir", ["{}"]],
+      "fd -x {} echo ;" => ["-x", ["{}", "echo"]],
+      "find . -exec {} echo ;" => ["-exec", ["{}", "echo"]],
+      "find . -exec {} +" => ["-exec", ["{}", "+"]]
+    }.each do |cmd, (expected_src, expected_argv)|
+      res = match(cmd)
+
+      assert_equal :unknown, res.classification, "wrong classification for #{cmd}"
+      assert_equal :high, res.risk, "wrong risk for #{cmd}"
+      assert_equal 1, res.inner_commands.size, "expected delegated inner for #{cmd}"
+      assert_equal ["{}"], res.inner_commands[0].command, "wrong inner command for #{cmd}"
+      assert_equal expected_argv, res.inner_commands[0].argv, "wrong inner argv for #{cmd}"
+      assert_equal expected_src, res.inner_commands[0].delegation_source, "wrong delegation_source for #{cmd}"
+    end
+
+    engine = Rubik::Security::Classifier::Engine.new
+    ["fd -x {} ;", "fd -x{} Gemfile", "fd --exec={} Gemfile", "find . -exec {} ;", "fd -x {} echo ;"].each do |cmd|
+      res = engine.classify(cmd)
+
+      assert_equal :unknown, res.classification, "wrong engine classification for #{cmd}"
+      assert_equal :high, res.risk, "wrong engine risk for #{cmd}"
+    end
+
+    # Non-command placeholder arguments remain stripped.
+    ["fd -x echo {} ;", "find . -exec echo {} ;"].each do |cmd|
+      res = match(cmd)
+
+      assert_equal :readonly, res.classification, "wrong classification for #{cmd}"
+      assert_equal :low, res.risk, "wrong risk for #{cmd}"
+      assert_equal ["echo"], res.inner_commands[0].argv, "expected placeholder stripped for #{cmd}"
+    end
+  end
 end
 
 # ── Issue #55 field report: guard-policy parity ──────────────────────────

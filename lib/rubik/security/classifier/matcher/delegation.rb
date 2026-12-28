@@ -178,8 +178,12 @@ module Rubik
             parse_warnings, &
           )
             return [] unless delegation.mode == DelegationMode::TERMINATED_ARGV
+            return [] if delegation_tokens.empty?
 
-            inner_argv = delegation_tokens.reject { |t| t == "{}" }
+            # Keep `{}` when it is argv[0]: the matched path is executed directly
+            # and must fail closed as an unknown binary rather than returning []
+            # or promoting argv[1] into command position.
+            inner_argv = delegation_tokens.first == "{}" ? delegation_tokens.dup : delegation_tokens.reject { |t| t == "{}" }
             return [] if inner_argv.empty?
 
             [match_inner_command(
