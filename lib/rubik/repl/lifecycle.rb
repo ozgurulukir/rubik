@@ -126,7 +126,10 @@ module Rubik
         # injected duck guards (parts overrides) keep their pre-existing
         # behavior, and a guard prebuilt with its own shell keeps it.
         guard = parts.guard
-        guard.shell = self if guard.is_a?(Rubik::Security::Guard) && guard.shell.nil?
+        if guard.is_a?(Rubik::Security::Guard) && guard.shell.nil?
+          guard.shell = self
+          @runtime_manager&.context&.on_dispose { guard.shell = nil if guard.shell.equal?(self) }
+        end
         ServiceCatalog.wire_rows(self, parts).each { |key, value| @runtime_manager.provide(key, value) }
       end
 

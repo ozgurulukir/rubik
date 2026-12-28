@@ -106,14 +106,19 @@ class TestGuardForConfig < Minitest::Test
     assert_equal Rubik::Security::Guard.new.command_allowlist, Rubik::Security::Guard.for_config("nope").command_allowlist
   end
 
-  # Issue #1262: the shell: kwarg must survive every for_config branch —
-  # the nil-config early return previously dropped it silently.
+  # Issue #1262: shell: and root_dir: kwargs must survive every for_config
+  # branch — the nil-config early return previously dropped them silently.
   def test_for_config_retains_the_shell_kwarg_in_every_branch
     fake_shell = Object.new
     cfg = config_with_security
 
-    assert_same fake_shell, Rubik::Security::Guard.for_config(cfg, shell: fake_shell).shell
-    assert_same fake_shell, Rubik::Security::Guard.for_config(nil, shell: fake_shell).shell
+    with_cfg = Rubik::Security::Guard.for_config(cfg, root_dir: @tmp, shell: fake_shell)
+    without_cfg = Rubik::Security::Guard.for_config(nil, root_dir: @tmp, shell: fake_shell)
+
+    assert_same fake_shell, with_cfg.shell
+    assert_equal @tmp, with_cfg.root_dir
+    assert_same fake_shell, without_cfg.shell
+    assert_equal @tmp, without_cfg.root_dir
   end
 
   # One instance everywhere: buffer manager, sandbox runner, MCP manager and

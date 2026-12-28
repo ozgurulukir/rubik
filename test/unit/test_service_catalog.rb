@@ -343,6 +343,8 @@ class TestServiceCatalog < Minitest::Test
     shell = Rubik::REPL::Shell.new(output: StringIO.new, config: Rubik::Config.new(root_dir: @temp_dir))
 
     assert_same shell, shell.guard.shell
+  ensure
+    shell&.stop
   end
 
   def test_stop_detaches_shell_from_the_session_guard
@@ -351,6 +353,16 @@ class TestServiceCatalog < Minitest::Test
     shell.stop
 
     assert_nil shell.guard.shell, "a stopped shell must not stay reachable through the guard"
+  end
+
+  def test_runtime_disposal_detaches_shell_from_the_session_guard
+    require "stringio"
+    shell = Rubik::REPL::Shell.new(output: StringIO.new, config: Rubik::Config.new(root_dir: @temp_dir))
+    shell.runtime_manager.dispose!
+
+    assert_nil shell.guard.shell, "disposing the runtime context must detach the guard shell inverse"
+  ensure
+    shell&.stop
   end
 
   # End-to-end #1262: a non-TTY embedder host providing UI_APPROVAL on the
@@ -372,6 +384,8 @@ class TestServiceCatalog < Minitest::Test
     Rubik::Security::Classifier.stub(:classify, fake_ast) do
       assert_raises(Rubik::Security::BlockedWriteError) { shell.guard.verify_command_safety!(cmd) }
     end
+  ensure
+    shell&.stop
   end
 
   # Issue #1262 embedder path: Registry.build_default receives the shell
@@ -387,6 +401,22 @@ class TestServiceCatalog < Minitest::Test
     assert_same fake_shell, guard.shell
   end
 
+  def test_build_default_detaches_guard_shell_on_context_disposal
+    buffer = Rubik::Buffer::Manager.new(root_dir: @temp_dir)
+    fake_shell = Object.new
+    fake_shell.define_singleton_method(:config) { nil }
+    guard = Rubik::Security::Guard.new(audit_log_path: nil)
+    rm = Rubik::Runtime::Manager.new
+
+    Rubik::Tools::Registry.build_default(
+      buffer_manager: buffer, shell: fake_shell, runtime_manager: rm, root_dir: @temp_dir, guard: guard
+    )
+    assert_same fake_shell, guard.shell
+
+    rm.dispose!
+    assert_nil guard.shell, "disposing the embedder runtime must detach the guard shell attached by build_default"
+  end
+
   def test_build_default_preserves_a_guards_preset_shell
     buffer = Rubik::Buffer::Manager.new(root_dir: @temp_dir)
     preset = Object.new
@@ -394,9 +424,14 @@ class TestServiceCatalog < Minitest::Test
     fake_shell.define_singleton_method(:config) { nil }
     guard = Rubik::Security::Guard.new(audit_log_path: nil)
     guard.shell = preset
+    rm = Rubik::Runtime::Manager.new
 
-    Rubik::Tools::Registry.build_default(buffer_manager: buffer, shell: fake_shell, root_dir: @temp_dir, guard: guard)
-
+    Rubik::Tools::Registry.build_default(
+      buffer_manager: buffer, shell: fake_shell, runtime_manager: rm, root_dir: @temp_dir, guard: guard
+    )
     assert_same preset, guard.shell
+
+    rm.dispose!
+    assert_same preset, guard.shell, "disposal must not detach a preset shell that build_default did not attach"
   end
 end

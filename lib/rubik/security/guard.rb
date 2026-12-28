@@ -48,7 +48,7 @@ module Rubik
       # `fetch(...) || default` silently re-enabled auditing an operator had
       # turned off.)
       def self.for_config(config, root_dir: nil, shell: nil)
-        return new(shell: shell) if config.nil? || !config.respond_to?(:fetch)
+        return new(root_dir: root_dir, shell: shell) if config.nil? || !config.respond_to?(:fetch)
 
         # Deliberate bare fetch (not Config.get): Config.get folds an
         # explicit nil into the default, but here an explicit nil DISABLES
