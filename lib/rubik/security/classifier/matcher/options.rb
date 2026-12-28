@@ -56,6 +56,9 @@ module Rubik
             if token.length >= 2 && token[0] == "-" && token[1] != "-"
               next_i = handle_short_option(token, argv, idx, options, state)
               return next_i if next_i
+
+              record_unknown_short_cluster(token, options, state)
+              return idx + 1
             end
 
             state[:unknown] << token
@@ -120,16 +123,10 @@ module Rubik
             end
 
             if !opt_def.takes_value && token.length > 2
-              all_known, p_flags, p_overrides, p_risk_overrides, p_directories, next_i = parse_combined(
-                token, options, argv, idx
-              )
-              unless all_known
-                state[:unknown] << token
-                state[:present_flags] << token
-                state[:floor_overrides].concat(p_overrides)
-                state[:floor_risk_overrides].concat(p_risk_overrides)
-                return next_i
-              end
+              parsed = parse_combined(token, options, argv, idx)
+              return nil unless parsed
+
+              p_flags, p_overrides, p_risk_overrides, p_directories, next_i = parsed
               state[:known] << token
               state[:present_flags].concat(p_flags)
               state[:overrides].concat(p_overrides)
@@ -139,6 +136,26 @@ module Rubik
             end
 
             handle_exact_option(token, argv, idx, opt_def, state, flag_key: short_flag)
+          end
+
+          # Unknown short clusters stay whole in `unknown`; known flags inside
+          # the cluster may only escalate via floor overrides (never downgrade).
+          def self.record_unknown_short_cluster(token, options, state)
+            state[:unknown] << token
+            state[:present_flags] << token
+            collect_floor_overrides(token, options, state)
+          end
+
+          def self.collect_floor_overrides(token, options, state)
+            (1...token.length).each do |j|
+              char_flag = "-#{token[j]}"
+              char_def = options[char_flag]
+              next unless char_def
+
+              state[:floor_overrides] << [char_flag, char_def.overrides] if char_def.overrides
+              state[:floor_risk_overrides] << [char_flag, char_def.risk] if char_def.risk
+              break if char_def.takes_value
+            end
           end
 
           def self.parse_combined(token, options, argv, idx)
@@ -151,7 +168,7 @@ module Rubik
             (1...token.length).each do |j|
               char_flag = "-#{token[j]}"
               char_def = options[char_flag]
-              return [false, [], p_overrides, p_risk_overrides, [], idx + 1] unless char_def
+              return nil unless char_def
 
               p_flags << char_flag
               p_overrides << [char_flag, char_def.overrides] if char_def.overrides
@@ -170,7 +187,7 @@ module Rubik
               break
             end
 
-            [true, p_flags, p_overrides, p_risk_overrides, p_directories, curr_idx]
+            [p_flags, p_overrides, p_risk_overrides, p_directories, curr_idx]
           end
 
           def self.terminator?(token, terminator)
@@ -208,8 +225,8 @@ module Rubik
 
           private_class_method :stop_at_first_positional?, :classify_option_token, :record_option_hit,
                                :handle_long_equals_option, :handle_long_option, :handle_exact_option,
-                               :handle_short_option, :parse_combined, :terminator?,
-                               :extract_delegation_tokens, :skip_delegation_tokens
+                               :handle_short_option, :record_unknown_short_cluster, :collect_floor_overrides,
+                               :parse_combined, :terminator?, :extract_delegation_tokens, :skip_delegation_tokens
         end
       end
     end

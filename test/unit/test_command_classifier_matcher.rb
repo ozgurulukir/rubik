@@ -239,6 +239,104 @@ class TestCommandClassifierMatcher < Minitest::Test
       assert_equal expected_rem, res.remaining_options, "wrong remaining_options for #{cmd}"
     end
   end
+
+  # ── issue #1280: unknown short clusters with trailing/middle known flags ───
+
+  def test_unknown_short_cluster_preserves_escalating_trailing_and_middle_overrides
+    {
+      "sed -zi s/a/b/ foo" => [:dangerous, :high, ["-zi"]],
+      "chmod -zR 755 foo" => [:dangerous, :high, ["-zR"]],
+      "git push -zf origin main" => [:dangerous, :high, ["-zf"]],
+      "git branch -zD foo" => [:dangerous, :high, ["-zD"]],
+      "git push -uzf origin main" => [:dangerous, :high, ["-uzf"]],
+      "git branch -vzD foo" => [:dangerous, :high, ["-vzD"]]
+    }.each do |cmd, (expected_class, expected_risk, expected_rem)|
+      res = match(cmd)
+
+      assert_equal expected_class, res.classification, "wrong classification for #{cmd}"
+      assert_equal expected_risk, res.risk, "wrong risk for #{cmd}"
+      assert_equal expected_rem, res.remaining_options, "wrong remaining_options for #{cmd}"
+    end
+  end
+
+  def test_unknown_short_cluster_floor_overrides_never_downgrade_or_capture_directories
+    {
+      "rsync -nz a b" => [:external_effects, :medium, ["-nz"]],
+      "rsync -nza b" => [:external_effects, :medium, ["-nza"]],
+      "make -nz" => [:local_effects, :medium, ["-nz"]],
+      "make -nzB" => [:local_effects, :medium, ["-nzB"]],
+      "rubocop -az" => [:local_effects, :low, ["-az"]],
+      "rubocop -azd" => [:local_effects, :low, ["-azd"]],
+      "strace -vz" => [:unknown, :high, ["-vz"]],
+      "strace -vzf" => [:unknown, :high, ["-vzf"]]
+    }.each do |cmd, (expected_class, expected_risk, expected_rem)|
+      res = match(cmd)
+
+      assert_equal expected_class, res.classification, "wrong classification for #{cmd}"
+      assert_equal expected_risk, res.risk, "wrong risk for #{cmd}"
+      assert_equal expected_rem, res.remaining_options, "wrong remaining_options for #{cmd}"
+    end
+
+    tar = match("tar -QC .git/hooks")
+
+    assert_equal ["-QC"], tar.remaining_options
+    assert_nil tar.directories
+    assert_equal [".git/hooks"], tar.positionals
+  end
+
+  # Attached characters after a takes_value short flag are its value, not flags.
+  def test_unknown_short_cluster_does_not_read_attached_value_as_flags
+    {
+      "sed -zefile" => [:local_effects, :medium, ["-zefile"]],
+      "sed -z -efile" => [:local_effects, :medium, ["-z"]],
+      "sed -efile" => [:local_effects, :medium, nil],
+      "rake -zffile" => [:local_effects, :low, ["-zffile"]],
+      "rake -f file" => [:local_effects, :low, nil],
+      "sed -zedir" => [:local_effects, :medium, ["-zedir"]],
+      "tree -zLfoo" => [:readonly, :low, ["-zLfoo"]],
+      "tree -Lfoo" => [:readonly, :low, nil]
+    }.each do |cmd, (expected_class, expected_risk, expected_rem)|
+      res = match(cmd)
+
+      assert_equal expected_class, res.classification, "wrong classification for #{cmd}"
+      assert_equal expected_risk, res.risk, "wrong risk for #{cmd}"
+      if expected_rem
+        assert_equal expected_rem, res.remaining_options, "wrong remaining_options for #{cmd}"
+      else
+        assert_nil res.remaining_options, "wrong remaining_options for #{cmd}"
+      end
+      assert_nil res.overriding_option, "unexpected overriding_option for #{cmd}"
+    end
+  end
+
+  def test_unknown_short_cluster_floor_escalation_reports_overriding_option
+    res = match("sed -zi s/a/b/ foo")
+
+    assert_equal :dangerous, res.classification
+    assert_equal :high, res.risk
+    assert_equal "-i", res.overriding_option
+    assert_equal "overridden by option -i to dangerous", res.classification_reason
+
+    rsync = match("rsync -nze sh")
+
+    assert_equal :dangerous, rsync.classification
+    assert_equal "-e", rsync.overriding_option
+  end
+
+  def test_unknown_short_cluster_keeps_takes_value_risk_only_before_attached_value
+    opt_defs = {
+      "-r" => Rubik::Security::Classifier::OptionDef.new(takes_value: true, risk: :high),
+      "-f" => Rubik::Security::Classifier::OptionDef.new(overrides: :dangerous, risk: :high)
+    }
+    cmd_def = Rubik::Security::Classifier::CommandDef.new(
+      command: "custom", classification: :readonly, risk: :low, options: opt_defs
+    )
+    analysis = Matcher::Options.classify_options(["-zrfile"], cmd_def)
+
+    assert_equal ["-zrfile"], analysis.unknown
+    assert_empty analysis.floor_overrides
+    assert_equal [["-r", :high]], analysis.floor_risk_overrides
+  end
 end
 
 # ── Issue #55 field report: guard-policy parity ──────────────────────────
