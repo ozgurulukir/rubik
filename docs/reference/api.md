@@ -75,6 +75,9 @@ context_index  = Rubik::Context::Index.new(root_dir: root_dir)
 
 # Toolbelt: built-in tools. Service kwargs resolve explicitly; anything you
 # omit falls back to a fail-closed fresh default (Tools::Services FRESH table).
+# Pass shell: your facade so run_command approvals can reach its TTY keypress
+# seam / UI_APPROVAL coeffect through the guard; omit it and approvals stay
+# fail-closed (issue #1262).
 registry = Rubik::Tools::Registry.build_default(
   buffer_manager:   buffer_manager,
   context_index:    context_index,

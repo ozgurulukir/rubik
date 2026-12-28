@@ -292,6 +292,10 @@ class TestApprovalBroker < Minitest::Test
     assert_equal "n", Rubik::Security::ApprovalBroker.keypress_prompt(ui_approval_shell(->(_q, **_kw) { false })).call("Allow?")
   end
 
+  def test_keypress_prompt_with_nil_shell_fails_closed_without_touching_the_ui_seam
+    assert_equal "n", Rubik::Security::ApprovalBroker.keypress_prompt(nil).call("Allow?")
+  end
+
   def test_keypress_prompt_fails_closed_on_nil_and_raising_coeffect
     assert_equal "n", Rubik::Security::ApprovalBroker.keypress_prompt(ui_approval_shell(->(_q, **_kw) {})).call("Allow?")
     assert_equal "n", Rubik::Security::ApprovalBroker.keypress_prompt(ui_approval_shell(->(_q, **_kw) { raise "host boom" })).call("Allow?")

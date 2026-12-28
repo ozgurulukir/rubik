@@ -357,6 +357,8 @@ module Rubik
       # the same coeffect Confirmations#ask_yes_no honors — and only falls
       # back to the TTY keypress seam when no callable resolves.
       def self.keypress_prompt(shell)
+        return ->(_question) { "n" } if shell.nil?
+
         theme = (shell.respond_to?(:ui_theme) && shell.ui_theme) ||
                 (shell.respond_to?(:theme) && shell.theme) ||
                 (defined?(Rubik::UI::Theme) ? Rubik::UI::Theme.new : nil)

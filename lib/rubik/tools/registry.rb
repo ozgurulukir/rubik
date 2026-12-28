@@ -124,6 +124,12 @@ module Rubik
         registry = new(coeffect_ctx: ctx.respond_to?(:satisfied?) ? ctx : nil)
         native_switch = config || shell&.config
         svc = Services.new(ctx: ctx, overrides: service_overrides, root_dir: root_dir, native_switch: native_switch)
+        # Issue #1262: attach the embedder shell to the resolved guard when
+        # it carries none, so run_command approvals reach the shell's TTY
+        # keypress seam / UI_APPROVAL coeffect. Nil-guarded: a guard with a
+        # preset shell keeps it; a shell-less guard stays fail-closed.
+        resolved_guard = svc.guard
+        resolved_guard.shell = shell if shell && resolved_guard.respond_to?(:shell=) && (!resolved_guard.respond_to?(:shell) || resolved_guard.shell.nil?)
         # Raw kwarg, NOT svc.context_index — preserved verbatim from the
         # pre-catalog registry: RunTestsTool takes the caller-supplied (and
         # possibly nil) index while list/grep tools take the resolved one.

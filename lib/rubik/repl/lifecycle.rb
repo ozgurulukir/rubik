@@ -118,6 +118,15 @@ module Rubik
       # keys only — short forms ("buffer", "lsp", ...) remain readable via
       # Rubik::Coeffects LEGACY_ALIASES for third parties.
       def wire_runtime_context(parts)
+        # Issue #1262: the catalog fold builds the guard before the shell
+        # exists, so attach the shell back-reference here — the phase that
+        # publishes the SHELL coeffect. ApprovalFlow reads it live per call,
+        # so every consumer sharing the session guard reaches the TTY
+        # keypress seam and the UI_APPROVAL coeffect. Real guards only:
+        # injected duck guards (parts overrides) keep their pre-existing
+        # behavior, and a guard prebuilt with its own shell keeps it.
+        guard = parts.guard
+        guard.shell = self if guard.is_a?(Rubik::Security::Guard) && guard.shell.nil?
         ServiceCatalog.wire_rows(self, parts).each { |key, value| @runtime_manager.provide(key, value) }
       end
 

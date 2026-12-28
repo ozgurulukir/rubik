@@ -271,6 +271,11 @@ module Rubik
         # subagent-notice unsubscribe) BEFORE shutdown_all kills subagents,
         # so kill-time completion events find no listener and never spam the
         # terminal on exit. Subsequent stop_all calls are idempotent no-ops.
+        # Issue #1262: detach the guard's shell back-reference so a guard
+        # reused after this shell stops cannot prompt through a dead shell.
+        run_step.call("guard shell detach") do
+          @guard.shell = nil if @guard.is_a?(Rubik::Security::Guard) && @guard.shell.equal?(self)
+        end
         run_step.call("runtime disposal") { @runtime_manager&.dispose! }
         run_step.call("subagent shutdown") { @subagent_supervisor&.shutdown_all }
         run_step.call("LSP shutdown") { @lsp_manager&.stop_all }

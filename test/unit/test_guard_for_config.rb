@@ -106,6 +106,16 @@ class TestGuardForConfig < Minitest::Test
     assert_equal Rubik::Security::Guard.new.command_allowlist, Rubik::Security::Guard.for_config("nope").command_allowlist
   end
 
+  # Issue #1262: the shell: kwarg must survive every for_config branch —
+  # the nil-config early return previously dropped it silently.
+  def test_for_config_retains_the_shell_kwarg_in_every_branch
+    fake_shell = Object.new
+    cfg = config_with_security
+
+    assert_same fake_shell, Rubik::Security::Guard.for_config(cfg, shell: fake_shell).shell
+    assert_same fake_shell, Rubik::Security::Guard.for_config(nil, shell: fake_shell).shell
+  end
+
   # One instance everywhere: buffer manager, sandbox runner, MCP manager and
   # task manager hold the exact object composition built, so live !allow-cmd
   # mutation reaches them.
