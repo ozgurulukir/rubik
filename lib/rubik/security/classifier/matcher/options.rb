@@ -126,12 +126,13 @@ module Rubik
               parsed = parse_combined(token, options, argv, idx)
               return nil unless parsed
 
-              p_flags, p_overrides, p_risk_overrides, p_directories, next_i = parsed
+              p_flags, p_overrides, p_risk_overrides, p_directories, p_delegations, next_i = parsed
               state[:known] << token
               state[:present_flags].concat(p_flags)
               state[:overrides].concat(p_overrides)
               state[:risk_overrides].concat(p_risk_overrides)
               state[:directories].concat(p_directories)
+              state[:delegations].concat(p_delegations)
               return next_i
             end
 
@@ -154,6 +155,14 @@ module Rubik
 
               state[:floor_overrides] << [char_flag, char_def.overrides] if char_def.overrides
               state[:floor_risk_overrides] << [char_flag, char_def.risk] if char_def.risk
+              if char_def.delegates_to
+                floor_class = Classification.max_severity(
+                  Classification::UNKNOWN, char_def.delegates_to.min_classification
+                )
+                state[:floor_overrides] << [char_flag, floor_class]
+                state[:floor_risk_overrides] << [char_flag, Risk::HIGH]
+                break
+              end
               break if char_def.takes_value
             end
           end
@@ -163,6 +172,7 @@ module Rubik
             p_overrides = []
             p_risk_overrides = []
             p_directories = []
+            p_delegations = []
             curr_idx = idx + 1
 
             (1...token.length).each do |j|
@@ -173,6 +183,20 @@ module Rubik
               p_flags << char_flag
               p_overrides << [char_flag, char_def.overrides] if char_def.overrides
               p_risk_overrides << [char_flag, char_def.risk] if char_def.risk
+
+              if char_def.delegates_to
+                return nil unless char_def.delegates_to.mode == DelegationMode::TERMINATED_ARGV
+
+                rem = token[(j + 1)..]
+                if rem && !rem.empty?
+                  p_delegations << [char_flag, char_def.delegates_to, [rem]]
+                else
+                  del_tokens = extract_delegation_tokens(argv, idx, char_def.delegates_to)
+                  p_delegations << [char_flag, char_def.delegates_to, del_tokens]
+                  curr_idx = skip_delegation_tokens(argv, idx, char_def.delegates_to)
+                end
+                break
+              end
 
               next unless char_def.takes_value
 
@@ -187,7 +211,7 @@ module Rubik
               break
             end
 
-            [p_flags, p_overrides, p_risk_overrides, p_directories, curr_idx]
+            [p_flags, p_overrides, p_risk_overrides, p_directories, p_delegations, curr_idx]
           end
 
           def self.terminator?(token, terminator)

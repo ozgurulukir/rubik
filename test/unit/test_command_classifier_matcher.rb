@@ -337,6 +337,154 @@ class TestCommandClassifierMatcher < Minitest::Test
     assert_empty analysis.floor_overrides
     assert_equal [["-r", :high]], analysis.floor_risk_overrides
   end
+
+  # ── issue #1282: delegates_to flags inside bundled short-option clusters ───
+
+  def test_known_short_cluster_with_trailing_delegates_to_delegates_inner_command
+    {
+      "fd -Hx rm -rf / ;" => [:local_effects, :medium, ["rm"], "-x"],
+      "fd -HX rm -rf / ;" => [:local_effects, :medium, ["rm"], "-X"],
+      "fd -Hx chmod -R 755 foo ;" => [:dangerous, :high, ["chmod"], "-x"],
+      "fd -HIx rm -rf foo ;" => [:local_effects, :medium, ["rm"], "-x"],
+      "fd -Hx echo ok ;" => [:readonly, :low, ["echo"], "-x"],
+      "fd -HX echo ok ;" => [:readonly, :low, ["echo"], "-X"]
+    }.each do |cmd, (expected_class, expected_risk, expected_inner, expected_src)|
+      res = match(cmd)
+
+      assert_equal expected_class, res.classification, "wrong classification for #{cmd}"
+      assert_equal expected_risk, res.risk, "wrong risk for #{cmd}"
+      assert_nil res.remaining_options, "unexpected remaining_options for #{cmd}"
+      assert_equal 1, res.inner_commands.size, "expected delegated inner for #{cmd}"
+      assert_equal expected_inner, res.inner_commands[0].command, "wrong inner command for #{cmd}"
+      assert_equal expected_src, res.inner_commands[0].delegation_source, "wrong delegation_source for #{cmd}"
+    end
+
+    engine = Rubik::Security::Classifier::Engine.new
+    ["fd -Hx rm -rf / ;", "fd -HX rm -rf / ;"].each do |cmd|
+      res = engine.classify(cmd)
+
+      assert_equal :dangerous, res.classification, "wrong engine classification for #{cmd}"
+      assert_equal :high, res.risk, "wrong engine risk for #{cmd}"
+      assert_equal [["rm"]], res.commands[0].inner_commands.map(&:command)
+    end
+  end
+
+  def test_short_cluster_with_attached_command_after_delegates_to_delegates_attached_token
+    {
+      "fd -xsh Gemfile" => [:dangerous, :high, ["sh"], "-x"],
+      "fd -xrm foo" => [:local_effects, :medium, ["rm"], "-x"],
+      "fd -Hxsh Gemfile" => [:dangerous, :high, ["sh"], "-x"],
+      "fd -HXrm foo" => [:local_effects, :medium, ["rm"], "-X"],
+      "fd -xH Gemfile" => [:unknown, :high, ["H"], "-x"],
+      "fd -xls Gemfile" => [:readonly, :low, ["ls"], "-x"]
+    }.each do |cmd, (expected_class, expected_risk, expected_inner, expected_src)|
+      res = match(cmd)
+
+      assert_equal expected_class, res.classification, "wrong classification for #{cmd}"
+      assert_equal expected_risk, res.risk, "wrong risk for #{cmd}"
+      assert_nil res.remaining_options, "unexpected remaining_options for #{cmd}"
+      assert_equal 1, res.inner_commands.size, "expected delegated inner for #{cmd}"
+      assert_equal expected_inner, res.inner_commands[0].command, "wrong inner command for #{cmd}"
+      assert_equal expected_src, res.inner_commands[0].delegation_source, "wrong delegation_source for #{cmd}"
+    end
+
+    chained = Rubik::Security::Classifier::Engine.new.classify("fd -Hxecho -x rm -rf / ;")
+
+    assert_equal :dangerous, chained.classification
+    assert_equal :high, chained.risk
+    assert_equal [["echo"], ["rm"]], chained.commands[0].inner_commands.map(&:command)
+  end
+
+  def test_unknown_short_cluster_with_delegates_to_fails_closed
+    {
+      "fd -zx rm -rf / ;" => [:unknown, :high, "-x", ["-zx", "-rf"]],
+      "fd -zX rm -rf / ;" => [:unknown, :high, "-X", ["-zX", "-rf"]],
+      "fd -zx echo ok ;" => [:unknown, :high, "-x", ["-zx"]],
+      "fd -zX echo ok ;" => [:unknown, :high, "-X", ["-zX"]],
+      "fd -zHx echo ok ;" => [:unknown, :high, "-x", ["-zHx"]],
+      "fd -zxh Gemfile" => [:unknown, :high, "-x", ["-zxh"]]
+    }.each do |cmd, (expected_class, expected_risk, expected_opt, expected_rem)|
+      res = match(cmd)
+
+      assert_equal expected_class, res.classification, "wrong classification for #{cmd}"
+      assert_equal expected_risk, res.risk, "wrong risk for #{cmd}"
+      assert_equal expected_opt, res.overriding_option, "wrong overriding_option for #{cmd}"
+      assert_equal expected_rem, res.remaining_options, "wrong remaining_options for #{cmd}"
+    end
+
+    # Engine elevates system paths once floor_overrides lift unknown >= local_effects.
+    engine = Rubik::Security::Classifier::Engine.new
+    ["fd -zx rm -rf / ;", "fd -zX rm -rf / ;"].each do |cmd|
+      res = engine.classify(cmd)
+
+      assert_equal :dangerous, res.classification, "wrong engine classification for #{cmd}"
+      assert_equal :high, res.risk, "wrong engine risk for #{cmd}"
+    end
+    ["fd -zx echo ok ;", "fd -zX echo ok ;"].each do |cmd|
+      res = engine.classify(cmd)
+
+      assert_equal :unknown, res.classification, "wrong engine classification for #{cmd}"
+      assert_equal :high, res.risk, "wrong engine risk for #{cmd}"
+    end
+  end
+
+  def test_takes_value_short_flag_before_x_does_not_trigger_delegation_floor
+    ["fd -Hex", "fd -zex"].each do |cmd|
+      res = match(cmd)
+
+      assert_equal :readonly, res.classification, "unexpected escalation for #{cmd}"
+      assert_equal :low, res.risk, "unexpected risk escalation for #{cmd}"
+      assert_empty res.inner_commands, "unexpected delegation for #{cmd}"
+    end
+  end
+
+  def test_short_cluster_delegates_to_respects_min_classification_and_non_terminated_mode
+    del_cfg = Rubik::Security::Classifier::DelegationConfig.new(
+      mode: Rubik::Security::Classifier::DelegationMode::REST_ARE_ARGV,
+      min_classification: :dangerous
+    )
+    opt_defs = {
+      "-a" => Rubik::Security::Classifier::OptionDef.new,
+      "-s" => Rubik::Security::Classifier::OptionDef.new(delegates_to: del_cfg)
+    }
+    cmd_def = Rubik::Security::Classifier::CommandDef.new(
+      command: "custom", classification: :readonly, risk: :low, options: opt_defs
+    )
+
+    ["-as", "-sa", "-zas"].each do |cluster|
+      analysis = Matcher::Options.classify_options([cluster, "echo"], cmd_def)
+
+      assert_equal [cluster], analysis.unknown, "expected #{cluster} to fail closed"
+      assert_equal [["-s", :dangerous]], analysis.floor_overrides, "wrong floor override for #{cluster}"
+      assert_equal [["-s", :high]], analysis.floor_risk_overrides, "wrong floor risk for #{cluster}"
+    end
+  end
+
+  def test_unknown_short_cluster_delegates_to_does_not_downgrade_dangerous_override
+    del_cfg = Rubik::Security::Classifier::DelegationConfig.new(
+      mode: Rubik::Security::Classifier::DelegationMode::TERMINATED_ARGV,
+      terminator: ";"
+    )
+    opt_defs = {
+      "-i" => Rubik::Security::Classifier::OptionDef.new(overrides: :dangerous, risk: :high),
+      "-x" => Rubik::Security::Classifier::OptionDef.new(delegates_to: del_cfg)
+    }
+    cmd_def = Rubik::Security::Classifier::CommandDef.new(
+      command: "custom", classification: :readonly, risk: :low, options: opt_defs
+    )
+    analysis = Matcher::Options.classify_options(["-zix", "echo", "ok", ";"], cmd_def)
+
+    assert_equal [["-i", :dangerous], ["-x", :unknown]], analysis.floor_overrides
+    assert_equal [["-i", :high], ["-x", :high]], analysis.floor_risk_overrides
+    computed = Matcher.compute_classification_and_risk(
+      cmd_def, cmd_def, [], [], analysis.unknown, [], analysis.positional, "custom",
+      floor_overrides: analysis.floor_overrides, floor_risk_overrides: analysis.floor_risk_overrides
+    )
+
+    assert_equal :dangerous, computed[:classification]
+    assert_equal :high, computed[:risk]
+    assert_equal "-i", computed[:overriding_option]
+  end
 end
 
 # ── Issue #55 field report: guard-policy parity ──────────────────────────
