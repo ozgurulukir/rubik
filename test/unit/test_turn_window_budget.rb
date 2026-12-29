@@ -173,10 +173,44 @@ class TestTurnWindowBudget < Minitest::Test
     router.define_singleton_method(:subagent_notices_mutex) { mutex }
     harness.notice_router = router
 
-    turn_history = [{ role: "tool", content: "tool output" }]
+    turn_history = [
+      { role: "user", content: "hi" },
+      { role: "assistant", content: nil, tool_calls: [{ id: "c1", tool: "read_file" }] },
+      { role: "tool", tool_call_id: "c1", content: "tool output" }
+    ]
     assert_equal true, harness.merge_turn_tool_history!(turn_history)
     assert_operator lock_calls, :>=, 2, "merge_turn_tool_history! and trim_conversation_window! must both synchronize"
     assert_equal "tool", harness.conversation_history.last[:role]
+  end
+
+  def test_trim_history_to_budget_never_splits_atomic_tool_units
+    hist = [
+      { role: "user", content: "start" },
+      { role: "assistant", content: nil, tool_calls: [{ id: "c1", tool: "t1" }, { id: "c2", tool: "t2" }] },
+      { role: "tool", tool_call_id: "c1", content: "r1" },
+      { role: "tool", tool_call_id: "c2", content: "r2" },
+      { role: "user", content: "next" },
+      { role: "assistant", content: "done" }
+    ]
+    out = Rubik::Prompt::ContextCompactor.trim_history_to_budget(hist, ceiling: 10_000, max_entries: 4)
+    assert_equal(["user", "assistant"], out.map { |m| m[:role] })
+    assert_equal "next", out.first[:content]
+  end
+
+  def test_trim_conversation_window_drops_single_remaining_orphan_tool_before_summary
+    single_orphan = [{ role: "tool", tool_call_id: "orphan", content: "stale" }]
+    harness = TrimHarness.new(single_orphan, 10_000)
+    harness.trim_conversation_window!
+
+    refute(harness.conversation_history.any? { |m| m[:role] == "tool" })
+    assert_equal 1, harness.conversation_history.size
+    assert_includes harness.conversation_history.first[:content], '<compacted_summary count="1"'
+
+    trimmed = Rubik::Prompt::ContextCompactor.trim_history_to_budget(
+      [{ role: "user", content: "old" }, { role: "tool", tool_call_id: "orphan", content: "stale" }],
+      ceiling: 1, max_entries: 1
+    )
+    assert_empty trimmed
   end
 
   def test_record_turn_outcome_appends_pair_under_subagent_notices_mutex

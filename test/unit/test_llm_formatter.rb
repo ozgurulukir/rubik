@@ -770,4 +770,30 @@ class TestLLMFormatter < Minitest::Test
     assert_empty Rubik::LLM::BaseFormatter.history_rows("junk")
     assert_empty Rubik::LLM::BaseFormatter.history_rows(42)
   end
+
+  # Issue #1296: after MessageSanitizer.normalize, OpenAI, Anthropic, and
+  # Responses formatters never receive or emit orphan tool results.
+  def test_normalized_history_emits_no_orphan_tool_messages_across_dialects
+    history = [
+      { role: "tool", tool_call_id: "lead_orphan", content: "stale" },
+      { role: "user", content: "run check" },
+      { role: "tool", tool_call_id: "mid_orphan", content: "stale" },
+      { role: "assistant", content: nil, tool_calls: [{ id: "c1", tool: "read_file", args: {} }] },
+      { role: "tool", tool_call_id: "c1", content: "ok" },
+      { role: "tool", tool_call_id: "wrong_id", content: "stale" }
+    ]
+    normalized = Rubik::LLM::MessageSanitizer.normalize(history)
+
+    openai = Rubik::LLM::OpenAIFormatter.new.format_messages(normalized)
+    assert_equal(["user", "assistant", "tool"], openai.map { |m| m["role"] })
+    assert_equal("c1", openai.last["tool_call_id"])
+
+    anthropic = Rubik::LLM::AnthropicFormatter.new.format_messages(normalized)
+    tool_results = anthropic.flat_map { |m| m["content"].is_a?(Array) ? m["content"].select { |b| b["type"] == "tool_result" } : [] }
+    assert_equal(["c1"], tool_results.map { |b| b["tool_use_id"] })
+
+    _instructions, items = Rubik::LLM::ResponsesFormatter.new.format_input(normalized)
+    outputs = items.select { |item| item["type"] == "function_call_output" }
+    assert_equal(["c1"], outputs.map { |item| item["call_id"] })
+  end
 end

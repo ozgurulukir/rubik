@@ -33,7 +33,9 @@ class TestMessageSanitizer < Minitest::Test
 
   def test_tool_results_are_never_merged
     msgs = [
-      { role: "assistant", content: nil, tool_calls: [{ "id" => "c1", "tool" => "read_file", "args" => {} }] },
+      { role: "assistant", content: nil,
+        tool_calls: [{ "id" => "c1", "tool" => "read_file", "args" => {} },
+                     { "id" => "c2", "tool" => "read_file", "args" => {} }] },
       { role: "tool", tool_call_id: "c1", content: "result-1" },
       { role: "tool", tool_call_id: "c2", content: "result-2" }
     ]
@@ -121,22 +123,24 @@ class TestMessageSanitizer < Minitest::Test
 
   def test_tool_results_without_ids_are_never_dropped
     msgs = [
+      { role: "assistant", content: nil, tool_calls: [{ "tool" => "t1" }, { "tool" => "t2" }] },
       { role: "tool", content: "anon-1" },
       { role: "tool", content: "anon-2" }
     ]
     out = Rubik::LLM::MessageSanitizer.normalize(msgs)
-    assert_equal 2, out.size, "id-less results cannot be duplicates; dropping them would lose outcomes"
+    assert_equal 3, out.size, "id-less results cannot be duplicates; dropping them would lose outcomes"
   end
 
   # Issue #923: whitespace-only ids are missing ids, not a shared
   # identity — results carrying them must never dedupe against each other.
   def test_tool_results_with_whitespace_ids_are_never_dropped
     msgs = [
+      { role: "assistant", content: nil, tool_calls: [{ "tool" => "t1" }, { "tool" => "t2" }] },
       { role: "tool", tool_call_id: "   ", content: "anon-1" },
       { role: "tool", tool_call_id: "   ", content: "anon-2" }
     ]
     out = Rubik::LLM::MessageSanitizer.normalize(msgs)
-    assert_equal 2, out.size, "blank ids cannot be duplicates; dropping them would lose outcomes"
+    assert_equal 3, out.size, "blank ids cannot be duplicates; dropping them would lose outcomes"
   end
 
   # Issue #923: a blank tool_call_id spelling must fall through to a
@@ -144,12 +148,13 @@ class TestMessageSanitizer < Minitest::Test
   # the formatters resolve it to the real id downstream.
   def test_tool_result_with_blank_tool_call_id_dedupes_on_call_id
     msgs = [
+      { role: "assistant", content: nil, tool_calls: [{ "id" => "c1", "tool" => "read_file" }] },
       { role: "tool", tool_call_id: "   ", call_id: "c1", content: "result-1" },
       { role: "tool", tool_call_id: "c1", content: "result-1-duplicate" }
     ]
     out = Rubik::LLM::MessageSanitizer.normalize(msgs)
-    assert_equal 1, out.size, "the second row answers the same call and must be dropped"
-    assert_equal "result-1", out[0][:content]
+    assert_equal 2, out.size, "the second row answers the same call and must be dropped"
+    assert_equal "result-1", out[1][:content]
   end
 
   # PR #926 review: dual-twin spellings on one row — the blank symbol
@@ -157,24 +162,68 @@ class TestMessageSanitizer < Minitest::Test
   # so a later row answering that id is the duplicate that drops.
   def test_tool_result_with_dual_twin_blank_and_real_tool_call_id_dedupes_on_the_real_spelling
     msgs = [
+      { role: "assistant", content: nil, tool_calls: [{ "id" => "c1", "tool" => "read_file" }] },
       { role: "tool", tool_call_id: "   ", "tool_call_id" => "c1", content: "result-1" },
       { role: "tool", tool_call_id: "c1", content: "result-1-duplicate" }
     ]
     out = Rubik::LLM::MessageSanitizer.normalize(msgs)
-    assert_equal 1, out.size, "the second row answers the same call and must be dropped"
-    assert_equal "result-1", out[0][:content]
+    assert_equal 2, out.size, "the second row answers the same call and must be dropped"
+    assert_equal "result-1", out[1][:content]
   end
 
   # PR #926 review: id-only tool rows (no tool_call_id/call_id spelling)
   # dedupe on id, the last spelling in the formatter order.
   def test_tool_results_with_only_an_id_dedupe_on_that_id
     msgs = [
+      { role: "assistant", content: nil, tool_calls: [{ "id" => "c1", "tool" => "read_file" }] },
       { role: "tool", id: "c1", content: "result-1" },
       { role: "tool", id: "c1", content: "result-1-duplicate" }
     ]
     out = Rubik::LLM::MessageSanitizer.normalize(msgs)
-    assert_equal 1, out.size, "the second row answers the same call and must be dropped"
-    assert_equal "result-1", out[0][:content]
+    assert_equal 2, out.size, "the second row answers the same call and must be dropped"
+    assert_equal "result-1", out[1][:content]
+  end
+
+  # Issue #1296: orphan tool results lacking an active assistant(tool_calls)
+  # block or carrying a mismatched explicit id must be dropped.
+  def test_orphan_tool_results_are_dropped_after_non_tool_call_rows
+    msgs = [
+      { role: "tool", tool_call_id: "c0", content: "leading orphan" },
+      { role: "user", content: "hello" },
+      { role: "tool", tool_call_id: "c1", content: "after user" },
+      { role: "system", content: "notice" },
+      { role: "tool", tool_call_id: "c2", content: "after system" },
+      { role: "assistant", content: "plain reply" },
+      { role: "tool", tool_call_id: "c3", content: "after plain assistant" }
+    ]
+    out = Rubik::LLM::MessageSanitizer.normalize(msgs)
+    assert_equal(["user", "system", "assistant"], out.map { |m| m[:role] })
+  end
+
+  def test_mismatched_explicit_tool_result_id_is_dropped_and_does_not_poison_later_pair
+    msgs = [
+      { role: "tool", tool_call_id: "c2", content: "orphan before pair" },
+      { role: "assistant", content: nil, tool_calls: [{ "id" => "c1", "tool" => "read_file" }] },
+      { role: "tool", tool_call_id: "c1", content: "matched-1" },
+      { role: "tool", tool_call_id: "c9", content: "mismatched" },
+      { role: "assistant", content: nil, tool_calls: [{ "id" => "c2", "tool" => "read_file" }] },
+      { role: "tool", tool_call_id: "c2", content: "matched-2" }
+    ]
+    out = Rubik::LLM::MessageSanitizer.normalize(msgs)
+    assert_equal(["assistant", "tool", "assistant", "tool"], out.map { |m| m[:role] })
+    assert_equal(["matched-1", "matched-2"], out.select { |m| m[:role] == "tool" }.map { |m| m[:content] })
+  end
+
+  def test_tool_results_after_deduped_away_assistant_calls_are_dropped
+    msgs = [
+      { role: "assistant", content: nil, tool_calls: [{ "id" => "c1", "tool" => "read_file" }] },
+      { role: "tool", tool_call_id: "c1", content: "result-1" },
+      { role: "assistant", content: nil, tool_calls: [{ "id" => "c1", "tool" => "read_file" }] },
+      { role: "tool", tool_call_id: "c2", content: "orphan after dropped assistant" }
+    ]
+    out = Rubik::LLM::MessageSanitizer.normalize(msgs)
+    assert_equal(["assistant", "tool"], out.map { |m| m[:role] })
+    assert_equal "result-1", out[1][:content]
   end
 
   # PR #926 review: blank ids never dedupe on the assistant side either —

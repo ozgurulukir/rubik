@@ -34,6 +34,7 @@ module Rubik
         run_acc = nil
         seen_output_ids = {}
         seen_call_ids = {}
+        active_tool_block = nil
         MessageShapes.history_rows(messages).each do |msg|
           unless ConversationRows.row?(msg)
             Rubik::Platform.debug_warn(rejection_detail(msg))
@@ -41,17 +42,15 @@ module Rubik
           end
 
           role = ConversationRows.role_of(msg)
-          # Duplicate pairing repair (see module docs): a second tool row
-          # for an already-answered call_id would reach the wire as a
-          # duplicate function_call_output and 400 the whole request.
           if role == "tool"
             # Per-spelling fallthrough in formatter order (tool_call_id ->
             # call_id -> id): dual-twin rows (blank symbol spelling shadowing
             # a real string twin) and id-only rows must dedupe on the id the
             # formatters resolve downstream.
-            output_id = Rubik::ToolCallId.present(msg[:tool_call_id]) || Rubik::ToolCallId.present(msg["tool_call_id"]) ||
-                        Rubik::ToolCallId.present(msg[:call_id]) || Rubik::ToolCallId.present(msg["call_id"]) ||
-                        Rubik::ToolCallId.present(msg[:id]) || Rubik::ToolCallId.present(msg["id"])
+            output_id = extract_call_id(msg)
+            # Issue #1296: drop orphan tool results before updating seen_output_ids
+            # so an orphan never shadows a valid later pair sharing the same id.
+            next unless tool_result_matches_block?(active_tool_block, output_id)
             next if seen_output?(seen_output_ids, output_id)
           end
 
@@ -62,7 +61,17 @@ module Rubik
           # here too so formatters never see them.
           unless extract_tool_calls(msg).nil?
             msg = dedupe_tool_calls(msg, seen_call_ids)
-            next if msg.nil?
+            if msg.nil?
+              active_tool_block = nil
+              next
+            end
+          end
+
+          kept_tcs = MessageShapes.history_tool_calls(extract_tool_calls(msg))
+          if role == "assistant" && !kept_tcs.empty?
+            active_tool_block = build_active_tool_block(kept_tcs)
+          elsif role != "tool"
+            active_tool_block = nil
           end
 
           prev = merged.last
@@ -77,6 +86,27 @@ module Rubik
         end
         finalize_run!(merged.last, run_acc) if run_acc
         merged
+      end
+
+      def build_active_tool_block(tool_calls)
+        ids = {}
+        has_idless = false
+        tool_calls.each do |tc|
+          id = extract_call_id(tc)
+          if id
+            ids[id] = true
+          else
+            has_idless = true
+          end
+        end
+        { ids: ids, has_idless: has_idless }
+      end
+
+      def tool_result_matches_block?(active_block, output_id)
+        return false if active_block.nil?
+        return true if output_id.nil? || active_block[:has_idless]
+
+        active_block[:ids].key?(output_id)
       end
 
       # Records + reports whether +id+ already produced a tool row. Nil/empty

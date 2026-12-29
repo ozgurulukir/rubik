@@ -127,14 +127,19 @@ class TestToolContextContinuity < Minitest::Test
     # Gerçek dünyada conversation_history her turn'ün user mesajıyla başlar;
     # tool mesajları ondan sonra concat edilir. Trim, lead'deki user'ı korur.
     @shell.record_turn_outcome!("do work", "assistant reply")
-    turn_history = 5.times.map { |i| { role: "tool", tool_name: "t#{i}", content: "x" } }
+    turn_history = 5.times.flat_map do |i|
+      [
+        { role: "assistant", content: nil, tool_calls: [{ id: "c#{i}", tool: "t#{i}" }] },
+        { role: "tool", tool_call_id: "c#{i}", tool_name: "t#{i}", content: "x" }
+      ]
+    end
 
-    @shell.merge_turn_tool_history!(turn_history, max_entries: 2)
+    @shell.merge_turn_tool_history!(turn_history, max_entries: 4)
 
     tools = @shell.conversation_history.select { |m| m[:role] == "tool" }
     names = tools.map { |m| m[:tool_name] }
     assert_equal 2, tools.size
-    # Turn'in EN SON araç adımları kalmalı — bir sonraki turn'ün ihtiyacı olan güncel durum bu.
+    # Turn'in EN SON araç adımları atomik (assistant+tool) birim olarak kalmalı.
     assert_equal ["t3", "t4"], names
   end
 
@@ -142,19 +147,52 @@ class TestToolContextContinuity < Minitest::Test
     @shell.record_turn_outcome!("do work", "assistant reply")
     turn_history = [
       { role: "user", content: "do work" },
-      { role: "assistant", content: nil, tool_calls: [{ tool: "early_call" }] },
-      { role: "tool", tool_name: "early_tool", content: "EARLY" },
-      { role: "assistant", content: nil, tool_calls: [{ tool: "mid_call" }] },
-      { role: "tool", tool_name: "middle_tool", content: "MIDDLE" },
-      { role: "tool", tool_name: "late_tool", content: "LATE" }
+      { role: "assistant", content: nil, tool_calls: [{ id: "e1", tool: "early_call" }] },
+      { role: "tool", tool_call_id: "e1", tool_name: "early_tool", content: "EARLY" },
+      { role: "assistant", content: nil, tool_calls: [{ id: "m1", tool: "mid_call" }, { id: "m2", tool: "late_call" }] },
+      { role: "tool", tool_call_id: "m1", tool_name: "middle_tool", content: "MIDDLE" },
+      { role: "tool", tool_call_id: "m2", tool_name: "late_tool", content: "LATE" }
     ]
 
-    @shell.merge_turn_tool_history!(turn_history, max_entries: 2)
+    @shell.merge_turn_tool_history!(turn_history, max_entries: 3)
 
     tools = @shell.conversation_history.select { |m| m[:role] == "tool" }
     names = tools.map { |m| m[:tool_name] }
     assert_equal ["middle_tool", "late_tool"], names
     refute_includes names, "early_tool"
+    merged_slice = @shell.conversation_history[-3..]
+    assert_equal(["assistant", "tool", "tool"], merged_slice.map { |m| m[:role] })
+  end
+
+  def test_merge_turn_tool_history_never_splits_parallel_unit_exceeding_max_entries
+    @shell.record_turn_outcome!("do work", "assistant reply")
+    turn_history = [
+      { role: "user", content: "do work" },
+      { role: "assistant", content: nil, tool_calls: [{ id: "c1", tool: "t1" }, { id: "c2", tool: "t2" }, { id: "c3", tool: "t3" }] },
+      { role: "tool", tool_call_id: "c1", tool_name: "t1", content: "1" },
+      { role: "tool", tool_call_id: "c2", tool_name: "t2", content: "2" },
+      { role: "tool", tool_call_id: "c3", tool_name: "t3", content: "3" }
+    ]
+
+    result = @shell.merge_turn_tool_history!(turn_history, max_entries: 2)
+
+    assert_equal false, result
+    refute(@shell.conversation_history.any? { |m| m[:role] == "tool" })
+  end
+
+  def test_merge_turn_tool_history_drops_leading_orphan_tool_rows
+    @shell.record_turn_outcome!("do work", "assistant reply")
+    turn_history = [
+      { role: "tool", tool_call_id: "orphan", tool_name: "orphan", content: "stale" },
+      { role: "assistant", content: nil, tool_calls: [{ id: "c1", tool: "real" }] },
+      { role: "tool", tool_call_id: "c1", tool_name: "real", content: "fresh" }
+    ]
+
+    result = @shell.merge_turn_tool_history!(turn_history, max_entries: 5)
+
+    assert result
+    tools = @shell.conversation_history.select { |m| m[:role] == "tool" }
+    assert_equal(["real"], tools.map { |m| m[:tool_name] })
   end
 
   # Issue #967/#969: junk-only, empty, scalar, and malformed-inside
@@ -207,7 +245,11 @@ class TestToolContextContinuity < Minitest::Test
   end
 
   def test_unexpected_error_handler_merges_turn_tool_history
-    turn_history = [{ role: "tool", tool_name: "run_command", content: "out" }]
+    turn_history = [
+      { role: "user", content: "task" },
+      { role: "assistant", content: nil, tool_calls: [{ id: "c1", tool: "run_command" }] },
+      { role: "tool", tool_call_id: "c1", tool_name: "run_command", content: "out" }
+    ]
     orchestrator = stub_orchestrator(Rubik::Orchestrator::ActivityLog.new, history: turn_history)
 
     @shell.handle_unexpected_error!("task", StandardError.new("boom"), orchestrator)
@@ -218,7 +260,11 @@ class TestToolContextContinuity < Minitest::Test
   end
 
   def test_interrupt_handler_merges_turn_tool_history
-    turn_history = [{ role: "tool", tool_name: "read_file", content: "partial" }]
+    turn_history = [
+      { role: "user", content: "task" },
+      { role: "assistant", content: nil, tool_calls: [{ id: "c1", tool: "read_file" }] },
+      { role: "tool", tool_call_id: "c1", tool_name: "read_file", content: "partial" }
+    ]
     orchestrator = stub_orchestrator(Rubik::Orchestrator::ActivityLog.new, history: turn_history)
 
     @shell.handle_interrupted_free_text!("task", nil, orchestrator)

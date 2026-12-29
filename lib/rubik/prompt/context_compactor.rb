@@ -191,41 +191,7 @@ module Rubik
       end
 
       def group_atomic_units(history)
-        units = []
-        i = 0
-        while i < history.size
-          msg = history[i]
-          # Restored sessions can carry non-hash junk rows (issue #698).
-          # Treat each as its own atomic unit instead of indexing it as a Hash.
-          unless Text::ConversationRows.row?(msg)
-            units << [msg]
-            i += 1
-            next
-          end
-
-          role = Text::ConversationRows.role_of(msg)
-          tool_calls = Rubik::Text::MessageShapes.history_tool_calls(msg[:tool_calls] || msg["tool_calls"])
-
-          if role == "assistant" && !tool_calls.empty?
-            unit = [msg]
-            j = i + 1
-            while j < history.size
-              next_msg = history[j]
-              next_role = Text::ConversationRows.role_of(next_msg)
-              break unless ["tool", "tool_result"].include?(next_role)
-
-              unit << next_msg
-              j += 1
-
-            end
-            units << unit
-            i = j
-          else
-            units << [msg]
-            i += 1
-          end
-        end
-        units
+        Text::HistoryWindow.group_atomic_units(history)
       end
 
       # Hedef mesajı mı? <user_task> sarmalayıcısını yalnızca

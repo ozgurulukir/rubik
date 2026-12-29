@@ -182,18 +182,31 @@ module Rubik
       def merge_turn_tool_history!(turn_history, max_entries: 20)
         return false if turn_history.nil? || turn_history.empty?
         return false unless Rubik::Config.get(@config, "context.merge_turn_tool_history", true)
+        return false unless max_entries.nil? || max_entries.positive?
 
-        # Yalnızca tool sonucu taşıyan mesajları filtrele; en SON max_entries
-        # adımı al — bir sonraki turn'ün ihtiyacı olan, turn'in güncel arazi
-        # durumudur (hangi edit'ler tuttu, son hatalar), turn'in başı değil.
-        tool_msgs = turn_history.select do |m|
-          role = m[:role] || m["role"]
-          # Issue #967/#969: junk-only ([42]), empty, scalar, and
-          # malformed-inside ([{}]) tool_calls carry no calls — route the
-          # presence check through the history predicate every other
-          # consumer uses instead of raw truthiness ([] is truthy).
-          role == "tool" || !Rubik::Text::MessageShapes.history_tool_calls(m[:tool_calls] || m["tool_calls"]).empty?
-        end.last(max_entries)
+        # Issue #1296: group into atomic (assistant[tool_calls] + tool...) units
+        # before filtering and slicing so we never copy orphan role:"tool" rows
+        # or split a parallel tool_calls block across max_entries.
+        tool_units = Rubik::Prompt::ContextCompactor.group_atomic_units(turn_history).select do |unit|
+          head = unit.first
+          next false unless Rubik::Text::ConversationRows.row?(head)
+
+          role = Rubik::Text::ConversationRows.role_of(head)
+          # Issue #967/#969: route the presence check through history_tool_calls
+          # instead of raw truthiness ([] is truthy).
+          role == "assistant" && !Rubik::Text::MessageShapes.history_tool_calls(head[:tool_calls] || head["tool_calls"]).empty?
+        end
+        return false if tool_units.empty?
+
+        selected_units = []
+        count = 0
+        tool_units.reverse_each do |unit|
+          break if max_entries&.positive? && count + unit.size > max_entries
+
+          selected_units.unshift(unit)
+          count += unit.size
+        end
+        tool_msgs = selected_units.flatten(1)
         return false if tool_msgs.empty?
 
         with_conversation_history_lock { @conversation_history.concat(tool_msgs) }
