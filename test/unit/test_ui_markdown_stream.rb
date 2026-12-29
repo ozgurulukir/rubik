@@ -238,6 +238,11 @@ class TestUIMarkdownStream < Minitest::Test
     assert_includes Rubik::UI::Capability.strip_ansi(out.last), "│ xxx"
 
     stream.push("after\n```\n") { |seg| out << seg }
+    before_next = out.size
+    stream.push("## Next Heading\n") { |seg| out << seg }
+    assert_operator out.size, :>, before_next, "heading after closed overflow fence must emit before finish"
+    assert_includes out.last, "\e[36;1mNext Heading\e[0m"
+    refute_includes Rubik::UI::Capability.strip_ansi(out.last), "##"
     stream.finish { |seg| out << seg }
     plain = Rubik::UI::Capability.strip_ansi(out.join)
     assert_includes plain, "│ after"
@@ -333,6 +338,16 @@ class TestUIMarkdownStream < Minitest::Test
     assert_includes plain, "Sonraki"
     assert_includes plain, "normal metin"
     refute_includes plain, "```"
+  end
+
+  def test_unterminated_fence_with_odd_bold_markers_does_not_append_stars
+    stream = Rubik::UI::MarkdownStream.new(color_theme, enabled: true)
+    out = []
+    stream.push("```ruby\nputs 2 ** 3\n") { |seg| out << seg }
+    stream.finish { |seg| out << seg }
+    plain = Rubik::UI::Capability.strip_ansi(out.join)
+    assert_includes plain, "puts 2 ** 3"
+    refute_includes plain, "puts 2 ** 3**"
   end
 
   def test_empty_fence_block_emits_nothing

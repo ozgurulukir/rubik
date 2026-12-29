@@ -140,9 +140,11 @@ module Rubik
         if @enabled
           if @splitter.locked?
             # Overflow lock inside an open fence: continue on the legacy
-            # line renderer until the fence closes (see flush_overflow).
+            # line renderer until the fence closes (see flush_overflow),
+            # then reset the splitter so the stale fence opener cannot trap
+            # subsequent blocks in code mode.
             yield render_segment(line)
-            @splitter.unlock! unless @in_fence
+            @splitter.reset! unless @in_fence
           elsif @splitter.in_fence? && fence_line?(line)
             # Closing fence line: legacy state ends together with the block.
             @in_fence = false
@@ -214,13 +216,14 @@ module Rubik
       end
 
       # An unclosed fence is passed through TTY::Markdown literally, so
-      # synthesize the closing fence before parsing at finish. An odd count
-      # of "**" markers means an unterminated bold span; closing it keeps the
-      # marker out of the output exactly like the legacy line renderer did.
+      # synthesize the closing fence before parsing at finish. Outside a
+      # fence, an odd count of "**" markers means an unterminated bold span;
+      # closing it keeps the marker out of the output exactly like the legacy
+      # line renderer did (never inside code fences, where "**" is syntax).
       def close_unterminated(block, was_in_fence)
         safe = block
         safe = "#{safe}\n```" if was_in_fence
-        safe = "#{safe}**" if unterminated_bold?(safe)
+        safe = "#{safe}**" if !was_in_fence && unterminated_bold?(safe)
         safe
       end
 
@@ -241,9 +244,9 @@ module Rubik
           # One fence state, two renderers: while the splitter has an open
           # fence buffered, the oversized chunk renders through the legacy
           # line path (rail + @in_fence semantics preserved) and the splitter
-          # locks so the wrapped lines keep their order; the buffered fence
-          # still TTY-renders when it closes. Any other buffered block
-          # flushes through TTY first.
+          # locks so the wrapped lines keep their order; once the fence closes
+          # the splitter resets so subsequent blocks render normally. Any other
+          # buffered block flushes through TTY first.
           @in_fence = @splitter.in_fence?
           if @splitter.in_fence?
             @splitter.lock!

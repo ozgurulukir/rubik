@@ -33,10 +33,6 @@ module Rubik
       end
 
       # Yields the remaining buffered block, if any, and resets all state.
-      # An unclosed fence stays unclosed here; MarkdownStream synthesizes the
-      # closing fence before parsing (TTY.pm passes it through literally
-      # otherwise).
-      # Yields the remaining buffered block, if any, and resets all state.
       # Callers that need the fence state (to synthesize a closing fence)
       # must read in_fence? BEFORE calling flush — reset happens here.
       def flush
@@ -74,15 +70,9 @@ module Rubik
         @locked
       end
 
-      # Locks the splitter: further lines bypass it until unlock!.
+      # Locks the splitter: further lines bypass it until reset!.
       def lock!
         @locked = true
-      end
-
-      # Unlocks the splitter after an overflow segment inside a fence; the
-      # buffered fence then continues accumulating normally.
-      def unlock!
-        @locked = false
       end
 
       private
