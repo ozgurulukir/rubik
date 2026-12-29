@@ -17,8 +17,12 @@ module Rubik
       # have changed: a rubik upgrade, tree-sitter becoming (un)available, or
       # a different grammar pack. A cache written under a different
       # fingerprint is discarded wholesale instead of serving stale symbols.
-      def self.extractor_fingerprint
+      # When `include_tree_sitter: false`, skip probing TreeSitterExtractor so
+      # Ruby-only caches do not lazy-load the native grammar pack (#1305).
+      def self.extractor_fingerprint(include_tree_sitter: true)
         version = defined?(Rubik::VERSION) ? Rubik::VERSION : "unknown"
+        return "#{version}|no-ts|skipped" unless include_tree_sitter
+
         ts = defined?(Rubik::AST::TreeSitterExtractor) && Rubik::AST::TreeSitterExtractor.available?
         grammar = if ts && defined?(TreeSitterLanguagePack)
                     if defined?(TreeSitterLanguagePack::VERSION)
@@ -32,6 +36,38 @@ module Rubik
                     "none"
                   end
         "#{version}|#{ts ? 'ts' : 'no-ts'}|#{grammar}"
+      end
+
+      def self.entries_use_tree_sitter?(files)
+        return false unless files.is_a?(Hash)
+
+        files.any? { |rel_path, entry| entry_uses_tree_sitter?(rel_path, entry) }
+      end
+
+      def self.entry_uses_tree_sitter?(rel_path, entry)
+        path_str = rel_path.to_s
+        # Confined-path validation runs after fingerprint checks; reject
+        # NUL-byte keys here so corrupt JSON cannot raise ArgumentError or
+        # falsely trigger a tree-sitter load.
+        return false if path_str.b.include?("\0")
+
+        if entry.is_a?(Hash)
+          return true if entry["source"] == "tree_sitter"
+
+          lang = entry["language"]
+          return true if lang.is_a?(String) && !lang.empty? && lang != "ruby" && lang != "unknown"
+        end
+
+        ext = File.extname(path_str).downcase
+        !!(defined?(Rubik::AST::TreeSitterExtractor) && Rubik::AST::TreeSitterExtractor.supports?(ext))
+      end
+
+      def self.fingerprint_matches?(cached_fingerprint, expected_fingerprint, include_tree_sitter: true)
+        return true unless cached_fingerprint
+        return false unless cached_fingerprint.is_a?(String) && expected_fingerprint.is_a?(String)
+        return cached_fingerprint == expected_fingerprint if include_tree_sitter
+
+        cached_fingerprint.split("|", 2).first == expected_fingerprint.split("|", 2).first
       end
 
       LANGUAGE_MAP = {
@@ -86,13 +122,7 @@ module Rubik
         digests = {} unless digests.is_a?(Hash)
         previous = previous_entries
 
-        data = {
-          "version" => SCHEMA_VERSION,
-          "fingerprint" => self.class.extractor_fingerprint,
-          "last_scan" => Time.now.to_i,
-          "files" => {}
-        }
-
+        files = {}
         norm_root_prefix = "#{Rubik::Platform.normalize_path_raw(@root_dir)}/"
 
         file_symbols_hash.each do |file_path, syms|
@@ -138,7 +168,7 @@ module Rubik
           # loaded graph can keep telling "parsed clean" from "partial" —
           # entries predating the field read as :ok, the only status they
           # could ever have been saved under.
-          data["files"][rel_path] = {
+          files[rel_path] = {
             "language" => lang,
             "mtime" => stat.mtime.to_i,
             "mtime_f" => stat.mtime.to_f,
@@ -149,6 +179,14 @@ module Rubik
             "symbols" => syms.map { |sym| sym.to_h(include_body: false) }
           }
         end
+
+        needs_ts = self.class.entries_use_tree_sitter?(files)
+        data = {
+          "version" => SCHEMA_VERSION,
+          "fingerprint" => self.class.extractor_fingerprint(include_tree_sitter: needs_ts),
+          "last_scan" => Time.now.to_i,
+          "files" => files
+        }
 
         target_path = cache_path
         Rubik::Platform.atomic_write(target_path, JSON.generate(data))
@@ -283,7 +321,11 @@ module Rubik
         # A cache written by a different extractor configuration must not be
         # trusted. Legacy entries have no fingerprint and stay loadable.
         fingerprint = data["fingerprint"]
-        return [{}, {}, {}, {}] if fingerprint && fingerprint != self.class.extractor_fingerprint
+        if fingerprint
+          needs_ts = self.class.entries_use_tree_sitter?(data["files"])
+          expected = self.class.extractor_fingerprint(include_tree_sitter: needs_ts)
+          return [{}, {}, {}, {}] unless self.class.fingerprint_matches?(fingerprint, expected, include_tree_sitter: needs_ts)
+        end
 
         result = {}
         statuses = {}
