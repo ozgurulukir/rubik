@@ -5,6 +5,7 @@ require_relative "../config_reader"
 require_relative "../prompt/context_compactor"
 require_relative "../coeffects"
 require_relative "../text/content_blocks"
+require_relative "../text/history_window"
 require_relative "../text/message_shapes"
 
 module Rubik
@@ -184,17 +185,20 @@ module Rubik
         return false unless Rubik::Config.get(@config, "context.merge_turn_tool_history", true)
         return false unless max_entries.nil? || max_entries.positive?
 
-        # Issue #1296: group into atomic (assistant[tool_calls] + tool...) units
-        # before filtering and slicing so we never copy orphan role:"tool" rows
-        # or split a parallel tool_calls block across max_entries.
-        tool_units = Rubik::Prompt::ContextCompactor.group_atomic_units(turn_history).select do |unit|
+        # Issue #1296/#1302: group into atomic (assistant[tool_calls] + tool...)
+        # units before filtering and slicing so we never copy orphan role:"tool"
+        # rows, split a parallel tool_calls block across max_entries, or persist
+        # unanswered assistant tool_calls after an interrupted turn.
+        tool_units = Rubik::Prompt::ContextCompactor.group_atomic_units(turn_history).filter_map do |unit|
           head = unit.first
-          next false unless Rubik::Text::ConversationRows.row?(head)
+          next nil unless Rubik::Text::ConversationRows.row?(head)
 
           role = Rubik::Text::ConversationRows.role_of(head)
           # Issue #967/#969: route the presence check through history_tool_calls
           # instead of raw truthiness ([] is truthy).
-          role == "assistant" && !Rubik::Text::MessageShapes.history_tool_calls(head[:tool_calls] || head["tool_calls"]).empty?
+          next nil unless role == "assistant" && !Rubik::Text::MessageShapes.history_tool_calls(head[:tool_calls] || head["tool_calls"]).empty?
+
+          Rubik::Text::HistoryWindow.complete_tool_unit(unit)
         end
         return false if tool_units.empty?
 

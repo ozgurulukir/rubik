@@ -195,6 +195,101 @@ class TestToolContextContinuity < Minitest::Test
     assert_equal(["real"], tools.map { |m| m[:tool_name] })
   end
 
+  # Issue #1302: interrupted turns can leave unanswered assistant(tool_calls)
+  # units in turn_history; merge_turn_tool_history! closes each missing slot
+  # with a deterministic interrupted tool result before enforcing max_entries.
+  def test_merge_turn_tool_history_synthesizes_result_for_interrupted_single_call
+    @shell.record_turn_outcome!("do work", "[Turn cancelled by user (^C)]")
+    turn_history = [
+      { role: "user", content: "do work" },
+      { role: "assistant", content: nil, tool_calls: [{ id: "c1", tool: "run_command" }] }
+    ]
+
+    result = @shell.merge_turn_tool_history!(turn_history, max_entries: 5)
+
+    assert result
+    merged = @shell.conversation_history[-2..]
+    assert_equal(["assistant", "tool"], merged.map { |m| m[:role] })
+    assert_equal "c1", merged[1][:tool_call_id]
+    assert_equal "run_command", merged[1][:tool_name]
+    assert_equal :error, merged[1][:status]
+    assert_equal Rubik::Text::HistoryWindow::INTERRUPTED_TOOL_RESULT_CONTENT, merged[1][:content]
+    # Live turn_history must not be mutated in place.
+    assert_equal 2, turn_history.size
+  end
+
+  def test_merge_turn_tool_history_completes_partial_parallel_batch_and_is_idempotent
+    @shell.record_turn_outcome!("do work", "[Turn cancelled by user (^C)]")
+    turn_history = [
+      { role: "user", content: "do work" },
+      { role: "assistant", content: nil, tool_calls: [{ id: "c1", tool: "t1" }, { id: "c2", tool: "t2" }] },
+      { role: "tool", tool_call_id: "c1", tool_name: "t1", content: "ok-1" }
+    ]
+
+    assert @shell.merge_turn_tool_history!(turn_history, max_entries: 5)
+    merged = @shell.conversation_history[-3..]
+    assert_equal(["assistant", "tool", "tool"], merged.map { |m| m[:role] })
+    assert_equal(["c1", "c2"], merged[1..].map { |m| m[:tool_call_id] })
+    assert_equal "ok-1", merged[1][:content]
+    assert_equal :error, merged[2][:status]
+
+    assert_equal merged, Rubik::Text::HistoryWindow.complete_tool_unit(merged)
+  end
+
+  def test_merge_turn_tool_history_skips_completed_parallel_unit_over_max_entries
+    @shell.record_turn_outcome!("do work", "[Turn cancelled by user (^C)]")
+    turn_history = [
+      { role: "assistant", content: nil, tool_calls: [{ id: "c1", tool: "t1" }, { id: "c2", tool: "t2" }] },
+      { role: "tool", tool_call_id: "c1", tool_name: "t1", content: "ok-1" }
+    ]
+
+    result = @shell.merge_turn_tool_history!(turn_history, max_entries: 2)
+
+    assert_equal false, result
+    refute(@shell.conversation_history.any? { |m| m[:role] == "tool" })
+  end
+
+  def test_merge_turn_tool_history_completes_full_unanswered_parallel_batch
+    @shell.record_turn_outcome!("do work", "[Turn cancelled by user (^C)]")
+    turn_history = [
+      { role: "assistant", content: nil, tool_calls: [{ id: "c1", tool: "t1" }, { id: "c2", tool: "t2" }] }
+    ]
+
+    assert @shell.merge_turn_tool_history!(turn_history, max_entries: 5)
+    merged = @shell.conversation_history[-3..]
+    assert_equal(["assistant", "tool", "tool"], merged.map { |m| m[:role] })
+    assert_equal(["c1", "c2"], merged[1..].map { |m| m[:tool_call_id] })
+  end
+
+  def test_merge_turn_tool_history_completes_non_trailing_incomplete_unit
+    @shell.record_turn_outcome!("do work", "[Turn failed: timeout]")
+    turn_history = [
+      { role: "assistant", content: nil, tool_calls: [{ id: "c1", tool: "t1" }] },
+      { role: "user", content: "<turn_resumed reason=\"llm_error_recovery\" />" },
+      { role: "assistant", content: nil, tool_calls: [{ id: "c2", tool: "t2" }] },
+      { role: "tool", tool_call_id: "c2", tool_name: "t2", content: "ok-2" }
+    ]
+
+    assert @shell.merge_turn_tool_history!(turn_history, max_entries: 10)
+    merged = @shell.conversation_history[-4..]
+    assert_equal(["assistant", "tool", "assistant", "tool"], merged.map { |m| m[:role] })
+    assert_equal(["c1", "c2"], merged.select { |m| m[:role] == "tool" }.map { |m| m[:tool_call_id] })
+  end
+
+  def test_merge_turn_tool_history_drops_mismatched_tool_row_inside_unit
+    @shell.record_turn_outcome!("do work", "[Turn cancelled by user (^C)]")
+    turn_history = [
+      { role: "assistant", content: nil, tool_calls: [{ id: "c1", tool: "t1" }] },
+      { role: "tool", tool_call_id: "wrong", tool_name: "wrong", content: "stale" }
+    ]
+
+    assert @shell.merge_turn_tool_history!(turn_history, max_entries: 5)
+    merged = @shell.conversation_history[-2..]
+    assert_equal(["assistant", "tool"], merged.map { |m| m[:role] })
+    assert_equal "c1", merged[1][:tool_call_id]
+    assert_equal :error, merged[1][:status]
+  end
+
   # Issue #967/#969: junk-only, empty, scalar, and malformed-inside
   # tool_calls carry no calls — those assistant rows must not be copied
   # into conversation_history on raw truthiness ([] is truthy in Ruby).

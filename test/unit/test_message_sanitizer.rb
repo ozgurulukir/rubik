@@ -51,8 +51,10 @@ class TestMessageSanitizer < Minitest::Test
       { role: "assistant", content: nil, tool_calls: [{ "id" => "c1", "tool" => "grep_search", "args" => {} }] }
     ]
     out = Rubik::LLM::MessageSanitizer.normalize(msgs)
-    assert_equal 2, out.size, "a tool_call assistant must not be folded into the previous assistant"
+    assert_equal(["assistant", "assistant", "tool"], out.map { |m| m[:role] }, "a tool_call assistant must not be folded into the previous assistant")
     assert_equal "grep_search", out[1][:tool_calls].first["tool"]
+    assert_equal "c1", out[2][:tool_call_id]
+    assert_equal Rubik::Text::HistoryWindow::INTERRUPTED_TOOL_RESULT_CONTENT, out[2][:content]
   end
 
   # Duplicate function_call_output repair: a second tool row for the same
@@ -237,8 +239,9 @@ class TestMessageSanitizer < Minitest::Test
         ] }
     ]
     out = Rubik::LLM::MessageSanitizer.normalize(msgs)
-    assert_equal 1, out.size
+    assert_equal(["assistant", "tool", "tool"], out.map { |m| m[:role] })
     assert_equal 2, out[0][:tool_calls].size, "blank ids cannot be duplicates; both calls must survive"
+    assert(out[1..].all? { |m| !m.key?(:tool_call_id) && m[:content] == Rubik::Text::HistoryWindow::INTERRUPTED_TOOL_RESULT_CONTENT })
   end
 
   # PR #926 review: padded and bare spellings of one id are the same id
@@ -252,9 +255,10 @@ class TestMessageSanitizer < Minitest::Test
         ] }
     ]
     out = Rubik::LLM::MessageSanitizer.normalize(msgs)
-    assert_equal 1, out.size
+    assert_equal(["assistant", "tool"], out.map { |m| m[:role] })
     assert_equal 1, out[0][:tool_calls].size
     assert_equal " c1 ", out[0][:tool_calls].first["id"], "the first claim wins verbatim"
+    assert_equal "c1", out[1][:tool_call_id]
   end
 
   # PR #926 review: when spellings disagree, the sanitizer resolves the
@@ -269,9 +273,10 @@ class TestMessageSanitizer < Minitest::Test
         ] }
     ]
     out = Rubik::LLM::MessageSanitizer.normalize(msgs)
-    assert_equal 1, out.size
+    assert_equal(["assistant", "tool", "tool"], out.map { |m| m[:role] })
     assert_equal ["A", "C"], out[0][:tool_calls].map { |tc| tc["tool_call_id"] },
                  "formatter order resolves A vs C; neither call is a duplicate"
+    assert_equal(["A", "C"], out[1..].map { |m| m[:tool_call_id] })
   end
 
   def test_dangling_trailing_user_is_left_untouched
@@ -325,9 +330,10 @@ class TestMessageSanitizer < Minitest::Test
         tool_calls: ["junk", nil, { "id" => "c1", "tool" => "read_file", "args" => {} }] }
     ]
     out = Rubik::LLM::MessageSanitizer.normalize(msgs)
-    assert_equal 1, out.size
+    assert_equal(["assistant", "tool"], out.map { |m| m[:role] })
     assert_equal 1, out[0][:tool_calls].size
     assert_equal "c1", out[0][:tool_calls].first["id"]
+    assert_equal "c1", out[1][:tool_call_id]
   end
 
   # Issue #938: a row whose tool_calls hold only junk and no content is
@@ -419,5 +425,135 @@ class TestMessageSanitizer < Minitest::Test
     assert_kind_of Array, out[0][:content]
     texts = out[0][:content].map { |b| b["text"] }
     assert_equal ["alpha\n\nbeta", "gamma"], texts
+  end
+
+  # Issue #1302: unanswered assistant tool_calls (single, partial parallel,
+  # full parallel, trailing or non-trailing) receive deterministic interrupted
+  # tool results so strict providers never see an orphaned call_id.
+  def test_unanswered_single_tool_call_is_paired_and_idempotent
+    msgs = [
+      { role: "user", content: "read a.rb" },
+      { role: "assistant", content: "checking", tool_calls: [{ id: "c1", tool: "read_file", args: {} }] }
+    ]
+    out = Rubik::LLM::MessageSanitizer.normalize(msgs)
+
+    assert_equal(["user", "assistant", "tool"], out.map { |m| m[:role] })
+    assert_equal "checking", out[1][:content]
+    assert_equal "c1", out[2][:tool_call_id]
+    assert_equal "read_file", out[2][:tool_name]
+    assert_equal :error, out[2][:status]
+    assert_equal Rubik::Text::HistoryWindow::INTERRUPTED_TOOL_RESULT_CONTENT, out[2][:content]
+    assert_equal out, Rubik::LLM::MessageSanitizer.normalize(out), "normalize must be idempotent"
+  end
+
+  def test_partial_parallel_tool_batch_synthesizes_only_missing_results
+    msgs = [
+      { role: "user", content: "run two" },
+      { role: "assistant", content: nil,
+        tool_calls: [{ "id" => "c1", "tool" => "read_file" }, { "id" => "c2", "tool" => "run_tests" }] },
+      { role: "tool", tool_call_id: "c1", tool_name: "read_file", content: "file-data" }
+    ]
+    out = Rubik::LLM::MessageSanitizer.normalize(msgs)
+
+    assert_equal(["user", "assistant", "tool", "tool"], out.map { |m| m[:role] })
+    assert_equal(["c1", "c2"], out[2..].map { |m| m[:tool_call_id] })
+    assert_equal "file-data", out[2][:content]
+    assert_equal "run_tests", out[3][:tool_name]
+    assert_equal :error, out[3][:status]
+    assert_equal out, Rubik::LLM::MessageSanitizer.normalize(out)
+  end
+
+  def test_full_unanswered_parallel_tool_batch_preserves_call_order
+    msgs = [
+      { role: "assistant", content: nil,
+        tool_calls: [{ id: "c1", tool: "t1" }, { id: "c2", tool: "t2" }, { id: "c3", tool: "t3" }] }
+    ]
+    out = Rubik::LLM::MessageSanitizer.normalize(msgs)
+
+    assert_equal(["assistant", "tool", "tool", "tool"], out.map { |m| m[:role] })
+    assert_equal(["c1", "c2", "c3"], out[1..].map { |m| m[:tool_call_id] })
+    assert_equal(["t1", "t2", "t3"], out[1..].map { |m| m[:tool_name] })
+  end
+
+  def test_non_trailing_incomplete_tool_unit_is_closed_before_next_turn
+    thinking = { "type" => "thinking", "thinking" => "step", "signature" => "sig-1" }
+    msgs = [
+      { role: "user", content: "task" },
+      { role: "assistant", content: nil, reasoning_blocks: [thinking],
+        tool_calls: [{ id: "c1", tool: "t1" }, { id: "c2", tool: "t2" }] },
+      { role: "tool", tool_call_id: "c1", content: "ok-1" },
+      { role: "user", content: "<turn_resumed reason=\"llm_error_recovery\" />" }
+    ]
+    out = Rubik::LLM::MessageSanitizer.normalize(msgs)
+
+    assert_equal(["user", "assistant", "tool", "tool", "user"], out.map { |m| m[:role] })
+    assert_equal [thinking], out[1][:reasoning_blocks]
+    assert_equal(["c1", "c2"], out[2..3].map { |m| m[:tool_call_id] })
+    assert_equal "<turn_resumed reason=\"llm_error_recovery\" />", out[4][:content]
+  end
+
+  def test_incomplete_unit_flushes_before_deduped_duplicate_assistant_and_drops_late_result
+    msgs = [
+      { role: "assistant", content: nil, tool_calls: [{ id: "c1", tool: "t1" }] },
+      { role: "assistant", content: nil, tool_calls: [{ id: "c1", tool: "t1" }] },
+      { role: "tool", tool_call_id: "c1", content: "late" }
+    ]
+    out = Rubik::LLM::MessageSanitizer.normalize(msgs)
+
+    assert_equal(["assistant", "tool"], out.map { |m| m[:role] })
+    assert_equal "c1", out[1][:tool_call_id]
+    assert_equal :error, out[1][:status]
+  end
+
+  def test_mixed_idful_and_idless_calls_pair_fifo_without_duplicate_ids
+    msgs = [
+      { role: "assistant", content: nil,
+        tool_calls: [{ "id" => "c1", "tool" => "t1" }, { "tool" => "t2" }] },
+      { role: "tool", content: "anon-for-first-slot" }
+    ]
+    out = Rubik::LLM::MessageSanitizer.normalize(msgs)
+
+    assert_equal(["assistant", "tool", "tool"], out.map { |m| m[:role] })
+    assert_equal "anon-for-first-slot", out[1][:content]
+    refute out[2].key?(:tool_call_id), "synthetic row for id-less slot must stay id-less for FIFO pairing"
+    assert_equal "t2", out[2][:tool_name]
+  end
+
+  def test_extra_idless_tool_row_beyond_call_count_is_dropped
+    msgs = [
+      { role: "assistant", content: nil, tool_calls: [{ "tool" => "t1" }] },
+      { role: "tool", content: "first" },
+      { role: "tool", content: "extra-orphan" }
+    ]
+    out = Rubik::LLM::MessageSanitizer.normalize(msgs)
+
+    assert_equal(["assistant", "tool"], out.map { |m| m[:role] })
+    assert_equal "first", out[1][:content]
+  end
+
+  def test_symbol_and_string_key_id_spellings_match_and_synthesize_consistently
+    msgs = [
+      { "role" => "assistant", "content" => nil,
+        "tool_calls" => [{ "call_id" => "c1", "name" => "alpha" }, { id: "c2", tool: "beta" }] },
+      { role: "tool", tool_call_id: "c1", content: "alpha-ok" }
+    ]
+    out = Rubik::LLM::MessageSanitizer.normalize(msgs)
+
+    assert_equal(["assistant", "tool", "tool"], out.map { |m| m[:role] || m["role"] })
+    assert_equal "alpha-ok", out[1][:content]
+    assert_equal "c2", out[2][:tool_call_id]
+    assert_equal "beta", out[2][:tool_name]
+  end
+
+  def test_mismatched_explicit_result_does_not_satisfy_idless_call
+    msgs = [
+      { role: "assistant", content: nil, tool_calls: [{ "tool" => "t1" }] },
+      { role: "tool", tool_call_id: "wrong", content: "orphan" }
+    ]
+    out = Rubik::LLM::MessageSanitizer.normalize(msgs)
+
+    assert_equal(["assistant", "tool"], out.map { |m| m[:role] })
+    refute out[1].key?(:tool_call_id)
+    assert_equal :error, out[1][:status]
   end
 end

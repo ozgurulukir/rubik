@@ -796,4 +796,63 @@ class TestLLMFormatter < Minitest::Test
     outputs = items.select { |item| item["type"] == "function_call_output" }
     assert_equal(["c1"], outputs.map { |item| item["call_id"] })
   end
+
+  # Issue #1302: after MessageSanitizer.normalize, unanswered single and
+  # parallel tool_calls emit paired tool results across OpenAI, Anthropic,
+  # and Responses dialects so strict providers never 400 on missing outputs.
+  def test_normalized_interrupted_tool_calls_emit_paired_results_across_dialects
+    history = [
+      { role: "user", content: "inspect" },
+      { role: "assistant", content: "starting",
+        tool_calls: [{ id: "c1", tool: "read_file", args: {} }, { id: "c2", tool: "run_tests", args: {} }] },
+      { role: "tool", tool_call_id: "c1", tool_name: "read_file", content: "ok" },
+      { role: "user", content: "continue" },
+      { role: "assistant", content: nil, tool_calls: [{ id: "c3", tool: "grep_search", args: {} }] }
+    ]
+    normalized = Rubik::LLM::MessageSanitizer.normalize(history)
+
+    openai = Rubik::LLM::OpenAIFormatter.new.format_messages(normalized)
+    assert_equal(["user", "assistant", "tool", "tool", "user", "assistant", "tool"], openai.map { |m| m["role"] })
+    openai_calls = openai.flat_map { |m| Array(m["tool_calls"]).map { |tc| tc["id"] } }
+    openai_results = openai.select { |m| m["role"] == "tool" }.map { |m| m["tool_call_id"] }
+    assert_equal(["c1", "c2", "c3"], openai_calls)
+    assert_equal(openai_calls, openai_results)
+
+    anthropic = Rubik::LLM::AnthropicFormatter.new.format_messages(normalized)
+    anth_uses = anthropic.flat_map { |m| m["content"].is_a?(Array) ? m["content"].select { |b| b["type"] == "tool_use" }.map { |b| b["id"] } : [] }
+    anth_results = anthropic.flat_map { |m| m["content"].is_a?(Array) ? m["content"].select { |b| b["type"] == "tool_result" }.map { |b| b["tool_use_id"] } : [] }
+    assert_equal(["c1", "c2", "c3"], anth_uses)
+    assert_equal(anth_uses, anth_results)
+
+    _instructions, items = Rubik::LLM::ResponsesFormatter.new.format_input(normalized)
+    resp_calls = items.select { |i| i["type"] == "function_call" }.map { |i| i["call_id"] }
+    resp_outputs = items.select { |i| i["type"] == "function_call_output" }.map { |i| i["call_id"] }
+    assert_equal(["c1", "c2", "c3"], resp_calls)
+    assert_equal(resp_calls, resp_outputs)
+  end
+
+  def test_normalized_idless_interrupted_tool_calls_pair_across_dialects
+    history = [
+      { role: "user", content: "run" },
+      { role: "assistant", content: nil,
+        tool_calls: [{ "id" => "c1", "tool" => "a", "args" => {} }, { "tool" => "b", "args" => {} }] },
+      { role: "tool", content: "anon-ok" }
+    ]
+    normalized = Rubik::LLM::MessageSanitizer.normalize(history)
+
+    openai = Rubik::LLM::OpenAIFormatter.new.format_messages(normalized)
+    openai_calls = openai.flat_map { |m| Array(m["tool_calls"]).map { |tc| tc["id"] } }
+    openai_results = openai.select { |m| m["role"] == "tool" }.map { |m| m["tool_call_id"] }
+    assert_equal(openai_calls, openai_results)
+
+    anthropic = Rubik::LLM::AnthropicFormatter.new.format_messages(normalized)
+    anth_uses = anthropic.flat_map { |m| m["content"].is_a?(Array) ? m["content"].select { |b| b["type"] == "tool_use" }.map { |b| b["id"] } : [] }
+    anth_results = anthropic.flat_map { |m| m["content"].is_a?(Array) ? m["content"].select { |b| b["type"] == "tool_result" }.map { |b| b["tool_use_id"] } : [] }
+    assert_equal(anth_uses, anth_results)
+
+    _instructions, items = Rubik::LLM::ResponsesFormatter.new.format_input(normalized)
+    resp_calls = items.select { |i| i["type"] == "function_call" }.map { |i| i["call_id"] }
+    resp_outputs = items.select { |i| i["type"] == "function_call_output" }.map { |i| i["call_id"] }
+    assert_equal(resp_calls, resp_outputs)
+  end
 end

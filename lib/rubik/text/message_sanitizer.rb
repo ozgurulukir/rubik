@@ -3,9 +3,9 @@
 require_relative "../log"
 require_relative "../platform"
 require_relative "../redactor"
-require_relative "../tool_call_id"
 require_relative "conversation_rows"
 require_relative "content_blocks"
+require_relative "history_window"
 require_relative "message_shapes"
 
 module Rubik
@@ -34,7 +34,7 @@ module Rubik
         run_acc = nil
         seen_output_ids = {}
         seen_call_ids = {}
-        active_tool_block = nil
+        active_tool_slots = nil
         MessageShapes.history_rows(messages).each do |msg|
           unless ConversationRows.row?(msg)
             Rubik::Platform.debug_warn(rejection_detail(msg))
@@ -42,18 +42,6 @@ module Rubik
           end
 
           role = ConversationRows.role_of(msg)
-          if role == "tool"
-            # Per-spelling fallthrough in formatter order (tool_call_id ->
-            # call_id -> id): dual-twin rows (blank symbol spelling shadowing
-            # a real string twin) and id-only rows must dedupe on the id the
-            # formatters resolve downstream.
-            output_id = extract_call_id(msg)
-            # Issue #1296: drop orphan tool results before updating seen_output_ids
-            # so an orphan never shadows a valid later pair sharing the same id.
-            next unless tool_result_matches_block?(active_tool_block, output_id)
-            next if seen_output?(seen_output_ids, output_id)
-          end
-
           # A repeated tool_calls entry (same id twice in one list, or the
           # same id claimed by a later assistant row) would pair with two
           # outputs downstream — keep only the first claim. Junk shapes
@@ -62,16 +50,33 @@ module Rubik
           unless extract_tool_calls(msg).nil?
             msg = dedupe_tool_calls(msg, seen_call_ids)
             if msg.nil?
-              active_tool_block = nil
+              active_tool_slots = flush_tool_slots!(merged, active_tool_slots, seen_output_ids) if role != "tool"
               next
             end
           end
 
-          kept_tcs = MessageShapes.history_tool_calls(extract_tool_calls(msg))
-          if role == "assistant" && !kept_tcs.empty?
-            active_tool_block = build_active_tool_block(kept_tcs)
-          elsif role != "tool"
-            active_tool_block = nil
+          if role == "tool"
+            # Per-spelling fallthrough in formatter order (tool_call_id ->
+            # call_id -> id): dual-twin rows (blank symbol spelling shadowing
+            # a real string twin) and id-only rows must dedupe on the id the
+            # formatters resolve downstream.
+            output_id = extract_call_id(msg)
+            # Issue #1296/#1302: drop orphan/duplicate tool results against
+            # the active block's ordered slots before recording seen_output_ids
+            # so an orphan never shadows a valid later pair sharing the same id.
+            next if output_id && seen_output_ids.key?(output_id)
+
+            consumed = HistoryWindow.consume_tool_slot!(active_tool_slots, output_id)
+            next unless consumed
+
+            seen_output_ids[output_id] = true if output_id
+            seen_output_ids[consumed[:id]] = true if consumed[:id]
+          else
+            # Issue #1302: close any preceding incomplete assistant(tool_calls)
+            # block with deterministic interrupted tool results before starting
+            # the next non-tool turn (e.g. Loop#resume_turn! or legacy sessions).
+            active_tool_slots = flush_tool_slots!(merged, active_tool_slots, seen_output_ids)
+            kept_tcs = MessageShapes.history_tool_calls(extract_tool_calls(msg))
           end
 
           prev = merged.last
@@ -83,42 +88,22 @@ module Rubik
             run_acc = nil
             merged << msg.dup
           end
+
+          active_tool_slots = HistoryWindow.build_tool_slots(kept_tcs) if role == "assistant" && !kept_tcs.empty?
         end
         finalize_run!(merged.last, run_acc) if run_acc
+        flush_tool_slots!(merged, active_tool_slots, seen_output_ids)
         merged
       end
 
-      def build_active_tool_block(tool_calls)
-        ids = {}
-        has_idless = false
-        tool_calls.each do |tc|
-          id = extract_call_id(tc)
-          if id
-            ids[id] = true
-          else
-            has_idless = true
-          end
+      def flush_tool_slots!(merged, active_tool_slots, seen_output_ids)
+        return nil if active_tool_slots.nil? || active_tool_slots.empty?
+
+        active_tool_slots.each do |slot|
+          seen_output_ids[slot[:id]] = true if slot[:id]
+          merged << HistoryWindow.interrupted_tool_result(slot)
         end
-        { ids: ids, has_idless: has_idless }
-      end
-
-      def tool_result_matches_block?(active_block, output_id)
-        return false if active_block.nil?
-        return true if output_id.nil? || active_block[:has_idless]
-
-        active_block[:ids].key?(output_id)
-      end
-
-      # Records + reports whether +id+ already produced a tool row. Nil/empty
-      # ids never dedupe: a result without an id cannot be a duplicate of
-      # another, and dropping it would silently lose a tool outcome.
-      def seen_output?(seen, id)
-        key = Rubik::ToolCallId.present(id)
-        return false if key.nil?
-        return true if seen.key?(key)
-
-        seen[key] = true
-        false
+        nil
       end
 
       # Returns a shallow copy of +msg+ without tool_calls entries whose id
@@ -163,11 +148,7 @@ module Rubik
       end
 
       def extract_call_id(item)
-        return nil unless item.is_a?(Hash)
-
-        Rubik::ToolCallId.present(item[:tool_call_id]) || Rubik::ToolCallId.present(item["tool_call_id"]) ||
-          Rubik::ToolCallId.present(item[:call_id]) || Rubik::ToolCallId.present(item["call_id"]) ||
-          Rubik::ToolCallId.present(item[:id]) || Rubik::ToolCallId.present(item["id"])
+        HistoryWindow.extract_call_id(item)
       end
 
       def mergeable?(prev, role, msg)
