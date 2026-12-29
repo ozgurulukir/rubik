@@ -16,9 +16,9 @@ module Rubik
     module MarkdownPreprocessor
       FENCE_RE = /\A\s*```/
       INDENTED_CODE_RE = /\A(?:\t| {4})/
-      LIST_ITEM_RE = /\A\s*(?:>\s*)*(?:[-*+]\s+|\d{1,9}[.)]\s+)/
-      TASK_LIST_RE = /\A((?:\s*>\s*)*\s*[-*+]\s+)\[([ xX])\](?=\s|\z)/
-      TRAILING_PUNCT_RE = /[.,;:!?]+\z/
+      LIST_ITEM_RE = /\A[ \t]*(?:>[ \t]*)*(?:[-*+][ \t]+|\d{1,9}[.)][ \t]+)/
+      TASK_LIST_RE = /\A([ \t]*(?:>[ \t]*)*[-*+][ \t]+)\[([ xX])\](?=\s|\z)/
+      TRAILING_PUNCT_BYTES = ".,;:!?".bytes.freeze
 
       STRIKE_OPEN = "\u0001"
       STRIKE_CLOSE = "\u0002"
@@ -111,20 +111,24 @@ module Rubik
       end
 
       def wrap_url(raw_url)
-        trailing = +""
-        url = raw_url.dup
+        bytes = raw_url.b
+        cut = bytes.bytesize
+        open_parens = raw_url.count("(")
+        close_parens = raw_url.count(")")
 
-        loop do
-          if (punct = url.slice!(TRAILING_PUNCT_RE))
-            trailing.prepend(punct)
-          elsif url.end_with?(")") && url.count(")") > url.count("(")
-            trailing.prepend(url.slice!(-1))
+        while cut.positive?
+          byte = bytes.getbyte(cut - 1)
+          if TRAILING_PUNCT_BYTES.include?(byte)
+            cut -= 1
+          elsif byte == 41 && close_parens > open_parens
+            close_parens -= 1
+            cut -= 1
           else
             break
           end
         end
 
-        "<#{url}>#{trailing}"
+        "<#{raw_url.byteslice(0, cut)}>#{raw_url.byteslice(cut, raw_url.bytesize - cut)}"
       end
     end
   end

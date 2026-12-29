@@ -512,4 +512,16 @@ class TestUIMarkdownStream < Minitest::Test
     assert_includes out, "\e[9mok\e[29m"
     assert_includes out, "\e[33;4mhttps://example.com\e[0m"
   end
+
+  def test_gfm_preprocessor_handles_nested_quotes_and_utf8_url_trailing_punct
+    quoted = "#{'> ' * 40}- [x] done\n"
+    out = Rubik::UI::MarkdownPreprocessor.preprocess(quoted, theme: color_theme)
+    assert_includes out, "☑ done"
+
+    bangs = "https://example.com/ü#{'!' * 200}"
+    assert_equal "<https://example.com/ü>#{'!' * 200}", Rubik::UI::MarkdownPreprocessor.wrap_url(bangs)
+
+    parens = "http://foo.test/a_(b))."
+    assert_equal "<http://foo.test/a_(b)>).", Rubik::UI::MarkdownPreprocessor.wrap_url(parens)
+  end
 end
