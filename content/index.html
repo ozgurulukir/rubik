@@ -15,8 +15,8 @@ doc_id: home
       staging file edits in a reviewable in-memory virtual buffer.
     </p>
     <div class="hero-actions">
-      <a class="btn btn-primary" href="<%= url_for('/docs/getting-started/') %>">Get Started</a>
-      <a class="btn btn-secondary" href="<%= url_for('/docs/usage/') %>">Explore Commands</a>
+      <a class="btn btn-primary" href="<%= doc_url(:start) %>">Get Started</a>
+      <a class="btn btn-secondary" href="<%= doc_url(:commands) %>">Explore Commands</a>
       <a class="btn btn-secondary" href="<%= h(@config[:repo_url]) %>" target="_blank" rel="noopener noreferrer">GitHub</a>
     </div>
   </div>
@@ -156,8 +156,8 @@ doc_id: home
       </p>
     </div>
     <div class="hero-actions">
-      <a class="btn btn-primary" href="<%= url_for('/docs/getting-started/') %>">Read Getting Started</a>
-      <a class="btn btn-secondary" href="<%= url_for('/docs/architecture/') %>">Architecture Guide</a>
+      <a class="btn btn-primary" href="<%= doc_url(:start) %>">Read Getting Started</a>
+      <a class="btn btn-secondary" href="<%= doc_url(:architecture) %>">Architecture Guide</a>
     </div>
   </div>
 </section>

@@ -9,10 +9,10 @@
       <div class="footer-col">
         <h3><%= h(t(:footer_docs)) %></h3>
         <ul>
-          <li><a href="<%= url_for(tr? ? '/tr/docs/getting-started/' : '/docs/getting-started/') %>"><%= h(t(:footer_get_started)) %></a></li>
-          <li><a href="<%= url_for(tr? ? '/tr/docs/usage/' : '/docs/usage/') %>"><%= h(t(:footer_usage)) %></a></li>
-          <li><a href="<%= url_for(tr? ? '/tr/docs/configuration/' : '/docs/configuration/') %>"><%= h(t(:footer_config)) %></a></li>
-          <li><a href="<%= url_for(tr? ? '/tr/docs/architecture/' : '/docs/architecture/') %>"><%= h(t(:footer_arch)) %></a></li>
+          <li><a href="<%= doc_url(:start) %>"><%= h(t(:footer_get_started)) %></a></li>
+          <li><a href="<%= doc_url(:commands) %>"><%= h(t(:footer_usage)) %></a></li>
+          <li><a href="<%= doc_url(:configuration) %>"><%= h(t(:footer_config)) %></a></li>
+          <li><a href="<%= doc_url(:architecture) %>"><%= h(t(:footer_arch)) %></a></li>
         </ul>
       </div>
 

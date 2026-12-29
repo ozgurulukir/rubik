@@ -3,7 +3,7 @@ base_url: "https://ozgurulukir.github.io/rubik"
 base_path: "/rubik"
 repo_url: "https://github.com/ozgurulukir/rubik"
 site_name: "Rubik"
-project_version: "0.24.0"
+project_version: "0.26.0"
 
 text_extensions:
   - css

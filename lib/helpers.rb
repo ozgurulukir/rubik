@@ -48,6 +48,19 @@ module SiteHelpers
     item.identifier == @item.identifier
   end
 
+  DOC_LINKS = {
+    start: "tutorials/first-session",
+    commands: "reference/commands",
+    configuration: "how-to/configuration",
+    architecture: "explanation/architecture"
+  }.freeze
+
+  def doc_url(key)
+    doc_id = DOC_LINKS.fetch(key)
+    candidate = @items["#{tr? ? '/tr' : ''}/docs/#{doc_id}.md"] || @items["/docs/#{doc_id}.md"]
+    candidate ? url_for(page_path(candidate)) : url_for("/")
+  end
+
   def alternate_item(target_lang)
     doc_id = @item[:doc_id]
     if doc_id

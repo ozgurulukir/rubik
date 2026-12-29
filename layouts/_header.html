@@ -19,7 +19,7 @@
     </div>
 
     <nav class="header-nav" aria-label="Primary">
-      <a class="nav-link<%= ' is-active' if @item.identifier.to_s.include?('/docs/') %>" href="<%= url_for(tr? ? '/tr/docs/getting-started/' : '/docs/getting-started/') %>"><%= h(t(:docs)) %></a>
+      <a class="nav-link<%= ' is-active' if @item.identifier.to_s.include?('/docs/') %>" href="<%= doc_url(:start) %>"><%= h(t(:docs)) %></a>
       <a class="nav-link" href="<%= h(@config[:repo_url]) %>" target="_blank" rel="noopener noreferrer"><%= h(t(:github)) %></a>
 
       <div class="lang-switcher" role="group" aria-label="<%= h(t(:lang_label)) %>">

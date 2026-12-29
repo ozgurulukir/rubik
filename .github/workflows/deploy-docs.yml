@@ -22,11 +22,20 @@ jobs:
       - name: Checkout docs-site
         uses: actions/checkout@v4
 
+      - name: Checkout main docs source
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: main-src
+
       - name: Set up Ruby
         uses: ruby/setup-ruby@v1
         with:
           ruby-version: "3.4"
           bundler-cache: true
+
+      - name: Sync docs from main
+        run: ruby bin/sync_docs.rb main-src
 
       - name: Compile Nanoc site
         run: bundle exec nanoc compile

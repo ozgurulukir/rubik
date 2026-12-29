@@ -1,7 +1,9 @@
-# Output & build directories
+# Output & generated documentation content
 output/
 tmp/
 .nanoc/
+content/docs/
+content/tr/docs/
 crash.log
 .DS_Store
 *.swp
