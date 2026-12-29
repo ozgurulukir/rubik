@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-require "tty-markdown"
 require_relative "capability"
 require_relative "markdown_block_splitter"
 require_relative "markdown_preprocessor"
@@ -38,6 +37,21 @@ module Rubik
       # Soft pending-buffer bound so a newline-free stream cannot grow
       # @pending unboundedly.
       MAX_PENDING_BYTES = 8 * 1024
+
+      @tty_markdown_mutex = Mutex.new
+      @tty_markdown_loaded = false
+
+      # Lazily loads tty-markdown (and transitive rouge) on the first enabled
+      # render so CLI/REPL boot does not pay their require cost (#1292).
+      def self.tty_markdown
+        return ::TTY::Markdown if @tty_markdown_loaded
+
+        @tty_markdown_mutex.synchronize do
+          require "tty-markdown" unless @tty_markdown_loaded
+          @tty_markdown_loaded = true
+        end
+        ::TTY::Markdown
+      end
 
       def initialize(theme, enabled: true)
         @theme = theme
@@ -144,7 +158,7 @@ module Rubik
       # visible content, so it renders as nil instead of raw markers. Any
       # other parser failure degrades to the stripped raw block (#559-safe).
       def self.parse_block_or_fallback(safe, raw_safe: safe)
-        TTY::Markdown.parse(safe, color: :always)
+        tty_markdown.parse(safe, color: :always)
       rescue StandardError
         fence_only?(raw_safe) ? nil : raw_safe
       end

@@ -1,6 +1,9 @@
 # frozen_string_literal: true
 
 require_relative "../test_helper"
+require "json"
+require "open3"
+require "rbconfig"
 require "stringio"
 
 class TestUIMarkdownStream < Minitest::Test
@@ -523,5 +526,70 @@ class TestUIMarkdownStream < Minitest::Test
 
     parens = "http://foo.test/a_(b))."
     assert_equal "<http://foo.test/a_(b)>).", Rubik::UI::MarkdownPreprocessor.wrap_url(parens)
+  end
+
+  # --- lazy loading of tty-markdown (#1292) --------------------------------
+
+  def test_require_rubik_does_not_load_tty_markdown_or_rouge
+    result = probe_loaded_features(<<~RUBY)
+      require "rubik"
+    RUBY
+
+    refute result["tty_markdown"], "require 'rubik' must not eagerly load tty/markdown"
+    refute result["rouge"], "require 'rubik' must not eagerly load rouge"
+  end
+
+  def test_disabled_markdown_stream_does_not_load_tty_markdown_or_rouge
+    result = probe_loaded_features(<<~RUBY)
+      require "rubik"
+      theme = Rubik::UI::Theme.new(enabled: false)
+      stream = Rubik::UI::MarkdownStream.new(theme, enabled: false)
+      stream.push("**bold**\n") { |_| }
+      stream.finish { |_| }
+      Rubik::UI::MarkdownStream.render_document("**bold**\n", theme, enabled: false)
+    RUBY
+
+    refute result["tty_markdown"], "disabled MarkdownStream must not load tty/markdown"
+    refute result["rouge"], "disabled MarkdownStream must not load rouge"
+  end
+
+  def test_first_enabled_render_loads_tty_markdown_and_reuses_it
+    result = probe_loaded_features(<<~RUBY)
+      require "rubik"
+      theme = Rubik::UI::Theme.new(enabled: true)
+      first = Rubik::UI::MarkdownStream.render_document("**first**\n", theme, enabled: true)
+      second = Rubik::UI::MarkdownStream.render_document("**second**\n", theme, enabled: true)
+      raise "unexpected first output" unless first.include?("\\e[")
+      raise "unexpected second output" unless second.include?("\\e[")
+    RUBY
+
+    assert result["tty_markdown"], "first enabled render must load tty/markdown"
+  end
+
+  def test_tty_markdown_loader_is_thread_safe
+    results = Array.new(4) do
+      Thread.new { Rubik::UI::MarkdownStream.tty_markdown }
+    end.map(&:value)
+
+    results.each { |mod| assert_same ::TTY::Markdown, mod }
+  end
+
+  private
+
+  def probe_loaded_features(body)
+    lib_dir = File.expand_path("../../lib", __dir__)
+    script = <<~RUBY
+      require "json"
+      #{body}
+      puts JSON.generate(
+        tty_markdown: $LOADED_FEATURES.any? { |f| f.include?("tty/markdown") || f.include?("tty-markdown") },
+        rouge: $LOADED_FEATURES.any? { |f| f.include?("/rouge") }
+      )
+    RUBY
+
+    stdout, stderr, status = Open3.capture3(RbConfig.ruby, "-I#{lib_dir}", "-e", script)
+
+    assert_predicate status, :success?, "subprocess failed: #{stderr}"
+    JSON.parse(stdout)
   end
 end
