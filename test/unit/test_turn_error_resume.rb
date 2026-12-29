@@ -114,13 +114,17 @@ class TestTurnErrorResume < Minitest::Test
   end
 
   def test_resumed_turn_does_not_duplicate_failed_turn_tool_history
-    shared_history = [{ role: "tool", tool_name: "read_file", content: "FILE_CONTENT_A" }]
+    shared_history = [
+      { role: "assistant", content: nil, tool_calls: [{ id: "c1", tool: "read_file" }] },
+      { role: "tool", tool_call_id: "c1", tool_name: "read_file", content: "FILE_CONTENT_A" }
+    ]
     loop_obj = fake_loop(step_count: 2, max_steps: 10)
     loop_obj.define_singleton_method(:history) { shared_history }
     loop_obj.define_singleton_method(:resume_turn!) do |reason: nil, on_step: nil|
       _ = reason
       _ = on_step
-      shared_history << { role: "tool", tool_name: "grep", content: "GREP_CONTENT_B" }
+      shared_history << { role: "assistant", content: nil, tool_calls: [{ id: "c2", tool: "grep" }] }
+      shared_history << { role: "tool", tool_call_id: "c2", tool_name: "grep", content: "GREP_CONTENT_B" }
       { ok: true, output: "done", steps: 3, tokens: { input: 1, output: 1 }, streamed: false, loop_instance: loop_obj }
     end
 
