@@ -293,12 +293,46 @@ class TestASTExtractor < Minitest::Test
   end
 
   def test_grammar_pack_loader_is_thread_safe
-    results = Array.new(4) do
-      Thread.new { Rubik::AST::GrammarPack.load_gem }
-    end.map(&:value)
+    result = probe_tree_sitter_loaded(<<~RUBY)
+      require "rubik/ast/grammar_pack"
+      entered = Queue.new
+      release = Queue.new
+      attempts = 0
+      init_done = false
 
-    expected = Rubik::AST::GrammarPack.available?
-    results.each { |loaded| assert_equal expected, loaded }
+      Rubik::AST::GrammarPack.define_singleton_method(:require) do |name|
+        if name == "tree_sitter_language_pack"
+          attempts += 1
+          Object.const_set(:TreeSitterLanguagePack, Module.new do
+            def self.pack_with_config(_cfg) = :partial_pack
+          end)
+          entered << true
+          release.pop
+          init_done = true
+          true
+        else
+          super(name)
+        end
+      end
+
+      t1 = Thread.new { Rubik::AST::GrammarPack.available? }
+      entered.pop
+
+      waiter_saw_init = nil
+      t2 = Thread.new do
+        avail = Rubik::AST::GrammarPack.available?
+        waiter_saw_init = init_done
+        avail
+      end
+      Thread.pass until t2.status == "sleep" || !t2.alive?
+      release << true
+
+      raise "expected both threads true" unless t1.value && t2.value
+      raise "waiter bypassed load mutex before require finished" unless waiter_saw_init
+      raise "expected 1 require attempt, got \#{attempts}" unless attempts == 1
+    RUBY
+
+    refute result["tree_sitter_language_pack"], "stubbed require must not load real gem"
   end
 
   private

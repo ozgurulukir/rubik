@@ -79,8 +79,9 @@ module Rubik
         end
 
         def default_pack
-          return TreeSitterLanguagePack if defined?(TreeSitterLanguagePack) && available?(TreeSitterLanguagePack)
-
+          # Always serialize through load_gem so concurrent callers wait for an
+          # in-progress require to finish instead of observing a partially
+          # defined TreeSitterLanguagePack constant.
           load_gem
           defined?(TreeSitterLanguagePack) ? TreeSitterLanguagePack : nil
         end
