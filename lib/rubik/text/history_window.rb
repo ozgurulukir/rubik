@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative "../tool_call_id"
 require_relative "token_estimator"
 require_relative "conversation_rows"
 require_relative "message_shapes"
@@ -13,6 +14,7 @@ module Rubik
       # (TurnRecorder and Session::Manager both use it).
       DEFAULT_MAX_CONVERSATION_ENTRIES = 40
       TOOL_ROLES = ["tool", "tool_result"].freeze
+      INTERRUPTED_TOOL_RESULT_CONTENT = "Tool call was interrupted before completion; no result was recorded."
 
       module_function
 
@@ -86,6 +88,85 @@ module Rubik
           end
         end
         units
+      end
+
+      # Canonical tool-call id extraction in formatter precedence order
+      # (tool_call_id -> call_id -> id, symbol then string). Shared by
+      # MessageSanitizer and tool-unit completion so every layer resolves
+      # the exact same identity the formatters emit.
+      def extract_call_id(item)
+        return nil unless item.is_a?(Hash)
+
+        Rubik::ToolCallId.present(item[:tool_call_id]) || Rubik::ToolCallId.present(item["tool_call_id"]) ||
+          Rubik::ToolCallId.present(item[:call_id]) || Rubik::ToolCallId.present(item["call_id"]) ||
+          Rubik::ToolCallId.present(item[:id]) || Rubik::ToolCallId.present(item["id"])
+      end
+
+      def tool_name_of(tool_call)
+        return "" unless tool_call.is_a?(Hash)
+
+        (tool_call["tool"] || tool_call[:tool] || tool_call["name"] || tool_call[:name]).to_s
+      end
+
+      # Builds ordered pairing slots for one assistant(tool_calls) message.
+      # Explicit ids match by value; nil/blank ids stay nil so id-less rows
+      # pair FIFO, mirroring BaseFormatter::CollisionIds#resolve_tool_result_id.
+      def build_tool_slots(tool_calls, dedupe_ids: false)
+        seen = {}
+        Array(tool_calls).each_with_object([]) do |tc, slots|
+          id = extract_call_id(tc)
+          if dedupe_ids && id
+            next if seen.key?(id)
+
+            seen[id] = true
+          end
+          slots << { id: id, tool_name: tool_name_of(tc) }
+        end
+      end
+
+      # Consumes and returns the matching slot for +output_id+, or nil when
+      # the tool row is orphaned or duplicates an already-answered call.
+      def consume_tool_slot!(slots, output_id)
+        return nil if slots.nil? || slots.empty?
+        return slots.shift if output_id.nil?
+
+        idx = slots.index { |slot| slot[:id] == output_id }
+        idx ? slots.delete_at(idx) : nil
+      end
+
+      def interrupted_tool_result(slot)
+        row = {
+          role: "tool",
+          tool_name: slot[:tool_name].to_s,
+          status: :error,
+          content: INTERRUPTED_TOOL_RESULT_CONTENT
+        }
+        row[:tool_call_id] = slot[:id] if slot[:id]
+        row
+      end
+
+      # Completes an atomic (assistant[tool_calls] + tool...) unit without
+      # mutating its inputs: drops unmatched/duplicate tool rows and appends
+      # deterministic interrupted tool results for any unanswered calls.
+      def complete_tool_unit(unit)
+        return unit if unit.nil? || unit.empty?
+
+        head = unit.first
+        return unit unless ConversationRows.row?(head) && ConversationRows.role_of(head) == "assistant"
+
+        tcs = MessageShapes.history_tool_calls(head[:tool_calls] || head["tool_calls"])
+        return unit if tcs.empty?
+
+        slots = build_tool_slots(tcs, dedupe_ids: true)
+        completed = [head]
+        unit[1..].each do |row|
+          next unless ConversationRows.row?(row) && TOOL_ROLES.include?(ConversationRows.role_of(row))
+          next unless consume_tool_slot!(slots, extract_call_id(row))
+
+          completed << row
+        end
+        slots.each { |slot| completed << interrupted_tool_result(slot) }
+        completed
       end
     end
   end
