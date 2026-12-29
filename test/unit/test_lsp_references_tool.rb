@@ -2,7 +2,9 @@
 
 require_relative "../test_helper"
 require "rubik/buffer/manager"
+require "rubik/runtime/context"
 require "rubik/tools/builtins/lsp"
+require "rubik/tools/registry"
 
 class TestLSPReferencesTool < Minitest::Test
   class FakeLSPManager
@@ -45,10 +47,66 @@ class TestLSPReferencesTool < Minitest::Test
 
   def test_coeffects_and_archetypes_declaration
     assert_equal [Rubik::Coeffects::LSP_MANAGER], Rubik::Tools::LSPReferencesTool::REQUIRES
+    [
+      Rubik::Tools::LSPDiagnosticsTool,
+      Rubik::Tools::LSPHoverTool,
+      Rubik::Tools::LSPDefinitionTool,
+      Rubik::Tools::LSPReferencesTool
+    ].each do |tool_class|
+      assert_equal [Rubik::Coeffects::LSP_MANAGER], tool_class.requires, "#{tool_class} must inherit BaseLSPTool::REQUIRES"
+    end
     assert_includes Rubik::Tools::LSPReferencesTool::DECLARATION.archetypes, :research
     refute_includes Rubik::Tools::LSPReferencesTool::DECLARATION.archetypes, :coder
     refute_includes Rubik::Tools::LSPHoverTool::DECLARATION.archetypes, :coder
     refute_includes Rubik::Tools::LSPDefinitionTool::DECLARATION.archetypes, :coder
+  end
+
+  def test_requires_ignores_top_level_requires_constant
+    had_top_level = Object.const_defined?(:REQUIRES, false)
+    previous = Object.const_get(:REQUIRES, false) if had_top_level
+    Object.send(:remove_const, :REQUIRES) if had_top_level
+    Object.const_set(:REQUIRES, [:unrelated_top_level].freeze)
+
+    plain_tool = Class.new(Rubik::Tools::BaseTool)
+    assert_equal [], Rubik::Tools::BaseTool.requires
+    assert_equal [], plain_tool.requires
+  ensure
+    Object.send(:remove_const, :REQUIRES) if Object.const_defined?(:REQUIRES, false)
+    Object.const_set(:REQUIRES, previous) if had_top_level
+  end
+
+  def test_registry_hides_lsp_tools_when_lsp_manager_absent
+    lsp_tools = [
+      Rubik::Tools::LSPDiagnosticsTool.new,
+      Rubik::Tools::LSPHoverTool.new,
+      Rubik::Tools::LSPDefinitionTool.new,
+      Rubik::Tools::LSPReferencesTool.new
+    ]
+    lsp_names = lsp_tools.map(&:name)
+
+    ctx_without_lsp = Rubik::Runtime::Context.new
+    hidden_registry = Rubik::Tools::Registry.new(coeffect_ctx: ctx_without_lsp)
+    lsp_tools.each { |t| hidden_registry.register(t) }
+    hidden_names = hidden_registry.schemas.map { |s| s[:name] || s["name"] }
+    lsp_names.each do |name|
+      refute_includes hidden_names, name, "#{name} must be hidden when LSP_MANAGER is absent"
+    end
+
+    ctx_with_lsp = Rubik::Runtime::Context.new
+    ctx_with_lsp.provide(Rubik::Coeffects::LSP_MANAGER, @manager)
+    visible_registry = Rubik::Tools::Registry.new(coeffect_ctx: ctx_with_lsp)
+    lsp_tools.each { |t| visible_registry.register(t) }
+    visible_names = visible_registry.schemas.map { |s| s[:name] || s["name"] }
+    lsp_names.each do |name|
+      assert_includes visible_names, name, "#{name} must be advertised when LSP_MANAGER is provided"
+    end
+
+    plain_registry = Rubik::Tools::Registry.new(coeffect_ctx: nil)
+    lsp_tools.each { |t| plain_registry.register(t) }
+    plain_names = plain_registry.schemas.map { |s| s[:name] || s["name"] }
+    lsp_names.each do |name|
+      assert_includes plain_names, name, "plain registry without coeffect_ctx must keep advertising #{name}"
+    end
   end
 
   def test_references_manager_nil_or_disabled
