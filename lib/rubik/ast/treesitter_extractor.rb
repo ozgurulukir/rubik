@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require_relative "grammar_pack" # guarded require + TREE_SITTER_AVAILABLE (issue #871)
+require_relative "grammar_pack" # lazy-loaded tree_sitter_language_pack resolver (#871, #1301)
 
 require_relative "../log"
 require_relative "extraction_result"
@@ -48,7 +48,7 @@ module Rubik
 
       class << self
         def available?
-          TREE_SITTER_AVAILABLE && GrammarPack.available?
+          GrammarPack.available?
         end
 
         def supports?(ext)

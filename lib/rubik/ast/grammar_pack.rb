@@ -1,12 +1,5 @@
 # frozen_string_literal: true
 
-begin
-  require "tree_sitter_language_pack"
-  TREE_SITTER_AVAILABLE = true
-rescue LoadError
-  TREE_SITTER_AVAILABLE = false
-end
-
 module Rubik
   module AST
     # Single resolution point for the tree_sitter_language_pack API surface
@@ -16,12 +9,19 @@ module Rubik
     # parsers, which route through TreeSitterExtractor.parser_for) resolves
     # here so the API decision lives in exactly one place.
     #
+    # The gem (and transitive sorbet-runtime) is required lazily on first
+    # availability check or parser request so CLI/REPL boot does not pay its
+    # require cost (#1301).
+    #
     # `parser` hands out a fresh parser instance per call on 2.x, so
     # instance memoization stays the callers' job (thread-locals); only the
     # opaque handle itself is cached here, mutex-guarded and resettable.
     module GrammarPack
       @mutex = Mutex.new
       @pack_handle = nil
+      @load_mutex = Mutex.new
+      @load_attempted = false
+      @load_available = false
 
       class << self
         # Accept either API generation; the injectable `pack` lets tests pin
@@ -40,7 +40,28 @@ module Rubik
           @mutex.synchronize { @pack_handle = nil }
         end
 
+        # Lazily requires tree_sitter_language_pack once under a mutex.
+        # Caches LoadError so absent environments do not rescan $LOAD_PATH.
+        def load_gem
+          return @load_available if @load_attempted
+
+          @load_mutex.synchronize do
+            next if @load_attempted
+
+            @load_available = require_tree_sitter
+            @load_attempted = true
+          end
+          @load_available
+        end
+
         private
+
+        def require_tree_sitter
+          require "tree_sitter_language_pack"
+          true
+        rescue LoadError
+          false
+        end
 
         def pack_handle
           @mutex.synchronize { @pack_handle ||= build_pack }
@@ -58,6 +79,9 @@ module Rubik
         end
 
         def default_pack
+          return TreeSitterLanguagePack if defined?(TreeSitterLanguagePack) && available?(TreeSitterLanguagePack)
+
+          load_gem
           defined?(TreeSitterLanguagePack) ? TreeSitterLanguagePack : nil
         end
       end

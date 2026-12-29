@@ -75,8 +75,9 @@ module Rubik
         # 1. Ruby files: always use Prism-powered RubyExtractor first
         return RubyExtractor.extract_result(file_path, content) if ext == ".rb" || ruby_path?(file_path, content)
 
-        # 2. Polyglot files: use the Tree-Sitter AST extractor if available
-        if TreeSitterExtractor.available? && TreeSitterExtractor.supports?(ext)
+        # 2. Polyglot files: check extension before probing availability so
+        # unsupported files do not trigger lazy-loading the grammar pack (#1301)
+        if TreeSitterExtractor.supports?(ext) && TreeSitterExtractor.available?
           ts = TreeSitterExtractor.extract_result(file_path, content)
           if ts.trustworthy?
             return ExtractionResult.new(symbols: ts.symbols, status: ts.status,

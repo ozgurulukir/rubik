@@ -1,6 +1,9 @@
 # frozen_string_literal: true
 
 require_relative "../test_helper"
+require "json"
+require "open3"
+require "rbconfig"
 
 class TestASTExtractor < Minitest::Test
   def test_supported_extensions
@@ -173,7 +176,7 @@ class TestASTExtractor < Minitest::Test
   end
 
   def test_extractor_available_gates_on_grammar_pack_availability
-    return skip "tree_sitter_language_pack not loaded" unless TREE_SITTER_AVAILABLE
+    return skip "tree_sitter_language_pack not loaded" unless Rubik::AST::GrammarPack.available?
 
     Rubik::AST::GrammarPack.stub(:available?, false) do
       refute Rubik::AST::TreeSitterExtractor.available?,
@@ -213,5 +216,108 @@ class TestASTExtractor < Minitest::Test
     ensure
       Rubik::AST::TreeSitterExtractor.clear_parsers!
     end
+  end
+
+  # --- lazy loading of tree_sitter_language_pack (#1301) -------------------
+
+  def test_require_rubik_does_not_load_tree_sitter_language_pack
+    result = probe_tree_sitter_loaded('require "rubik"')
+
+    refute result["tree_sitter_language_pack"], "require 'rubik' must not eagerly load tree_sitter_language_pack"
+    refute result["sorbet_runtime"], "require 'rubik' must not eagerly load transitive sorbet-runtime"
+    refute result["tree_sitter_const"], "require 'rubik' must not eagerly define TREE_SITTER_AVAILABLE"
+  end
+
+  def test_require_entrypoints_do_not_load_tree_sitter_language_pack
+    ["rubik/ast/grammar_pack", "rubik/ast", "rubik/security"].each do |entrypoint|
+      result = probe_tree_sitter_loaded(%(require "#{entrypoint}"))
+
+      refute result["tree_sitter_language_pack"], "require '#{entrypoint}' must not eagerly load tree_sitter_language_pack"
+      refute result["sorbet_runtime"], "require '#{entrypoint}' must not eagerly load transitive sorbet-runtime"
+    end
+  end
+
+  def test_explicit_available_and_non_polyglot_extraction_stay_lazy
+    result = probe_tree_sitter_loaded(<<~RUBY)
+      require "rubik/ast"
+      raise "expected nil pack to be unavailable" if Rubik::AST::GrammarPack.available?(nil)
+      Rubik::AST::Extractor.extract_result("app.rb", "class App; end\\n")
+      Rubik::AST::Extractor.extract_result("notes.xyz", "def note; end\\n")
+    RUBY
+
+    refute result["tree_sitter_language_pack"], "ruby/unsupported extraction must not load tree_sitter_language_pack"
+  end
+
+  def test_first_parser_and_availability_use_load_tree_sitter_lazily
+    ast_result = probe_tree_sitter_loaded(<<~RUBY)
+      require "rubik/ast"
+      raise "expected tree-sitter available" unless Rubik::AST::GrammarPack.available?
+      first = Rubik::AST::TreeSitterExtractor.extract_result("app.py", "def greet():\\n    return 1\\n")
+      raise "expected :ok, got \#{first.status}" unless first.status == :ok
+    RUBY
+    assert ast_result["tree_sitter_language_pack"], "first polyglot availability/extraction must load tree_sitter_language_pack"
+
+    sec_result = probe_tree_sitter_loaded(<<~RUBY)
+      require "rubik/security"
+      invocations, = Rubik::Security::Classifier::Parser.parse("echo hello", shell: "bash")
+      raise "expected echo invocation" unless invocations.any? { |i| i.argv.first == "echo" }
+    RUBY
+    assert sec_result["tree_sitter_language_pack"], "first security parser use must load tree_sitter_language_pack"
+  end
+
+  def test_grammar_pack_load_error_is_cached_and_degrades_gracefully
+    result = probe_tree_sitter_loaded(<<~RUBY)
+      require "rubik/ast"
+      attempts = 0
+      Rubik::AST::GrammarPack.define_singleton_method(:require) do |name|
+        if name == "tree_sitter_language_pack"
+          attempts += 1
+          raise LoadError, "missing grammar pack"
+        end
+        super(name)
+      end
+
+      raise "expected false on first load" if Rubik::AST::GrammarPack.load_gem
+      raise "expected false on second load" if Rubik::AST::GrammarPack.load_gem
+      raise "expected 1 attempt, got \#{attempts}" unless attempts == 1
+      raise "expected unavailable" if Rubik::AST::TreeSitterExtractor.available?
+
+      extracted = Rubik::AST::TreeSitterExtractor.extract_result("a.py", "def a(): pass\\n")
+      raise "expected :unavailable, got \#{extracted.status}" unless extracted.status == :unavailable
+
+      fp = Rubik::AST::CacheStore.extractor_fingerprint
+      raise "expected no-ts fingerprint, got \#{fp}" unless fp.end_with?("|no-ts|none")
+    RUBY
+
+    refute result["tree_sitter_language_pack"], "missing grammar pack must not be loaded"
+  end
+
+  def test_grammar_pack_loader_is_thread_safe
+    results = Array.new(4) do
+      Thread.new { Rubik::AST::GrammarPack.load_gem }
+    end.map(&:value)
+
+    expected = Rubik::AST::GrammarPack.available?
+    results.each { |loaded| assert_equal expected, loaded }
+  end
+
+  private
+
+  def probe_tree_sitter_loaded(body)
+    lib_dir = File.expand_path("../../lib", __dir__)
+    script = <<~RUBY
+      require "json"
+      #{body}
+      puts JSON.generate(
+        tree_sitter_language_pack: $LOADED_FEATURES.any? { |f| f.include?("tree_sitter_language_pack") || f.include?("ts_pack_core_rb") },
+        sorbet_runtime: $LOADED_FEATURES.any? { |f| f.include?("sorbet-runtime") },
+        tree_sitter_const: Object.const_defined?(:TREE_SITTER_AVAILABLE)
+      )
+    RUBY
+
+    stdout, stderr, status = Open3.capture3(RbConfig.ruby, "-I#{lib_dir}", "-e", script)
+
+    assert_predicate status, :success?, "subprocess failed: #{stderr}"
+    JSON.parse(stdout)
   end
 end
