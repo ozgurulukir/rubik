@@ -360,4 +360,47 @@ class TestUIMarkdownStream < Minitest::Test
     plain = Rubik::UI::Capability.strip_ansi(collect_segments(stream, ["Birinci.\n\nİkinci.\n"]).join)
     assert_equal "Birinci.\n\nİkinci.\n", plain
   end
+
+  # --- batch render_document block-level parity (#1295) --------------------
+
+  def test_render_document_consecutive_headings_without_blank_line
+    doc = "### Bir\n#### İki\n"
+    out = Rubik::UI::MarkdownStream.render_document(doc, color_theme, enabled: true)
+    plain = Rubik::UI::Capability.strip_ansi(out)
+    assert_includes plain, "Bir"
+    assert_includes plain, "İki"
+    refute_includes plain, "####"
+    assert_equal collect_segments(Rubik::UI::MarkdownStream.new(color_theme, enabled: true), [doc]).join, out
+  end
+
+  def test_render_document_heading_then_fence_not_over_indented
+    doc = "### Bir\n\n```ruby\nputs 1\n```\n"
+    out = Rubik::UI::MarkdownStream.render_document(doc, color_theme, enabled: true)
+    plain = Rubik::UI::Capability.strip_ansi(out)
+    assert_includes plain, "Bir"
+    assert_includes plain, "puts 1"
+    refute_match(/\A {4}puts 1/m, plain.lines.find { |l| l.include?("puts 1") })
+    assert_equal collect_segments(Rubik::UI::MarkdownStream.new(color_theme, enabled: true), [doc]).join, out
+  end
+
+  def test_render_document_fence_then_blockquote_separated
+    doc = "```ruby\nputs 1\n```\n> alıntı\n"
+    out = Rubik::UI::MarkdownStream.render_document(doc, color_theme, enabled: true)
+    plain = Rubik::UI::Capability.strip_ansi(out)
+    refute_includes plain, "puts 1┃"
+    assert_includes plain, "puts 1\n\n┃"
+    assert_equal collect_segments(Rubik::UI::MarkdownStream.new(color_theme, enabled: true), [doc]).join, out
+  end
+
+  def test_render_document_empty_fence_emits_empty_without_crashing
+    assert_equal "", Rubik::UI::MarkdownStream.render_document("```\n```\n", color_theme, enabled: true)
+    assert_equal "", Rubik::UI::MarkdownStream.render_document("```\n```", color_theme, enabled: true)
+  end
+
+  def test_render_document_matches_live_stream_for_multi_block_doc
+    doc = "### Başlık\n#### Alt başlık\n\nParagraf bir.\n\n```ruby\nputs 1\n```\n> alıntı\n\n- bir\n- iki\n\n```\n```\n\nSon.\n"
+    live = collect_segments(Rubik::UI::MarkdownStream.new(color_theme, enabled: true), doc.scan(/.{1,7}/m)).join
+    batch = Rubik::UI::MarkdownStream.render_document(doc, color_theme, enabled: true)
+    assert_equal live, batch
+  end
 end

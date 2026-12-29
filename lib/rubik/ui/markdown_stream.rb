@@ -96,17 +96,71 @@ module Rubik
       end
 
       # Renders a complete markdown document in one shot (batch mode /
-      # command output). Falls back to the raw text when styling is off.
+      # command output). Splits into blocks with MarkdownBlockSplitter and
+      # renders each through the same TTY pipeline as the live stream (#1295)
+      # so headings, fences, blockquotes and empty fences behave identically.
+      # Falls back to ANSI-stripped raw text when styling is off (#559).
       def self.render_document(text, theme, enabled: true)
         return text if text.nil? || text.empty?
 
-        # Strip OSC/CSI from model text before it reaches the terminal (or
-        # TTY::Markdown, which preserves those sequences). The streaming
-        # instance path already strips per line; batch must match (#559).
         safe_text = Rubik::UI::Capability.strip_ansi(text)
         return safe_text unless enabled && theme.color?
 
-        TTY::Markdown.parse(safe_text, color: :always)
+        split_blocks(safe_text).filter_map { |block| render_parsed_block(block, theme) }.join("\n")
+      end
+
+      # Splits an ANSI-stripped document into complete blocks using the same
+      # splitter as the live stream. Unterminated fences and bold spans at
+      # EOF are closed identically to #flush_splitter.
+      def self.split_blocks(safe_text)
+        splitter = MarkdownBlockSplitter.new
+        blocks = []
+        safe_text.each_line { |line| splitter.feed(line) { |block| blocks << block } }
+        if splitter.pending_block?
+          was_in_fence = splitter.in_fence?
+          splitter.flush { |block| blocks << close_unterminated(block, was_in_fence) }
+        end
+        blocks
+      end
+
+      # Renders one provably complete block via TTY::Markdown. Returns nil
+      # for whitespace-only output (e.g. a lone fence marker). The block is
+      # ANSI-stripped before parsing and the fallback keeps the same
+      # guarantee (#559): any StandardError degrades to the stripped raw
+      # block (or nil for fence-only blocks) instead of crashing.
+      def self.render_parsed_block(block, _theme = nil)
+        safe = Rubik::UI::Capability.strip_ansi(block)
+        rendered = parse_block_or_fallback(safe)
+        return nil if rendered.nil?
+
+        rendered = "#{rendered}\n" unless rendered.end_with?("\n")
+        rendered.strip.empty? ? nil : rendered
+      end
+
+      # TTY crashes on empty fences ("```\n```"); a fence-only block has no
+      # visible content, so it renders as nil instead of raw markers. Any
+      # other parser failure degrades to the stripped raw block (#559-safe).
+      def self.parse_block_or_fallback(safe)
+        TTY::Markdown.parse(safe, color: :always)
+      rescue StandardError
+        fence_only?(safe) ? nil : safe
+      end
+
+      def self.fence_only?(text)
+        lines = text.lines
+        !lines.empty? && lines.all? { |l| l.strip.start_with?("```") }
+      end
+
+      # An unclosed fence is passed through TTY::Markdown literally, so
+      # synthesize the closing fence before parsing at finish/EOF. Outside a
+      # fence, an odd count of "**" markers means an unterminated bold span;
+      # closing it keeps the marker out of the output (never inside code
+      # fences, where "**" is syntax).
+      def self.close_unterminated(block, was_in_fence)
+        safe = block
+        safe = "#{safe}\n```" if was_in_fence
+        safe = "#{safe}**" if !was_in_fence && safe.scan("**").size.odd?
+        safe
       end
 
       private
@@ -169,37 +223,16 @@ module Rubik
         Rubik::UI::Capability.strip_ansi(line).lstrip.start_with?("```")
       end
 
-      # Renders one provably complete block via TTY::Markdown. Returns nil
-      # for whitespace-only output (e.g. a lone fence marker) so the caller
-      # yields nothing. The block is ANSI-stripped again before parsing and
-      # the fallback keeps the same guarantee (#559): any StandardError from
-      # the parser (empty fences, degenerate tables) degrades to the raw
-      # stripped block instead of crashing the stream.
+      # Renders one provably complete block via the shared batch/live
+      # pipeline and prepends the inter-block blank line after the first
+      # visible block. Returns nil for empty/fence-only output.
       def render_block(block)
-        safe = Rubik::UI::Capability.strip_ansi(block)
-        rendered = parse_block_or_fallback(safe)
+        rendered = self.class.render_parsed_block(block, @theme)
         return nil if rendered.nil?
-
-        rendered = "#{rendered}\n" unless rendered.end_with?("\n")
-        return nil if rendered.strip.empty?
 
         prefix = @emitted_any ? "\n" : ""
         @emitted_any = true
         "#{prefix}#{rendered}"
-      end
-
-      # TTY crashes on empty fences ("```\n```"); a fence-only block has no
-      # visible content, so it renders as nil instead of raw markers. Any
-      # other parser failure degrades to the stripped raw block (#559-safe).
-      def parse_block_or_fallback(safe)
-        TTY::Markdown.parse(safe, color: :always)
-      rescue StandardError
-        fence_only?(safe) ? nil : safe
-      end
-
-      def fence_only?(text)
-        lines = text.lines
-        !lines.empty? && lines.all? { |l| l.strip.start_with?("```") }
       end
 
       def flush_splitter
@@ -208,27 +241,11 @@ module Rubik
         was_in_fence = @splitter.in_fence?
         block = nil
         @splitter.flush { |b| block = b }
-        safe = close_unterminated(block, was_in_fence) if block
+        safe = self.class.close_unterminated(block, was_in_fence) if block
         return unless safe && !safe.strip.empty?
 
         rendered = render_block(safe)
         yield rendered if rendered
-      end
-
-      # An unclosed fence is passed through TTY::Markdown literally, so
-      # synthesize the closing fence before parsing at finish. Outside a
-      # fence, an odd count of "**" markers means an unterminated bold span;
-      # closing it keeps the marker out of the output exactly like the legacy
-      # line renderer did (never inside code fences, where "**" is syntax).
-      def close_unterminated(block, was_in_fence)
-        safe = block
-        safe = "#{safe}\n```" if was_in_fence
-        safe = "#{safe}**" if !was_in_fence && unterminated_bold?(safe)
-        safe
-      end
-
-      def unterminated_bold?(text)
-        text.scan("**").size.odd?
       end
 
       # --- MAX_PENDING_BYTES overflow --------------------------------------
