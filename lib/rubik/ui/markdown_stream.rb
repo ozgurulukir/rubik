@@ -3,6 +3,7 @@
 require "tty-markdown"
 require_relative "capability"
 require_relative "markdown_block_splitter"
+require_relative "markdown_preprocessor"
 
 module Rubik
   module UI
@@ -128,11 +129,13 @@ module Rubik
       # ANSI-stripped before parsing and the fallback keeps the same
       # guarantee (#559): any StandardError degrades to the stripped raw
       # block (or nil for fence-only blocks) instead of crashing.
-      def self.render_parsed_block(block, _theme = nil)
+      def self.render_parsed_block(block, theme = nil)
         safe = Rubik::UI::Capability.strip_ansi(block)
-        rendered = parse_block_or_fallback(safe)
+        preprocessed = MarkdownPreprocessor.preprocess(safe, theme: theme)
+        rendered = parse_block_or_fallback(preprocessed, raw_safe: safe)
         return nil if rendered.nil?
 
+        rendered = MarkdownPreprocessor.restore(rendered)
         rendered = "#{rendered}\n" unless rendered.end_with?("\n")
         rendered.strip.empty? ? nil : rendered
       end
@@ -140,10 +143,10 @@ module Rubik
       # TTY crashes on empty fences ("```\n```"); a fence-only block has no
       # visible content, so it renders as nil instead of raw markers. Any
       # other parser failure degrades to the stripped raw block (#559-safe).
-      def self.parse_block_or_fallback(safe)
+      def self.parse_block_or_fallback(safe, raw_safe: safe)
         TTY::Markdown.parse(safe, color: :always)
       rescue StandardError
-        fence_only?(safe) ? nil : safe
+        fence_only?(raw_safe) ? nil : raw_safe
       end
 
       def self.fence_only?(text)

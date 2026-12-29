@@ -37,14 +37,14 @@ module Rubik
           ok: "✔", err: "✖", warn: "⚠", retry: "↻", finish: "🏁",
           bolt: "⚡", clock: "⏳", dirty: "✎", rail: "│", bullet: "●", dash: "─",
           corner_tl: "╭", corner_tr: "╮", corner_bl: "╰", corner_br: "╯",
-          cursor: "›", preview: "↳", ellipsis: "…"
+          cursor: "›", preview: "↳", ellipsis: "…", task_done: "☑", task_todo: "☐"
         }.freeze,
         ascii: {
           action: "*", branch: "`", spinner: "*", thought: "o",
           ok: "+", err: "x", warn: "!", retry: "r", finish: "#",
           bolt: "!", clock: "~", dirty: "*", rail: "|", bullet: "*", dash: "-",
           corner_tl: "+", corner_tr: "+", corner_bl: "+", corner_br: "+",
-          cursor: ">", preview: "->", ellipsis: "..."
+          cursor: ">", preview: "->", ellipsis: "...", task_done: "[x]", task_todo: "[ ]"
         }.freeze
       }.freeze
 

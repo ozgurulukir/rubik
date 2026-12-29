@@ -403,4 +403,113 @@ class TestUIMarkdownStream < Minitest::Test
     batch = Rubik::UI::MarkdownStream.render_document(doc, color_theme, enabled: true)
     assert_equal live, batch
   end
+
+  # --- GFM gaps: strikethrough, task list, bare autolink (#1294) -----------
+
+  def test_strikethrough_live_and_batch_parity
+    doc = "Eski ~~kaldırıldı~~ ve yeni.\n"
+    live = collect_segments(Rubik::UI::MarkdownStream.new(color_theme, enabled: true), doc.scan(/.{1,4}/m)).join
+    batch = Rubik::UI::MarkdownStream.render_document(doc, color_theme, enabled: true)
+    assert_equal live, batch
+    assert_includes batch, "\e[9mkaldırıldı\e[29m"
+    refute_includes Rubik::UI::Capability.strip_ansi(batch), "~~"
+  end
+
+  def test_strikethrough_inside_heading_and_link_preserves_markup
+    doc = "### ~~Eski~~ Başlık\n\n[~~eski~~](https://example.com)\n"
+    out = Rubik::UI::MarkdownStream.render_document(doc, color_theme, enabled: true)
+    assert_includes out, "\e[9mEski\e[29m"
+    assert_includes out, "\e[9meski\e[29m"
+    assert_includes Rubik::UI::Capability.strip_ansi(out), "eski » https://example.com"
+    refute_includes Rubik::UI::Capability.strip_ansi(out), "~~"
+  end
+
+  def test_strikethrough_ignored_in_code_blocks_inline_code_and_spaced_tildes
+    doc = "```md\n~~fenced~~\n```\n\nKod: `~~inline~~` ve ~~ spaced ~~ ve ~tek~.\n\n    ~~indented~~\n"
+    out = Rubik::UI::MarkdownStream.render_document(doc, color_theme, enabled: true)
+    plain = Rubik::UI::Capability.strip_ansi(out)
+    assert_includes plain, "~~fenced~~"
+    assert_includes plain, "~~inline~~"
+    assert_includes plain, "~~ spaced ~~"
+    assert_includes plain, "~tek~"
+    assert_includes plain, "~~indented~~"
+    refute_includes out, "\e[9m"
+  end
+
+  def test_task_list_unicode_live_and_batch_parity
+    doc = "- [x] bitti\n* [X] o da bitti\n+ [ ] bekliyor\n"
+    live = collect_segments(Rubik::UI::MarkdownStream.new(color_theme, enabled: true), doc.scan(/.{1,5}/m)).join
+    batch = Rubik::UI::MarkdownStream.render_document(doc, color_theme, enabled: true)
+    assert_equal live, batch
+    plain = Rubik::UI::Capability.strip_ansi(batch)
+    assert_includes plain, "● ☑ bitti"
+    assert_includes plain, "● ☑ o da bitti"
+    assert_includes plain, "● ☐ bekliyor"
+    refute_includes plain, "[x]"
+    refute_includes plain, "[ ]"
+  end
+
+  def test_task_list_ascii_glyph_set
+    ascii_theme = Rubik::UI::Theme.new(enabled: true, glyph_set: :ascii, spinner_verbs: nil)
+    doc = "- [x] done\n- [ ] todo\n"
+    live = collect_segments(Rubik::UI::MarkdownStream.new(ascii_theme, enabled: true), [doc]).join
+    batch = Rubik::UI::MarkdownStream.render_document(doc, ascii_theme, enabled: true)
+    assert_equal live, batch
+    plain = Rubik::UI::Capability.strip_ansi(batch)
+    assert_includes plain, "[x] done"
+    assert_includes plain, "[ ] todo"
+    refute_includes plain, "☑"
+    refute_includes plain, "☐"
+  end
+
+  def test_task_list_ignored_inside_fenced_code_block
+    doc = "```md\n- [x] not a task\n- [ ] also not\n```\n"
+    out = Rubik::UI::MarkdownStream.render_document(doc, color_theme, enabled: true)
+    plain = Rubik::UI::Capability.strip_ansi(out)
+    assert_includes plain, "- [x] not a task"
+    assert_includes plain, "- [ ] also not"
+    refute_includes plain, "☑"
+    refute_includes plain, "☐"
+  end
+
+  def test_bare_autolink_live_and_batch_parity_with_trailing_punctuation
+    doc = "Bak: https://example.com. Ayrıca (http://foo.test/a_(b)).\n"
+    live = collect_segments(Rubik::UI::MarkdownStream.new(color_theme, enabled: true), doc.scan(/.{1,6}/m)).join
+    batch = Rubik::UI::MarkdownStream.render_document(doc, color_theme, enabled: true)
+    assert_equal live, batch
+    assert_includes batch, "\e[33;4mhttps://example.com\e[0m."
+    assert_includes batch, "(\e[33;4mhttp://foo.test/a_(b)\e[0m)."
+  end
+
+  def test_bare_autolink_does_not_wrap_code_or_existing_links
+    doc = "```sh\ncurl https://fenced.test\n```\n\n" \
+          "`https://inline.test` [etiket](https://link.test) <https://auto.test>\n\n    " \
+          "https://indented.test\n"
+    out = Rubik::UI::MarkdownStream.render_document(doc, color_theme, enabled: true)
+    plain = Rubik::UI::Capability.strip_ansi(out)
+    assert_includes plain, "https://fenced.test"
+    assert_includes plain, "https://inline.test"
+    assert_includes plain, "etiket » https://link.test"
+    assert_includes plain, "https://auto.test"
+    assert_includes plain, "https://indented.test"
+    refute_includes plain, "<https://"
+    refute_includes plain, ">>"
+  end
+
+  def test_gfm_preprocessor_disabled_mode_is_byte_identical
+    doc = "~~sil~~\n- [x] bitti\n- [ ] bekliyor\nhttps://example.com.\n"
+    live = collect_segments(Rubik::UI::MarkdownStream.new(plain_theme, enabled: true), [doc]).join
+    batch = Rubik::UI::MarkdownStream.render_document(doc, plain_theme, enabled: true)
+    assert_equal doc, live
+    assert_equal doc, batch
+  end
+
+  def test_gfm_preprocessor_preserves_osc_csi_stripping
+    doc = "\e]0;EVIL\a~~ok~~ \e[2Jhttps://example.com\n"
+    out = Rubik::UI::MarkdownStream.render_document(doc, color_theme, enabled: true)
+    refute_includes out, "\e]0;"
+    refute_includes out, "\e[2J"
+    assert_includes out, "\e[9mok\e[29m"
+    assert_includes out, "\e[33;4mhttps://example.com\e[0m"
+  end
 end
