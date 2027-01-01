@@ -54,10 +54,11 @@ def resolve_path(path, source_dir)
   stack.join("/")
 end
 
-def rewrite_links(body, rel_path, all_paths, repo_url)
+def rewrite_links(body, rel_path, all_paths, repo_url, base_path)
   lang = lang_for(rel_path)
   source_dir = File.dirname(rel_path)
   own_key = doc_key(rel_path)
+  base = base_path.to_s.sub(%r{/\z}, "")
 
   body.split(/(^```[^\n]*\n.*?^```[^\n]*$)/m).map.with_index do |segment, index|
     next segment if index.odd? || segment.start_with?("```")
@@ -77,7 +78,7 @@ def rewrite_links(body, rel_path, all_paths, repo_url)
       if resolved.start_with?("docs/") && resolved.end_with?(".md")
         key = doc_key(resolved.delete_prefix("docs/"))
         use_tr = lang == "tr" && all_paths.include?("#{key}.tr.md") && key != own_key
-        "[#{label}](#{use_tr ? '/tr' : ''}/docs/#{key}/#{anchor})"
+        "[#{label}](#{base}#{use_tr ? '/tr' : ''}/docs/#{key}/#{anchor})"
       else
         "[#{label}](#{repo_url}/blob/main/#{resolved}#{anchor})"
       end
@@ -100,6 +101,7 @@ abort "Cannot [sync docs] because VERSION could not be parsed from #{version_fil
 config = File.read(nanoc_yaml)
 repo_url = config[/^repo_url:\s*"([^"]+)"$/, 1]
 abort "Cannot [sync docs] because repo_url is missing from nanoc.yaml." unless repo_url
+base_path = config[/^base_path:\s*"([^"]+)"$/, 1] || ""
 abort "Cannot [sync docs] because project_version is missing from nanoc.yaml." unless config.match?(/^project_version:\s*".*"$/)
 
 all_paths = Dir.glob(File.join(docs_dir, "**", "*.md")).map { |p| p.delete_prefix("#{docs_dir}/") }.sort
@@ -132,7 +134,7 @@ all_paths.each do |rel_path|
   output_dir = lang == "tr" ? "content/tr/docs" : "content/docs"
   output_path = File.join(site_dir, output_dir, "#{key}.md")
   FileUtils.mkdir_p(File.dirname(output_path))
-  File.write(output_path, "#{YAML.dump(frontmatter)}---\n\n#{rewrite_links(body, rel_path, all_paths, repo_url)}")
+  File.write(output_path, "#{YAML.dump(frontmatter)}---\n\n#{rewrite_links(body, rel_path, all_paths, repo_url, base_path)}")
 end
 
 updated = config.sub(/^project_version:\s*".*"$/, "project_version: #{version.inspect}")
