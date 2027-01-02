@@ -20,13 +20,19 @@ module Rubik
     #            the monitor, prune the retention ring, sync the Init unit,
     #            and dispose the manager-created per-task scope when no Init
     #            unit owns it
-    #   leaves : spawn/kill/retention policy owned by TaskManager, and the
-    #            reap-driven scope disposal owned by Kernel::Init#reap_dead_units!
+    #   leaves : spawn/kill/retention policy owned by TaskManager (the
+    #            resilient kill_all loop lives here beside the shutdown
+    #            signal), and the reap-driven scope disposal owned by
+    #            Kernel::Init#reap_dead_units!
     module TaskWatchers
       # Issue #1385: fallback cap when no config is reachable from the
       # manager (bare construction, tests without a provided CONFIG). The
       # injected @config and the CONFIG coeffect win when present.
       DEFAULT_MAX_RUNNING = 8
+
+      # Issue #1383: completion-signal wait bounds (seconds).
+      DEFAULT_WAIT_TIMEOUT = 60.0
+      MAX_WAIT_TIMEOUT = 600.0
 
       private
 
@@ -89,6 +95,90 @@ module Rubik
         cap.positive? ? cap : DEFAULT_MAX_RUNNING
       end
 
+      # Issue #1383: park on the completion cond until the task turns terminal
+      # (watcher finalize, kill, or dispose broadcast under @monitor), until
+      # shutdown, or until the deadline expires — a timeout returns the
+      # still-running task and never raises. The shutdown predicate guarantees
+      # no caller re-parks up to its 600s deadline after dispose (e.g. when a
+      # sibling's kill_tree raised and left this task :running), while a task
+      # already terminal after shutdown still returns via the normal path.
+      # The Task object is captured under the monitor so retention pruning
+      # cannot hide a task that completed while its waiter was parked.
+      # Callers must not hold @monitor; wait synchronizes internally.
+      def await_task_completion(task_id, timeout)
+        seconds = validate_wait_timeout(timeout)
+        deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + seconds
+        @monitor.synchronize do
+          task = @tasks[task_id.to_s]
+          unless task
+            raise Rubik::Error,
+                  "Cannot wait for task '#{task_id}' because it is not registered. To fix, check the id or call list to see tracked tasks."
+          end
+
+          cond = completion_cond
+          while task.running? && !@shutdown
+            remaining = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
+            break if remaining <= 0
+
+            cond.wait(remaining)
+          end
+          task
+        end
+      end
+
+      # Issue #1383: called from dispose's ensure so every parked or
+      # subsequent waiter exits without waiting for its timeout. Operational
+      # kill_all never sets @shutdown.
+      def signal_shutdown
+        @monitor.synchronize do
+          @shutdown = true
+          completion_cond.broadcast
+        end
+      end
+
+      # Issue #1383: attempt every sibling kill even when one raises (so a
+      # single kill_tree failure cannot strand the rest), log each failure,
+      # and re-raise the first error to preserve dispose's raise contract.
+      # Lives beside signal_shutdown so teardown failure isolation and wakeup
+      # stay coupled.
+      def terminate_all_tasks
+        first_error = nil
+        @monitor.synchronize do
+          @tasks.dup.each_key do |id|
+            kill(id)
+          rescue StandardError => e
+            Rubik::Log.warn(:runtime, "task #{id} kill failed: #{e.class}: #{e.message}")
+            first_error ||= e
+          end
+        end
+        raise first_error if first_error
+
+        self
+      end
+
+      # Lazily created under @monitor on first use; all broadcast sites run
+      # under @monitor so waiters cannot miss a transition (lost-wakeup free).
+      def completion_cond
+        @completion_cond ||= @monitor.new_cond
+      end
+
+      def validate_wait_timeout(timeout)
+        seconds = coerce_wait_timeout(timeout)
+        unless seconds
+          raise ArgumentError,
+                "Cannot wait for task because timeout #{timeout.inspect} is invalid. To fix, pass a finite number of seconds >= 0 (default 60, max 600)."
+        end
+
+        [seconds, MAX_WAIT_TIMEOUT].min
+      end
+
+      def coerce_wait_timeout(timeout)
+        value = timeout.nil? ? DEFAULT_WAIT_TIMEOUT : Float(timeout)
+        value.finite? && value >= 0 ? value : nil
+      rescue ArgumentError, TypeError
+        nil
+      end
+
       # Wire a registered task's collectors, completion watcher, context
       # dispose inverse, and Init unit (issue #1387 extraction from
       # TaskManager#start). A wiring failure rolls back the task and its
@@ -133,6 +223,7 @@ module Rubik
               task.exit_code = status.exitstatus
               task.status = status.success? ? :completed : :failed
               task.ended_at = Time.now
+              completion_cond.broadcast
             end
             TaskRetention.prune!(@tasks)
           end

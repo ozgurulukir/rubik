@@ -102,6 +102,7 @@ module Rubik
         @tasks = {}
         @task_counter = 0
         @monitor = Monitor.new
+        @shutdown = false # issue #1383: set under @monitor in dispose's ensure
         # Fail-closed fallback (house pattern): a bare construction must never
         # leave the popen3 sink unguarded — a fresh Guard still blocks
         # dangerous/unclassifiable commands, it only lacks the operator
@@ -188,6 +189,14 @@ module Rubik
         task&.to_h
       end
 
+      # Issue #1383: wait for a task to reach a terminal state without polling.
+      # Returns the task on terminal state, or the still-running task on timeout
+      # or after shutdown. Callers must not hold @monitor themselves: wait
+      # synchronizes internally and parks on its condition variable.
+      def wait(task_id, timeout: DEFAULT_WAIT_TIMEOUT)
+        await_task_completion(task_id, timeout)
+      end
+
       def logs(task_id, tail: 50)
         task = get(task_id)
         task&.ring_buffer&.tail(tail)
@@ -223,6 +232,7 @@ module Rubik
           if task.status == :running
             task.status = :killed
             task.ended_at = Time.now
+            completion_cond.broadcast
             begin
               task.stdin_io&.close unless task.stdin_io&.closed?
             rescue IOError
@@ -238,15 +248,13 @@ module Rubik
       # kill_all is operational: the manager stays registered for children it
       # may still start. Only dispose releases it from the exit sweep (#1010).
       def kill_all
-        @monitor.synchronize do
-          @tasks.dup.each_key { |id| kill(id) }
-        end
-        self
+        terminate_all_tasks
       end
 
       def dispose
         kill_all
       ensure
+        signal_shutdown
         unbind_context
         self.class.unregister_instance(self)
       end

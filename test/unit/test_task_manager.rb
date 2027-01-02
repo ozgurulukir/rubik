@@ -729,4 +729,236 @@ class TestTaskManager < Minitest::Test
     assert_equal 8, capped_manager(0).send(:max_running_cap, @context)
     assert_equal 8, capped_manager(-3).send(:max_running_cap, @context)
   end
+
+  # =========================================================================
+  # Completion wait (issue #1383)
+  # =========================================================================
+
+  def test_wait_returns_terminal_task_with_exit_code
+    task = @task_manager.start('ruby -e "sleep 0.1; exit 3"')
+
+    result = @task_manager.wait(task.id, timeout: 10)
+
+    assert_same task, result
+    assert_equal :failed, result.status
+    assert_equal 3, result.exit_code
+  end
+
+  def test_wait_returns_immediately_for_already_terminal_task
+    task = @task_manager.start('ruby -e "exit 0"')
+    assert wait_until(5.0, step: 0.01) { !task.running? }
+
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    result = @task_manager.wait(task.id, timeout: 60)
+    elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+
+    assert_same task, result
+    assert_equal :completed, result.status
+    assert_operator elapsed, :<, 1.0, "an already-terminal task must not burn the timeout"
+  end
+
+  def test_wait_timeout_returns_still_running_task
+    task = @task_manager.start('ruby -e "sleep 30"')
+
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    result = @task_manager.wait(task.id, timeout: 0.5)
+    elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+
+    assert_same task, result
+    assert result.running?, "a timeout must return the still-running task, never raise"
+    assert_operator elapsed, :>=, 0.45
+    assert_operator elapsed, :<, 5.0
+  end
+
+  def test_wait_timeout_zero_returns_running_task_immediately
+    task = @task_manager.start('ruby -e "sleep 30"')
+
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    result = @task_manager.wait(task.id, timeout: 0)
+    elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+
+    assert_same task, result
+    assert result.running?
+    assert_operator elapsed, :<, 1.0, "timeout: 0 must not wait for the deadline"
+  end
+
+  def test_wait_wakes_on_kill
+    task = @task_manager.start('ruby -e "sleep 30"')
+    outcome = Queue.new
+    waiter = Thread.new { capture_wait_outcome(outcome) { @task_manager.wait(task.id, timeout: 60) } }
+    assert_waiter_parked(waiter)
+
+    @task_manager.kill(task.id)
+
+    assert_equal :killed, joined_wait_outcome(waiter, outcome).status
+  ensure
+    waiter&.kill if waiter&.alive?
+    waiter&.join(5)
+  end
+
+  def test_wait_wakes_on_dispose
+    ctx = Rubik::Runtime::Context.new
+    manager = Rubik::Runtime::TaskManager.new(guard: @guard, context: ctx)
+    task = manager.start('ruby -e "sleep 30"')
+    outcome = Queue.new
+    waiter = Thread.new { capture_wait_outcome(outcome) { manager.wait(task.id, timeout: 60) } }
+    assert_waiter_parked(waiter)
+
+    manager.dispose
+
+    assert_equal :killed, joined_wait_outcome(waiter, outcome).status
+  ensure
+    waiter&.kill if waiter&.alive?
+    waiter&.join(5)
+    ctx&.dispose unless ctx&.disposed?
+  end
+
+  def test_dispose_wakes_waiters_when_a_sibling_kill_fails
+    first = @task_manager.start('ruby -e "sleep 30"')
+    second = @task_manager.start('ruby -e "sleep 30"')
+    real_kill_tree = Rubik::Platform.method(:kill_tree)
+    failing_kill_tree = lambda do |pid, **kwargs|
+      raise Errno::EPERM, "kill_tree denied" if pid == first.pid
+
+      real_kill_tree.call(pid, **kwargs)
+    end
+    outcome = Queue.new
+    waiter = Thread.new { capture_wait_outcome(outcome) { @task_manager.wait(second.id, timeout: 60) } }
+    assert_waiter_parked(waiter)
+
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    Rubik::Platform.stub(:kill_tree, failing_kill_tree) do
+      error = assert_raises(Errno::EPERM) { @task_manager.dispose }
+      assert_includes error.message, "kill_tree denied"
+    end
+    result = joined_wait_outcome(waiter, outcome)
+    elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+
+    assert_same second, result
+    assert_equal :killed, second.status, "a sibling kill failure must not leave later children unkilled"
+    assert_operator elapsed, :<, 2.0, "dispose must wake parked waiters immediately, not at their 60s timeout"
+  ensure
+    # kill() marks the task :killed before calling kill_tree, so a retry via
+    # kill_all cannot reach the child whose kill_tree raised — clean it up here.
+    real_kill_tree&.call(first&.pid)
+    await_task_threads_exit(first, second)
+    waiter&.kill if waiter&.alive?
+    waiter&.join(5)
+  end
+
+  def test_wait_after_shutdown_returns_promptly_for_still_running_task
+    task = @task_manager.start('ruby -e "sleep 30"')
+    @task_manager.dispose
+    task.status = :running # simulate a task left running past teardown
+
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    result = @task_manager.wait(task.id, timeout: 60)
+    elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+
+    assert_same task, result
+    assert_operator elapsed, :<, 1.0, "wait after shutdown must not re-park up to the timeout"
+  ensure
+    await_task_threads_exit(task)
+  end
+
+  def test_shutdown_broadcast_wakes_parked_waiter_on_still_running_task
+    task = @task_manager.start('ruby -e "sleep 30"')
+    outcome = Queue.new
+    waiter = Thread.new { capture_wait_outcome(outcome) { @task_manager.wait(task.id, timeout: 60) } }
+    assert_waiter_parked(waiter)
+
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    @task_manager.send(:signal_shutdown)
+    result = joined_wait_outcome(waiter, outcome)
+    elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+
+    assert_same task, result
+    assert task.running?, "shutdown alone must release the waiter even when the task stays :running"
+    assert_operator elapsed, :<, 2.0, "a parked waiter must not re-park past teardown"
+  ensure
+    @task_manager&.kill_all
+    await_task_threads_exit(task)
+    waiter&.kill if waiter&.alive?
+    waiter&.join(5)
+  end
+
+  def test_wait_rejects_unknown_task_id_with_guidance
+    error = assert_raises(Rubik::Error) { @task_manager.wait("task-999", timeout: 1) }
+    assert_includes error.message, "task-999"
+    assert_includes error.message, "To fix"
+  end
+
+  def test_wait_validates_timeout_early
+    ["abc", -1, Float::NAN, Float::INFINITY, true].each do |invalid|
+      error = assert_raises(ArgumentError) { @task_manager.wait("task-1", timeout: invalid) }
+      assert_includes error.message, "To fix", "timeout #{invalid.inspect} needs an actionable error"
+    end
+  end
+
+  def test_wait_clamps_timeout_to_default_and_max
+    assert_equal 60.0, @task_manager.send(:validate_wait_timeout, nil)
+    assert_equal 600.0, @task_manager.send(:validate_wait_timeout, 10_000)
+
+    task = @task_manager.start('ruby -e "exit 0"')
+    assert_equal :completed, @task_manager.wait(task.id, timeout: 10_000).status
+  end
+
+  def test_multiple_waiters_wake_on_completion
+    task = @task_manager.start('ruby -e "sleep 0.2; exit 7"')
+    outcomes = Queue.new
+    waiters = 3.times.map do
+      Thread.new { capture_wait_outcome(outcomes) { @task_manager.wait(task.id, timeout: 10) } }
+    end
+
+    waiters.each { |w| assert w.join(5), "every waiter must wake on completion" }
+    3.times do
+      result = pop_wait_outcome(outcomes)
+      assert_equal :failed, result.status
+      assert_equal 7, result.exit_code
+    end
+  ensure
+    waiters&.each do |w|
+      w.kill if w.alive?
+      w.join(5)
+    end
+  end
+
+  private
+
+  # Poll until the waiter thread is blocked on the completion cond (mirrors
+  # Thread#status synchronization in test_ast_extractor.rb) instead of a fixed
+  # sleep that can fire before the thread ever enters cond.wait.
+  def assert_waiter_parked(waiter)
+    assert wait_until(2.0, step: 0.01) { waiter.status == "sleep" || !waiter.alive? },
+           "waiter must park on the completion cond"
+    assert_equal "sleep", waiter.status, "waiter must still be parked before the signal"
+  end
+
+  # StandardError covers wait-raises regressions; non-StandardError thread
+  # deaths (e.g. Interrupt) still surface through Thread#join.
+  def capture_wait_outcome(outcome)
+    outcome << yield
+  rescue StandardError => e
+    outcome << e
+  end
+
+  def joined_wait_outcome(waiter, outcome, timeout: 5)
+    flunk "waiter did not return within #{timeout}s" unless waiter.join(timeout)
+
+    pop_wait_outcome(outcome)
+  end
+
+  def await_task_threads_exit(*tasks)
+    wait_until(5.0, step: 0.01) do
+      tasks.all? { |task| task&.collector_threads&.none?(&:alive?) && !task.wait_thread.alive? }
+    end
+  end
+
+  def pop_wait_outcome(outcome)
+    result = outcome.pop(timeout: 1)
+    flunk "waiter produced no outcome" if result.nil?
+    flunk "waiter raised #{result.class}: #{result.message}" if result.is_a?(Exception)
+
+    result
+  end
 end
