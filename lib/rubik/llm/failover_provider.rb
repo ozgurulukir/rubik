@@ -20,8 +20,10 @@ module Rubik
     # failure after any chunk was delivered never switches — the
     # consumer already saw part of a response, so restarting on another
     # provider would duplicate tool execution. Interrupt/SystemExit are
-    # not StandardErrors and always propagate untouched. Every switch
-    # is logged.
+    # not StandardErrors and always propagate untouched. A consumer chunk
+    # callback failure (StreamCallbackError, #587) is never attributed to
+    # the provider; an unrecorded half-open trial is released on every exit
+    # (#1382). Every switch is logged.
     #
     # Identity (name/model/capabilities and unknown methods) always
     # delegates to the primary: a fallback success must not rescope
@@ -59,12 +61,14 @@ module Rubik
 
         last_error = nil
         attempts.each_with_index do |(key, provider), idx|
-          if @circuit_breaker.open?(key)
+          trial_token = nil
+          if @circuit_breaker.open?(key) { |token| trial_token = token }
             Rubik::Log.warn(:llm, "failover: provider '#{key}' circuit is open, skipping")
             next
           end
 
           delivered = false
+          outcome_recorded = false
           begin
             result = provider.stream_chat(messages, attempt_opts(opts, primary: idx.zero?, provider: provider)) do |chunk|
               delivered = true
@@ -73,17 +77,34 @@ module Rubik
             if result.is_a?(Enumerator) && !delivered
               result.each do |chunk|
                 delivered = true
-                block.call(chunk)
+                begin
+                  block.call(chunk)
+                rescue StandardError => e
+                  # Only the consumer callback is wrapped: provider errors from
+                  # result.each iteration above must keep their class (#587).
+                  raise if e.is_a?(StreamCallbackError)
+
+                  raise StreamCallbackError, "Streaming callback failed: #{e.class}: #{e.message}"
+                end
               end
             end
             @circuit_breaker.record_success(key)
+            outcome_recorded = true
             return result
           rescue StandardError => e
+            # A chunk callback raised (#587): the provider behaved correctly,
+            # so neither fail over nor attribute the fault to its breaker.
+            raise if e.is_a?(StreamCallbackError)
+
             transient = transient_failure?(e)
-            @circuit_breaker.record_failure(key) if transient
+            if transient
+              @circuit_breaker.record_failure(key)
+            else
+              record_permanent_failure(key)
+            end
+            outcome_recorded = true
             last_error = e
             log_request_id(key, e)
-            record_permanent_failure(key) unless transient
             raise if delivered
 
             next_key = attempts[idx + 1]&.first
@@ -94,6 +115,8 @@ module Rubik
             raise if !transient && (idx.zero? || next_key.nil?)
 
             log_switch(key, next_key, e, transient: transient)
+          ensure
+            @circuit_breaker.release_trial(key, trial_token) if trial_token && !outcome_recorded
           end
         end
         raise last_error if last_error
@@ -105,27 +128,40 @@ module Rubik
       def complete(messages, opts = {})
         last_error = nil
         attempts.each_with_index do |(key, provider), idx|
-          if @circuit_breaker.open?(key)
+          trial_token = nil
+          if @circuit_breaker.open?(key) { |token| trial_token = token }
             Rubik::Log.warn(:llm, "failover: provider '#{key}' circuit is open, skipping")
             next
           end
 
+          outcome_recorded = false
           begin
             result = provider.complete(messages, attempt_opts(opts, primary: idx.zero?, provider: provider))
             @circuit_breaker.record_success(key)
+            outcome_recorded = true
             return result
           rescue StandardError => e
+            # BaseProvider#complete routes through stream_chat, so a callback
+            # fault can surface here too; never attribute it to the provider.
+            raise if e.is_a?(StreamCallbackError)
+
             transient = transient_failure?(e)
-            @circuit_breaker.record_failure(key) if transient
+            if transient
+              @circuit_breaker.record_failure(key)
+            else
+              record_permanent_failure(key)
+            end
+            outcome_recorded = true
             last_error = e
             log_request_id(key, e)
-            record_permanent_failure(key) unless transient
             next_key = attempts[idx + 1]&.first
             # See #stream_chat: a permanent fallback error tries the next
             # fallback; a permanent primary error propagates.
             raise if !transient && (idx.zero? || next_key.nil?)
 
             log_switch(key, next_key, e, transient: transient)
+          ensure
+            @circuit_breaker.release_trial(key, trial_token) if trial_token && !outcome_recorded
           end
         end
         raise last_error if last_error

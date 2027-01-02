@@ -20,6 +20,11 @@ module Rubik
     # re-opens it immediately for a full cooldown instead of needing a
     # fresh threshold of failures. A non-transient error is a definitive trial
     # outcome and reopens immediately; an unrecorded trial wedges until timeout (#1008).
+    #
+    # A caller that claims a trial receives its unique claim token via the
+    # optional block and can hand it back to #release_trial on an exit that
+    # records no outcome (interrupt, consumer fault) without releasing a
+    # different attempt's trial (#1382).
     class CircuitBreaker
       DEFAULT_THRESHOLD = 3
       DEFAULT_COOLDOWN_SECONDS = 300
@@ -32,23 +37,69 @@ module Rubik
         @clock = clock
         @monitor = Monitor.new
         @stats = {}
+        @trial_sequence = 0
       end
 
       # Gate check with a side effect in :open: the first caller past
       # the cooldown claims the single half-open trial and is allowed
       # through (false); everyone else sees true until that trial
-      # records success (closed) or failure (re-opened).
+      # records success (closed) or failure (re-opened). When this call
+      # claims a trial, the optional block receives its claim token.
+      # The block runs outside the monitor (the claim/mutation inside
+      # the monitor must stay cheap); if it raises, the claim is released
+      # before the error propagates so the trial cannot wedge.
       def open?(key)
         k = ProviderKey.normalize(key)
-        @monitor.synchronize do
+        claim_token = nil
+        allowed = @monitor.synchronize do
           stat = @stats[k]
           next false unless stat
 
           case stat[:state]
-          when :half_open then half_open_open?(stat)
-          when :open then cooldown_elapsed?(stat) ? claim_trial(stat) : true
-          else false
+          when :half_open
+            if stat[:trial_in_flight] && !trial_wedged?(stat)
+              true
+            else
+              claim_token = claim_trial(stat)
+              false
+            end
+          when :open
+            if cooldown_elapsed?(stat)
+              claim_token = claim_trial(stat)
+              false
+            else
+              true
+            end
+          else
+            false
           end
+        end
+
+        if claim_token && block_given?
+          begin
+            yield claim_token
+          rescue Exception # rubocop:disable Lint/RescueException -- paired inverse: release claim on Interrupt too, then re-raise
+            release_trial(key, claim_token)
+            raise
+          end
+        end
+        allowed
+      end
+
+      # Release an unrecorded half-open trial without reopening the circuit
+      # or changing the failure count, so the next open? claims a fresh trial.
+      # Only the matching claim token is released; a nil token is a no-op so
+      # a token-less caller cannot clear another attempt's trial. No-op in
+      # other states.
+      def release_trial(key, token = nil)
+        k = ProviderKey.normalize(key)
+        @monitor.synchronize do
+          stat = @stats[k]
+          next unless stat && stat[:state] == :half_open && !token.nil? && stat[:trial_token] == token
+
+          stat[:trial_in_flight] = false
+          stat[:trial_started_at] = nil
+          stat[:trial_token] = nil
         end
       end
 
@@ -87,7 +138,7 @@ module Rubik
         record_success(key)
       end
 
-      # Live stats ({count:, open:, state:, trial_in_flight:}) for
+      # Live stats ({count:, open:, state:, trial_in_flight:, trial_token:}) for
       # status reporting/tests.
       def stats
         @monitor.synchronize { @stats.transform_values(&:dup) }
@@ -96,23 +147,19 @@ module Rubik
       private
 
       def new_stat
-        { count: 0, last_failure_at: nil, open: false, state: :closed, trial_in_flight: false, trial_started_at: nil }
+        { count: 0, last_failure_at: nil, open: false, state: :closed, trial_in_flight: false, trial_started_at: nil,
+          trial_token: nil }
       end
 
-      def half_open_open?(stat)
-        return true if stat[:trial_in_flight] && !trial_wedged?(stat)
-
-        claim_trial(stat)
-      end
-
-      # Transition/claim the sole trial slot; returns false (allowed).
+      # Transition/claim the sole trial slot; returns the claim token.
       def claim_trial(stat)
         stat[:state] = :half_open
         stat[:open] = false
         stat[:trial_in_flight] = true
         stat[:trial_started_at] = monotonic_now
+        stat[:trial_token] = @trial_sequence += 1
         stat[:count] = 0
-        false
+        stat[:trial_token]
       end
 
       def reopen(stat)
@@ -120,6 +167,7 @@ module Rubik
         stat[:open] = true
         stat[:trial_in_flight] = false
         stat[:trial_started_at] = nil
+        stat[:trial_token] = nil
         stat[:count] = @threshold
         stat[:last_failure_at] = monotonic_now
       end

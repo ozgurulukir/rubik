@@ -179,6 +179,38 @@ class TestLLMStreamingTransportEdges < Minitest::Test
     assert_includes error.message, "[REDACTED]@api.example.com"
   end
 
+  # ── Issue #1382/#587: consumer faults on the post-body flush path ──────
+
+  # The trailing event has no SSE terminator, so it is emitted only by
+  # parser.flush after read_body closes. Without a narrow rescue there,
+  # the outer rescue wraps the consumer's RuntimeError in a plain
+  # non-transient ClientError and FailoverProvider blames the provider.
+  def test_flush_consumer_failure_becomes_stream_callback_error
+    body = %(data: {"choices":[{"delta":{"content":"Hi"}}]})
+    http = ScriptedHttp.new([FakeStreamResponse.new("200", body)])
+
+    error = assert_raises(Rubik::LLM::StreamCallbackError) do
+      Rubik::LLM::HTTPClient.post_stream_json(
+        "http://127.0.0.1:1/v1/chat", http_factory: ->(_uri) { http }
+      ) { |_event| raise "consumer blew up" }
+    end
+
+    assert_includes error.message, "consumer blew up"
+    assert_equal 1, http.requests.size
+  end
+
+  def test_flush_interrupt_propagates_untouched
+    body = %(data: {"choices":[{"delta":{"content":"Hi"}}]})
+    http = ScriptedHttp.new([FakeStreamResponse.new("200", body)])
+
+    assert_raises(Interrupt) do
+      Rubik::LLM::HTTPClient.post_stream_json(
+        "http://127.0.0.1:1/v1/chat", http_factory: ->(_uri) { http }
+      ) { |_event| raise Interrupt }
+    end
+    assert_equal 1, http.requests.size
+  end
+
   def test_malformed_url_error_redacts_userinfo_in_parse_exception_message
     error = assert_raises(Rubik::LLM::ClientError) do
       Rubik::LLM::HTTPClient.parse_and_validate_uri("ht!tp://user:DUMMYPASS@api.example.com/v1/chat")

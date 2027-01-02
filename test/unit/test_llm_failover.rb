@@ -33,6 +33,31 @@ class TestLLMFailover < Minitest::Test
       when :transient_stdlib then raise Errno::ECONNRESET, "connection reset by peer"
       when :nontransient_stdlib then raise ArgumentError, "bad argument"
       when :interrupt then raise Interrupt
+      when :interrupt_once
+        raise Interrupt if @calls == 1
+
+        block.call(Rubik::LLM::Chunk.new(text_delta: "ok", done: true))
+        nil
+      # Issue #1382/#587: mirror streaming.rb's wrap of a consumer callback
+      # failure in StreamCallbackError (never a provider fault).
+      when :callback_error
+        begin
+          block.call(Rubik::LLM::Chunk.new(text_delta: "partial"))
+        rescue StandardError => e
+          raise Rubik::LLM::StreamCallbackError, "Streaming callback failed: #{e.class}: #{e.message}"
+        end
+      # Issue #1382: a plain Enumerator drains through FailoverProvider's own
+      # delivery loop (not the provider's callback path).
+      when :enumerator
+        Enumerator.new do |y|
+          y << Rubik::LLM::Chunk.new(text_delta: "partial")
+          y << Rubik::LLM::Chunk.new(text_delta: "end", done: true)
+        end
+      when :enumerator_provider_error
+        Enumerator.new do |y|
+          y << Rubik::LLM::Chunk.new(text_delta: "partial")
+          raise Rubik::LLM::ClientError.new("provider cut", transient: true)
+        end
       when :mid_stream
         block.call(Rubik::LLM::Chunk.new(text_delta: "partial"))
         raise Rubik::LLM::ClientError.new("cut", transient: true)
@@ -60,9 +85,17 @@ class TestLLMFailover < Minitest::Test
       @calls += 1
       @received_opts << opts
       raise Rubik::LLM::ClientError.new("boom", transient: true) if @behavior == :transient
+      raise Rubik::LLM::ClientError.new("bad request", transient: false) if @behavior == :permanent
       raise Errno::ECONNRESET, "connection reset by peer" if @behavior == :transient_stdlib
       raise ArgumentError, "bad argument" if @behavior == :nontransient_stdlib
       raise Interrupt if @behavior == :interrupt
+
+      if @behavior == :interrupt_once
+        raise Interrupt if @calls == 1
+
+        return Rubik::LLM::Response.new(text: "ok")
+      end
+      raise Rubik::LLM::StreamCallbackError, "Streaming callback failed: RuntimeError: consumer blew up" if @behavior == :callback_error
 
       raise_wrapped(Net::ReadTimeout.new("x")) if @behavior == :stream_read_timeout
       raise_wrapped(OpenSSL::SSL::SSLError.new("certificate verify failed")) if @behavior == :stream_ssl_error
@@ -81,8 +114,8 @@ class TestLLMFailover < Minitest::Test
     end
   end
 
-  def build(primary_behavior, fallback_behavior = :ok, threshold: 3)
-    breaker = Rubik::LLM::CircuitBreaker.new(threshold: threshold)
+  def build(primary_behavior, fallback_behavior = :ok, threshold: 3, cooldown_seconds: 300, clock: nil)
+    breaker = Rubik::LLM::CircuitBreaker.new(threshold: threshold, cooldown_seconds: cooldown_seconds, clock: clock)
     primary = FakeProvider.new(primary_behavior)
     fallback = FakeProvider.new(fallback_behavior)
     decorator = Rubik::LLM::FailoverProvider.new(
@@ -552,5 +585,185 @@ class TestLLMFailover < Minitest::Test
 
     assert_raises(ArgumentError) { decorator.complete([{ role: "user", content: "hi" }]) }
     assert_includes breaker.events, [:permanent, "fallback"]
+  end
+
+  # Issue #1382: a consumer chunk callback error (#587) is not a provider
+  # failure -- during a half-open trial it must release the slot without
+  # reopening the circuit for a full cooldown.
+  def test_stream_callback_error_during_half_open_trial_does_not_reopen
+    now = 1_000.0
+    decorator, _primary, fallback, breaker = build(:callback_error, threshold: 1, cooldown_seconds: 10, clock: -> { now })
+    breaker.record_failure("primary")
+    failed_at = now
+    now += 11
+
+    assert_raises(Rubik::LLM::StreamCallbackError) do
+      decorator.stream_chat([{ role: "user", content: "hi" }]) { |_chunk| raise "consumer blew up" }
+    end
+
+    stat = breaker.stats["primary"]
+    assert_equal :half_open, stat[:state], "consumer fault must not reopen the circuit"
+    refute stat[:trial_in_flight], "the claimed trial must be released"
+    assert_equal 0, stat[:count], "the consumer fault is not counted against the provider"
+    assert_equal failed_at, stat[:last_failure_at], "cooldown anchor is unchanged"
+    assert_equal 0, fallback.calls, "consumer fault never fails over"
+
+    refute breaker.open?("primary"), "the next open? claims a fresh trial immediately"
+    assert breaker.stats["primary"][:trial_in_flight]
+  end
+
+  # BaseProvider#complete routes through stream_chat, so a callback fault can
+  # surface here too; the complete path must skip provider attribution as well.
+  def test_complete_callback_error_during_half_open_trial_does_not_reopen
+    now = 1_000.0
+    decorator, _primary, fallback, breaker = build(:callback_error, threshold: 1, cooldown_seconds: 10, clock: -> { now })
+    breaker.record_failure("primary")
+    now += 11
+
+    assert_raises(Rubik::LLM::StreamCallbackError) do
+      decorator.complete([{ role: "user", content: "hi" }])
+    end
+
+    stat = breaker.stats["primary"]
+    assert_equal :half_open, stat[:state]
+    refute stat[:trial_in_flight]
+    assert_equal 0, stat[:count]
+    assert_equal 0, fallback.calls
+    refute breaker.open?("primary"), "a fresh trial is available immediately"
+  end
+
+  # Interrupt is not a StandardError: without an ensure release it wedges the
+  # half-open trial for a full cooldown.
+  def test_interrupt_during_half_open_trial_releases_slot_immediately
+    now = 1_000.0
+    decorator, primary, fallback, breaker = build(:interrupt_once, threshold: 1, cooldown_seconds: 10, clock: -> { now })
+    breaker.record_failure("primary")
+    now += 11
+
+    assert_raises(Interrupt) do
+      decorator.stream_chat([{ role: "user", content: "hi" }]) { |_chunk| nil }
+    end
+
+    stat = breaker.stats["primary"]
+    assert_equal :half_open, stat[:state]
+    refute stat[:trial_in_flight]
+    assert_equal 0, stat[:count]
+    assert_equal 0, fallback.calls
+
+    chunks = []
+    decorator.stream_chat([{ role: "user", content: "hi" }]) { |chunk| chunks << chunk }
+    assert_equal "ok", chunks.map(&:text_delta).compact.join, "the next caller is allowed through with no time advance"
+    assert_equal 2, primary.calls
+    assert_nil breaker.stats["primary"], "trial success closes the circuit"
+  end
+
+  def test_complete_interrupt_during_half_open_trial_releases_slot_immediately
+    now = 1_000.0
+    decorator, primary, _fallback, breaker = build(:interrupt_once, threshold: 1, cooldown_seconds: 10, clock: -> { now })
+    breaker.record_failure("primary")
+    now += 11
+
+    assert_raises(Interrupt) { decorator.complete([{ role: "user", content: "hi" }]) }
+    assert_equal :half_open, breaker.stats["primary"][:state]
+    refute breaker.stats["primary"][:trial_in_flight]
+
+    assert_equal "ok", decorator.complete([{ role: "user", content: "hi" }]).text
+    assert_equal 2, primary.calls
+    assert_nil breaker.stats["primary"]
+  end
+
+  # Issue #1382/#587: a consumer raise while draining a plain Enumerator must
+  # be wrapped as StreamCallbackError, never attributed as a provider failure.
+  def test_drain_consumer_error_during_half_open_trial_does_not_reopen
+    now = 1_000.0
+    decorator, primary, fallback, breaker = build(:enumerator, threshold: 1, cooldown_seconds: 10, clock: -> { now })
+    breaker.record_failure("primary")
+    failed_at = now
+    now += 11
+
+    error = assert_raises(Rubik::LLM::StreamCallbackError) do
+      decorator.stream_chat([{ role: "user", content: "hi" }]) do |chunk|
+        raise "consumer blew up" if chunk.text_delta == "partial"
+      end
+    end
+    assert_includes error.message, "consumer blew up"
+
+    stat = breaker.stats["primary"]
+    assert_equal :half_open, stat[:state]
+    refute stat[:trial_in_flight]
+    assert_equal 0, stat[:count]
+    assert_equal failed_at, stat[:last_failure_at]
+    assert_equal 1, primary.calls
+    assert_equal 0, fallback.calls, "a consumer fault never fails over"
+
+    refute breaker.open?("primary"), "the next caller claims a fresh trial immediately"
+  end
+
+  def test_drain_consumer_error_in_closed_state_leaves_count_unchanged
+    decorator, _primary, fallback, breaker = build(:enumerator, threshold: 3)
+    breaker.record_failure("primary")
+
+    assert_raises(Rubik::LLM::StreamCallbackError) do
+      decorator.stream_chat([{ role: "user", content: "hi" }]) { |_chunk| raise "consumer blew up" }
+    end
+
+    stat = breaker.stats["primary"]
+    assert_equal :closed, stat[:state]
+    assert_equal 1, stat[:count], "the consumer fault is not counted against the provider"
+    assert_equal 0, fallback.calls
+    refute breaker.open?("primary")
+  end
+
+  # Provider errors raised by the Enumerator's own iteration must keep their
+  # class (only block.call in the drain is wrapped).
+  def test_drain_provider_error_keeps_its_class
+    decorator, _primary, fallback, breaker = build(:enumerator_provider_error, threshold: 3)
+    chunks = []
+
+    error = assert_raises(Rubik::LLM::ClientError) do
+      decorator.stream_chat([{ role: "user", content: "hi" }]) { |chunk| chunks << chunk }
+    end
+    assert_equal "provider cut", error.message
+    refute error.is_a?(Rubik::LLM::StreamCallbackError)
+    assert_equal ["partial"], chunks.map(&:text_delta)
+    assert_equal 0, fallback.calls, "no failover after a chunk was delivered"
+    assert_equal 1, breaker.stats["primary"][:count]
+  end
+
+  # #1008 regression pins: genuine provider failures during the trial still
+  # reopen immediately for a fresh cooldown.
+  def test_transient_failure_during_half_open_trial_reopens
+    now = 1_000.0
+    decorator, _primary, fallback, breaker = build(:transient, threshold: 1, cooldown_seconds: 10, clock: -> { now })
+    breaker.record_failure("primary")
+    now += 11
+
+    assert_equal "ok", decorator.complete([{ role: "user", content: "hi" }]).text, "fails over to the fallback"
+    stat = breaker.stats["primary"]
+    assert_equal :open, stat[:state]
+    assert_equal 1, stat[:count]
+    assert_equal now, stat[:last_failure_at], "cooldown restarts from the failed trial"
+    assert breaker.open?("primary")
+
+    now += 10
+    assert breaker.open?("primary"), "the failed trial must not shorten the fresh cooldown"
+    now += 1
+    refute breaker.open?("primary"), "a new trial is granted after the fresh cooldown"
+    assert_equal 1, fallback.calls
+  end
+
+  def test_permanent_failure_during_half_open_trial_reopens
+    now = 1_000.0
+    decorator, _primary, fallback, breaker = build(:permanent, threshold: 1, cooldown_seconds: 10, clock: -> { now })
+    breaker.record_failure("primary")
+    now += 11
+
+    assert_raises(Rubik::LLM::ClientError) { decorator.complete([{ role: "user", content: "hi" }]) }
+    stat = breaker.stats["primary"]
+    assert_equal :open, stat[:state]
+    assert_equal 1, stat[:count]
+    assert_equal now, stat[:last_failure_at]
+    assert breaker.open?("primary")
+    assert_equal 0, fallback.calls, "permanent primary error never fails over"
   end
 end

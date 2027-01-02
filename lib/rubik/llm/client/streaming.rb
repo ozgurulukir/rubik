@@ -189,7 +189,19 @@ module Rubik
             end
 
             # After the connection closes, flush any trailing event.
-            parser.flush.each(&callback)
+            begin
+              parser.flush.each(&callback)
+            rescue Interrupt
+              raise
+            rescue ClientError => e
+              # Typed errors from flush keep their class/transient flag.
+              e.mark_stream_integrity_lost! if e.respond_to?(:mark_stream_integrity_lost!)
+              raise
+            rescue StandardError => e
+              # A consumer failure during flush belongs to the caller, not the
+              # transport: narrow it to StreamCallbackError (#587/#1382).
+              raise Rubik::LLM::StreamCallbackError, "Streaming callback failed: #{e.class}: #{e.message}"
+            end
           rescue ClientError, RetryStreamRequest,
                  *HTTPClient::RETRYABLE_ERRORS, IOError, Net::ReadTimeout
             # Propagate untouched so the pooled layer can drop a suspect session
