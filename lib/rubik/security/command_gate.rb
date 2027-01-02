@@ -336,7 +336,9 @@ module Rubik
       end
 
       def allowlist_prefix_for(ast)
-        argv = ast.respond_to?(:commands) ? ast.commands.to_a.first&.argv : nil
+        return @allowlist.allowlist_match_for_ast(ast) if ast.respond_to?(:commands)
+
+        argv = ast.respond_to?(:argv) ? ast.argv : nil
         return nil if argv.nil? || argv.empty?
 
         @allowlist.allowlist_match_entry(argv)

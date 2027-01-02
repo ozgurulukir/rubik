@@ -305,4 +305,276 @@ class TestCommandAllowlist < Minitest::Test
     refute @guard.command_allowlisted?(mock_ast),
            "Arbitrary extensions should not match bare command"
   end
+
+  # Issue #1386: the entry suggested by the gate must actually open the gate.
+  def test_delegating_wrapper_entry_alone_admits_bundle_exec_nanoc_compile
+    @guard.set_allowed_commands(["bundle exec nanoc compile"])
+    assert @guard.verify_command_safety!("bundle exec nanoc compile")
+  end
+
+  def test_delegating_wrapper_entry_preserves_prefix_semantics_and_blocks_other_inners
+    @guard.set_allowed_commands(["bundle exec nanoc compile"])
+
+    ["bundle exec nanoc evil", "bundle exec nanoc compile && echo done", "nanoc compile", "bundle exec nanoc"].each do |cmd|
+      assert_raises(Rubik::Security::BlockedWriteError, "must block #{cmd.inspect}") do
+        @guard.verify_command_safety!(cmd)
+      end
+    end
+
+    # The allowlist itself never covers a different delegated inner either
+    # (independent of the classifier's allow classification for rm -rf /tmp/x).
+    refute @guard.command_allowlisted?(Rubik::Security::Classifier.classify("bundle exec rm -rf /tmp/x && echo done"))
+
+    # Trailing arguments beyond an approved prefix remain allowed (unchanged
+    # token-prefix contract), but a different token at an approved position
+    # never matches.
+    @guard.set_allowed_commands(["bundle exec nanoc"])
+    assert @guard.verify_command_safety!("bundle exec nanoc compile")
+    assert_raises(Rubik::Security::BlockedWriteError) do
+      @guard.verify_command_safety!("bundle exec nanoc2 compile")
+    end
+  end
+
+  def test_compound_entry_admits_compound_delegating_command
+    @guard.set_allowed_commands(["cd website && bundle exec nanoc compile"])
+    assert @guard.verify_command_safety!("cd website && bundle exec nanoc compile")
+
+    entry = File.readlines(@audit).filter_map { |l| JSON.parse(l) }
+                .find { |e| e["action"] == "allowed_command" && e.dig("details", "reason") == "operator_allowlist" }
+    assert_equal "cd website && bundle exec nanoc compile", entry.dig("details", "allowlist_prefix")
+  end
+
+  def test_compound_entry_does_not_widen_beyond_its_own_segments
+    @guard.set_allowed_commands(["cd website && bundle exec nanoc compile"])
+
+    [
+      "cd /etc && bundle exec nanoc compile",
+      "cd website && bundle exec nanoc evil",
+      "cd website && bundle exec nanoc compile && echo done",
+      "bundle exec nanoc compile",
+      "cd website ; bundle exec nanoc compile"
+    ].each do |cmd|
+      assert_raises(Rubik::Security::BlockedWriteError, "must block #{cmd.inspect}") do
+        @guard.verify_command_safety!(cmd)
+      end
+    end
+  end
+
+  def test_wrapper_flag_variant_admits_only_its_own_inner
+    @guard.set_allowed_commands(["bundle exec --gemfile=website/Gemfile nanoc compile"])
+    assert @guard.verify_command_safety!("bundle exec --gemfile=website/Gemfile nanoc compile")
+    assert_raises(Rubik::Security::BlockedWriteError) do
+      @guard.verify_command_safety!("bundle exec --gemfile=website/Gemfile nanoc evil")
+    end
+  end
+
+  def test_tail_inner_rule_does_not_rescue_expression_or_env_payloads
+    @guard.set_allowed_commands(["bash -c", "git push"])
+
+    assert_raises(Rubik::Security::BlockedWriteError) do
+      @guard.verify_command_safety!('bash -c "nanoc compile"')
+    end
+    assert_raises(Rubik::Security::BlockedWriteError) do
+      @guard.verify_command_safety!('GIT_SSH_COMMAND="node -e evil" git push')
+    end
+  end
+
+  # Single-token expression/env payloads are never argv tails of their outer
+  # command; tail coverage must not rescue them under bare delegating entries.
+  def test_expression_and_env_assignment_payloads_require_their_own_entry
+    [["bash -c", "bash -c shutdown"], ["bash -c", "bash -c reboot"],
+     ["eval", "eval halt"], ["env", "env GIT_SSH_COMMAND=shutdown shutdown"]].each do |entries, cmd|
+      @guard.set_allowed_commands(entries)
+      assert_raises(Rubik::Security::BlockedWriteError, "must block #{cmd.inspect} under #{entries.inspect}") do
+        @guard.verify_command_safety!(cmd)
+      end
+      refute @guard.command_allowlisted?(Rubik::Security::Classifier.classify(cmd)),
+             "allowlist alone must block #{cmd.inspect} under #{entries.inspect}"
+    end
+  end
+
+  # A bare delegating entry stops before the delegated inner's first token,
+  # so it can never cover the inner command's argv.
+  def test_bare_delegating_entries_do_not_cover_delegated_payloads
+    [["sudo", "sudo rm -rf /tmp/x"], ["timeout", "timeout 5 shutdown"],
+     ["bundle exec", "bundle exec nanoc compile"]].each do |entries, cmd|
+      @guard.set_allowed_commands(entries)
+      assert_raises(Rubik::Security::BlockedWriteError, "must block #{cmd.inspect} under #{entries.inspect}") do
+        @guard.verify_command_safety!(cmd)
+      end
+      refute @guard.command_allowlisted?(Rubik::Security::Classifier.classify(cmd)),
+             "allowlist alone must block #{cmd.inspect} under #{entries.inspect}"
+    end
+
+    @guard.set_allowed_commands(["timeout"])
+    refute @guard.command_allowlisted?(Rubik::Security::Classifier.classify("timeout 5 rm -rf /tmp/x"))
+  end
+
+  # Coverage requires the matched entry to reach the inner's first token, and
+  # the same covering entry propagates through nested argv delegations.
+  def test_entry_reaching_inner_first_token_covers_nested_delegations
+    @guard.set_allowed_commands(["bundle exec nanoc compile"])
+    assert @guard.verify_command_safety!("bundle exec nanoc compile")
+    assert @guard.verify_command_safety!("bundle exec bundle exec nanoc compile")
+    assert_raises(Rubik::Security::BlockedWriteError) do
+      @guard.verify_command_safety!("bundle exec bundle exec nanoc evil")
+    end
+
+    @guard.set_allowed_commands(["bundle exec nanoc"])
+    assert @guard.verify_command_safety!("bundle exec nanoc compile --flag")
+  end
+
+  # Wrapper-agnostic tail seeding: an entry must prefix-match the OUTER argv
+  # from offset 0; coverage reaches an inner only through a propagated
+  # (entry, entry_pos) state, never by scanning for the entry at an inner tail.
+  def test_wrapper_prefix_cannot_be_bypassed_by_inner_tail_match
+    [
+      [["shutdown"], "sudo shutdown"],
+      [["shutdown"], "timeout 5 shutdown"],
+      [["rm"], "sudo rm -rf /tmp/x"],
+      [["bundle exec nanoc compile"], "sudo bundle exec nanoc compile"],
+      [["bundle exec nanoc compile"], "timeout 5 bundle exec nanoc compile"],
+      [["nanoc compile"], "bundle exec nanoc compile"]
+    ].each do |entries, cmd|
+      @guard.set_allowed_commands(entries)
+      refute @guard.command_allowlisted?(Rubik::Security::Classifier.classify(cmd)),
+             "allowlist alone must block #{cmd.inspect} under #{entries.inspect}"
+      assert_raises(Rubik::Security::BlockedWriteError, "must block #{cmd.inspect} under #{entries.inspect}") do
+        @guard.verify_command_safety!(cmd)
+      end
+    end
+  end
+
+  # Pinned after_separator delegation coverage: an entry reaching into the
+  # inner argv covers it (including trailing args); an entry stopping at the
+  # separator leaves no suffix for the inner and fails closed.
+  def test_after_separator_delegation_coverage_pin
+    @guard.set_allowed_commands(["snip run -- echo"])
+    assert @guard.command_allowlisted?(Rubik::Security::Classifier.classify("snip run -- echo hi"))
+    @guard.set_allowed_commands(["snip run -- echo hi"])
+    assert @guard.command_allowlisted?(Rubik::Security::Classifier.classify("snip run -- echo hi"))
+
+    @guard.set_allowed_commands(["snip run --"])
+    # Fail-closed: entry ends at "--", so no remaining entry suffix covers
+    # the delegated inner argv ["echo", "hi"].
+    refute @guard.command_allowlisted?(Rubik::Security::Classifier.classify("snip run -- echo hi"))
+  end
+
+  # Pinned terminated_argv delegation coverage: find's option matcher strips
+  # `{}` from delegation_tokens, so the inner argv ["rm"] is not a contiguous
+  # suffix of the outer argv and cannot inherit coverage — fail-closed even
+  # when the entry names the whole find expression.
+  def test_terminated_argv_delegation_coverage_pin
+    ["find . -exec rm {} +", "find . -exec rm {} ;"].each do |cmd|
+      @guard.set_allowed_commands(["find . -exec rm"])
+      refute @guard.command_allowlisted?(Rubik::Security::Classifier.classify(cmd))
+      @guard.set_allowed_commands([cmd])
+      refute @guard.command_allowlisted?(Rubik::Security::Classifier.classify(cmd))
+    end
+  end
+
+  # Pinned env delegation coverage: with `env -i FOO=bar shutdown` and
+  # `env FOO=bar shutdown`, the delegated inner argv ["shutdown"] starts after
+  # tokens the entry `env shutdown` never matched, so coverage is not
+  # propagated and the inner has no entry of its own — fail-closed.
+  def test_env_delegation_coverage_pin
+    @guard.set_allowed_commands(["env shutdown"])
+    assert @guard.command_allowlisted?(Rubik::Security::Classifier.classify("env shutdown"))
+    ["env -i FOO=bar shutdown", "env FOO=bar shutdown"].each do |cmd|
+      refute @guard.command_allowlisted?(Rubik::Security::Classifier.classify(cmd))
+    end
+
+    # A separate entry for the inner argv covers it on its own terms.
+    @guard.set_allowed_commands(["env", "shutdown"])
+    assert @guard.command_allowlisted?(Rubik::Security::Classifier.classify("env FOO=bar shutdown"))
+  end
+
+  # Compound entries are fail-closed: only distinguishable toplevel &&, ||, ;
+  # separators with identical redirects and assignments are representable.
+  def test_compound_entry_is_fail_closed_on_ambiguous_separators_and_extra_redirects
+    @guard.set_allowed_commands(["a && b"])
+    refute @guard.command_allowlisted?(Rubik::Security::Classifier.classify("a | b"))
+    refute @guard.command_allowlisted?(Rubik::Security::Classifier.classify("a\nb"))
+    refute @guard.command_allowlisted?(Rubik::Security::Classifier.classify("a & b"))
+    refute @guard.command_allowlisted?(Rubik::Security::Classifier.classify("a && (b || c)"))
+    assert_raises(Rubik::Security::BlockedWriteError) { @guard.verify_command_safety!("a | b") }
+    assert_raises(Rubik::Security::BlockedWriteError) { @guard.verify_command_safety!("a\nb") }
+
+    @guard.set_allowed_commands(["a & b"])
+    refute @guard.command_allowlisted?(Rubik::Security::Classifier.classify("a | b"))
+    refute @guard.command_allowlisted?(Rubik::Security::Classifier.classify("a & b"))
+
+    @guard.set_allowed_commands(["echo a && echo b"])
+    refute @guard.command_allowlisted?(Rubik::Security::Classifier.classify("echo a && echo b >f"))
+    refute @guard.command_allowlisted?(Rubik::Security::Classifier.classify("FOO=1 echo a && echo b"))
+    assert @guard.command_allowlisted?(Rubik::Security::Classifier.classify("echo a && echo b"))
+
+    @guard.set_allowed_commands(["echo a >f && echo b"])
+    assert @guard.command_allowlisted?(Rubik::Security::Classifier.classify("echo a >f && echo b"))
+  end
+
+  def test_compound_entry_keeps_quoted_operator_inside_a_token
+    @guard.set_allowed_commands(['echo "a|b" && cmd'])
+    assert @guard.command_allowlisted?(Rubik::Security::Classifier.classify('echo "a|b" && cmd'))
+  end
+
+  # Dangerous shell builtins must never be rescuable by an allowlist entry at
+  # any level: seed, propagated delegating inner, or compound segment.
+  def test_dangerous_builtin_never_rescuable_through_delegation
+    [
+      [["source x"], "source x"],
+      [["bundle exec source"], "bundle exec source /tmp/evil.sh"],
+      [["sudo ."], "sudo . /tmp/evil.sh"],
+      [["cd x && bundle exec source y"], "cd x && bundle exec source y"]
+    ].each do |entries, cmd|
+      @guard.set_allowed_commands(entries)
+      refute @guard.command_allowlisted?(Rubik::Security::Classifier.classify(cmd)),
+             "allowlist alone must block #{cmd.inspect} under #{entries.inspect}"
+    end
+  end
+
+  # Replay guard at entry_pos > 0 aligns argv[0...tail_start] with
+  # covering_entry[entry_pos...entry_pos + tail_start], so re-anchoring the
+  # inner at 0 is attempted when the wrapper consumed the matched prefix.
+  # The re-anchored inner still must consume the full entry from offset 0, so
+  # this never widens coverage; nested same-wrapper replays stay allowed.
+  def test_entry_pos_aligned_replay_pin
+    @guard.set_allowed_commands(["sudo env nanoc compile"])
+    assert @guard.command_allowlisted?(Rubik::Security::Classifier.classify("sudo env nanoc compile"))
+    # At entry_pos=1 the `env` wrapper aligns with the entry slice, but the
+    # inner ["nanoc", "evil"] does not match the entry from offset 0.
+    refute @guard.command_allowlisted?(Rubik::Security::Classifier.classify("sudo env nanoc evil"))
+
+    @guard.set_allowed_commands(["bundle exec nanoc compile"])
+    assert @guard.verify_command_safety!("bundle exec bundle exec nanoc compile")
+    assert @guard.verify_command_safety!("bundle exec bundle exec bundle exec nanoc compile")
+  end
+
+  # Classifier-crash raw fallback: no AST delegation structure exists, so a
+  # dangerous builtin token after position 0 may be a delegated inner command
+  # and must fail closed instead of being swallowed as a plain argument.
+  def test_raw_allowlist_refuses_dangerous_builtins_after_first_token
+    [
+      [["bundle exec source"], "bundle exec source /tmp/evil.sh"],
+      [["sudo ."], "sudo . /tmp/evil.sh"]
+    ].each do |entries, cmd|
+      allowlist = Rubik::Security::Allowlist.new(entries)
+      refute allowlist.command_allowlisted_raw?(cmd),
+             "raw gate must refuse #{cmd.inspect} under #{entries.inspect}"
+    end
+  end
+
+  def test_raw_allowlist_still_admits_innocuous_delegations
+    allowlist = Rubik::Security::Allowlist.new(["bundle exec nanoc compile"])
+    assert allowlist.command_allowlisted_raw?("bundle exec nanoc compile")
+  end
+
+  # Accepted over-block: raw mode cannot distinguish a delegation position
+  # from a benign argument that happens to equal a dangerous builtin name, so
+  # blanket tail refusal also blocks `echo source`. This path only runs when
+  # classification crashes; normal operation uses the AST path.
+  def test_raw_allowlist_refuses_benign_builtin_name_coincidence
+    allowlist = Rubik::Security::Allowlist.new(["echo source"])
+    refute allowlist.command_allowlisted_raw?("echo source")
+  end
 end
