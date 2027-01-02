@@ -71,9 +71,14 @@ module Rubik
           @output.puts "[Rubik] Paste mode: paste the text, type '.' on its own to finish (Ctrl+C to cancel)."
         end
         lines = []
+        failed = false
         collector = lambda do
           loop do
             line = respond_to?(:safe_readline) ? safe_readline("paste > ", add_history: false) : read_paste_fallback("paste > ")
+            if line == ConsoleIoErrors::CONSOLE_FAILED
+              failed = true
+              break
+            end
             break if line.nil? # EOF -> elimizdekiyle bitir
             break if ["\x04", "\x1a"].include?(line)
             break if line.strip == "."
@@ -86,6 +91,8 @@ module Rubik
         else
           collector.call
         end
+        return ConsoleIoErrors::CONSOLE_FAILED if failed
+
         lines.join("\n")
       end
 

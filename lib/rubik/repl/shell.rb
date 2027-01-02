@@ -228,6 +228,12 @@ module Rubik
         stop(unwinding: !completed)
       end
 
+      # Non-zero when the interactive loop gave up on an unrecoverable console
+      # fault; EOF/exit stays 0. bin/rubik uses this as its process exit code.
+      def exit_status
+        console_failed? ? 1 : 0
+      end
+
       def running?
         !@running.nil? && @running
       end

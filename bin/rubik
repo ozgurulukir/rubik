@@ -125,3 +125,4 @@ if options[:script]
 else
   shell.run
 end
+Kernel.exit(shell.exit_status)

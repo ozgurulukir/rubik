@@ -68,10 +68,18 @@ class TestReplConsoleEbadf < Minitest::Test
     # The rate limiter is process-global: reset it so each test observes the
     # first occurrence of its own key.
     Rubik::Log.reset_warn_once!
+    # Issue #1376: keep persisted crash diagnostics in a per-test temp dir,
+    # never the real ~/.rubik.
+    @crash_dir = Dir.mktmpdir("rubik_ebadf_crash")
+    @crash_path = File.join(@crash_dir, ".rubik", "crash.log")
+    path = @crash_path
+    Rubik::REPL::ConsoleIoErrors.define_singleton_method(:default_crash_log_path) { path }
   end
 
   def teardown
     Rubik::Log.reset_warn_once!
+    Rubik::REPL::ConsoleIoErrors.singleton_class.remove_method(:default_crash_log_path)
+    FileUtils.remove_entry(@crash_dir) if @crash_dir && File.exist?(@crash_dir)
   end
 
   def test_transient_classification_covers_console_handles_only
@@ -142,33 +150,183 @@ class TestReplConsoleEbadf < Minitest::Test
     assert_raises(RuntimeError) { guard.print_safe_notice("hello", force: true) }
   end
 
-  def test_safe_readline_returns_nil_and_loop_stops_on_reline_ebadf
+  def test_safe_readline_retries_transient_ebadf_then_recovers_prompt
+    calls = 0
+    restores = 0
+    target = Target.new(StringIO.new)
+    target.instance_variable_get(:@reline).define_singleton_method(:readline) do |*_args|
+      calls += 1
+      raise Errno::EBADF, "Bad file descriptor" if calls == 1
+
+      "recovered"
+    end
+
+    warns = []
+    out, = capture_io do
+      Rubik::Log.stub(:warn, ->(subsystem, message) { warns << [subsystem, message] }) do
+        Rubik::UI::InterruptHandler.stub(:restore_console_after_interrupt, -> { restores += 1 }) do
+          assert_equal "recovered", target.safe_readline("rubik> ")
+        end
+      end
+    end
+
+    assert_equal 2, calls, "one transient failure then a successful read"
+    assert_equal 1, restores, "editor reset between the two attempts"
+    assert_equal 1, warns.size
+    assert_equal :repl, warns.first.first
+    assert_includes warns.first.last, "Errno::EBADF"
+    assert_empty out, "a recovered prompt must not print an error line"
+    assert_equal 6, File.readlines(@crash_path).size, "redacted header plus 5 bounded frames"
+    assert_includes File.read(@crash_path), "console read attempt 1/3"
+  end
+
+  def test_safe_readline_exhausts_retries_prints_message_and_persists_backtrace
+    calls = 0
+    restores = 0
+    error = Errno::EBADF.new("Bad file descriptor")
+    error.set_backtrace((1..8).map { |i| "frame#{i}.rb:#{i}" })
     target = Target.new(BrokenOutput.new)
-    target.define_singleton_method(:stop) { nil }
+    target.instance_variable_get(:@reline).define_singleton_method(:readline) do |*_args|
+      calls += 1
+      raise error
+    end
+
+    warns = []
+    result = nil
+    out, = capture_io do
+      Rubik::Log.stub(:warn, ->(subsystem, message) { warns << [subsystem, message] }) do
+        Rubik::UI::InterruptHandler.stub(:restore_console_after_interrupt, -> { restores += 1 }) do
+          result = target.safe_readline("rubik> ")
+        end
+      end
+    end
+
+    assert_equal Rubik::REPL::ConsoleIoErrors::CONSOLE_FAILED, result
+    refute_nil result, "console failure must be distinct from nil/EOF"
+    assert_equal 3, calls, "first read plus exactly 2 retries"
+    assert_equal 3, restores, "editor reset between attempts and once before printing the give-up line"
+    assert_equal 3, warns.size, "each failed attempt logged at warn level"
+    warns.each_with_index do |(subsystem, message), index|
+      assert_equal :repl, subsystem
+      assert_includes message, "console read attempt #{index + 1}/3"
+      assert_includes message, "Errno::EBADF: Bad file descriptor"
+      assert_includes message, "frame1.rb:1"
+    end
+
+    assert_equal 1, out.lines.size, "one visible line on giving up"
+    assert_includes out, "Errno::EBADF"
+    assert_includes out, @crash_path
+
+    crash = File.read(@crash_path)
+    assert_equal 3, crash.scan("console read attempt ").size, "one bounded describe per failed attempt"
+    assert_equal 19, crash.lines.size, "3 attempts x (header + 5 frames) plus final failure entry"
+    assert_includes crash, "frame5.rb:5"
+    refute_includes crash, "frame6.rb:6", "describe must bound the backtrace"
+    assert_includes crash, "console read failed after 3 attempts"
+  end
+
+  def test_read_and_process_line_returns_console_failed_before_eof_handling
+    target = Target.new(BrokenOutput.new)
+    stopped = 0
+    target.define_singleton_method(:stop) { stopped += 1 }
     target.instance_variable_get(:@reline).define_singleton_method(:readline) do |*_args|
       raise Errno::EBADF, "Bad file descriptor"
     end
-    assert_nil target.safe_readline("rubik> ")
 
-    logged = []
-    result = Rubik::Log.stub(:error, ->(subsystem, message) { logged << [subsystem, message] }) do
-      target.read_and_process_line([], nil, last_line_at: 1.0)
+    out, = capture_io do
+      Rubik::Log.stub(:warn, ->(*_args) {}) do
+        result = target.read_and_process_line([], nil, last_line_at: 1.0)
+        assert_equal true, result[:stop]
+        assert_equal true, result[:console_failed]
+        assert_equal 0, stopped, "console failure must not silently go through handle_eof"
+      end
     end
 
-    assert_equal true, result[:stop]
-    assert_empty logged
+    assert_includes out, "Errno::EBADF"
   end
 
-  def test_prompt_loop_stops_and_logs_once_on_console_ebadf_outside_safe_readline
-    target = Target.new(BrokenOutput.new)
+  def test_real_eof_still_stops_silently_without_crash_or_console_failed
+    target = Target.new(StringIO.new)
+    stopped = 0
+    target.define_singleton_method(:stop) { |**_kwargs| stopped += 1 }
+    target.define_singleton_method(:print_banner) { nil }
+    target.instance_variable_get(:@reline).define_singleton_method(:readline) { |*_args| nil }
+
+    result = nil
+    out, = capture_io { result = target.read_and_process_line([], nil, last_line_at: 1.0) }
+
+    assert_equal true, result[:stop]
+    refute result[:console_failed], "Ctrl+D EOF must not be marked as a console failure"
+    assert_equal 1, stopped
+    assert_empty out
+    refute File.exist?(@crash_path)
+
+    out, = capture_io { assert_equal true, target.run_interactive }
+    assert_empty out
+    refute target.console_failed?
+  end
+
+  def test_non_transient_readline_error_still_raises_without_retries
+    calls = 0
+    target = Target.new(StringIO.new)
+    target.instance_variable_get(:@reline).define_singleton_method(:readline) do |*_args|
+      calls += 1
+      raise "real bug"
+    end
+
+    assert_raises(RuntimeError) { target.safe_readline("rubik> ") }
+    assert_equal 1, calls, "real bugs must not be retried or masked"
+    refute File.exist?(@crash_path)
+  end
+
+  def test_crash_log_rotates_at_size_cap_and_redacts_secrets
+    path = @crash_path
+    FileUtils.mkdir_p(File.dirname(path))
+    File.write(path, "x" * 100)
+
+    secret = "sk-ant-#{'a' * 30}"
+    Rubik::REPL::ConsoleIoErrors.append_crash(secret, crash_path: path, max_bytes: 50)
+
+    assert File.exist?("#{path}.1"), "oversized crash log rotated to .1"
+    assert_equal "x" * 100, File.read("#{path}.1")
+    fresh = File.read(path)
+    assert_includes fresh, Rubik::Redactor::MASK_STRING
+    refute_includes fresh, secret
+  end
+
+  def test_shell_exit_status_is_nonzero_only_on_console_failure
+    temp_dir = Dir.mktmpdir("rubik_exit_status_test")
+    temp_home = Dir.mktmpdir("rubik_exit_status_home")
+    config = Rubik::Config.new(root_dir: temp_dir, home_dir: temp_home)
+    reline = Module.new
+    reline.const_set(:HISTORY, [])
+    reline.define_singleton_method(:readline) { |*_args| raise Errno::EBADF, "Bad file descriptor" }
+    shell = Rubik::REPL::Shell.new(config: config, output: StringIO.new, root_dir: temp_dir, reline: reline, terminal_guard: nil)
+    shell.define_singleton_method(:print_banner) { nil }
+
+    capture_io do
+      Rubik::Log.stub(:warn, ->(*_args) {}) { shell.run }
+    end
+
+    assert_equal 1, shell.exit_status
+    assert shell.console_failed?
+  ensure
+    shell&.stop
+    FileUtils.remove_entry(temp_dir) if temp_dir && File.exist?(temp_dir)
+    FileUtils.remove_entry(temp_home) if temp_home && File.exist?(temp_home)
+  end
+
+  def test_prompt_loop_reports_console_failure_on_ebadf_outside_safe_readline
+    target = Target.new(StringIO.new)
     target.define_singleton_method(:prepare_prompt_line) { |_h| raise Errno::EBADF, "Bad file descriptor" }
     warned = []
     errors = []
-    Rubik::Log.stub(:warn, ->(subsystem, message) { warned << [subsystem, message] }) do
-      Rubik::Log.stub(:error, ->(subsystem, message) { errors << [subsystem, message] }) do
-        2.times do
+    out, = capture_io do
+      Rubik::Log.stub(:warn, ->(subsystem, message) { warned << [subsystem, message] }) do
+        Rubik::Log.stub(:error, ->(subsystem, message) { errors << [subsystem, message] }) do
           result = target.read_and_process_line([], nil, last_line_at: 1.0)
           assert_equal true, result[:stop]
+          assert_equal true, result[:console_failed]
           assert_equal [], result[:buffer]
           assert_nil result[:delimiter]
         end
@@ -177,6 +335,50 @@ class TestReplConsoleEbadf < Minitest::Test
 
     assert_equal 1, warned.size, "a console fault must be logged once, not once per prompt"
     assert_empty errors, "a transient console failure must never be reported as a REPL error"
+    assert_equal 1, out.lines.size, "one visible give-up line"
+    assert_includes out, "Errno::EBADF"
+    assert_includes out, @crash_path
+    crash = File.read(@crash_path)
+    assert_includes crash, "console read attempt 1/1"
+    assert_includes crash, "console read failed after 1 attempt"
+  end
+
+  def test_prompt_loop_does_not_widen_transient_handling_to_real_bugs
+    target = Target.new(StringIO.new)
+    target.define_singleton_method(:prepare_prompt_line) { |_h| raise "real bug" }
+    errors = []
+    result = nil
+    capture_io do
+      result = Rubik::Log.stub(:error, ->(subsystem, message) { errors << [subsystem, message] }) do
+        target.read_and_process_line([], nil, last_line_at: 1.0)
+      end
+    end
+
+    assert_equal false, result[:stop]
+    refute result[:console_failed]
+    assert_equal 1, errors.size
+    assert_includes errors.first.last, "RuntimeError: real bug"
+    refute File.exist?(@crash_path)
+  end
+
+  def test_shell_exit_status_is_nonzero_on_ebadf_outside_safe_readline
+    temp_dir = Dir.mktmpdir("rubik_exit_status_prepare_test")
+    config = Rubik::Config.new(root_dir: temp_dir, home_dir: @crash_dir)
+    reline = Module.new
+    reline.const_set(:HISTORY, [])
+    shell = Rubik::REPL::Shell.new(config: config, output: StringIO.new, root_dir: temp_dir, reline: reline, terminal_guard: nil)
+    shell.define_singleton_method(:print_banner) { nil }
+    shell.define_singleton_method(:prepare_prompt_line) { |_heredoc| raise Errno::EBADF, "Bad file descriptor" }
+
+    capture_io do
+      Rubik::Log.stub(:warn, ->(*_args) {}) { shell.run }
+    end
+
+    assert_equal 1, shell.exit_status
+    assert shell.console_failed?
+  ensure
+    shell&.stop
+    FileUtils.remove_entry(temp_dir) if temp_dir && File.exist?(temp_dir)
   end
 
   def test_turn_execution_ioerror_is_not_swallowed_as_console_error
@@ -335,5 +537,175 @@ class TestReplConsoleEbadf < Minitest::Test
     assert_equal :repl, logged.first.first
     assert_includes logged.first.last, "prompt loop error:"
     assert_includes logged.first.last, "RuntimeError: real bug"
+  end
+
+  # Diagnostics must never decide control flow: a broken logger, redactor or
+  # crash path still yields the same retry/give-up outcome.
+  def test_report_failure_survives_raising_log_warn
+    calls = 0
+    target = Target.new(StringIO.new)
+    target.instance_variable_get(:@reline).define_singleton_method(:readline) do |*_args|
+      calls += 1
+      raise Errno::EBADF, "Bad file descriptor"
+    end
+
+    result = nil
+    out, = capture_io do
+      result = Rubik::Log.stub(:warn, ->(*_args) { raise "logger down" }) { target.safe_readline("rubik> ") }
+    end
+
+    assert_equal Rubik::REPL::ConsoleIoErrors::CONSOLE_FAILED, result
+    assert_equal 3, calls, "a failing logger must not abort the retry loop"
+    assert_includes out, "[Rubik] Console read failed"
+    assert_includes File.read(@crash_path), "console read failed after 3 attempts"
+  end
+
+  def test_report_failure_survives_raising_redactor
+    calls = 0
+    target = Target.new(StringIO.new)
+    target.instance_variable_get(:@reline).define_singleton_method(:readline) do |*_args|
+      calls += 1
+      raise Errno::EBADF, "Bad file descriptor"
+    end
+
+    result = nil
+    out, = capture_io do
+      result = Rubik::Redactor.stub(:redact, ->(*_args) { raise "redactor down" }) do
+        target.safe_readline("rubik> ")
+      end
+    end
+
+    assert_equal Rubik::REPL::ConsoleIoErrors::CONSOLE_FAILED, result
+    assert_equal 3, calls
+    assert_includes out, "[Rubik] Console read failed"
+  end
+
+  def test_report_failure_survives_unwritable_crash_path
+    FileUtils.mkdir_p(@crash_path) # a directory where the crash file would go
+    calls = 0
+    target = Target.new(StringIO.new)
+    target.instance_variable_get(:@reline).define_singleton_method(:readline) do |*_args|
+      calls += 1
+      raise Errno::EBADF, "Bad file descriptor"
+    end
+
+    result = nil
+    out, = capture_io do
+      Rubik::Log.stub(:warn, ->(*_args) {}) { result = target.safe_readline("rubik> ") }
+    end
+
+    assert_equal Rubik::REPL::ConsoleIoErrors::CONSOLE_FAILED, result
+    assert_equal 3, calls
+    assert_equal 1, out.lines.size, "one visible give-up line even when the crash path is unusable"
+    assert_includes out, "[Rubik] Console read failed"
+  end
+
+  def test_safe_readline_continues_when_restore_raises
+    calls = 0
+    restores = 0
+    target = Target.new(StringIO.new)
+    target.instance_variable_get(:@reline).define_singleton_method(:readline) do |*_args|
+      calls += 1
+      raise Errno::EBADF, "Bad file descriptor" if calls == 1
+
+      "recovered"
+    end
+
+    result = Rubik::Log.stub(:warn, ->(*_args) {}) do
+      Rubik::UI::InterruptHandler.stub(:restore_console_after_interrupt, lambda {
+        restores += 1
+        raise "restore failed"
+      }) { target.safe_readline("rubik> ") }
+    end
+
+    assert_equal "recovered", result
+    assert_equal 2, calls, "a failed restore must not skip the remaining attempts"
+    assert_equal 1, restores
+  end
+
+  def test_collect_paste_burst_does_not_submit_partial_lines_on_console_failure
+    target = Target.new(StringIO.new)
+    target.define_singleton_method(:paste_burst_eligible?) { true }
+    target.define_singleton_method(:paste_line_fast?) { |_last, _now| true }
+    submitted = []
+    target.define_singleton_method(:submit_interactive_prompt) { |text| submitted << text }
+    lines = ["first", "second", Rubik::REPL::ConsoleIoErrors::CONSOLE_FAILED]
+    target.define_singleton_method(:safe_readline) { |*_args, **_kwargs| lines.shift }
+
+    result = target.collect_paste_burst("start")
+
+    assert_equal true, result[:console_failed]
+    assert_equal true, result[:stop]
+    assert_empty submitted, "partial pasted lines must not be submitted after a console failure"
+  end
+
+  def test_read_paste_block_returns_console_failed_on_sentinel
+    target = PasteTarget.new(output: StringIO.new, reline: Object.new)
+    target.define_singleton_method(:safe_readline) { |*_args, **_kwargs| Rubik::REPL::ConsoleIoErrors::CONSOLE_FAILED }
+
+    assert_equal Rubik::REPL::ConsoleIoErrors::CONSOLE_FAILED, target.read_paste_block
+  end
+
+  def test_run_paste_mode_propagates_console_failed_status
+    target = Target.new(StringIO.new)
+    target.define_singleton_method(:read_paste_block) { Rubik::REPL::ConsoleIoErrors::CONSOLE_FAILED }
+
+    result = target.run_paste_mode
+
+    assert_equal true, result[:console_failed]
+    assert_equal true, result[:stop]
+  end
+
+  def test_read_restored_prompt_transient_propagates_within_read_attempt_cap
+    restored_calls = 0
+    readline_calls = 0
+    target = Target.new(StringIO.new)
+    target.instance_variable_set(:@prompt_restore, "edited line")
+    reline = target.instance_variable_get(:@reline)
+    reline.define_singleton_method(:pre_input_hook) { nil }
+    reline.define_singleton_method(:pre_input_hook=) { |_hook| nil }
+    reline.define_singleton_method(:readmultiline) do |*_args|
+      restored_calls += 1
+      raise Errno::EBADF, "Bad file descriptor"
+    end
+    reline.define_singleton_method(:readline) do |*_args|
+      readline_calls += 1
+      "edited line"
+    end
+
+    result = nil
+    out, = capture_io do
+      Rubik::Log.stub(:warn, ->(*_args) {}) { result = target.safe_readline("rubik> ") }
+    end
+
+    assert_equal "edited line", result
+    assert_equal 1, restored_calls
+    assert_equal 1, readline_calls
+    assert_operator restored_calls + readline_calls, :<=, Rubik::REPL::ConsoleIoErrors::MAX_READ_ATTEMPTS
+    assert_empty out
+    assert_equal 1, File.read(@crash_path).scan("console read attempt ").size
+  end
+
+  def test_safe_readline_attempt_two_eof_returns_nil_without_giving_up
+    calls = 0
+    target = Target.new(StringIO.new)
+    target.instance_variable_get(:@reline).define_singleton_method(:readline) do |*_args|
+      calls += 1
+      raise Errno::EBADF, "Bad file descriptor" if calls == 1
+
+      nil
+    end
+
+    result = :unset
+    out, = capture_io do
+      Rubik::Log.stub(:warn, ->(*_args) {}) { result = target.safe_readline("rubik> ") }
+    end
+
+    assert_nil result
+    assert_equal 2, calls
+    assert_empty out, "an EOF on attempt 2 is not a console failure"
+    crash = File.read(@crash_path)
+    assert_equal 1, crash.scan("console read attempt ").size
+    refute_includes crash, "console read failed"
   end
 end
