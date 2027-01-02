@@ -7,7 +7,7 @@ module Rubik
   module API
     # Headless `!`-command surface (issue #1375, first cut). Deliberately
     # independent of REPL::Shell / REPL::CommandRegistry so a contract client
-    # never loads repl/ or Reline; embedders may register their own commands via
+    # never loads repl/ or the line editor; embedders may register their own commands via
     # #register, and a future REPL adapter can bridge the full command table.
     #
     # Returns JSON-serializable {handled:, command:, output:, status:, error:}.

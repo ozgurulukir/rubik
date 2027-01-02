@@ -65,11 +65,11 @@ module Rubik
       end
 
       # Prompt line for `ui.input_box`: the editing line prefixed with a left
-      # rail. ALWAYS a plain String — Reline (0.6.x) applies String#gsub to
+      # rail. ALWAYS a plain String — the 0.6.x line editor applies String#gsub to
       # the prompt, so an Array prompt crashes readline outright. The top
       # border is printed as a separate line before readline (see
       # read_and_process_line) and the bottom border after the line is
-      # accepted; a live right rail is a renderer-level feature Reline
+      # accepted; a live right rail is a renderer-level feature the line editor
       # cannot offer. No ANSI in the prompt (cursor math must stay exact).
       def box_prompt_lines(base_prompt, boxed:)
         return base_prompt unless boxed
@@ -87,7 +87,7 @@ module Rubik
 
       # Prints the per-line prompt decorations (statusline strip and the
       # ui.input_box top border — both plain lines above the prompt) and
-      # returns [effective_prompt_string, boxed?]. Reline 0.6 applies
+      # returns [effective_prompt_string, boxed?]. The 0.6 line editor applies
       # String#gsub to the prompt, so it must remain a single String — an
       # Array prompt crashes readline outright; the bottom border is the
       # caller's job after the line is accepted.

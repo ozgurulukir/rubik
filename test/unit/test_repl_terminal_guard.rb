@@ -28,6 +28,30 @@ class TestReplTerminalGuard < Minitest::Test
     @guard = Rubik::REPL::TerminalGuard.new(output: @output, reline: @reline)
   end
 
+  def test_default_reline_falls_back_to_loaded_reline
+    skip "Reline not loaded" unless defined?(::Reline)
+
+    guard = Rubik::REPL::TerminalGuard.new(output: @output)
+    assert_same ::Reline, guard.reline
+    Rubik::Log.stub(:warn_once, ->(*args) { flunk "unexpected warn_once: #{args.inspect}" }) do
+      guard.with_reading { assert_equal true, guard.idle_and_empty? }
+    end
+  end
+
+  def test_idle_and_empty_consults_current_reline_ivar_not_a_cached_adapter
+    fake = Object.new
+    fake.define_singleton_method(:line_buffer) { "draft" }
+    @guard.with_reading do
+      @guard.instance_variable_set(:@reline, fake)
+      assert_equal false, @guard.idle_and_empty?, "an ivar-set double must be consulted on each call"
+
+      empty = Object.new
+      empty.define_singleton_method(:line_buffer) { "" }
+      @guard.instance_variable_set(:@reline, empty)
+      assert_equal true, @guard.idle_and_empty?
+    end
+  end
+
   def test_initial_state
     refute @guard.reading?
     refute @guard.quiet?

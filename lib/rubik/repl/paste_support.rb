@@ -2,16 +2,19 @@
 
 require_relative "../config_reader"
 require_relative "console_io_errors"
+require_relative "reline_adapter"
 
 module Rubik
   module REPL
     # Multi-line paste desteği (Plan 91): terminaller yapıştırılan bloğu
-    # satır-satır ENTER'larla gönderir; Windows konsolunda Reline'in
-    # bracketed-paste'i bulunmadığından her satır ayrı bir turn olarak
-    # yürütülür. Bu mixin burst algılama (zamanlama + IOGate#in_pasting?)
-    # ve explicit `!paste` modunu sağlar. Durum Shell'de yaşar
+    # satır-satır ENTER'larla gönderir; Windows konsolunda bracketed-paste
+    # bulunmadığından her satır ayrı bir turn olarak yürütülür. Bu mixin burst
+    # algılama (zamanlama + line editor paste durumu) ve explicit `!paste`
+    # modunu sağlar. Durum Shell'de yaşar
     # (@config, @reline, @output); burada yalnızca politika kodlanır.
     module PasteSupport
+      include LineEditorAccess
+
       # Plan 91 — set by the !paste command, consumed once by
       # read_and_process_line to enter explicit paste mode. The named API
       # (not an ivar poke) is what keeps the commands layer out of Shell
@@ -38,10 +41,7 @@ module Rubik
       def paste_pending?
         return false unless interactive_input?
 
-        gate = @reline.const_defined?(:IOGate) ? @reline::IOGate : nil
-        return false unless gate.respond_to?(:in_pasting?)
-
-        gate.in_pasting? == true
+        line_editor.pasting?
       rescue StandardError
         false
       end
@@ -100,7 +100,7 @@ module Rubik
       private
 
       def read_paste_fallback(prompt)
-        @reline.readline(prompt, false)
+        line_editor.read_line(prompt, false)
       rescue StandardError => e
         raise unless ConsoleIoErrors.transient?(e)
 

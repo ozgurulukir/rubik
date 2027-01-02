@@ -89,9 +89,9 @@ class TestReplInterruptHandler < Minitest::Test
   end
 
   def test_restore_console_after_interrupt_resets_line_editor
-    # The line-editor reset path needs an interactive Reline gate; under a
+    # The line-editor reset path needs an interactive console gate; under a
     # dumb terminal there is no line editor state to reset.
-    skip "interactive Reline gate unavailable (dumb terminal)" if defined?(Reline::IOGate) && Reline::IOGate.respond_to?(:dumb?) && Reline::IOGate.dumb?
+    skip "interactive line editor gate unavailable (dumb terminal)" if defined?(Reline::IOGate) && Reline::IOGate.respond_to?(:dumb?) && Reline::IOGate.dumb?
 
     fake_le = Object.new
     def fake_le.reset(*_args)
@@ -102,8 +102,14 @@ class TestReplInterruptHandler < Minitest::Test
       @called
     end
 
-    Reline.stub(:line_editor, fake_le) do
-      Rubik::UI::InterruptHandler.restore_console_after_interrupt
+    previous = Rubik::UI::InterruptHandler.console_adapter
+    Rubik::UI::InterruptHandler.console_adapter = Rubik::REPL::RelineAdapter.new(Reline)
+    begin
+      Reline.stub(:line_editor, fake_le) do
+        Rubik::UI::InterruptHandler.restore_console_after_interrupt
+      end
+    ensure
+      Rubik::UI::InterruptHandler.console_adapter = previous
     end
     assert fake_le.called?, "restore_console_after_interrupt should reset the line editor"
   end
@@ -116,7 +122,13 @@ class TestReplInterruptHandler < Minitest::Test
     io.instance_variable_set(:@input_buf, [4, 5, 6])
     io.instance_variable_set(:@hsg, 1234)
 
-    Rubik::UI::InterruptHandler.restore_console_after_interrupt
+    previous = Rubik::UI::InterruptHandler.console_adapter
+    Rubik::UI::InterruptHandler.console_adapter = Rubik::REPL::RelineAdapter.new(Reline)
+    begin
+      Rubik::UI::InterruptHandler.restore_console_after_interrupt
+    ensure
+      Rubik::UI::InterruptHandler.console_adapter = previous
+    end
 
     assert_empty io.instance_variable_get(:@output_buf)
     assert_empty io.instance_variable_get(:@input_buf)

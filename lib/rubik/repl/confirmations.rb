@@ -1,15 +1,18 @@
 # frozen_string_literal: true
 
 require_relative "console_io_errors"
+require_relative "reline_adapter"
 require_relative "terminal_guard"
 
 module Rubik
   module REPL
     # Interactive confirmation helpers mixed into Shell so every y/n prompt
-    # (max-steps continue, !plan approval) routes through Reline with one
-    # consistent notion of "interactive". Mixing raw #gets with Reline wedges
-    # the prompt on Windows, so all confirmations live here.
+    # (max-steps continue, !plan approval) routes through the line editor with
+    # one consistent notion of "interactive". Mixing raw #gets with the line
+    # editor wedges the prompt on Windows, so all confirmations live here.
     module Confirmations
+      include LineEditorAccess
+
       # Asks a yes/no question. Non-interactive contexts (tests, piped IO,
       # test-capture tees) short-circuit to the default answer WITHOUT
       # reading input. Returns the downcased answer String ("y"/"n"/...) so
@@ -24,7 +27,7 @@ module Rubik
         return default_answer unless interactive_input?
 
         # Fast single-key approval on color-capable TTYs (UI::Approvals);
-        # plain terminals keep the classic Reline line prompt. Both paths
+        # plain terminals keep the classic line prompt. Both paths
         # run under with_collecting + with_reading so reactive wakes cannot
         # auto-answer a pending confirmation prompt (#754, #1118).
         begin
@@ -32,7 +35,7 @@ module Rubik
 
           hint = default_answer.start_with?("y") ? "[Y/n]" : "[y/N]"
           answer = begin
-            run_guarded_prompt { @reline.readline("#{prompt} #{hint}: ", false) }
+            run_guarded_prompt { line_editor.read_line("#{prompt} #{hint}: ", false) }
           rescue StandardError => e
             raise unless ConsoleIoErrors.transient?(e)
 

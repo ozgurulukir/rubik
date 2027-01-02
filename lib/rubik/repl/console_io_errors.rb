@@ -9,10 +9,10 @@ require_relative "../redactor"
 module Rubik
   module REPL
     # Windows consoles raise Errno::EBADF when the console handle goes stale or
-    # detached (io/console Win32 GetConsoleMode/SetConsoleMode, Reline's
-    # IOGate); Linux surfaces EPIPE or EINVAL for the analogous failure. These
-    # are transient console failures, never prompt-loop bugs, so every prompt
-    # site guards them narrowly and logs once instead of escaping.
+    # detached (io/console Win32 GetConsoleMode/SetConsoleMode, the line
+    # editor's console gate); Linux surfaces EPIPE or EINVAL for the analogous
+    # failure. These are transient console failures, never prompt-loop bugs, so
+    # every prompt site guards them narrowly and logs once instead of escaping.
     module ConsoleIoErrors
       TRANSIENT = [Errno::EBADF, Errno::EPIPE, Errno::EINVAL].freeze
 

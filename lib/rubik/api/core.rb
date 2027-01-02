@@ -30,9 +30,9 @@ module Rubik
     # Headless core driven exclusively through the versioned command/event
     # contract (issue #1375). Owns its turn threads, Runtime::Context,
     # coeffects, event ring, subscriptions and approval suspensions; never
-    # requires or touches repl/, ui/ or Reline.
+    # requires or touches repl/, ui/ or the line editor.
     class HeadlessCore
-      # Minimal embedder shell facade (no TTY, no Reline) consumed by Loop's
+      # Minimal embedder shell facade (no TTY, no line editor) consumed by Loop's
       # post-apply sync, ToolRegistry guard wiring and ApprovalBroker.
       HeadlessShell = Struct.new(:context, :config, :buffer_manager, :context_index, :ast_graph,
                                  :snapshot_store, :lsp_manager, :runtime_manager, keyword_init: true) do

@@ -3,24 +3,26 @@
 require "monitor"
 require_relative "../ui/capability"
 require_relative "console_io_errors"
+require_relative "reline_adapter"
 
 module Rubik
   module REPL
-    # Async wake that unwinds like Ctrl+C so Reline restores raw mode/echo.
+    # Async wake that unwinds like Ctrl+C so the line editor restores raw mode/echo.
     class WakeSignal < Interrupt; end
 
-    # Guards Reline's input buffer and screen from async notices (Plan 105).
+    # Guards the input buffer and screen from async notices (Plan 105).
     class TerminalGuard
       include MonitorMixin
+      include LineEditorAccess
 
       QUIET_INBOX_LIMIT = 100 # #686: quiet stream session flush bound
 
       attr_accessor :quiet, :output, :reline
 
-      def initialize(output: $stdout, reline: Reline, quiet: false)
+      def initialize(output: $stdout, reline: nil, quiet: false)
         super()
         @output = output
-        @reline = reline
+        @reline = reline || (defined?(::Reline) ? ::Reline : nil)
         @quiet = quiet
         @reading = false
         @reader_thread = nil
@@ -105,16 +107,17 @@ module Rubik
         synchronize do
           return false unless @reading
 
-          unless @reline.respond_to?(:line_buffer)
-            Rubik::Log.warn_once(:missing_line_buffer, :repl, "Reline double lacks line_buffer; reactive wake skipped")
+          editor = line_editor
+          unless editor.line_buffer_supported?
+            Rubik::Log.warn_once(:missing_line_buffer, :repl, "line editor double lacks line_buffer; reactive wake skipped")
             return false
           end
-          @reline.line_buffer.to_s.strip.empty?
+          editor.line_buffer.to_s.strip.empty?
         end
       end
 
-      # #1372: raise WakeSignal (< Interrupt) on the reader so Reline restores
-      # raw mode/echo; claim the wake under the monitor before raising (#1389: log once).
+      # #1372: raise WakeSignal (< Interrupt) on the reader so the line editor
+      # restores raw mode/echo; claim the wake under the monitor before raising (#1389: log once).
       def wake!
         reader = synchronize do
           return false if @collecting || @wake_inflight || !idle_and_empty?
@@ -157,9 +160,7 @@ module Rubik
       end
 
       def redisplay_cleanly
-        le = @reline.line_editor if @reline.respond_to?(:line_editor)
-        le.send(:clear_rendered_screen_cache) if le.respond_to?(:clear_rendered_screen_cache, true)
-        @reline.redisplay if @reline.respond_to?(:redisplay)
+        line_editor.redisplay_cleanly
       rescue StandardError
         nil
       end

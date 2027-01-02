@@ -134,9 +134,9 @@ module Rubik
         TTY::Prompt.new(input: @input, output: Rubik::UI::Capability.unwrap_tee(@output) || $stdout)
       end
 
-      # Reline-only reset leaves the terminal in raw/no-echo mode when the
-      # wizard runs shell-less (`rubik connect`) or Reline is absent. Restore
-      # the IO directly as a Reline-independent best effort, on the same
+      # The composition root registers a console-restore adapter before wizard
+      # prompts run (`bin/rubik connect` shell-less, Shell inside the REPL).
+      # These IO resets are the front-end-independent best effort on the same
       # unwrapped stream the spinner hides the cursor on.
       def restore_console
         best_effort { Rubik::UI::InterruptHandler.restore_console_after_interrupt }

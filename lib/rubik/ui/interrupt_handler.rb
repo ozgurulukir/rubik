@@ -1,23 +1,30 @@
 # frozen_string_literal: true
 
-require "reline"
-
 module Rubik
   module UI
     # Encapsulates Ctrl+C (SIGINT) handling for the interactive REPL loop.
     #
-    # On Windows, Reline's default interrupt behavior can leave the line editor
-    # in a wedged state after a Ctrl+C: the next prompt neither echoes input nor
+    # On Windows, the default interrupt behavior can leave the line editor in
+    # a wedged state after a Ctrl+C: the next prompt neither echoes input nor
     # honors EOF (Ctrl+D / Ctrl+Z), so the REPL appears frozen and cannot be
     # exited. This module installs a SIGINT handler that raises Interrupt (so a
     # running command -- orchestrator loop, HTTP call -- aborts promptly and
-    # Reline's own teardown restores console mode) and provides a best-effort
-    # line-editor reset to recover an unresponsive prompt.
+    # the line editor's own teardown restores console mode) and delegates the
+    # best-effort console restore to the front-end adapter wired by the
+    # composition root.
     module InterruptHandler
+      @console_adapter = nil
+
+      class << self
+        # The console-touching adapter registered by the composition root
+        # (REPL::Shell); nil in headless/embedder processes.
+        attr_accessor :console_adapter
+      end
+
       # Install a SIGINT handler that raises Interrupt, returning the previous
-      # handler so the caller can restore it on exit. Reline captures this trap
-      # as its @old_trap and calls it, so the Interrupt propagates out of
-      # Reline.readline cleanly.
+      # handler so the caller can restore it on exit. The line editor captures
+      # this trap as its @old_trap and calls it, so the Interrupt propagates
+      # cleanly out of a blocked read.
       def self.install
         Signal.trap("INT") { raise Interrupt }
       end
@@ -38,54 +45,10 @@ module Rubik
         restore_console_after_interrupt
       end
 
-      # Best-effort reset of Reline's line editor and console state after an interrupt.
-      # Resetting the editor drops any half-entered buffer and clears IOGate
-      # input/output buffers so control bytes don't bleed into the next prompt.
+      # Best-effort console restore after an interrupt. All line-editor
+      # signature fallbacks and private buffer purging live in the adapter.
       def self.restore_console_after_interrupt
-        return unless defined?(Reline)
-
-        if Reline.respond_to?(:line_editor) && (le = Reline.line_editor)
-          begin
-            if le.respond_to?(:reset)
-              # reline's released signature varies across versions (reset(prompt='', encoding: ...) vs reset(prompt=''))
-              begin
-                enc = (Reline.respond_to?(:encoding_system) ? Reline.encoding_system : Encoding.default_external)
-                le.reset("", encoding: enc)
-              rescue ArgumentError
-                begin
-                  le.reset("")
-                rescue ArgumentError
-                  le.reset
-                end
-              end
-            elsif le.respond_to?(:reset_line)
-              le.reset_line
-            end
-          rescue StandardError
-            nil
-          end
-        end
-
-        if defined?(Reline::IOGate) && (io = Reline::IOGate)
-          # Clear internal buffers so unconsumed control characters/interrupt bytes don't bleed into next prompt
-          begin
-            if io.instance_variable_defined?(:@output_buf) && (buf = io.instance_variable_get(:@output_buf)).is_a?(Array)
-              buf.clear
-            end
-            if io.instance_variable_defined?(:@input_buf) && (buf = io.instance_variable_get(:@input_buf)).is_a?(Array)
-              buf.clear
-            end
-            io.instance_variable_set(:@hsg, nil) if io.instance_variable_defined?(:@hsg)
-          rescue StandardError
-            nil
-          end
-        end
-      rescue StandardError => e
-        # Best-effort by design — but the blanket method-level rescue must
-        # not hide real bugs in the restore logic itself; the granular
-        # rescues above stay silent on purpose.
-        Rubik::Log.debug(:repl, "[Repl] console restore after interrupt failed: #{e.class}: #{e.message}")
-        nil
+        @console_adapter&.reset_after_interrupt
       end
     end
   end

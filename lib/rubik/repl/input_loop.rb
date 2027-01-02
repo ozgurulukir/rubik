@@ -7,16 +7,19 @@ require_relative "../log"
 require_relative "../provider_key"
 require_relative "../config_reader"
 require_relative "../ui/interrupt_handler"
+require_relative "reline_adapter"
 
 module Rubik
   module REPL
     # Öneri 3 (Kademe 1): Shell'den ayrılan girdi döngüsü sorumluluğu.
-    # Hem interaktif (Reline) hem stream (pipeline) koşumunun satır düzeyi
+    # Hem interaktif (line editor) hem stream (pipeline) koşumunun satır düzeyi
     # ayrıştırması: çoklu-satır tamponu, heredoc modu ve EOF/^C davranışı.
     # Durum Shell'de yaşar (@running, @reline, @input, @output); bu modül
     # yalnızca döngü politikasını kodlar.
     module InputLoop
-      # Issue #1354: bound in-memory Reline history so long REPL sessions do
+      include LineEditorAccess
+
+      # Issue #1354: bound in-memory line-editor history so long REPL sessions do
       # not grow the global history array without limit.
       MAX_HISTORY_ENTRIES = 1000
 
@@ -171,7 +174,7 @@ module Rubik
         end
 
         # Plan 91 — paste-burst collection: when lines arrive faster than
-        # ui.paste_join_window_ms apart (or Reline reports in_pasting?), the
+        # ui.paste_join_window_ms apart (or the line editor reports in_pasting?), the
         # pasted lines are buffered and submitted as ONE prompt turn instead
         # of one turn per line. First line still executes immediately if the
         # burst stops; a lone line typed by hand (or Enter pressed in an
@@ -230,7 +233,7 @@ module Rubik
       end
 
       # Plan 91 — burst collector: keeps reading lines while they arrive
-      # within ui.paste_join_window_ms of each other (or Reline reports
+      # within ui.paste_join_window_ms of each other (or the line editor reports
       # pending paste input); submits the joined block as a single prompt
       # turn. EOF/Ctrl+D flushes what was collected. Guarded against slow
       # stdin consumers (run_stream-style piping unaffected — this path
@@ -299,7 +302,7 @@ module Rubik
       end
 
       # Issue #1376: a stale console handle is transient, never EOF. Reset
-      # Reline's editor between attempts and retry up to 2 times; when the
+      # the line editor between attempts and retry up to 2 times; when the
       # retries are exhausted, report the class, persist the backtraces, and
       # return a distinct sentinel so the shell exits non-zero. Non-transient
       # errors still escape so real bugs stay visible.
@@ -312,18 +315,18 @@ module Rubik
             break read_restored_prompt(prompt) if @prompt_restore
 
             line = if @terminal_guard
-                     @terminal_guard.with_reading { @reline.readline(prompt, add_history) }
+                     @terminal_guard.with_reading { line_editor.read_line(prompt, add_history) }
                    else
-                     @reline.readline(prompt, add_history)
+                     line_editor.read_line(prompt, add_history)
                    end
             break line
           rescue Rubik::REPL::WakeSignal
             # #1372: before read_and_process_line's ^C Interrupt branch so the
             # notice turn never looks like a user cancel. Restore console state
-            # (Reline unwound raw mode/echo on Interrupt), then hand back the
+            # (the line editor unwound raw mode/echo on Interrupt), then hand back the
             # wake sentinel. A late/spurious wake with an empty queue resumes
             # reading without consuming a turn; Ctrl+C still raises Interrupt.
-            draft = @reline.respond_to?(:line_buffer) ? @reline.line_buffer.to_s : ""
+            draft = line_editor.line_buffer.to_s
             begin
               Rubik::UI::InterruptHandler.restore_console_after_interrupt
             rescue Rubik::REPL::WakeSignal
@@ -463,8 +466,8 @@ module Rubik
       def push_history_entry(entry)
         return if entry.nil? || entry.strip.empty?
 
-        history = @reline::HISTORY
-        return if history_last_entry(history) == entry
+        history = line_editor.history
+        return if history.nil? || history_last_entry(history) == entry
 
         history.push(entry)
         overflow = history.size - max_history_entries
@@ -484,9 +487,7 @@ module Rubik
       end
 
       def clear_input_history
-        return unless @reline&.const_defined?(:HISTORY, false)
-
-        @reline::HISTORY.clear
+        line_editor.clear_history
       rescue StandardError
         nil
       end
@@ -494,26 +495,13 @@ module Rubik
       def read_restored_prompt(prompt)
         text = @prompt_restore
         @prompt_restore = nil
-        previous = @reline.pre_input_hook
-        scope = @runtime_manager ? @runtime_manager.context.extend : Rubik::Runtime::Context.new
-        scope.on_dispose { @reline.pre_input_hook = previous }
-        @reline.pre_input_hook = lambda {
-          previous&.call
-          @reline.insert_text(text)
-        }
-        reader = -> { @reline.readmultiline(prompt, false) { true } }
+        reader = -> { line_editor.with_prefill(text) { line_editor.read_restored_line(prompt) } }
         if @terminal_guard
-          # A reactive wake is deferred while Reline resets an apparently
-          # empty buffer before the restoration hook fills it.
+          # A reactive wake is deferred while the line editor resets an
+          # apparently empty buffer before the restoration hook fills it.
           @terminal_guard.with_collecting { @terminal_guard.with_reading(&reader) }
         else
           reader.call
-        end
-      ensure
-        begin
-          scope&.dispose
-        rescue StandardError => e
-          ConsoleIoErrors.log_once(:restored_prompt_dispose, e)
         end
       end
     end

@@ -18,6 +18,7 @@ require_relative "tee_io"
 require_relative "../config_reader"
 require_relative "../shell_sync"
 require_relative "../ui/interrupt_handler"
+require_relative "reline_adapter"
 require_relative "confirmations"
 require_relative "presentation"
 require_relative "turn_recorder"
@@ -71,6 +72,10 @@ module Rubik
         @output = output
         @input = input
         @reline = reline
+        # Composition root: one adapter per session owns all front-end private
+        # API access, and is registered as the console-restore delegate.
+        @reline_adapter = RelineAdapter.wrap(@reline)
+        Rubik::UI::InterruptHandler.console_adapter = @reline_adapter
         @terminal_guard = terminal_guard || TerminalGuard.new(
           output: @output,
           reline: @reline,
@@ -267,6 +272,12 @@ module Rubik
           cleanups = @config_cleanups || []
           @config_cleanups = []
           cleanups.reverse_each { |cleanup| run_step.call("config cleanup") { cleanup.call } }
+          # Composition root: last Shell adapter wins at init; clear our
+          # registration on dispose only if it still points at this session's
+          # adapter (identity check), avoiding stale global state across Shells.
+          run_step.call("console adapter release") do
+            Rubik::UI::InterruptHandler.console_adapter = nil if Rubik::UI::InterruptHandler.console_adapter.equal?(@reline_adapter)
+          end
           # Ordering is load-bearing: disposing the runtime manager drains the
           # ctx.on_dispose inverses (including LSP and MCP stop_all, and the
           # subagent-notice unsubscribe) BEFORE shutdown_all kills subagents,

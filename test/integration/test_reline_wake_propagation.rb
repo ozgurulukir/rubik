@@ -57,13 +57,13 @@ class TestRelineWakePropagation < Minitest::Test
   RUBY
 
   # Same real Reline, but a wake racing with typing: the editor buffer survives
-  # Reline's Interrupt unwinding and is only dropped by restore_console_after_interrupt,
-  # so safe_readline's rescue must capture line_buffer BEFORE calling restore.
+  # Reline's Interrupt unwinding and is only dropped by the adapter's console
+  # restore, so safe_readline's rescue must capture line_buffer BEFORE calling restore.
   DRAFT_CHILD = <<~RUBY
     $stdout.sync = true
     require "reline"
     require "rubik/repl/terminal_guard"
-    require "rubik/ui/interrupt_handler"
+    require "rubik/repl/reline_adapter"
 
     def blocked_in_gate?(thread)
       backtrace = thread.backtrace
@@ -74,11 +74,12 @@ class TestRelineWakePropagation < Minitest::Test
     end
 
     guard = Rubik::REPL::TerminalGuard.new(output: $stdout, reline: Reline)
+    adapter = Rubik::REPL::RelineAdapter.new(Reline)
     reader = Thread.new do
       guard.with_reading { Reline.readline("> ", false) }
     rescue Rubik::REPL::WakeSignal
       draft = Reline.line_buffer.to_s
-      Rubik::UI::InterruptHandler.restore_console_after_interrupt
+      adapter.reset_after_interrupt
       puts "WAKE_DRAFT \#{draft.inspect} AFTER_RESTORE \#{Reline.line_buffer.to_s.inspect}"
     end
 

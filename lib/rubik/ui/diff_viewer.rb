@@ -48,7 +48,7 @@ module Rubik
         end.join
       end
 
-      # Single-key follow-up. Never raw #gets: mixing plain gets with Reline
+      # Single-key follow-up. Never raw #gets: mixing plain gets with the line editor
       # wedges the prompt on Windows (see Confirmations) — tty-prompt's
       # keypress uses the same raw-mode path as every other UI surface.
       def offer_actions(shell, theme)

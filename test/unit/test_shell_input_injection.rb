@@ -55,10 +55,10 @@ class TestShellInputInjection < Minitest::Test
 
   def test_shell_uses_injected_reline_and_input_for_prompt_yes_no
     src = File.read("lib/rubik/repl/confirmations.rb")
-    # The yes/no prompt routes through the injected @reline (not raw gets),
-    # and interactivity detection uses the injected @input.
-    assert_match(/@reline\.readline/, src,
-                 "confirmations.rb's ask_yes_no should call @reline.readline")
+    # The yes/no prompt routes through the injected line-editor adapter (not raw
+    # gets), and interactivity detection uses the injected @input.
+    assert_match(/line_editor\.read_line/, src,
+                 "confirmations.rb's ask_yes_no should read via the injected line-editor adapter")
     assert_match(/@input \|\| \$stdin/, src,
                  "confirmations.rb's interactive_input? should prefer @input")
   end

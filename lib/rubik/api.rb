@@ -6,7 +6,7 @@ require_relative "errors"
 #
 # This entrypoint is deliberately lightweight: it defines the versioned wire
 # vocabulary, payload builders/validators and the error family only. Loading it
-# must not pull orchestrator, tools, runtime, repl/, ui/ or Reline. The
+# must not pull orchestrator, tools, runtime, repl/, ui/ or the line editor. The
 # implementation lives in `rubik/api/core` (autoloaded on first HeadlessCore
 # reference, or required explicitly by a headless client).
 module Rubik

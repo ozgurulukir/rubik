@@ -34,10 +34,12 @@ class TestConnectPromptUI < Minitest::Test
 
   def setup
     @env_snapshot = snapshot_env("RUBIK_LOG_LEVEL")
+    @adapter_snapshot = Rubik::UI::InterruptHandler.console_adapter
   end
 
   def teardown
     restore_env(@env_snapshot)
+    Rubik::UI::InterruptHandler.console_adapter = @adapter_snapshot
   end
 
   # TTY-shaped spy: #mask exists (so PromptUI#secret routes to it like it
@@ -122,6 +124,30 @@ class TestConnectPromptUI < Minitest::Test
     assert_includes output.calls, :cooked
     assert_includes output.calls, [:echo, true]
     assert_includes output.string, "\e[?25h"
+  end
+
+  # Shell-less `rubik connect` registers a console-restore adapter in bin/rubik
+  # before wizard prompts; PromptUI's restore_console must delegate to it so the
+  # line editor state is reset in addition to the IO best-effort resets.
+  def test_restore_console_delegates_to_registered_adapter
+    require "rubik/repl/reline_adapter"
+    resets = 0
+    editor = Object.new
+    editor.define_singleton_method(:reset_line) { resets += 1 }
+    impl = Module.new
+    impl.define_singleton_method(:line_editor) { editor }
+    # Simulate the shell-less connect process before bin/rubik's registration.
+    Rubik::UI::InterruptHandler.console_adapter = nil
+    Rubik::REPL::RelineAdapter.register_if_unset(impl)
+
+    input = ConsoleSpyIO.new
+    output = ConsoleSpyIO.new
+    ui = Rubik::Connect::PromptUI.new(input: input, output: output, prompt: Object.new)
+    ui.send(:restore_console)
+
+    assert_equal 1, resets
+    assert_includes input.calls, :cooked
+    assert_includes output.calls, [:echo, true]
   end
 
   # Issue #1025: an unexpected prompt error is a bug, not a user cancel —

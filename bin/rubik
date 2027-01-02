@@ -25,6 +25,11 @@ if ARGV.first == "connect"
   ARGV.shift
   require "rubik"
   require "rubik/cli/connect"
+  require "rubik/repl/reline_adapter"
+  # Composition root for the shell-less wizard: InterruptHandler delegates
+  # console restore to a registered adapter, so register one before prompts
+  # run (idempotent; never replaces an already-registered shell adapter).
+  Rubik::REPL::RelineAdapter.register_if_unset(Reline)
   exit(Rubik::CLI::Connect.run(argv: ARGV))
 end
 
