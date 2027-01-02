@@ -118,19 +118,16 @@ class TestShellAskYesNo < Minitest::Test
   end
 
   # Issue #754 (2): the plain-terminal confirmation read sat inside
-  # with_reading with an empty buffer — exactly the state safe_wakeup!
-  # treats as idle — so a wake-worthy event arriving while the y/n question
-  # was on screen injected an Enter and auto-answered the spurious default
-  # (the !plan approval, !plugin delete and the boot wizard ask all default
-  # to "n": a spurious DECLINE, never an approval). A pending confirmation
-  # is a collecting state: no keystroke may be injected during the read and
-  # the notice must stay queued for the next regular prompt.
+  # with_reading with an empty buffer — exactly the state wake! would treat
+  # as idle, except with_collecting defers the signal. A wake-worthy event
+  # arriving while the y/n question was on screen must not auto-answer the
+  # spurious default (the !plan approval, !plugin delete and the boot wizard
+  # ask all default to "n": a spurious DECLINE, never an approval). The
+  # notice must stay queued for the next regular prompt.
   def test_wake_during_confirmation_waits_for_the_next_regular_prompt
-    ungetc_calls = []
     on_read = nil
     fake_reline = Object.new
     fake_reline.define_singleton_method(:line_buffer) { "" }
-    fake_reline.define_singleton_method(:ungetc) { |c| ungetc_calls << c }
     fake_reline.define_singleton_method(:readline) do |_p, _h|
       on_read&.call # the kworker stand-in: the event lands while blocked
       ""
@@ -145,8 +142,54 @@ class TestShellAskYesNo < Minitest::Test
       assert_equal "n", @shell.ask_yes_no("Apply the plan?", default: "n")
     end
 
-    assert_empty ungetc_calls, "a wake arriving during the confirmation must never inject a keystroke"
     assert @shell.pending_wake_notices?, "the wake must wait for the next regular prompt"
+  end
+
+  # A late WakeSignal (raised just before @collecting began) must never be
+  # consumed as a confirmation default: re-ask the same prompt and use the
+  # user's answer, with no exception propagating to the prompt loop.
+  def test_late_wake_signal_is_not_consumed_as_confirmation_default
+    prompts = []
+    fake_reline = Object.new
+    fake_reline.define_singleton_method(:readline) do |p, _h|
+      prompts << p
+      raise Rubik::REPL::WakeSignal if prompts.size == 1
+
+      "y"
+    end
+    @shell, @d1, @d2 = build_shell(reline: fake_reline, output: QuietOutput)
+
+    with_env("RUBIK_TEST", nil) do
+      assert_equal "y", @shell.ask_yes_no("Apply the plan?", default: "n")
+    end
+    assert_equal 2, prompts.size, "the late wake must re-ask the same prompt, not auto-select the default"
+    assert_equal prompts[0], prompts[1]
+  end
+
+  def test_late_wake_signal_re_asks_the_color_keypress_prompt
+    presses = 0
+    fake_prompt = Object.new
+    fake_prompt.define_singleton_method(:keypress) do |_question|
+      presses += 1
+      raise Rubik::REPL::WakeSignal if presses == 1
+
+      "y"
+    end
+    @shell, @d1, @d2 = build_shell(reline: Object.new, output: QuietOutput)
+    @shell.instance_variable_set(:@ui_theme, Object.new.tap do |t|
+      t.define_singleton_method(:color?) { true }
+      t.define_singleton_method(:paint) { |text, _style| text }
+    end)
+
+    with_env("RUBIK_TEST", nil) do
+      result = Rubik::UI::Capability.stub(:interactive?, true) do
+        Rubik::UI::Approvals.stub(:build_prompt, fake_prompt) do
+          @shell.ask_yes_no("Apply the plan?", default: "n")
+        end
+      end
+      assert_equal "y", result
+    end
+    assert_equal 2, presses, "the keypress path must also re-ask on a late WakeSignal"
   end
 
   # The collecting contract, pinned on the guard surface: the confirmation

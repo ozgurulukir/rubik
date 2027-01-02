@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "console_io_errors"
+require_relative "terminal_guard"
 
 module Rubik
   module REPL
@@ -26,26 +27,34 @@ module Rubik
         # plain terminals keep the classic Reline line prompt. Both paths
         # run under with_collecting + with_reading so reactive wakes cannot
         # auto-answer a pending confirmation prompt (#754, #1118).
-        return run_guarded_prompt { Rubik::UI::Approvals.keypress_yes_no(self, prompt, default: default_answer, theme: @ui_theme) } if @ui_theme&.color?
+        begin
+          return run_guarded_prompt { Rubik::UI::Approvals.keypress_yes_no(self, prompt, default: default_answer, theme: @ui_theme) } if @ui_theme&.color?
 
-        hint = default_answer.start_with?("y") ? "[Y/n]" : "[y/N]"
-        answer = begin
-          run_guarded_prompt { @reline.readline("#{prompt} #{hint}: ", false) }
-        rescue StandardError => e
-          raise unless ConsoleIoErrors.transient?(e)
+          hint = default_answer.start_with?("y") ? "[Y/n]" : "[y/N]"
+          answer = begin
+            run_guarded_prompt { @reline.readline("#{prompt} #{hint}: ", false) }
+          rescue StandardError => e
+            raise unless ConsoleIoErrors.transient?(e)
 
-          ConsoleIoErrors.log_once(:confirmation_readline, e)
-          nil
+            ConsoleIoErrors.log_once(:confirmation_readline, e)
+            nil
+          end
+          answer = default_answer if answer.nil? # EOF (Ctrl+D/Ctrl+Z) or stale console -> default
+          # Issue #985: NBSP-padded "yes" counts, invalid counts as blank
+          # ("" -> default below, fail-closed) instead of raising.
+          answer = Rubik::LLM::ToolCallId.trim_unicode_whitespace(answer.to_s).to_s.downcase
+          answer.empty? ? default_answer : answer
+        rescue Interrupt => e
+          # A late WakeSignal (raised just before @collecting began) must never
+          # be consumed as a confirmation default: re-ask the same prompt.
+          # wake! refuses while @collecting, so only the single in-flight
+          # signal can land here; a genuine Ctrl+C keeps the default semantics.
+          retry if e.is_a?(Rubik::REPL::WakeSignal)
+
+          Rubik::UI::InterruptHandler.restore_console_after_interrupt
+          ConsoleIoErrors.notice_write(:confirmation_interrupt_echo) { @output.puts "^C" }
+          default_answer
         end
-        answer = default_answer if answer.nil? # EOF (Ctrl+D/Ctrl+Z) or stale console -> default
-        # Issue #985: NBSP-padded "yes" counts, invalid counts as blank
-        # ("" -> default below, fail-closed) instead of raising.
-        answer = Rubik::LLM::ToolCallId.trim_unicode_whitespace(answer.to_s).to_s.downcase
-        answer.empty? ? default_answer : answer
-      rescue Interrupt
-        Rubik::UI::InterruptHandler.restore_console_after_interrupt
-        ConsoleIoErrors.notice_write(:confirmation_interrupt_echo) { @output.puts "^C" }
-        default_answer
       end
 
       def run_guarded_prompt(&reader)

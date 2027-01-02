@@ -35,7 +35,14 @@ class TestErrorTaxonomyHygiene < Minitest::Test
     # (`tools/builtins/define_subagent.rb`, `repl/commands/subagents.rb`),
     # so retagging would strand those converters while widening nothing
     # the taxonomy needs.
-    "subagent_contract/profile_contract.rb" => "class ProfileValidationError < ArgumentError"
+    "subagent_contract/profile_contract.rb" => "class ProfileValidationError < ArgumentError",
+    # Async reactive wake control-flow signal (issue #1372): must unwind
+    # Reline's readline exactly like Ctrl+C to restore raw mode/echo, so it
+    # subclasses Interrupt and stays outside the StandardError taxonomy.
+    "repl/terminal_guard.rb" => "class WakeSignal < Interrupt; end",
+    # Fiber-interrupt safety net (Ruby 4.0 fiber_interrupt hook): subclasses
+    # Interrupt so generic StandardError catches never swallow cancellation.
+    "concurrency/errors.rb" => "class Interrupted < Interrupt; end"
   }.freeze
 
   # Single-line `class X < <builtin exception>` definitions. Multi-line
@@ -46,7 +53,7 @@ class TestErrorTaxonomyHygiene < Minitest::Test
     class\s+\w+\s*<\s*(::)?(
       StandardError | Exception | ScriptError | SyntaxError |
       NotImplementedError | SecurityError | SignalException |
-      SystemExit | SystemStackError | NoMemoryError | RangeError |
+      Interrupt | SystemExit | SystemStackError | NoMemoryError | RangeError |
       FiberError | IOError | EOFError | IndexError | KeyError |
       LocalJumpError | NameError | NoMethodError | RuntimeError |
       FrozenError | ArgumentError | TypeError | ZeroDivisionError |
@@ -129,6 +136,12 @@ class TestErrorTaxonomyHygiene < Minitest::Test
     assert_operator cancelled, :<, StandardError, "cancellation signal stays rescatable as StandardError"
     refute cancelled < Rubik::Error,
            "TaskCancelledError must stay outside Rubik::Error (see ALLOWED_DIRECT_BUILTIN_ERROR)"
+  end
+
+  def test_wake_signal_stays_outside_taxonomy_as_interrupt
+    assert_operator Rubik::REPL::WakeSignal, :<, Interrupt,
+                    "WakeSignal must unwind Reline like Ctrl+C (issue #1372)"
+    refute Rubik::REPL::WakeSignal < Rubik::Error
   end
 
   def test_files_defining_rubik_error_subclasses_require_errors

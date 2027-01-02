@@ -82,6 +82,7 @@ module Rubik
             break if line.nil? # EOF -> elimizdekiyle bitir
             break if ["\x04", "\x1a"].include?(line)
             break if line.strip == "."
+            break if line == ConsoleIoErrors::WAKE_RESULT # late wake: defer to regular prompt
 
             lines << line
           end

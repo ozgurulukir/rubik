@@ -2,6 +2,7 @@
 
 require_relative "../coeffects"
 require_relative "../config_reader"
+require_relative "../log"
 
 module Rubik
   module Security
@@ -97,6 +98,10 @@ module Rubik
       APPROVER_MAESTRO = "maestro"
       APPROVER_ENVELOPE = "envelope"
       APPROVER_POLICY = "policy"
+
+      # Bounded re-ask cap for a late WakeSignal (see keypress_prompt below).
+      WAKE_PROMPT_RETRY_LIMIT = 3
+      private_constant :WAKE_PROMPT_RETRY_LIMIT
 
       attr_reader :mode, :envelope
 
@@ -356,6 +361,15 @@ module Rubik
       # coeffect (non-TTY embedder hosts), the question routes there first —
       # the same coeffect Confirmations#ask_yes_no honors — and only falls
       # back to the TTY keypress seam when no callable resolves.
+      # Issue #1372: TerminalGuard#wake! raises WakeSignal (< Interrupt) on the
+      # reader thread; a signal raised just before @collecting began can land on
+      # this seam. Its callers (ApprovalFlow -> CommandGate, !config, !model) have
+      # NO Confirmations retry loop above them, so re-raising would surface as a
+      # fake ^C cancel while swallowing it as "n" would turn a wake into a
+      # denial decision without user input. Re-ask locally instead, bounded:
+      # wake! refuses while @collecting / !@reading so the REPL can deliver at
+      # most one signal here, and the cap keeps embedder-host callbacks from
+      # looping (fail-closed "n" once exhausted, never raw propagation).
       def self.keypress_prompt(shell)
         return ->(_question) { "n" } if shell.nil?
 
@@ -363,20 +377,45 @@ module Rubik
                 (shell.respond_to?(:theme) && shell.theme) ||
                 (defined?(Rubik::UI::Theme) ? Rubik::UI::Theme.new : nil)
         lambda do |question|
-          callback = ui_approval_callback(shell)
-          if callback
-            begin
-              normalize_ui_approval_answer(callback.call(question, default: "n"))
-            rescue Interrupt, StandardError
-              "n"
+          wake_retries = 0
+          begin
+            callback = ui_approval_callback(shell)
+            answer = if callback
+                       begin
+                         normalize_ui_approval_answer(callback.call(question, default: "n"))
+                       rescue Interrupt => e
+                         raise if wake_signal?(e)
+
+                         "n"
+                       rescue StandardError
+                         "n"
+                       end
+                     elsif defined?(Rubik::UI::Approvals)
+                       Rubik::UI::Approvals.keypress_yes_no(shell, question, theme: theme, default: "n")
+                     else
+                       "n"
+                     end
+            answer
+          rescue Interrupt => e
+            raise unless wake_signal?(e)
+
+            wake_retries += 1
+            if wake_retries > WAKE_PROMPT_RETRY_LIMIT
+              Rubik::Log.warn_once(:broker_wake_prompt_cap, :security, "WakeSignal repeated during approval prompt; failing closed")
+              next "n"
             end
-          elsif defined?(Rubik::UI::Approvals)
-            Rubik::UI::Approvals.keypress_yes_no(shell, question, theme: theme, default: "n")
-          else
-            "n"
+
+            retry
           end
         end
       end
+
+      # Defined? guard mirrors Rubik::UI::Approvals: security/ must not require
+      # repl/ (component DAG), yet WakeSignal may be loaded in the process.
+      def self.wake_signal?(error)
+        defined?(Rubik::REPL::WakeSignal) && error.is_a?(Rubik::REPL::WakeSignal)
+      end
+      private_class_method :wake_signal?
 
       # Canonical interactivity probe for bang-command gates: true only when
       # a human is present on both ends; fail-closed to false when the UI

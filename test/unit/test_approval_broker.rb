@@ -328,4 +328,56 @@ class TestApprovalBroker < Minitest::Test
     assert_equal "operator", read_audit.last.dig("details", "approver")
     assert_equal "allowed", read_audit.last.dig("details", "decision")
   end
+
+  # ── Issue #1372: late WakeSignal on the broker's prompt seam ──────────
+
+  def test_keypress_prompt_re_asks_on_late_wake_signal
+    calls = 0
+    shell = Object.new
+    shell.define_singleton_method(:input) { StringIO.new }
+    shell.define_singleton_method(:output) { StringIO.new }
+
+    stub = lambda do |*_args, **_kwargs|
+      calls += 1
+      raise Rubik::REPL::WakeSignal if calls == 1
+
+      "y"
+    end
+
+    result = Rubik::UI::Approvals.stub(:keypress_yes_no, stub) do
+      Rubik::Security::ApprovalBroker.keypress_prompt(shell).call("Allow?")
+    end
+
+    assert_equal "y", result
+    assert_equal 2, calls, "a late wake must re-ask the keypress prompt, not deny or cancel"
+  end
+
+  def test_ui_approval_callback_re_asks_on_late_wake_signal
+    calls = 0
+    callback = lambda do |*_args, **_kwargs|
+      calls += 1
+      raise Rubik::REPL::WakeSignal if calls == 1
+
+      "y"
+    end
+
+    answer = Rubik::Security::ApprovalBroker.keypress_prompt(ui_approval_shell(callback)).call("Allow?")
+
+    assert_equal "y", answer
+    assert_equal 2, calls, "a late wake must re-ask the callback prompt, not fail-closed deny"
+  end
+
+  def test_repeated_wake_signals_fail_closed_without_leaking_to_caller
+    callback = ->(*_args, **_kwargs) { raise Rubik::REPL::WakeSignal }
+    calls = 0
+    counted = lambda do |*args, **kwargs|
+      calls += 1
+      callback.call(*args, **kwargs)
+    end
+
+    answer = Rubik::Security::ApprovalBroker.keypress_prompt(ui_approval_shell(counted)).call("Allow?")
+
+    assert_equal "n", answer
+    assert_equal 4, calls, "one initial attempt plus three bounded retries"
+  end
 end

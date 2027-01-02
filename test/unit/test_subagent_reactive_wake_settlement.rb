@@ -17,57 +17,32 @@ require "tmpdir"
 #     still arm exactly one wake.
 #
 # Drive model: the user's own turn goes through execute_input (the real
-# seam, no readline); the synthetic-Enter wake lands as an EMPTY line, so
-# read_and_process_line([], nil) reproduces exactly what run_interactive
-# does after safe_wakeup! injects "\n".
+# seam, no readline); the #1372 pre-read check / WakeSignal delivers the
+# notice turn directly, so read_and_process_line([], nil) reproduces the
+# prompt-side dispatch without relying on injected Enters.
 class TestSubagentReactiveWakeSettlement < Minitest::Test
-  # Reline double with the two Plan-109 surfaces (line_buffer, ungetc).
+  # Reline double with the line_buffer probe and a readline call counter.
   class WakeReline
-    attr_reader :ungetc_calls
+    attr_reader :readline_calls
     attr_accessor :line_buffer
 
     def initialize
       @line_buffer = ""
-      @ungetc_calls = []
-    end
-
-    def ungetc(char)
-      @ungetc_calls << char
+      @readline_calls = 0
     end
 
     def readline(_prompt, *_)
+      @readline_calls += 1
       ""
     end
   end
 
-  # Issue #754: a reline double that parks like a REAL idle prompt —
-  # readline blocks until the injected Enter arrives. Unlike WakeReline
-  # (whose readline returns "" by hand) this double can only be released
-  # by the kick itself, so the assertion observes exactly what a terminal
-  # would see: the wake must supply the line, not the test.
-  class BlockingWakeReline
-    attr_reader :ungetc_calls, :timed_out
-    attr_accessor :line_buffer
-
-    def initialize
-      @line_buffer = ""
-      @ungetc_calls = []
-      @enter = Queue.new
-      @timed_out = false
-    end
-
-    def ungetc(char)
-      @ungetc_calls << char
-      @enter << char
-    end
-
+  # Issue #1372: a Reline double that fails loudly if the prompt tries to
+  # read a line when a stranded notice should have been settled pre-read.
+  class NoReadWakeReline < WakeReline
     def readline(_prompt, *_)
-      begin
-        @enter.pop(timeout: 2.0)
-      rescue ThreadError
-        @timed_out = true
-      end
-      "" # the injected Enter lands as an empty line; a missed kick degrades honestly
+      @readline_calls += 1
+      raise "stranded notice must run pre-read, without reading a line"
     end
   end
 
@@ -144,7 +119,7 @@ class TestSubagentReactiveWakeSettlement < Minitest::Test
     shell.execute_input("go to work")
     assert_equal 1, llm.turns, "anchor: the user turn itself ran"
 
-    20.times { shell.read_and_process_line([], nil) } # injected Enters
+    20.times { shell.read_and_process_line([], nil) } # post-wake prompts
 
     assert_equal 2, llm.turns,
                  "expected user turn + ONE evaluation, got #{llm.turns} chained auto-turns"
@@ -164,7 +139,7 @@ class TestSubagentReactiveWakeSettlement < Minitest::Test
     assert_equal 1, llm.turns, "anchor: the interrupted turn ran once"
     assert_includes shell.output.string, "Task cancelled by user (^C)", "the interrupt must be acknowledged"
 
-    shell.read_and_process_line([], nil) # injected Enter at the restored prompt
+    shell.read_and_process_line([], nil) # prompt after the interrupted turn
     shell.read_and_process_line([], nil)
 
     assert_equal 1, llm.turns, "after ^C no turn may fire without user input"
@@ -191,16 +166,15 @@ class TestSubagentReactiveWakeSettlement < Minitest::Test
     assert_equal 2, llm.turns, "the autonomous turn must not chain another"
   end
 
-  # Issue #754 (1): the end-of-turn wake never fired. At teardown the
-  # stranded notice is enqueued and safe_wakeup! is called, but nothing is
-  # reading at that moment — the kick was refused and nothing retried it at
+  # Issue #754 / #1372 (1): the end-of-turn wake never fired. At teardown
+  # the stranded notice is enqueued and wake! is called, but nothing is
+  # reading at that moment — the wake was refused and nothing retried it at
   # the next prompt, so a subagent finishing during the user's turn waited
   # for a manual empty Enter before the autonomous notice turn ran. The
-  # fresh prompt must retry the kick itself: with no heredoc/multiline
-  # buffer pending and wake notices queued, exactly ONE Enter is injected
-  # into the blocked readline — no prompt-side manual line feed.
-  def test_stranded_notice_kicks_the_next_prompt_without_manual_input
-    reline = BlockingWakeReline.new
+  # fresh prompt checks the pending queue first and runs the notice turn
+  # directly — no readline call and no manual line feed.
+  def test_stranded_notice_runs_at_next_prompt_without_manual_input
+    reline = NoReadWakeReline.new
     shell = build_shell(reline: reline)
     llm = ScenarioLLM.new(shell)
     wire(shell, llm)
@@ -208,12 +182,11 @@ class TestSubagentReactiveWakeSettlement < Minitest::Test
     shell.execute_input("go to work")
     assert_equal 1, llm.turns, "anchor: the user turn itself ran"
     assert shell.pending_wake_notices?, "B3: the stranded notice armed the wake"
-    assert_empty reline.ungetc_calls, "teardown cannot inject while nothing is reading"
+    assert_equal 0, reline.readline_calls, "execute_input bypasses readline"
 
-    shell.read_and_process_line([], nil) # the prompt arms itself; NO manual line feed
+    shell.read_and_process_line([], nil) # the pre-read check settles it; NO manual line feed
 
-    refute reline.timed_out, "the blocked readline must be released by the injected Enter alone"
-    assert_equal ["\n".ord], reline.ungetc_calls, "exactly ONE injected Enter retries the refused teardown kick"
+    assert_equal 0, reline.readline_calls, "the fresh prompt skipped readline"
     assert_equal 2, llm.turns, "the autonomous notice turn fired at the fresh prompt"
     refute shell.pending_wake_notices?, "the queue is drained by the notice turn"
   end
@@ -236,7 +209,7 @@ class TestSubagentReactiveWakeSettlement < Minitest::Test
     shell.execute_input("go to work") # interrupted mid-turn
     assert_includes shell.output.string, "Task cancelled by user (^C)"
 
-    shell.read_and_process_line([], nil) # injected Enter at the restored prompt
+    shell.read_and_process_line([], nil) # prompt after the interrupted turn
     assert_equal 1, llm.turns, "pre-queued wake debt must not fire a turn after ^C"
     refute shell.pending_wake_notices?, "the ^C settlement must drain queued debt"
   end

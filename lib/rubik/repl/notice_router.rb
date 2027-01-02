@@ -229,27 +229,19 @@ module Rubik
 
       # Plan 109 Faz B: the reactive wake composition — vocabulary policy
       # (WAKE_KINDS), kill-switch (subagents.reactive_wakeup config),
-      # state (PendingNoticeQueue), mechanism (TerminalGuard#safe_wakeup!).
-      # Every wake-worthy enqueue attempts the kick (no empty->non-empty
-      # coalescing): a kick refused earlier (user typing / paste
+      # state (PendingNoticeQueue), mechanism (TerminalGuard#wake!).
+      # Every wake-worthy enqueue attempts the wake (no empty->non-empty
+      # coalescing): a wake refused earlier (user typing / paste
       # collection) must retry on the next event, or the wake would wait
       # for a manual Enter. TerminalGuard re-verifies emptiness under its
-      # monitor, so a typing user is never disturbed, and a surplus
-      # injected Enter degrades to the :empty noop. Runs on the kworker
-      # thread: queue push and the guard monitor only.
+      # monitor, so a typing user is never disturbed, and wake! is total
+      # (#1389): failures log once without killing the kworker thread.
       def request_reactive_wakeup!(notice)
         return unless reactive_wakeup_enabled?
         return unless notice.is_a?(Hash) && WAKE_KINDS.include?(notice[:kind])
 
         pending_notice_queue.enqueue(notice)
-        begin
-          host_terminal_guard&.safe_wakeup!
-        rescue StandardError => e
-          # #1389: the notice is already enqueued for the next prompt; a
-          # non-transient wake fault must not kill the kworker thread.
-          ConsoleIoErrors.log_once(:request_reactive_wakeup, e)
-          false
-        end
+        host_terminal_guard&.wake!
       end
 
       def reactive_wakeup_enabled?

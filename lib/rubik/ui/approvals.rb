@@ -31,7 +31,11 @@ module Rubik
         shell.input.iflush if shell.input.respond_to?(:iflush)
         answer = prompt.keypress("#{question} #{theme.paint("[#{hint}]", :dim)} ")
         normalize_answer(answer, default_answer)
-      rescue Interrupt
+      rescue Interrupt => e
+        # A late reactive wake must reach Confirmations#ask_yes_no so it can
+        # re-ask the prompt instead of silently picking the default answer.
+        raise if defined?(Rubik::REPL::WakeSignal) && e.is_a?(Rubik::REPL::WakeSignal)
+
         Rubik::UI::InterruptHandler.restore_console_after_interrupt
         default_answer
       rescue StandardError

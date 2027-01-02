@@ -6,13 +6,14 @@ require_relative "console_io_errors"
 
 module Rubik
   module REPL
-    # Guard protecting Reline input buffer and screen from async notices (Plan 105).
-    # When reading, clears the line, prints, and calls Reline.redisplay.
+    # Async wake that unwinds like Ctrl+C so Reline restores raw mode/echo.
+    class WakeSignal < Interrupt; end
+
+    # Guards Reline's input buffer and screen from async notices (Plan 105).
     class TerminalGuard
       include MonitorMixin
 
-      # #686: a quiet stream session has no prompt to flush the inbox.
-      QUIET_INBOX_LIMIT = 100
+      QUIET_INBOX_LIMIT = 100 # #686: quiet stream session flush bound
 
       attr_accessor :quiet, :output, :reline
 
@@ -22,6 +23,8 @@ module Rubik
         @reline = reline
         @quiet = quiet
         @reading = false
+        @reader_thread = nil
+        @wake_inflight = false
         @collecting = false
         @inbox = []
         @inbox_dropped = 0
@@ -33,10 +36,22 @@ module Rubik
       end
 
       def with_reading
-        synchronize { @reading = true }
+        synchronize do
+          @reading = true
+          @reader_thread = Thread.current
+          @wake_inflight = false # a fresh read means any prior wake was handled
+        end
         yield
       ensure
-        synchronize { @reading = false }
+        synchronize do
+          @reading = false
+          @reader_thread = nil
+        end
+      end
+
+      # Clear the wake claim around console restore so the next read can accept a fresh wake.
+      def clear_wake_inflight
+        synchronize { @wake_inflight = false }
       end
 
       def print_safe_notice(text, force: false)
@@ -85,9 +100,7 @@ module Rubik
         true
       end
 
-      # Plan 109 / #1373: blocked reading with an empty line — the only state
-      # where an injected Enter cannot truncate typing. A double without
-      # line_buffer cannot prove emptiness: log once, read as "not idle".
+      # Plan 109 / #1372: reading with a blank line is the only wake-safe state.
       def idle_and_empty?
         synchronize do
           return false unless @reading
@@ -100,37 +113,26 @@ module Rubik
         end
       end
 
-      # Plan 109: wake a blocked empty readline by injecting an Enter. Reline's
-      # IO gates poll and re-check their ungetc buffer, so the injection reaches
-      # the blocked reader (pinned by test_reline_wakeup_contract.rb);
-      # idle_and_empty? is re-evaluated under the monitor; the residual
-      # check/consume window is inherent and accepted. with_reading never holds
-      # this monitor during readline, so this cannot deadlock with it.
-      # Issue #1373: transient failures log once and degrade to false; others
-      # propagate (notice_write convention). Carry into wake! when #1372 lands.
-      def safe_wakeup!
-        synchronize do
-          return false if @collecting || !idle_and_empty?
+      # #1372: raise WakeSignal (< Interrupt) on the reader so Reline restores
+      # raw mode/echo; claim the wake under the monitor before raising (#1389: log once).
+      def wake!
+        reader = synchronize do
+          return false if @collecting || @wake_inflight || !idle_and_empty?
 
-          unless @reline.respond_to?(:ungetc)
-            Rubik::Log.warn_once(:missing_ungetc, :repl, "Reline double lacks ungetc; reactive wake skipped")
-            return false
-          end
+          thread = @reader_thread
+          return false if thread.nil? || thread == Thread.current || !thread.alive?
 
-          begin
-            @reline.ungetc("\n".ord)
-          rescue StandardError => e
-            raise unless ConsoleIoErrors.transient?(e)
-
-            ConsoleIoErrors.log_once(:wakeup, e)
-            return false
-          end
-          true
+          @wake_inflight = true # claim before raising outside the monitor; surplus wakes coalesce
+          thread
         end
+        reader.raise(WakeSignal)
+        true
+      rescue StandardError => e
+        clear_wake_inflight
+        ConsoleIoErrors.log_once(:wake, e)
+        false
       end
 
-      # Plan 109: paste collectors set this so a wake never injects a blank
-      # Enter into pasted text — it defers to the next regular prompt.
       def with_collecting
         synchronize { @collecting = true }
         yield
@@ -140,10 +142,9 @@ module Rubik
 
       private
 
-      # Terminal writes happen outside the monitor (issue #635): a blocked
-      # stdout must not stall every thread waiting on guard state.
+      # Terminal writes happen outside the monitor (issue #635).
       def write_notices(items, reading:)
-        # Re-check under the guard monitor: with_reading does not hold it across the user's read, so the caller's flag can be stale (#635).
+        # Re-check under the monitor: with_reading does not hold it across the user's read (#635).
         effective_reading = reading && synchronize { @reading }
         ConsoleIoErrors.notice_write(:terminal_notice_write) do
           @write_monitor.synchronize do
@@ -156,10 +157,8 @@ module Rubik
       end
 
       def redisplay_cleanly
-        if @reline.respond_to?(:line_editor) && @reline.line_editor
-          le = @reline.line_editor
-          le.send(:clear_rendered_screen_cache) if le.respond_to?(:clear_rendered_screen_cache, true)
-        end
+        le = @reline.line_editor if @reline.respond_to?(:line_editor)
+        le.send(:clear_rendered_screen_cache) if le.respond_to?(:clear_rendered_screen_cache, true)
         @reline.redisplay if @reline.respond_to?(:redisplay)
       rescue StandardError
         nil

@@ -101,7 +101,7 @@ class TestPromptGraceDispatch < Minitest::Test
     assert_equal [1000], @durations
   end
 
-  def test_restoration_preserves_text_and_blocks_reactive_enter_injection
+  def test_restoration_preserves_text_and_defers_reactive_wake
     text = "  α\n世界  \n"
     @target.instance_variable_set(:@prompt_restore, text)
     reline = @target.reline
@@ -110,13 +110,12 @@ class TestPromptGraceDispatch < Minitest::Test
     reline.pre_input_hook = previous
     reline.define_singleton_method(:insert_text) { |value| self.inserted = value }
     reline.define_singleton_method(:line_buffer) { "" }
-    reline.define_singleton_method(:ungetc) { |_| raise "must not inject Enter" }
     guard = Rubik::REPL::TerminalGuard.new(reline: reline, output: StringIO.new)
     @target.instance_variable_set(:@terminal_guard, guard)
     context = Rubik::Runtime::Context.new
     @target.instance_variable_set(:@runtime_manager, Struct.new(:context).new(context))
     reline.define_singleton_method(:readmultiline) do |*_, &confirm|
-      raise "unsafe reactive wake" if guard.safe_wakeup!
+      raise "unsafe reactive wake" if guard.wake!
 
       pre_input_hook.call
       raise "termination must require Enter" unless confirm.call(inserted)
@@ -130,5 +129,29 @@ class TestPromptGraceDispatch < Minitest::Test
     assert_equal 0, context.disposable_count
     refute guard.reading?
     assert_empty @target.executed
+  end
+
+  def test_wake_signal_during_restored_prompt_read_returns_wake_result
+    @target.instance_variable_set(:@prompt_restore, "edited line")
+    @target.define_singleton_method(:pending_wake_notices?) { true }
+    reline = @target.reline
+    reline.singleton_class.attr_accessor :pre_input_hook
+    reline.pre_input_hook = nil
+    reline.define_singleton_method(:insert_text) { |_value| nil }
+    reline.define_singleton_method(:readmultiline) { |*_, &_confirm| raise Rubik::REPL::WakeSignal }
+    guard = Rubik::REPL::TerminalGuard.new(reline: reline, output: StringIO.new)
+    @target.instance_variable_set(:@terminal_guard, guard)
+    context = Rubik::Runtime::Context.new
+    @target.instance_variable_set(:@runtime_manager, Struct.new(:context).new(context))
+
+    restores = 0
+    result = Rubik::UI::InterruptHandler.stub(:restore_console_after_interrupt, -> { restores += 1 }) do
+      @target.safe_readline("> ")
+    end
+
+    assert_equal Rubik::REPL::ConsoleIoErrors::WAKE_RESULT, result, "WakeSignal reaches safe_readline's handler"
+    assert_equal 1, restores
+    assert_equal 0, context.disposable_count
+    refute guard.reading?
   end
 end

@@ -18,6 +18,9 @@ module Rubik
 
       # Distinct readline outcome: a broken console handle is never EOF.
       CONSOLE_FAILED = :console_failed
+      # Issue #1372: distinct readline outcome for an async WakeSignal —
+      # neither nil/EOF, a console failure, nor an empty user line.
+      WAKE_RESULT = :reactive_wake
       MAX_READ_ATTEMPTS = 3 # first read + 2 retries
       CRASH_LOG_MAX_BYTES = 256 * 1024
 

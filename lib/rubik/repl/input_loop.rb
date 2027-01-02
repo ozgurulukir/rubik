@@ -2,6 +2,7 @@
 
 require_relative "prompt_grace"
 require_relative "console_io_errors"
+require_relative "terminal_guard"
 require_relative "../log"
 require_relative "../provider_key"
 require_relative "../config_reader"
@@ -127,14 +128,18 @@ module Rubik
           @terminal_guard&.flush_notices!
           current_prompt, boxed = prepare_prompt_line(!heredoc_delimiter.nil?)
           restored_submission = !@prompt_restore.nil?
-          # Issue #754: the end-of-turn kick (request_reactive_wakeup! at
-          # teardown) can only inject while a readline is already active — at
-          # teardown nothing reads, so the kick was refused and the autonomous
-          # notice turn waited for a manual empty Enter. The fresh prompt
-          # retries the kick itself; heredoc/multiline collection is content,
-          # so a pending buffer keeps the wake deferred.
-          retry_wake = heredoc_delimiter.nil? && multiline_buffer.empty?
-          line = safe_readline(current_prompt, add_history: false, retry_wake: retry_wake)
+          # Issue #754 / #1372: notices stranded at turn end are already queued
+          # before the fresh prompt reads; run the notice turn directly instead
+          # of waiting for a keystroke. Heredoc/multiline content defers it.
+          if heredoc_delimiter.nil? && multiline_buffer.empty? && wake_notices_pending?
+            begin
+              execute_subagent_notice_turn!
+              return { stop: false, buffer: [], delimiter: nil, last_line_at: paste_clock }
+            rescue StandardError => e
+              ConsoleIoErrors.log_once(:pre_read_notice_turn, e)
+            end
+          end
+          line = safe_readline(current_prompt, add_history: false)
           return console_failed_status(multiline_buffer, heredoc_delimiter, last_line_at) if line == ConsoleIoErrors::CONSOLE_FAILED
 
           @output.puts box_bottom_border if boxed
@@ -149,6 +154,21 @@ module Rubik
           return console_failed_status(multiline_buffer, heredoc_delimiter, last_line_at)
         end
         return handle_eof(multiline_buffer, heredoc_delimiter) if line.nil? || line == "\x04" || line == "\x1a"
+
+        # #1372: WakeSignal unwound out of readline — run exactly one notice
+        # turn directly (no ^C echo, no empty-line semantics). A spurious wake
+        # with an empty queue was already absorbed by safe_readline.
+        if line == ConsoleIoErrors::WAKE_RESULT
+          begin
+            execute_subagent_notice_turn!
+            return { stop: false, buffer: [], delimiter: nil, last_line_at: paste_clock }
+          rescue StandardError => e
+            # Same degrade as the pre-read path: notice stays queued for the
+            # next prompt's pre-read check; go straight back to reading.
+            ConsoleIoErrors.log_once(:wake_result_notice_turn, e)
+            return { stop: false, buffer: [], delimiter: nil, last_line_at: paste_clock }
+          end
+        end
 
         # Plan 91 — paste-burst collection: when lines arrive faster than
         # ui.paste_join_window_ms apart (or Reline reports in_pasting?), the
@@ -188,16 +208,10 @@ module Rubik
         # Push non-empty command to history
         push_history_entry(line) unless prompt_grace_interactive?
 
-        # Plan 109 — reactive wake-up: an empty submitted line while
-        # wake-worthy notices are pending becomes the autonomous notice
-        # turn (both the safe_wakeup!-injected Enter and a user's
-        # Enter-on-empty land here). Heredoc body lines are content,
-        # never a turn; paste bursts and history already exclude empty
-        # lines.
-        if heredoc_delimiter.nil? && line.strip.empty? && respond_to?(:pending_wake_notices?) && pending_wake_notices?
-          execute_subagent_notice_turn!
-          return { stop: false, buffer: [], delimiter: nil, last_line_at: now }
-        end
+        # Plan 109 — reactive wake-up: a user's Enter on an empty line is
+        # an ordinary empty line again; #1372 delivers the wake via WakeSignal
+        # (ConsoleIoErrors::WAKE_RESULT) or the pre-read check above, never
+        # by overloading :empty.
 
         result = if heredoc_delimiter
                    process_heredoc_line(line, multiline_buffer, heredoc_delimiter)
@@ -224,8 +238,8 @@ module Rubik
       def collect_paste_burst(first_line)
         lines = [first_line]
         last_at = paste_clock
-        # Plan 109: collection runs with_collecting so a reactive wake
-        # Enter cannot append a blank line inside the pasted block.
+        # Plan 109: collection runs with_collecting so a reactive wake is
+        # deferred until the next regular prompt, never into pasted text.
         failed = false
         collector = lambda do
           loop do
@@ -237,6 +251,7 @@ module Rubik
 
             now = paste_clock
             break if line.nil? || line == "\x04" || line == "\x1a" # EOF flushes the block
+            break if line == ConsoleIoErrors::WAKE_RESULT # late wake: defer to the next regular prompt
 
             in_paste = paste_line_fast?(last_at, now) || paste_pending?
             last_at = now
@@ -288,7 +303,7 @@ module Rubik
       # retries are exhausted, report the class, persist the backtraces, and
       # return a distinct sentinel so the shell exits non-zero. Non-transient
       # errors still escape so real bugs stay visible.
-      def safe_readline(prompt, add_history: false, retry_wake: false)
+      def safe_readline(prompt, add_history: false)
         max_attempts = ConsoleIoErrors::MAX_READ_ATTEMPTS
         attempt = 0
         loop do
@@ -297,14 +312,40 @@ module Rubik
             break read_restored_prompt(prompt) if @prompt_restore
 
             line = if @terminal_guard
-                     @terminal_guard.with_reading do
-                       retry_pending_wake_kick! if retry_wake
-                       @reline.readline(prompt, add_history)
-                     end
+                     @terminal_guard.with_reading { @reline.readline(prompt, add_history) }
                    else
                      @reline.readline(prompt, add_history)
                    end
             break line
+          rescue Rubik::REPL::WakeSignal
+            # #1372: before read_and_process_line's ^C Interrupt branch so the
+            # notice turn never looks like a user cancel. Restore console state
+            # (Reline unwound raw mode/echo on Interrupt), then hand back the
+            # wake sentinel. A late/spurious wake with an empty queue resumes
+            # reading without consuming a turn; Ctrl+C still raises Interrupt.
+            draft = @reline.respond_to?(:line_buffer) ? @reline.line_buffer.to_s : ""
+            begin
+              Rubik::UI::InterruptHandler.restore_console_after_interrupt
+            rescue Rubik::REPL::WakeSignal
+              # A surplus wake landing on the restore handler is the same wake;
+              # release the claim before retrying restore, then clear it again below.
+              @terminal_guard&.clear_wake_inflight
+              Rubik::UI::InterruptHandler.restore_console_after_interrupt
+            end
+            # Release the claim after restore so the next read can accept a fresh wake.
+            @terminal_guard&.clear_wake_inflight
+            unless draft.strip.empty?
+              # A wake that raced with typing: preserve the in-progress line
+              # through the editor reset and defer the notice turn until the
+              # user submits (a real turn consumes the wake debt).
+              @prompt_restore = draft
+              attempt = 0
+              next
+            end
+            break ConsoleIoErrors::WAKE_RESULT if wake_notices_pending?
+
+            attempt = 0
+            next
           rescue StandardError => e
             raise unless ConsoleIoErrors.transient?(e)
 
@@ -322,24 +363,8 @@ module Rubik
         end
       end
 
-      # Issue #754: the prompt-side wake retry. Runs INSIDE the guard's
-      # reading state so idle_and_empty? can pass, and BEFORE readline
-      # starts — Reline's gate buffers the injected Enter and consumes it
-      # at the first poll, so the blocked prompt returns the empty line
-      # that becomes the autonomous notice turn. safe_wakeup! re-verifies
-      # emptiness under its monitor (a typing user is never disturbed) and
-      # stands down while collecting (paste blocks, confirmations), so a
-      # refused kick here still waits for the next regular prompt.
-      def retry_pending_wake_kick!
-        return unless respond_to?(:pending_wake_notices?) && pending_wake_notices?
-
-        @terminal_guard.safe_wakeup!
-      rescue StandardError => e
-        # #1389: safe_wakeup! propagates non-transient faults; the prompt
-        # chain must survive one bad kick — the notice stays queued for the
-        # next prompt.
-        ConsoleIoErrors.log_once(:retry_pending_wake_kick, e)
-        false
+      def wake_notices_pending?
+        respond_to?(:pending_wake_notices?) && pending_wake_notices?
       end
 
       def handle_eof(multiline_buffer, heredoc_delimiter)
@@ -478,8 +503,8 @@ module Rubik
         }
         reader = -> { @reline.readmultiline(prompt, false) { true } }
         if @terminal_guard
-          # A reactive wake must never inject Enter while Reline resets an
-          # apparently empty buffer, before the restoration hook fills it.
+          # A reactive wake is deferred while Reline resets an apparently
+          # empty buffer before the restoration hook fills it.
           @terminal_guard.with_collecting { @terminal_guard.with_reading(&reader) }
         else
           reader.call

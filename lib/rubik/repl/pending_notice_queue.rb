@@ -17,8 +17,8 @@ module Rubik
     # lock a REPL thread might hold. any?/drain_all/clear! run on the
     # REPL thread between prompts. The check-then-act window between
     # any? and readline is benign by construction: the handler that
-    # pushes also fires TerminalGuard#safe_wakeup!, whose ungetc wakes
-    # the NEXT readline even if the current check already passed.
+    # pushes also calls TerminalGuard#wake!, whose WakeSignal reaches
+    # a reader already blocked in readline (step 5 covers the earlier window).
     class PendingNoticeQueue
       def initialize
         @queue = Queue.new

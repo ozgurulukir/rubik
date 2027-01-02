@@ -38,10 +38,10 @@ class TestGemspecIntegrity < Minitest::Test
            "Current Ruby version #{RUBY_VERSION} should satisfy gemspec requirement #{spec.required_ruby_version}"
   end
 
-  # Reactive wakeup needs reline >= 0.7.0: the gate's per-poll ungetc check is
-  # what lets an injected Enter wake a reader already blocked in getc. The floor
-  # is now 0.8 because the legacy Win32API console-recovery patch was removed;
-  # 0.7.x installs must no longer be allowed.
+  # Reline 0.8+ is required for the interactive line editor's console-mode
+  # recovery (the legacy Win32API console-recovery patch was removed);
+  # reactive wakeups no longer depend on gate internals — they raise
+  # WakeSignal (< Interrupt) into the reading thread (issue #1372).
   def test_reline_dependency_floors_the_reactive_wakeup_requirement
     spec = Gem::Specification.load(@gemspec_path)
     dep = spec.dependencies.find { |d| d.name == "reline" && d.type == :runtime }

@@ -100,11 +100,54 @@ def check_rollback_cycles(epochs)
   violations
 end
 
+# Family 5 — reactive wake epochs (#1372): each epoch parks a reader thread
+# inside guard.with_reading, wakes it with WakeSignal, clears the inflight
+# flag (as safe_readline's handler does), and joins. No reader thread,
+# reading state, or in-flight wake may survive an epoch batch.
+def check_wake_epochs(epochs)
+  require "rubik/repl/terminal_guard"
+  require "stringio"
+  reline = Object.new
+  reline.define_singleton_method(:line_buffer) { "" }
+  entered = Queue.new
+  release = Queue.new
+  reline.define_singleton_method(:readline) do |*_args|
+    entered << true
+    release.pop
+  end
+  guard = Rubik::REPL::TerminalGuard.new(output: StringIO.new, reline: reline)
+  baseline = Thread.list.size
+  epochs.times do
+    reader = Thread.new do
+      guard.with_reading { reline.readline("> ", false) }
+    rescue Rubik::REPL::WakeSignal
+      guard.clear_wake_inflight
+    end
+    entered.pop
+    return ["wake! refused an idle blank reader"] unless guard.wake!
+
+    return ["surplus wake was not coalesced"] if guard.wake!
+
+    next if reader.join(3)
+
+    reader.kill
+    reader.join(1)
+    return ["reader did not unwind on WakeSignal"]
+  end
+  violations = []
+  violations << "reader_thread not cleared" unless guard.instance_variable_get(:@reader_thread).nil?
+  violations << "wake_inflight not cleared" if guard.instance_variable_get(:@wake_inflight)
+  violations << "guard still reading" if guard.reading?
+  violations << "thread leak: #{Thread.list.size} vs baseline #{baseline}" unless Thread.list.size <= baseline
+  violations
+end
+
 families = [
   ["context epochs", method(:check_context_epochs)],
   ["service epochs", method(:check_service_epochs)],
   ["fiber cycles", method(:check_fiber_cycles)],
-  ["rollback cycles", method(:check_rollback_cycles)]
+  ["rollback cycles", method(:check_rollback_cycles)],
+  ["wake epochs", method(:check_wake_epochs)]
 ]
 
 puts "== lifecycle soak: #{epochs} epochs/family =="
