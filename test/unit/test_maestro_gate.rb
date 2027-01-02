@@ -67,12 +67,16 @@ class TestMaestroGate < Minitest::Test
     )
     assert refused_call?(res, "manage_task"), "task start is a background shell — run_command equivalent"
 
-    # list/status/logs/kill are orchestration-adjacent: they pass through
+    # list/status/logs/wait/kill are orchestration-adjacent: they pass through
     # (the TaskManager coeffect is absent in this mock, so the tool itself
     # errors — the point is the GATE did not intercept it).
     @history.clear
     exec.execute_single_tool_call({ "tool" => "manage_task", "args" => { "action" => "list" }, "id" => "c-l" }, "")
     refute_includes @history.last[:content].to_s, "Maestro doctrine", "non-start task actions are not gated"
+
+    @history.clear
+    exec.execute_single_tool_call({ "tool" => "manage_task", "args" => { "action" => "wait", "task_id" => "task-1" }, "id" => "c-w" }, "")
+    refute_includes @history.last[:content].to_s, "Maestro doctrine", "wait is a read-only orchestration action, not gated"
   end
 
   def test_gate_keeps_read_only_and_finish_direct

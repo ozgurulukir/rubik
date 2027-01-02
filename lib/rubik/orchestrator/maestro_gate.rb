@@ -22,7 +22,7 @@ module Rubik
       # test_tool_declaration_catalog.rb). Yalnız YÜRÜTME araçları kapılı:
       # salt-okunur keşif, storage, ask_question ve finish serbest.
       # manage_task action-bazlıdır: start = run_command eşdeğeri arka plan
-      # shell'i; list/status/logs/send_input/kill orkestrasyon komşusu olarak
+      # shell'i; list/status/logs/wait/send_input/kill orkestrasyon komşusu olarak
       # serbest kalır. Dinamik/MCP/overlay araçlar Catalog'da bulunmadığında
       # tool.declaration üzerinden değerlendirilir: maestro_blocked nil ise
       # :write/:execute risk sınıfı fail-closed (engelli) kabul edilir.

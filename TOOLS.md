@@ -34,7 +34,7 @@ Her araç açık bir risk seviyesine (`:read`, `:write`, `:execute`) ve Elm-tarz
 | **`lsp_references`** | `find_references_lsp`, `lsp_refs` | `:read` | Bir sembolün kaynak koddaki kesin çağrı ve referans konumlarını LSP ile bulur. |
 | **`run_tests`** | `test`, `run_test_suite` | `:execute` | Projenin test paketini çalıştırır ve teşhis raporlar. |
 | **`run_command`** | `bash`, `sh`, `execute_command`, `cmd` | `:execute` | Güvenli sandbox içinde kabuk komutu çalıştırır (`background: true` ile asenkron desteği). |
-| **`manage_task`** | `task`, `tasks`, `background_task`, `bg_task` | `:execute` | Asenkron arka plan süreçlerini (sunucular, derleyiciler, watch modları) yönetir (`start`, `list`, `status`, `logs`, `send_input`, `kill`). |
+| **`manage_task`** | `task`, `tasks`, `background_task`, `bg_task` | `:execute` | Asenkron arka plan süreçlerini (sunucular, derleyiciler, watch modları) yönetir (`start`, `list`, `status`, `logs`, `wait`, `send_input`, `kill`). |
 | **`exec_repl_command`** | `repl_command`, `exec_repl`, `repl` | `:execute` | Ajan erişimine izin verilen oturum-güvenli `!` REPL komutlarını çalıştırır. |
 | **`synthesize_tool`** | `create_tool`, `add_tool` | `:write` | Çalışma zamanında canlı native fonksiyon çağırma aracı üretir. |
 | **`synthesize_command`** | `create_command`, `add_command` | `:write` | Çalışma zamanında yeni REPL bang komutu sentezler. |
@@ -151,17 +151,19 @@ Her araç açık bir risk seviyesine (`:read`, `:write`, `:execute`) ve Elm-tarz
 
 #### `manage_task`
 - **Parametreler:**
-  - `action` *(string, required, enum: `["start", "list", "status", "logs", "send_input", "kill"]`)*: Yürütülecek işlem:
+  - `action` *(string, required, enum: `["start", "list", "status", "logs", "wait", "send_input", "kill"]`)*: Yürütülecek işlem:
     - `start`: `command` parametresini alarak yeni bir arka plan görevi başlatır.
     - `list`: Çalışan ve tamamlanan tüm arka plan görevlerinin durumunu, PID ve çalışma süresini listeler.
     - `status`: `task_id` ile belirtilen görevin anlık canlılık, PID ve çıkış kodunu döner.
     - `logs`: `task_id` ile belirtilen görevin halka tamponundaki (`RingBuffer`, son 500 satır) en son `tail` satırını döner.
+    - `wait`: `task_id` ile belirtilen görevin bitmesini `timeout` saniye boyunca bekler (varsayılan 60s, üst sınır 600s); `status` yoklaması yerine tercih edilmelidir. `status` çıktısına ek olarak `timed_out: true/false` satırını döner.
     - `send_input`: `task_id` ile çalışan sürecin `stdin` akışına `input` metnini iletir.
     - `kill`: `task_id` ile belirtilen süreci ve tüm çocuk süreç ağacını (`Platform.kill_tree`) temiz bir şekilde sonlandırır.
-  - `task_id` *(string, optional)*: İşlem yapılacak görev kimliği (örn. `task-1`). `status`, `logs`, `send_input`, `kill` için zorunludur.
+  - `task_id` *(string, optional)*: İşlem yapılacak görev kimliği (örn. `task-1`). `status`, `logs`, `wait`, `send_input`, `kill` için zorunludur.
   - `command` *(string, optional)*: `start` eylemi için çalıştırılacak komut dizesi.
   - `input` *(string, optional)*: `send_input` eylemi için `stdin`'e yazılacak girdi metni.
   - `tail` *(integer, optional)*: `logs` eylemi için dökülecek son satır sayısı (varsayılan: 50).
+  - `timeout` *(integer, optional)*: `wait` eylemi için beklenecek maksimum saniye (varsayılan: 60, üst sınır: 600).
 - **Spatiotemporal Bağlam & Zombi Koruması:**
   - Görev başlatıldığında, `Platform.kill_tree` ters işlemi bağlamın LIFO akümülatörüne ($\Omega$) kaydedilir. Oturum kapandığında veya bağlam sonlandığında tüm çocuk süreçler otomatik olarak öldürülür.
   - Bağımsız okuyucu iş parçacıkları (`collector threads`) stdout/stderr borularını kesintisiz tüketerek 64 KB OS boru hattı kilitlenmelerini (pipe deadlock) engeller.

@@ -16,20 +16,24 @@ module Rubik
       DECLARATION = Declaration.new(
         name: "manage_task", aliases: ["task", "tasks", "background_task", "bg_task"],
         description: "Manage asynchronous background processes (servers, builders, long test runs). " \
-                     "Actions: 'start', 'list', 'status', 'logs', 'send_input', 'kill'.",
+                     "Actions: 'start', 'list', 'status', 'logs', 'wait', 'send_input', 'kill'. " \
+                     "Prefer 'wait' over repeated 'status' polling: it blocks until the task finishes " \
+                     "(default 60s, max 600s).",
         risk: :execute, archetypes: [:coder], maestro_blocked: true, # gate scopes to action 'start'; orchestration actions stay direct
         params_schema: {
           type: "object",
           properties: {
             action: {
               type: "string",
-              enum: ["start", "list", "status", "logs", "send_input", "kill"],
-              description: "Action to perform: 'start', 'list', 'status', 'logs', 'send_input', or 'kill'"
+              enum: ["start", "list", "status", "logs", "wait", "send_input", "kill"],
+              description: "Action to perform: 'start', 'list', 'status', 'logs', 'wait', 'send_input', or 'kill'"
             },
-            task_id: { type: "string", description: "The task ID (e.g. 'task-1'). Required for status, logs, send_input, kill." },
+            task_id: { type: "string", description: "The task ID (e.g. 'task-1'). Required for status, logs, wait, send_input, kill." },
             command: { type: "string", description: "The shell command to run. Required for 'start'." },
             input: { type: "string", description: "Input text to send to stdin. Required for 'send_input'." },
-            tail: { type: "integer", description: "Number of lines to read for 'logs' (default: 50)." }
+            tail: { type: "integer", description: "Number of lines to read for 'logs' (default: 50)." },
+            timeout: { type: "integer", minimum: 0,
+                       description: "Max seconds to wait for action 'wait' (default: 60, capped at 600)." }
           },
           required: ["action"]
         }
@@ -55,12 +59,14 @@ module Rubik
           handle_status(task_mgr, args)
         when "logs"
           handle_logs(task_mgr, args)
+        when "wait"
+          handle_wait(task_mgr, args)
         when "send_input"
           handle_send_input(task_mgr, args)
         when "kill"
           handle_kill(task_mgr, args)
         else
-          ToolOutput.error("Unknown action '#{action}'. Allowed actions: start, list, status, logs, send_input, kill.")
+          ToolOutput.error("Unknown action '#{action}'. Allowed actions: start, list, status, logs, wait, send_input, kill.")
         end
       rescue Rubik::Security::BlockedWriteError => e
         require_relative "exec" unless defined?(Rubik::Tools::RunCommandTool)
@@ -110,6 +116,20 @@ module Rubik
         task = task_mgr.get(task_id)
         return ToolOutput.error("Task '#{task_id}' not found.") unless task
 
+        format_status(task)
+      end
+
+      def handle_wait(task_mgr, args)
+        task_id = extract_task_id(args)
+        return ToolOutput.error("Missing required parameter 'task_id' for action 'wait'.") if task_id.empty?
+        return ToolOutput.error("Task '#{task_id}' not found.") unless task_mgr.get(task_id)
+
+        task = task_mgr.wait(task_id, timeout: args["timeout"] || args[:timeout])
+        running = task.running?
+        "#{format_status(task)}\ntimed_out: #{running}"
+      end
+
+      def format_status(task)
         <<~STATUS.chomp
           Task: #{task.id}
           Status: #{task.status.to_s.upcase}
