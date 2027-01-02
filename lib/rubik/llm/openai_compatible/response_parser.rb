@@ -24,7 +24,9 @@ module Rubik
         # Issue #1107: reconstruct an OpenAI completion payload hash from SSE
         # events when a gateway ignores stream: false on an HTTP 200 response.
         # Returns nil if no event yielded a valid chunk so HTTPClient treats the
-        # malformed SSE body as a transient ClientError.
+        # malformed SSE body as a transient ClientError. The returned hash drops
+        # chunk_count, so an empty response on this fallback logs chunks=n/a at
+        # build_response (accepted limitation of the hash reconstruction path).
         def assemble_sse_response(events)
           assembler = Chunk::Assembler.new
           any_chunk = false
@@ -71,7 +73,7 @@ module Rubik
           error
         end
 
-        def build_response(res_json, messages)
+        def build_response(res_json, messages, empty_response_context: nil)
           # Issue #968: a non-Hash top level, scalar choices/choice/message,
           # or scalar usage from the wire degrades to an empty response
           # instead of crashing on dig/Integer#[]. Parsing reads from the
@@ -99,7 +101,8 @@ module Rubik
             },
             raw: res_json,
             tool_calls: parsed_tool_calls,
-            thought: thought
+            thought: thought,
+            empty_response_context: empty_response_context
           )
         end
 

@@ -129,7 +129,8 @@ module Rubik
           res_json,
           prep.messages,
           estimate_tokens: method(:estimate_tokens),
-          history_text: method(:history_text)
+          history_text: method(:history_text),
+          empty_response_context: empty_response_context(prep.messages, model_name: prep.target_model)
         )
       end
 

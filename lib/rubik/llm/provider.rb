@@ -6,6 +6,7 @@ require_relative "tool_call_id"
 require_relative "../text/content_blocks"
 require_relative "../text/message_shapes"
 require_relative "../log"
+require_relative "empty_response_log"
 
 module Rubik
   module LLM
@@ -14,7 +15,8 @@ module Rubik
     class Response
       attr_reader :text, :usage, :raw, :tool_calls, :streamed, :thought, :reasoning_blocks
 
-      def initialize(text:, usage: {}, raw: {}, tool_calls: [], streamed: false, thought: nil, reasoning_blocks: [])
+      def initialize(text:, usage: {}, raw: {}, tool_calls: [], streamed: false, thought: nil, reasoning_blocks: [],
+                     empty_response_context: nil)
         @text = text.to_s
         @usage = usage # { input_tokens: int, output_tokens: int }
         @raw = raw
@@ -32,6 +34,12 @@ module Rubik
         # incl. signature, redacted_thinking; Responses reasoning items).
         # Empty for dialects that never replay reasoning.
         @reasoning_blocks = reasoning_blocks || []
+        if (context = empty_response_context).is_a?(Hash)
+          EmptyResponseLog.log_if_empty(
+            self, provider: context[:provider], model: context[:model],
+                  chunk_count: context[:chunk_count], request: context[:request]
+          )
+        end
       end
 
       def tool_calls?
@@ -175,7 +183,7 @@ module Rubik
         result = stream_chat(messages, opts) { |chunk| assembler.push(chunk) }
         # If the provider returned an Enumerator (no block given), drain it.
         result.each { |chunk| assembler.push(chunk) } if result.is_a?(Enumerator) && !assembler.pushed?
-        assembler.finish(streamed: false)
+        assembler.finish(streamed: false, empty_response_context: empty_response_context(messages))
       end
 
       def sanitize_prompt(prompt)
@@ -253,6 +261,17 @@ module Rubik
       end
 
       protected
+
+      # Metadata attached to a finalized Response for the empty-response
+      # diagnostic (issue #1390). Content-blind: EmptyResponseLog digests
+      # only the message shape, never payload text.
+      def empty_response_context(messages, model_name: nil)
+        {
+          provider: capability_provider_name,
+          model: model_name || @model,
+          request: messages
+        }
+      end
 
       # Resolver inputs read through the explicit readers declared above
       # (issue #1094). Bare subclasses see the declared nil defaults.

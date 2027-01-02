@@ -110,7 +110,7 @@ module Rubik
           )
         end
 
-        build_response(res_json, messages)
+        build_response(res_json, messages, empty_response_context: empty_response_context(messages, model_name: target_model))
       end
 
       # Streaming variant. Yields Chunks. Without a block, returns an
@@ -162,8 +162,8 @@ module Rubik
         @response_parser.in_band_error(res_json)
       end
 
-      def build_response(res_json, messages)
-        @response_parser.build_response(res_json, messages)
+      def build_response(res_json, messages, empty_response_context: nil)
+        @response_parser.build_response(res_json, messages, empty_response_context: empty_response_context)
       end
 
       def parse_tool_calls(raw_tool_calls)

@@ -13,7 +13,7 @@ module Rubik
       module ResponseBuilder
         module_function
 
-        def build(res_json, messages, estimate_tokens:, history_text:)
+        def build(res_json, messages, estimate_tokens:, history_text:, empty_response_context: nil)
           # Issue #968: post_json returns the parsed body verbatim — a
           # non-Hash top level (Array/scalar/null) degrades to an empty
           # response instead of crashing on res_json["error"]. Parsing
@@ -88,7 +88,8 @@ module Rubik
             raw: res_json,
             tool_calls: parsed_tool_calls,
             thought: thought,
-            reasoning_blocks: reasoning_blocks
+            reasoning_blocks: reasoning_blocks,
+            empty_response_context: empty_response_context
           )
         end
       end

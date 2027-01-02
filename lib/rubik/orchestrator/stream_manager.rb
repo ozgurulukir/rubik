@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../llm/chunk_assembler"
+require_relative "../llm/provider_key"
 require_relative "provider_recovery"
 require_relative "../config_reader"
 
@@ -103,7 +104,8 @@ module Rubik
               fragment: fragment.to_s[0, 200],
               step: @deps.step_count, max_steps: @deps.max_steps
             )
-          }
+          },
+          empty_response_context: empty_response_context
         )
       end
 
@@ -119,6 +121,20 @@ module Rubik
       end
 
       private
+
+      # Provider/model/request metadata for the empty-response diagnostic
+      # (issue #1390); assembled by ChunkAssembler.build at streaming end.
+      # Under FailoverProvider, #name/#model delegate to the primary, so a
+      # fallback-produced empty response is attributed to the primary until
+      # failover carries the actual producer identity.
+      def empty_response_context
+        provider = @deps.provider
+        {
+          provider: provider.respond_to?(:name) && !provider.name.to_s.empty? ? provider.name : Rubik::LLM::ProviderKey.derive(provider),
+          model: provider.respond_to?(:model) ? provider.model : nil,
+          request: @deps.respond_to?(:history) ? @deps.history : nil
+        }
+      end
 
       # Issue #810 item 6: account for the provider-reported tokens on a
       # discarded partial stream so a retry storm is visible in the usage

@@ -47,6 +47,7 @@ module Rubik
           @last_raw = nil
           @finish_raw = nil
           @pushed = false
+          @chunk_count = 0
         end
 
         # Whether any chunk reached the assembler (used by #complete to
@@ -57,6 +58,7 @@ module Rubik
 
         def push(chunk)
           @pushed = true
+          @chunk_count += 1
           @text << chunk.text_delta.to_s unless chunk.text_delta.nil?
           @thought << chunk.reasoning_delta.to_s if chunk.respond_to?(:reasoning_delta?) && chunk.reasoning_delta? && !chunk.reasoning_delta.nil?
           @reasoning.add(chunk.reasoning_block) if chunk.respond_to?(:reasoning_block) && chunk.reasoning_block.is_a?(Hash)
@@ -76,11 +78,12 @@ module Rubik
           self
         end
 
-        def finish(streamed: false, estimate_history: nil, estimate_text: nil, on_malformed_args: nil)
+        def finish(streamed: false, estimate_history: nil, estimate_text: nil, on_malformed_args: nil, empty_response_context: nil)
           tool_calls, degenerate = parsed_tool_calls_with_degenerate(on_malformed_args)
           @text = append_degenerate_text(degenerate)
           final_usage = resolve_usage(@text, estimate_history, estimate_text)
 
+          context = empty_response_context&.merge(chunk_count: @chunk_count)
           Rubik::LLM::Response.new(
             text: @text,
             usage: final_usage,
@@ -88,7 +91,8 @@ module Rubik
             tool_calls: tool_calls,
             streamed: streamed == true,
             thought: @thought.empty? ? nil : @thought,
-            reasoning_blocks: @reasoning.to_a
+            reasoning_blocks: @reasoning.to_a,
+            empty_response_context: context
           )
         end
 
@@ -370,14 +374,16 @@ module Rubik
 
       # Plan 87 E-2: build feeds the chunk list through the incremental
       # Chunk::Assembler — one assembly logic, two consumption styles.
-      def build(chunks, streamed: false, estimate_history: nil, estimate_text: nil, on_malformed_args: nil, split_on_new_id: false, on_suspected_second_call: nil)
+      def build(chunks, streamed: false, estimate_history: nil, estimate_text: nil, on_malformed_args: nil,
+                split_on_new_id: false, on_suspected_second_call: nil, empty_response_context: nil)
         assembler = Chunk::Assembler.new(split_on_new_id: split_on_new_id, on_suspected_second_call: on_suspected_second_call)
         chunks.each { |chunk| assembler.push(chunk) }
         assembler.finish(
           streamed: streamed,
           estimate_history: estimate_history,
           estimate_text: estimate_text,
-          on_malformed_args: on_malformed_args
+          on_malformed_args: on_malformed_args,
+          empty_response_context: empty_response_context
         )
       end
 

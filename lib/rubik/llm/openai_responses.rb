@@ -128,7 +128,8 @@ module Rubik
           raw: res_json,
           tool_calls: parts[:tool_calls],
           thought: parts[:thought],
-          reasoning_blocks: caps.replay_reasoning ? parts[:reasoning_blocks] : []
+          reasoning_blocks: caps.replay_reasoning ? parts[:reasoning_blocks] : [],
+          empty_response_context: empty_response_context(messages, model_name: target_model)
         )
       end
 

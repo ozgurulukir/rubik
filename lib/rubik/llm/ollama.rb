@@ -99,7 +99,8 @@ module Rubik
           text: msg_content,
           usage: { input_tokens: in_tokens, output_tokens: out_tokens },
           raw: res_json,
-          tool_calls: parsed_tool_calls
+          tool_calls: parsed_tool_calls,
+          empty_response_context: empty_response_context(messages, model_name: target_model)
         )
       end
 
