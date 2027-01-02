@@ -72,6 +72,12 @@ module Rubik
     TASK_CANCELLATION = "task_cancellation"
     UI_DIALOG = "ui_dialog" # human interactive dialog (UI::Dialog), provided by REPL ServiceCatalog; unsatisfied headless
     UI_APPROVAL = "ui_approval" # UI-agnostic yes/no approval callback for non-TTY hosts (#1253)
+    # Headless-core contract services (issue #1375): emitted via the explicit
+    # context chain so orchestrator/ can gate tool calls and render prompts
+    # without console or REPL coupling. Unsatisfied in the REPL unless a host
+    # provides them.
+    API_EVENTS = "api_events" # reserved for embedders; core publishes versioned events via EventStream directly
+    API_APPROVAL = "api_approval" # callable suspending a tool call on an approval_id
 
     # Read-side bridge: third-party providers may still register services
     # under these legacy alias keys; canonical keys are always tried first.

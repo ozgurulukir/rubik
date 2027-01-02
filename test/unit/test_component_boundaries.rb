@@ -16,6 +16,11 @@ class TestComponentBoundaries < Minitest::Test
   # test_core_leaves_only_require_core_or_platform. The top-level lib/rubik.rb
   # aggregator is excluded by scanning only lib/rubik/**/*.rb.
   ALLOWED_EDGES = {
+    # Issue #1375: headless-core implementation is a leaf consumer of the
+    # core stack (the contract entrypoint api.rb stays a neutral core leaf;
+    # no component requires "api").
+    "api" => ["adapter", "ast", "buffer", "config", "context", "event_bus", "kernel",
+              "llm", "orchestrator", "platform", "runtime", "sandbox", "security", "tools"],
     "adapter" => ["platform", "runtime", "security"],
     "ast" => ["platform"],
     "benchmark" => ["storage", "tools"],

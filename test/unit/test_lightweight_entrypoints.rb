@@ -74,6 +74,15 @@ class TestLightweightEntrypoints < Minitest::Test
       allowed: ["core", "platform"],
       max_files: 15,
       max_bytes: 61_000
+    },
+    "rubik/api" => {
+      # Issue #1375: versioned command/event contract only — no repl/, ui/,
+      # orchestrator, runtime, tools or Reline. HeadlessCore is autoloaded.
+      allowed: ["core"],
+      forbidden: ["repl", "ui", "orchestrator", "runtime", "tools", "llm", "buffer", "config",
+                  "storage", "security", "event_bus", "kernel"],
+      max_files: 5,
+      max_bytes: 12_000
     }
   }.transform_values { |spec| spec.transform_values(&:freeze).freeze }.freeze
 
@@ -115,6 +124,10 @@ class TestLightweightEntrypoints < Minitest::Test
 
   def test_shell_sync_entrypoint_load_footprint
     assert_entrypoint_footprint("rubik/shell_sync")
+  end
+
+  def test_api_entrypoint_load_footprint
+    assert_entrypoint_footprint("rubik/api")
   end
 
   def test_entrypoint_footprint_fails_when_max_bytes_exceeded

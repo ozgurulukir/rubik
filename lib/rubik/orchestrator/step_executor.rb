@@ -9,6 +9,7 @@ require_relative "tool_history"
 require_relative "tool_circuit_breaker"
 require_relative "tool_timeout"
 require_relative "maestro_gate"
+require_relative "tool_approval_gate"
 require_relative "lsp_feedback"
 require_relative "../tools/result_normalizer"
 
@@ -54,6 +55,17 @@ module Rubik
           return nil
         end
 
+        # Issue #1375: headless approval preflight before pre-execution AutoApply
+        # so a denied call never flushes staged edits to disk.
+        emit_tool_call = -> { @deps.on_step&.call(type: :tool_call, tool: tool_name, args: tool_args, step: @deps.step_count, max_steps: @deps.max_steps, call_id: call_id) }
+        preflight_opts = { breaker_factory: -> { circuit_breaker_for }, on_tool_call: emit_tool_call }
+        preflight = Rubik::Orchestrator::ToolApprovalGate.execution_preflight(
+          @deps.runtime_manager&.context, tool_instance, tool_args, call_id: call_id, **preflight_opts
+        )
+        return deny_tool_call(tool_name, tool_args, call_id) if preflight && !preflight[:allowed]
+
+        tool_args = preflight[:args] if preflight
+
         # Auto-apply buffer before running tests or shell commands on disk if
         # configured (decision: AutoApply; explicit mode = test injection seam)
         if AutoApply.apply?(@deps.config, trigger: :pre_execution, tool: canonical_name, mode: auto_apply_mode) && @deps.buffer_manager&.dirty?
@@ -62,7 +74,7 @@ module Rubik
         end
 
         if tool_instance
-          execute_registered_tool(tool_instance, tool_name, tool_args, call_id, auto_apply_mode)
+          execute_registered_tool(tool_instance, tool_name, tool_args, call_id, auto_apply_mode, preflight: preflight)
           nil
         else
           handle_invalid_tool(tool_name, call_id)
@@ -103,15 +115,20 @@ module Rubik
           streamed: @deps.last_turn_streamed == true, loop_instance: @deps.loop_instance }
       end
 
-      def execute_registered_tool(tool_instance, tool_name, tool_args, call_id, auto_apply_mode = nil)
-        @deps.on_step&.call(type: :tool_call, tool: tool_name, args: tool_args, step: @deps.step_count, max_steps: @deps.max_steps, call_id: call_id)
+      def execute_registered_tool(tool_instance, tool_name, tool_args, call_id, auto_apply_mode = nil, preflight: nil)
+        unless preflight
+          @deps.on_step&.call(type: :tool_call, tool: tool_name, args: tool_args, step: @deps.step_count, max_steps: @deps.max_steps, call_id: call_id)
+          # Issue #1375: additive approval coeffect (nil in the REPL).
+          allowed, tool_args = Rubik::Orchestrator::ToolApprovalGate.resolve(
+            @deps.runtime_manager&.context, tool_instance, tool_args, call_id: call_id
+          )
+          return deny_tool_call(tool_name, tool_args, call_id) unless allowed
+        end
 
-        # Opt-in circuit breaker (G19): when enabled and the circuit for this
-        # tool is open, raise into the normal error-result plumbing below so
-        # the loop sees a regular failed tool result without executing the
-        # wedged backend again. Disabled by default.
-        breaker = circuit_breaker_for
-        blocked_by_circuit = breaker && !breaker.allow?(tool_instance.name)
+        # Opt-in circuit breaker (G19): open circuit raises into the normal
+        # error-result plumbing so the loop sees a failed tool result.
+        breaker = preflight ? preflight[:breaker] : circuit_breaker_for
+        blocked_by_circuit = preflight ? preflight[:blocked_by_circuit] : (breaker && !breaker.allow?(tool_instance.name))
 
         raw_output, tool_result = invoke_tool_and_normalize(tool_instance, tool_name, tool_args, call_id, blocked_by_circuit: blocked_by_circuit)
 
@@ -173,6 +190,13 @@ module Rubik
       end
 
       private
+
+      # Denial flows through regular tool-result plumbing (history + observers).
+      def deny_tool_call(tool_name, tool_args, call_id)
+        result = Rubik::Orchestrator::ToolApprovalGate.denied_result(tool_name, call_id)
+        record_tool_execution_results(tool_name, tool_args, call_id, result)
+        result
+      end
 
       def invoke_tool_and_normalize(tool_instance, tool_name, tool_args, call_id, blocked_by_circuit:)
         t0 = Process.clock_gettime(Process::CLOCK_MONOTONIC)

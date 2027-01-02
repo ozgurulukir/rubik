@@ -39,6 +39,9 @@ require "rubik/subagent_contract" # Alt-ajan sözleşme şemaları ve doğrulama
                                   # (llm, config, orchestrator, tools, repl, ui, prompt, security, storage, buffer, context, runtime, lsp, plugin veya mcp yok).
 require "rubik/shell_sync"        # UI-bağımsız embedder Shell post-apply senkronizasyon sözleşmesi
                                   # (yalnızca çekirdek `platform`'a bağlı; bileşen bağımlılığı yok).
+require "rubik/api"               # Sürümlü headless-core komut/olay sözleşmesi (v1.0).
+                                   # repl/, ui/, orchestrator, runtime, tools veya Reline yok;
+                                   # `Rubik::API::HeadlessCore`, `rubik/api/core` üzerinden otomatik yüklenir.
 ```
 
 `require "rubik/security"` bilinçli olarak `ast` ayrıştırıcı yardımcılarını
@@ -247,6 +250,48 @@ sözleşme ihlalleri host'a yansır.
   [eklenti kılavuzu](../how-to/plugins.md) — runtime ve plugin barındırma.
 - [Güvenlik uygulamaları](../../SECURITY.md) — komut denetimleri, çalışma alanı
   sınırları ve sandbox davranışı.
+
+---
+
+## 7. Headless çekirdek komut/olay sözleşmesi (v1.0)
+
+> Bu bölüm İngilizce kaynak ([api.md](api.md)) ile eşitlenmemiş olabilir; çelişki halinde İngilizce sürüm esastır.
+
+Issue #1375, herhangi bir ön yüz (TUI, editör eklentisi, web, betik) ile Rubik
+ajan çekirdeği arasında açık, sürümlü bir sınır tanımlar. Çekirdek konsolu ne
+okur ne yazar; ön yüz çekirdeği yalnızca komutlarla sürer ve JSON-serializable
+olayları tüketir.
+
+### Giriş noktaları ve sürümleme
+
+- `require "rubik/api"`: yalnızca sözleşme — `API_VERSION` (`"1.0"`), `COMMANDS`,
+  `EVENTS`, olay oluşturma/doğrulama yardımcıları ve `Rubik::API::Error` ailesi.
+  `repl/`, `ui/` veya Reline yüklemez.
+- `require "rubik/api/core"`: uygulama — `HeadlessCore`, `EventStream`,
+  `ApprovalGate`, `EventedProvider`, `CommandHost`. Yine `repl/`, `ui/` veya
+  Reline yüklemez.
+
+Sürümleme: her olayda `"v"` alanı `API_VERSION` taşır. `1.x` içinde yeni olay
+türü/isteğe bağlı alan eklemek uyumludur; alan kaldırma veya değiştirme ana
+sürüm artışı gerektirir.
+
+### Komutlar ve olaylar
+
+Komutlar: `submit_prompt`, `cancel`, `resolve_approval`, `run_command`,
+`subscribe`, `unsubscribe`, `snapshot` (+ `notify`). `subscribe` filtresi
+abone olunurken doğrulanır; geri çağrı (callback) teslimatı `seq` sırasını
+garantiler ve engellemeyen/kısa olmalıdır (kuyruk aboneliği önerilir).
+`API_EVENTS` kodu ön yüz geliştiricileri için ayrılmıştır; çekirdek olayları
+doğrudan `EventStream` üzerinden yayınlar. `API_APPROVAL` onayı sonrası aynı
+çağrının iç `UI_APPROVAL` onayı ikinci bir `approval_requested` üretmeden
+kısa devre yapılır.
+Olaylar (`v`, `seq`, `ts`, `session_id`, `turn_id`, `type` ortak alanlarıyla):
+`turn_started`, `turn_finished`, `assistant_delta`, `assistant_message`,
+`tool_call`, `tool_result`, `approval_requested`, `approval_resolved`,
+`notice`, `buffer_changed`, `error`.
+
+Tam alan tabloları, örnek istemci, `ctx`/`on_dispose` yaşam döngüsü ve ilk
+kesit sınırlamaları için İngilizce kaynağa bakın.
 
 ---
 

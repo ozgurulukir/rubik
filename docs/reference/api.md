@@ -36,6 +36,9 @@ require "rubik/subagent_contract" # Subagent contract schemas and validation
                                   # (no llm, config, orchestrator, tools, repl, ui, prompt, security, storage, buffer, context, runtime, lsp, plugin, or mcp).
 require "rubik/shell_sync"        # UI-agnostic embedder Shell post-apply sync contract
                                   # (depends only on core `platform`; no component dependencies).
+require "rubik/api"               # Versioned headless-core command/event contract only (v1.0).
+                                   # No repl/, ui/, orchestrator, runtime, tools or Reline;
+                                   # `Rubik::API::HeadlessCore` autoloads `rubik/api/core`.
 ```
 
 Note that `require "rubik/security"` intentionally loads `ast` parser helpers
@@ -253,6 +256,142 @@ contract violations surface to the host.
   [plugin guide](../how-to/plugins.md) — runtime internals and plugin hosting.
 - [Security practices](../../SECURITY.md) — command checks, workspace
   boundaries, and sandbox behavior.
+
+---
+
+## 7. Headless core command/event contract (v1.0)
+
+Issue #1375 introduces an explicit, versioned boundary between any front-end
+(TUI, editor plugin, web, script) and Rubik's agent core. The core never reads
+or writes the console; a front-end drives it exclusively through commands and
+consumes JSON-serializable events.
+
+### Entrypoints and versioning
+
+| Require | Purpose |
+| :--- | :--- |
+| `require "rubik/api"` | Contract only: `Rubik::API::API_VERSION` (`"1.0"`), `COMMANDS`, `EVENTS`, `TURN_KINDS`, `APPROVAL_DECISIONS`, payload builders/validators (`build_event`, `valid_event?`, `matches?`, `json_safe`), error family (`Rubik::API::Error < Rubik::Error`, `ContractError`). Loads only `errors.rb` and `api.rb`; no `repl/`, `ui/` or Reline. |
+| `require "rubik/api/core"` | Implementation: `Rubik::API::HeadlessCore` plus collaborators (`EventStream`, `ApprovalGate`, `EventedProvider`, `CommandHost`). Also autoloaded on first `Rubik::API::HeadlessCore` reference. Composes core components only — still no `repl/`, `ui/` or Reline. |
+
+Versioning policy: `API_VERSION` is the wire version carried in every event's
+`"v"` field. Additive event types, optional payload fields and new command
+options are minor-compatible within `1.x`; removing/renaming a field or
+changing a command's return shape requires bumping the major version. All
+payload keys are Strings and all values are JSON primitives/arrays/hashes, so
+`JSON.generate(event)` round-trips exactly.
+
+Coeffect wiring (`lib/rubik/coeffects.rb`): `API_EVENTS` is reserved for
+embedders (the core publishes versioned events through `EventStream` directly),
+`API_APPROVAL` gates tool calls before any pre-execution disk flush via
+`Rubik::Orchestrator::StepExecutor`, and `UI_APPROVAL` routes
+`Security::ApprovalBroker` / `ApprovalFlow` questions to the same approval
+suspension. All three are unsatisfied in the REPL by default, so existing REPL
+behaviour is byte-identical.
+
+### Commands
+
+| Command | Arguments | Returns |
+| :--- | :--- | :--- |
+| `submit_prompt` | `(text, turn_opts = {})` | `turn_id` String (`"turn-N"`); emits `turn_started` synchronously and runs the orchestrator loop on a core-owned turn thread. `turn_opts` supports `max_steps`, `model`. |
+| `cancel` | `(turn_id)` | `true` if an active turn was cancelled, else `false`. Cancels the `TaskCancellation` token and raises `Interrupt` in the turn thread; emits `turn_finished(kind: "cancelled")`. |
+| `resolve_approval` | `(approval_id, decision, args: nil)` | `true` if resolved, `false` if unknown/already resolved. `decision` ∈ `allow`, `deny`, `allow_always`; optional `args` Hash replaces the tool arguments. `args` that would be truncated by the JSON-safe limits (depth ≥ 8, array > 200 items) raise `ContractError` instead of being silently shortened. |
+| `run_command` | `(bang_line)` | Structured `{handled:, command:, output:, status:, error:}` with `status` ∈ `ok`, `unknown`, `error`, `not_command`. |
+| `subscribe` | `(filter = nil, replay: false, &callback)` | Opaque handle String. `filter` is validated eagerly (`ContractError` on unknown keys or event types), `nil` (all) or `{types:, session_id:, turn_id:}` with nil wildcards. With a callback, events are delivered synchronously in strictly increasing `seq` order (subscriber errors are isolated); delivery is serialized across emitters, so callbacks MUST be fast, non-blocking and must not call `emit` reentrantly — queue subscribers are recommended for slow clients. Without a callback, events are pushed onto a `Thread::Queue` retrievable via `queue_for(handle)`. `replay: true` replays the bounded recent-event ring first. |
+| `unsubscribe` | `(handle)` | `true` if removed. |
+| `snapshot` | `(session_id = core.session_id)` | `{session_id:, requested_session_id:, seq:, active_turn_id:, pending_approvals:, recent_events:}` for late joiners. |
+| `notify` | `(kind:, text:, wake: false, turn_id: nil)` | Emits a `notice` event; `wake: true` models the reactive wake-up from #1372. |
+
+### Events
+
+Every event is a String-keyed Hash with `v`, `seq` (monotonic per session),
+`ts` (UTC ISO-8601 with milliseconds), `session_id`, `turn_id` (nil for
+session-level events) and `type`. Payloads are normalized through `json_safe`
+(non-finite Floats become `"NaN"` / `"Infinity"` / `"-Infinity"`; arrays are
+capped at 200 items and nesting at depth 8, with `"..."` beyond that) so
+`JSON.generate(event)` always round-trips. The ring stores a canonical copy and
+each subscriber receives an isolated copy, so consumer mutation cannot corrupt
+`snapshot` / `recent_events` or sibling subscribers.
+
+| Type | Extra fields | Meaning |
+| :--- | :--- | :--- |
+| `turn_started` | `text`, `opts` | Prompt accepted; turn thread launched. |
+| `turn_finished` | `kind`, plus `output` / `error` / `reason` / `steps` | `kind` ∈ `completed`, `cancelled`, `error`. |
+| `assistant_delta` | `delta` | Incremental assistant text from the provider wrapper. |
+| `assistant_message` | `text` | Assembled assistant message. |
+| `tool_call` | `tool`, `args`, `call_id` | Tool dispatch began (via `on_step`). |
+| `tool_result` | `tool`, `status`, `output`, `error`, `call_id`, `duration_ms` | Tool finished or was denied (`status: "error"`). |
+| `approval_requested` | `approval_id`, `tool`, `args`, `risk`, `question` | Turn suspended on `approval_id`; no console prompt. |
+| `approval_resolved` | `approval_id`, `tool`, `decision`, optional `args` | Front-end decision applied. |
+| `notice` | `kind`, `text`, `wake` | Diagnostic/user notice; `wake: true` replaces terminal-guard wake writes. |
+| `buffer_changed` | `path` or `paths` | Emitted from `Buffer::Manager`'s event bus. |
+| `error` | `class`, `message`, `recoverable` | Unhandled or terminal turn error. |
+
+### Example client
+
+```ruby
+require "rubik/api"
+require "rubik/api/core"
+
+core = Rubik::API::HeadlessCore.new(provider: my_provider, root_dir: "/path/to/workspace")
+handle = core.subscribe({ types: %w[approval_requested tool_result turn_finished] })
+queue = core.queue_for(handle)
+turn_id = core.submit_prompt("Run the build")
+
+loop do
+  event = queue.pop
+  case event["type"]
+  when "approval_requested"
+    core.resolve_approval(event["approval_id"], :allow)
+  when "turn_finished"
+    break
+  end
+end
+core.dispose
+```
+
+Headless `!` commands are available via `core.run_command("!dmesg -n 20")` and
+custom commands can be registered with `core.commands.register("ping") { |args, ctx| ctx.puts "pong" }`.
+Every contract event is mirrored into the core's `Rubik::Kernel::Dmesg` ring as
+`api_event:<type>` (subsystem `:api`) and into `Rubik::Log` at `:info` (visible
+with `RUBIK_LOG_LEVEL=info`), so `!dmesg` shows the diagnostic trail.
+
+### Runtime wiring, disposal and first-cut limitations
+
+`HeadlessCore.new` builds a `Rubik::Runtime::Manager`/`Runtime::Context`,
+config, buffer manager, tool registry and `EventBus` without `REPL::Shell`.
+Turns run in `ctx.extend()` scopes with a per-turn `TaskCancellation` token;
+subscriptions, approval waiters and the event bus are `ctx`-scoped with
+`on_dispose` inverses. `core.dispose` cancels turn threads and performs a
+best-effort `join(2.0)` per thread (logging a warning if a thread is still
+alive after the grace period), then runs the LIFO drain: pending approvals wake
+with a deny verdict, subscriptions close, and no thread leaks. Cancelling a
+turn parked on `approval_requested` also deletes the pending entry and emits
+`approval_resolved(decision: "deny", reason: "cancelled")` so snapshots never
+retain ghost approvals.
+
+Second-confirmation suppression: when `API_APPROVAL` approves a tool call
+(`allow` or `allow_always`), the session-scoped approval cache keyed by
+`[tool_name, canonical_args]` lets the same turn's nested `UI_APPROVAL`
+question (for example `run_command`'s internal `CommandGate` confirmation)
+return `"y"` without a second `approval_requested` event. Denials and timeouts
+are never cached, and a denied call still blocks execution.
+
+First-cut limits (additive; network transports, TUI and Reline removal are out
+of scope):
+
+- Transport-neutral **in-process** delivery only (`Thread::Queue`/callbacks);
+  JSON-safe payloads make a future stdio/JSON-RPC or HTTP transport a thin wrapper.
+- `run_command` serves a headless subset (`!help`, `!status`, `!dmesg`, `!events`)
+  plus embedder-registered commands; full REPL bang-command dispatch will be
+  bridged by the Reline adapter (#1374).
+- The approval gate defaults to `approval_policy: :risky` (tools declared
+  `risk: :write` or `:execute`); `:all`, `:none` or a callable are accepted.
+  `edited_args` apply to the tool call; `UI_APPROVAL` questions are yes/no only.
+- `HeadlessCore.new` scopes `subagents.maestro_gate` to `false` on a child config
+  (the maestro doctrine gate is a REPL composition policy; tool calls are
+  governed by the contract approval gate instead), leaving a caller-supplied
+  `Config` unmodified.
+- One session per `HeadlessCore` instance.
 
 ---
 

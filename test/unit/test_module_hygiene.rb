@@ -118,7 +118,10 @@ class TestModuleHygiene < Minitest::Test
     # 130: after the alias bridge moved into Context, coeffects.rb is the
     # constants table (canonical keys, LEGACY_ALIASES, canonical()) plus
     # the thin get/resolve delegation.
-    assert line_count("coeffects.rb") < 130, "coeffects.rb must stay the constants table under 130 lines"
+    # 145 (was 137): issue #1375 adds the headless-core API_EVENTS /
+    # API_APPROVAL coeffect keys; coeffects.rb stays the constants table with
+    # headroom for registry growth.
+    assert line_count("coeffects.rb") < 145, "coeffects.rb must stay the constants table under 145 lines"
     # 40: events.rb is the bus event-name vocabulary's single home — a
     # zero-require leaf (Coeffects/Uris precedent); a vocabulary page that
     # must never grow logic to keep the cross-layer requires honest.
@@ -366,6 +369,18 @@ class TestModuleHygiene < Minitest::Test
     assert line_count("secret_store.rb") < 280, "secret_store.rb must stay under 280 lines"
     assert line_count("secret_store_backends.rb") < 300, "secret_store_backends.rb must stay under 300 lines"
     assert line_count("secret_store_file_backend.rb") < 140, "secret_store_file_backend.rb must stay under 140 lines"
+  end
+
+  def test_api_module_hygiene
+    # Issue #1375: caps with ~15% headroom keep the headless-core contract
+    # collaborators bounded as the v1.0 surface settles.
+    assert line_count("api.rb") < 180, "api.rb must stay the contract vocabulary under 180 lines"
+    assert line_count("api/core.rb") < 360, "api/core.rb must stay a coordinator under 360 lines"
+    assert line_count("api/event_stream.rb") < 180, "api/event_stream.rb must stay under 180 lines"
+    assert line_count("api/approval_gate.rb") < 215, "api/approval_gate.rb must stay under 215 lines"
+    assert line_count("api/command_host.rb") < 145, "api/command_host.rb must stay under 145 lines"
+    assert line_count("api/evented_provider.rb") < 75, "api/evented_provider.rb must stay under 75 lines"
+    assert line_count("orchestrator/tool_approval_gate.rb") < 65, "tool_approval_gate.rb must stay under 65 lines"
   end
 
   private
